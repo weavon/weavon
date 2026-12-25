@@ -26,6 +26,8 @@ use std::cmp::Ordering;
 
 use weavon_plugin_sdk::{Error, Failure, Input};
 
+use work::check_fuel;
+
 /// Gives the failure of a plugin for an error of a read of its input.
 pub fn read_failure(error: Error) -> Failure {
     match error {
@@ -39,10 +41,17 @@ pub fn read_failure(error: Error) -> Failure {
 ///
 /// # Errors
 ///
-/// [`Failure::Limit`] when `len` is larger than `cap`, [`Failure::Malformed`]
-/// when the input ends before `offset + len`, and [`Failure::Input`] when
-/// the host refuses the read.
+/// [`Failure::Limit`] when `len` is larger than `cap` or when the host does not have the
+/// fuel for the read, [`Failure::Malformed`] when the input ends before `offset + len`,
+/// and [`Failure::Input`] when the host refuses the read.
 pub fn read(input: &Input, offset: u64, len: u64, cap: u64) -> Result<Vec<u8>, Failure> {
+    const UNITS_PER_BYTE: u64 = 2;
+    let is_in_input = offset
+        .checked_add(len)
+        .is_some_and(|end| end <= input.len());
+    if len <= cap && is_in_input {
+        check_fuel(len.saturating_mul(UNITS_PER_BYTE))?;
+    }
     input.read_slice_at(offset, len, cap).map_err(read_failure)
 }
 

@@ -44,23 +44,31 @@ pub struct Finding {
 pub struct Findings {
     list: Vec<Finding>,
     counts: [usize; 4],
+    /// The number of bytes of the texts in `list`.
+    bytes: usize,
 }
 
 /// The largest number of findings that [`Findings`] keeps. A later finding
 /// changes only the counts.
 pub const MAX_FINDINGS: usize = 500;
 
+/// The number of bytes of findings after which [`Findings`] keeps no other finding. Many
+/// findings can have the same long item.
+pub const MAX_FINDING_BYTES: usize = 1 << 20;
+
+/// The measured fuel to make [`MAX_FINDINGS`] findings.
+pub(crate) const UNITS_OF_FINDINGS: u64 = 2_000_000;
+
 impl Findings {
     /// Adds a finding. The list does not keep a finding with
     /// [`Level::Passed`].
     pub fn add(&mut self, level: Level, item: impl Into<String>, text: impl Into<String>) {
         self.counts[level as usize] += 1;
-        if level != Level::Passed && self.list.len() < MAX_FINDINGS {
-            self.list.push(Finding {
-                level,
-                item: item.into(),
-                text: text.into(),
-            });
+        let has_space = self.list.len() < MAX_FINDINGS && self.bytes < MAX_FINDING_BYTES;
+        if level != Level::Passed && has_space {
+            let (item, text) = (item.into(), text.into());
+            self.bytes += item.len() + text.len();
+            self.list.push(Finding { level, item, text });
         }
     }
 
@@ -94,8 +102,8 @@ impl Findings {
         self.counts[level as usize]
     }
 
-    /// The number of findings above [`MAX_FINDINGS`], which the list does not
-    /// keep.
+    /// The number of findings above [`MAX_FINDINGS`] or [`MAX_FINDING_BYTES`], which the
+    /// list does not keep.
     pub fn dropped(&self) -> usize {
         let all = self.counts.iter().sum::<usize>();
         all - self.count(Level::Passed) - self.list.len()

@@ -2,16 +2,22 @@
 //! events that changed or checked them, and the agents of the events.
 
 use std::collections::{HashMap, HashSet};
+use std::mem::ManuallyDrop;
 
 use weavon_archive::xml::XmlElement;
-use weavon_plugin_kit::doc::{text_cell, words};
+use weavon_plugin_kit::doc::Cell;
+use weavon_plugin_kit::work::check_fuel;
 use weavon_plugin_kit::xml::local;
 use weavon_plugin_sdk::{Failure, Output};
 
+use crate::MAX_ROWS;
 use crate::digest::{Algorithm, Digest};
 use crate::finding::{Findings, Level};
-use crate::page::{Page, code_cell};
-use crate::xml::{Writer, child_text, descendants, value};
+use crate::page::{Page, Value};
+use crate::xml::{Writer, check_read, check_texts, child_text, descendants, value};
+
+/// The measured fuel to read an element that is in an object, an event, or an agent.
+const UNITS_PER_ELEMENT: u64 = 1_300;
 
 /// A set of PREMIS entities. Its texts are parts of the XML document.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -174,61 +180,96 @@ impl<'e> Agent<'e> {
     }
 }
 
-pub(super) fn check_digest(item: &str, algorithm: &str, digest: &str, findings: &mut Findings) {
+pub(super) fn check_digest(
+    item: &str,
+    algorithm: &str,
+    digest: &str,
+    findings: &mut Findings,
+) -> Result<(), Failure> {
+    check_texts(&[item, algorithm, digest])?;
     let Some(known) = Algorithm::from_name(algorithm) else {
         let text = match algorithm {
             "" => "The digest has no algorithm.".to_owned(),
             _ => format!("The plugin does not know the algorithm {algorithm}."),
         };
         findings.add(Level::NotChecked, item, text);
-        return;
+        return Ok(());
     };
     if Digest::from_hex(digest).is_none_or(|digest| digest.0.len() != known.digest_len()) {
         findings.error(item, format!("The {} digest is not valid.", known.name()));
     }
+    Ok(())
 }
 
 impl<'e> Premis<'e> {
     /// Reads the entities in `element`, which is the element `premis` or the
     /// metadata section of a METS document.
-    pub fn parse(element: &'e XmlElement) -> Premis<'e> {
-        let mut premis = Premis::default();
-        premis.read(element);
-        premis
+    ///
+    /// # Errors
+    ///
+    /// [`Failure::Limit`] for more than [`MAX_ROWS`] entities, or when the host does not
+    /// have the fuel to read them.
+    pub fn parse(element: &'e XmlElement) -> Result<Premis<'e>, Failure> {
+        // After a failure the run ends, so it uses no fuel to release the entities.
+        let mut premis = ManuallyDrop::new(Premis::default());
+        premis.read(element)?;
+        Ok(ManuallyDrop::into_inner(premis))
     }
 
     /// Adds the entities in `element`.
-    pub(super) fn read(&mut self, element: &'e XmlElement) {
+    pub(super) fn read(&mut self, element: &'e XmlElement) -> Result<(), Failure> {
         for child in element.elements() {
-            match child.name.local.as_str() {
+            let name = child.name.local.as_str();
+            if !matches!(name, "object" | "event" | "agent") {
+                check_fuel(0)?;
+                if name == "premis" {
+                    self.read(child)?;
+                }
+                continue;
+            }
+            if self.len() >= MAX_ROWS {
+                return Err(Failure::Limit);
+            }
+            check_read(child, UNITS_PER_ELEMENT)?;
+            match name {
                 "object" => self.objects.push(Object::parse(child)),
                 "event" => self.events.push(Event::parse(child)),
-                "agent" => self.agents.push(Agent::parse(child)),
-                "premis" => self.read(child),
-                _ => {}
+                _ => self.agents.push(Agent::parse(child)),
             }
         }
+        Ok(())
     }
 
-    fn is_empty(&self) -> bool {
-        self.objects.is_empty() && self.events.is_empty() && self.agents.is_empty()
+    fn len(&self) -> usize {
+        self.objects.len() + self.events.len() + self.agents.len()
     }
 
     /// Checks the identifiers, the digests, and the links between the
     /// entities.
-    pub fn check(&self) -> Findings {
+    ///
+    /// # Errors
+    ///
+    /// [`Failure::Limit`] when the host does not have the fuel for the checks.
+    pub fn check(&self) -> Result<Findings, Failure> {
         let mut findings = Findings::default();
-        self.check_into(&mut findings);
-        findings
+        self.check_into(&mut findings)?;
+        Ok(findings)
     }
 
-    pub(super) fn check_into(&self, findings: &mut Findings) {
-        let mut objects = HashSet::new();
+    pub(super) fn check_into(&self, findings: &mut Findings) -> Result<(), Failure> {
+        const UNITS_PER_OBJECT: u64 = 20;
+        check_fuel(self.objects.len() as u64 * UNITS_PER_OBJECT)?;
+        let identifiers = self.objects.iter().map(|object| object.identifiers.len());
+        // The sets have their full size from the start. A set that grows computes the
+        // hash of each text again, and it cannot ask the host for this fuel.
+        let mut objects = HashSet::with_capacity(identifiers.sum());
         for object in &self.objects {
+            check_texts(&[object.name(), object.category])?;
             if object.identifiers.is_empty() {
                 findings.error(object.name(), "The object has no identifier.");
             }
             for identifier in &object.identifiers {
+                check_texts(&[identifier.value])?;
                 if !objects.insert(identifier.value) {
                     findings.error(identifier.value, "Two objects have the same identifier.");
                 }
@@ -237,11 +278,16 @@ impl<'e> Premis<'e> {
                 findings.warning(object.name(), "The file has no digest.");
             }
             for (algorithm, digest) in &object.fixity {
-                check_digest(object.name(), algorithm, digest, findings);
+                check_digest(object.name(), algorithm, digest, findings)?;
             }
         }
-        let agents: HashSet<&str> = self.agents.iter().map(|a| a.identifier.value).collect();
+        let mut agents = HashSet::with_capacity(self.agents.len());
+        for agent in &self.agents {
+            check_texts(&[agent.identifier.value])?;
+            agents.insert(agent.identifier.value);
+        }
         for event in &self.events {
+            check_texts(&[event.name(), event.outcome])?;
             if event.time.is_empty() {
                 findings.error(event.name(), "The event has no date.");
             }
@@ -252,79 +298,78 @@ impl<'e> Premis<'e> {
                 (&event.agents, &agents, "agent"),
                 (&event.objects, &objects, "object"),
             ] {
-                for link in links.iter().filter(|link| !known.contains(link.value)) {
-                    let text = format!("The file does not describe the {kind} {}.", link.value);
-                    findings.warning(event.name(), text);
+                for link in links {
+                    check_texts(&[event.name(), link.value])?;
+                    if !known.contains(link.value) {
+                        let text = format!("The file does not describe the {kind} {}.", link.value);
+                        findings.warning(event.name(), text);
+                    }
                 }
             }
         }
+        Ok(())
     }
 
     pub(super) fn write_tables(&self, page: &mut Page<'_>) -> Result<(), Failure> {
         if !self.objects.is_empty() {
             page.heading(1, "Objects")?;
-            let rows = self.objects.iter().map(|object| {
-                let format = [object.format, object.format_version].join(" ");
+            let head = [
+                "Object",
+                "Category",
+                "Original name",
+                "Format",
+                "Bytes",
+                "Algorithm",
+                "Digest",
+            ];
+            page.table_of(head, &self.objects, |object| {
                 let (algorithm, digest) = object.fixity.first().copied().unwrap_or_default();
-                vec![
-                    code_cell(object.name()),
-                    text_cell(object.category),
-                    text_cell(object.original_name),
-                    text_cell(format.trim()),
-                    text_cell(object.size),
-                    text_cell(algorithm),
-                    code_cell(digest),
+                [
+                    Value::code(object.name()),
+                    Value::text(object.category),
+                    Value::text(object.original_name),
+                    Value::text([object.format, object.format_version].join(" ")),
+                    Value::text(object.size),
+                    Value::text(algorithm),
+                    Value::code(digest),
                 ]
-            });
-            page.table(
-                &[
-                    "Object",
-                    "Category",
-                    "Original name",
-                    "Format",
-                    "Bytes",
-                    "Algorithm",
-                    "Digest",
-                ],
-                rows.collect(),
-            )?;
+            })?;
         }
         if !self.events.is_empty() {
             page.heading(1, "Events")?;
-            let named = self.agents.iter().filter(|agent| !agent.name.is_empty());
-            let names: HashMap<&str, &str> = named
-                .map(|agent| (agent.identifier.value, agent.name))
-                .collect();
-            let rows = self.events.iter().map(|event| {
+            let mut names = HashMap::with_capacity(self.agents.len());
+            for agent in &self.agents {
+                check_texts(&[agent.identifier.value])?;
+                if !agent.name.is_empty() {
+                    names.insert(agent.identifier.value, agent.name);
+                }
+            }
+            let head = ["Time", "Event", "Outcome", "Detail", "Agents", "Objects"];
+            page.table_of(head, &self.events, |event| {
                 let agents = event.agents.iter().map(|link| link.value);
                 let agents: Vec<&str> = agents
                     .map(|id| names.get(id).copied().unwrap_or(id))
                     .collect();
                 let objects: Vec<&str> = event.objects.iter().map(|link| link.value).collect();
-                vec![
-                    text_cell(event.time),
-                    text_cell(event.kind),
-                    text_cell(event.outcome),
-                    text_cell(event.detail),
-                    text_cell(&agents.join(", ")),
-                    text_cell(&objects.join(", ")),
+                [
+                    Value::text(event.time),
+                    Value::text(event.kind),
+                    Value::text(event.outcome),
+                    Value::text(event.detail),
+                    Value::text(agents.join(", ")),
+                    Value::text(objects.join(", ")),
                 ]
-            });
-            page.table(
-                &["Time", "Event", "Outcome", "Detail", "Agents", "Objects"],
-                rows.collect(),
-            )?;
+            })?;
         }
         if !self.agents.is_empty() {
             page.heading(1, "Agents")?;
-            let rows = self.agents.iter().map(|agent| {
-                vec![
-                    code_cell(agent.identifier.value),
-                    text_cell(agent.name),
-                    text_cell(agent.kind),
+            page.table_of(["Agent", "Name", "Type"], &self.agents, |agent| {
+                [
+                    Value::code(agent.identifier.value),
+                    Value::text(agent.name),
+                    Value::text(agent.kind),
                 ]
-            });
-            page.table(&["Agent", "Name", "Type"], rows.collect())?;
+            })?;
         }
         Ok(())
     }
@@ -481,18 +526,18 @@ impl Agent<'_> {
 }
 
 pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failure> {
-    let premis = Premis::parse(root);
-    if premis.is_empty() {
+    let premis = ManuallyDrop::new(Premis::parse(root)?);
+    if premis.len() == 0 {
         return Err(Failure::Malformed);
     }
     let mut page = Page::start(output, "PREMIS preservation metadata")?;
     page.facts([
-        ("Version", words(value(root, "version"))),
-        ("Objects", words(&premis.objects.len().to_string())),
-        ("Events", words(&premis.events.len().to_string())),
-        ("Agents", words(&premis.agents.len().to_string())),
+        ("Version", Cell::text(value(root, "version"))),
+        ("Objects", Cell::text(&premis.objects.len().to_string())),
+        ("Events", Cell::text(&premis.events.len().to_string())),
+        ("Agents", Cell::text(&premis.agents.len().to_string())),
     ])?;
-    page.findings(&premis.check())?;
+    page.findings(&premis.check()?)?;
     premis.write_tables(&mut page)?;
     page.finish()
 }

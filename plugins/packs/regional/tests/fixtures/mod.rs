@@ -209,6 +209,31 @@ pub(crate) fn cfb(streams: &[(&str, Vec<u8>)]) -> Vec<u8> {
     file
 }
 
+/// A compound file of version 4, which has sectors of 4,096 bytes. It has no stream.
+pub(crate) fn cfb_with_large_sectors() -> Vec<u8> {
+    const SECTOR: usize = 4096;
+    let mut file = vec![0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+    file.resize(24, 0);
+    file.extend(le16(&[0x003E, 4, 0xFFFE, 12, 6, 0, 0, 0]));
+    file.extend(le32(&[1, 1, 1, 0, MIN_STREAM as u32, END, 0, END, 0, 0]));
+    file.extend([0xFF; 108 * 4]);
+    file.resize(SECTOR, 0);
+    file.extend(le32(&[FAT_SECTOR, END]));
+    file.resize(2 * SECTOR, 0xFF);
+    file.extend(utf16("Root Entry"));
+    file.resize(2 * SECTOR + 64, 0);
+    file.extend([22, 0, ROOT, 1]);
+    file.extend(le32(&[FREE; 3]));
+    file.resize(2 * SECTOR + 116, 0);
+    file.extend(le32(&[END, 0, 0]));
+    while file.len() < 3 * SECTOR {
+        file.extend([0; 68]);
+        file.extend(le32(&[FREE; 3]));
+        file.resize(file.len().next_multiple_of(128), 0);
+    }
+    file
+}
+
 pub(crate) fn close_longest_chain(file: &mut [u8]) {
     let entry = |file: &[u8], sector: usize| {
         let at = SECTOR + sector * 4;

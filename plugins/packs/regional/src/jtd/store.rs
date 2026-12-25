@@ -1,7 +1,7 @@
 //! The block store `SsmgV.01` of the stream `DocumentText`. All its integers
 //! have the first byte as the highest one.
 
-use weavon_plugin_kit::work::Work;
+use weavon_plugin_kit::work::{Work, check_fuel};
 use weavon_plugin_sdk::Failure;
 
 use crate::bytes::{index, slice};
@@ -25,6 +25,8 @@ const UNITS_PER_BLOCK: u64 = 150;
 /// The number of bytes that one unit of fuel copies is 64. A lower value also
 /// limits the time of a native run.
 const BYTES_PER_UNIT: usize = 16;
+/// The measured fuel to read one UTF-16 unit of the text.
+const UNITS_PER_TEXT_UNIT: u64 = 30;
 /// The measured fuel of a style event, a property, and a byte of a property.
 const UNITS_PER_EVENT: u64 = 280;
 const UNITS_PER_PROPERTY: u64 = 60;
@@ -166,6 +168,7 @@ impl Text {
         if self.units.len() + len > max_units {
             return Err(Failure::Limit);
         }
+        check_fuel(len as u64 * UNITS_PER_TEXT_UNIT)?;
         let first = self.units.len();
         let units = units.as_chunks::<2>().0.iter();
         self.units

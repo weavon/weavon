@@ -43,6 +43,22 @@ pub(super) struct Element<'b> {
 }
 
 impl Element<'_> {
+    /// Tells whether the value has a type of text.
+    pub(super) fn is_text(self) -> bool {
+        matches!(
+            self.tag,
+            UTF8_STRING
+                | NUMERIC_STRING
+                | PRINTABLE_STRING
+                | VISIBLE_STRING
+                | IA5_STRING
+                | TELETEX_STRING
+                | GENERAL_STRING
+                | BMP_STRING
+                | UNIVERSAL_STRING
+        )
+    }
+
     pub(super) fn text(self) -> Option<String> {
         let mut text = String::with_capacity(self.content.len());
         self.each_letter(|letter| text.push(letter))?;
@@ -61,9 +77,10 @@ impl Element<'_> {
             NUMERIC_STRING | PRINTABLE_STRING | VISIBLE_STRING | IA5_STRING | TELETEX_STRING
             | GENERAL_STRING => content.iter().try_for_each(|&byte| visit(byte.into())),
             BMP_STRING => {
-                let units = characters(content)?.iter().copied();
-                char::decode_utf16(units.map(u16::from_be_bytes))
-                    .try_for_each(|letter| visit(letter.ok()?))
+                let letters = characters(content)?.iter().copied();
+                letters
+                    .map(u16::from_be_bytes)
+                    .try_for_each(|letter| visit(char::from_u32(letter.into())?))
             }
             UNIVERSAL_STRING => {
                 let letters = characters(content)?.iter().copied();
@@ -342,5 +359,28 @@ impl<'b> Elements<'b> {
 
     pub(super) fn time(&mut self) -> Result<Time, Failure> {
         self.next()?.time().ok_or(Failure::Malformed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BMP_STRING, Element};
+
+    /// A `BMPString` has only characters of the basic multilingual plane (X.680,
+    /// section 41.15).
+    #[test]
+    fn bmp_string_has_no_surrogate() {
+        let text = |units: &[u16]| {
+            let content: Vec<u8> = units.iter().flat_map(|unit| unit.to_be_bytes()).collect();
+            let tag = BMP_STRING;
+            let content = &content;
+            Element { tag, content }.text()
+        };
+        let plane = [0x41, 0xD7FF, 0xE000, 0xFFFD];
+        assert_eq!(text(&plane).as_deref(), Some("A\u{D7FF}\u{E000}\u{FFFD}"));
+        let emoji: Vec<u16> = "\u{1F600}".encode_utf16().collect();
+        for units in [&emoji[..], &[0xD83D], &[0x41, 0xDE00]] {
+            assert_eq!(text(units), None, "{units:X?}");
+        }
     }
 }

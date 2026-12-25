@@ -155,6 +155,11 @@ pub(super) fn cases() -> Vec<Case> {
             SUCCESS,
         ),
         (
+            "a note whose tags have the mark between two fields",
+            with_notes(["a\u{1F}b", "a"].map(note_with_tags).to_vec()),
+            SUCCESS,
+        ),
+        (
             "a note with 30 open elements and end tags",
             of_fields(&[ends(2_000)]),
             SUCCESS,

@@ -232,17 +232,11 @@ pub(crate) fn write(container: &Container<'_>, out: &mut dyn Write) -> Result<()
     }
     let mut doc = DocumentWriter::start(out, &meta)?;
     while story.read_paragraph(&mut state)? {
-        for block in story.take_complete() {
-            doc.block(&block)?;
-        }
+        doc.blocks(story.take_complete())?;
     }
-    for block in story.finish(&mut state.budget)? {
-        doc.block(&block)?;
-    }
+    doc.blocks(story.finish(&mut state.budget)?)?;
     for text in other_boxes {
-        for block in Story::new(&document, text, &[]).read_all(&mut state)? {
-            doc.block(&block)?;
-        }
+        doc.blocks(Story::new(&document, text, &[]).read_all(&mut state)?)?;
     }
     doc.finish()
 }

@@ -52,7 +52,7 @@ The section `Findings` starts with the number of errors, warnings, checks that t
 | Warning | The file is usable, but a person must look at the item. |
 | Not checked | The plugin did not do the check, and the text gives the reason. |
 
-A file with an error still gives a document. The table has a cap (`MAX_FINDINGS` in `src/finding.rs`), and a sentence below it gives the number of results that it does not show.
+A file with an error still gives a document. The table has a cap for the number of results and a cap for the size of their texts (`MAX_FINDINGS` and `MAX_FINDING_BYTES` in `src/finding.rs`), and a sentence below it gives the number of results that it does not show.
 
 ## Load files
 
@@ -87,7 +87,7 @@ A program that writes the archive to a disk must get the same files that the plu
 
 The two headers of an entry of a ZIP archive must have the same method, the same flags for encryption and for a data descriptor, and the same digest and sizes. When the entry has a data descriptor, the local header can have zeros for the digest and the sizes. A pax record can give only the size that the tar header has, or a size that is too large for the header. An archive that breaks one of these rules ends with the failure `Malformed` or gives an error.
 
-A tar program shortens a long path in the header when a record has the full path, and it can write the same short path for two entries. This is correct when the full path is too long for the header, or has letters that are not ASCII. But a file cannot have the header path of a folder that a different header uses. For example, the headers `data/a` and `data/a/b` are an error, also when the full paths are `data/aé` and `data/aè/b`. Only a path that is too long can have its own folder as its header path. The header path of a file can end with a slash only when the next letter of the full path does not fit in the name field of the header. When the path of the header is not a short form of the full path, the plugin gives a warning.
+A tar program shortens a long path in the header when a record has the full path, and it can write the same short path for two entries. This is correct when the full path is too long for the header, or has letters that are not ASCII. But a file cannot have the header path of a folder that a different header uses. For example, the headers `data/a` and `data/a/b` are an error, also when the full paths are `data/aé` and `data/aè/b`. A path that is too long can have its own folder as its header path, also when other files of the folder have a full header path. A path that is too long cannot have the full path of a different file as its header path. For example, a header with `data/b` for the file `data/bb.txt` is an error in a bag that has the file `data/b`. The header path of a file can end with a slash only when the next letter of the full path does not fit in the name field of the header. When the path of the header is not a short form of the full path, the plugin gives a warning.
 
 A name in code page 437 that has a Unicode Path field with the same name in UTF-8 gives a warning, because a program that reads only UTF-8 gets a different name. A name with no bit for UTF-8 gives the same warning when its bytes are correct UTF-8. The plugin does not know other code pages, so an entry with a stored name in a different code page and a Unicode Path field is an error.
 
@@ -95,7 +95,7 @@ A bag can have only one payload manifest and one tag manifest for each algorithm
 
 Files that are not in the folder of the bag give a warning. The plugin compares paths with regard to case, so `data/a` and `data/A` are two files. The plugin reads the central directory of a ZIP archive, and it does not find an entry that only a local header names.
 
-The fuel of one run is not sufficient for the digests of a large bag. The plugin then checks the strongest algorithm first, gives the result `not checked` for the other digests, and does not call the bag valid. A Rust program can call `provenance::bagit::verify` with `Budget::unlimited()`.
+The digests of a large bag can need more fuel than one run has. The plugin then checks the strongest algorithm first, gives the result `not checked` for the other digests, and does not call the bag valid. A Rust program can call `provenance::bagit::verify` with `Budget::unlimited()`.
 
 ## PREMIS and METS
 
@@ -109,7 +109,7 @@ C2PA Content Credentials are statements about the origin of a file, with a signa
 - The digest of the file must cover each byte that is not a part of the manifest store or of the headers around the store.
 - The manifest store must be in its place in the file, for example in a tag of a TIFF file or in a box of an MP4 file. It cannot continue after its place. The plugin does not find a store in a different place.
 - Data in the manifest store that is not a part of C2PA is an error. This includes data in the description of a box that its flags do not name, and a box next to the store in a `.c2pa` file. A box with a type that the plugin does not know gets the result `not checked`.
-- The signature does not cover one header of its message. This header can have only padding, time stamps, results of certificate checks, and one list of certificates. Each value must have the exact structure of its standard, with no other data. The plugin reads the time stamps of RFC 3161, the certificate checks of RFC 6960, the certificates of RFC 5280, and the times of RFC 3339. A time can have the second 60 only at the end of a month in UTC, and a text must be correct in its encoding, with no control character of Unicode (`U+0000` to `U+001F`, and `U+007F` to `U+009F`). Other data is an error. A value longer than `MAX_VALUE` (`src/c2pa/asn1.rs`), or a list of extensions or attributes longer than `MAX_LIST` (`src/c2pa/der.rs`), is also an error. The plugin does not check the meaning of the numbers, texts, and bytes that a standard permits in a value.
+- The signature does not cover one header of its message. This header can have only padding, time stamps, results of certificate checks, and one list of certificates. Each value must have the exact structure of its standard, with no other data. The plugin reads the time stamps of RFC 3161, the certificate checks of RFC 6960, the certificates of RFC 5280, and the times of RFC 3339. A time can have the second 60 only at the end of a month in UTC, and a text must be correct in its encoding, with no control character of Unicode (`U+0000` to `U+001F`, and `U+007F` to `U+009F`). The common name and the organization in each name must have a type of text, also in a name that the output does not show. Other data is an error. A value longer than `MAX_VALUE` (`src/c2pa/asn1.rs`), or a list of extensions or attributes longer than `MAX_LIST` (`src/c2pa/der.rs`), is also an error. The plugin does not check the meaning of the numbers, texts, and bytes that a standard permits in a value.
 - The plugin does not verify a time stamp, and the output says so. A signature with more than one time stamp is an error, and the output then gives no time.
 - The message of the signature must have no copy of the claim.
 - The description of an assertion can have a salt, because the claim has its digest. A salt in the description of a different box is an error.
@@ -180,6 +180,7 @@ An input that passes a cap ends with the failure `Limit`.
 | Steps of a bag that give no output | `Budget::plugin` in `src/digest.rs` |
 | Size of a manifest store, and segments, chunks, tags, and boxes of an image or a video | the constants in `src/c2pa/container.rs` |
 | Places in a PDF file with the type of a manifest store | `MAX_MATCHES` in `src/c2pa/scan.rs` |
+| Boxes and values of a manifest store | `MAX_PARSE_UNITS` in `src/c2pa/page.rs` |
 | Depth of JUMBF boxes and of CBOR values | `MAX_DEPTH` in `src/c2pa/jumbf.rs` and in `src/c2pa/cbor.rs` |
 | JSON values of a C2PA assertion | `MAX_JSON_VALUES` in `src/c2pa/store.rs` |
 | Steps to read and to write Content Credentials | `Budget::credentials` in `src/digest.rs` |
@@ -187,28 +188,33 @@ An input that passes a cap ends with the failure `Limit`.
 
 ## Fuel
 
-The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. The fuel sets the largest file before the other caps.
+The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. The fuel usually sets the largest file before the other caps.
 
-| Content | Fuel | Restricted limit, 25 million | Library default, 50 million |
+| Content | Fuel | `weavon --sandbox`, 25 million | `weavon`, 500 million |
 | --- | --- | --- | --- |
-| Concordance document with 8 fields | approximately 42,000 | 550 | 1,100 |
-| Concordance document with 20 fields | approximately 140,000 | 170 | 340 |
-| Opticon page image | approximately 18,000 | 1,400 | 2,800 |
-| EDRM document with 3 tags and 2 files | approximately 300,000 | 80 | 160 |
-| PREMIS event | approximately 210,000 | 110 | 230 |
-| METS file with a page | approximately 92,000 | 270 | 540 |
-| Audit trail event | approximately 35,000 | 650 | 1,350 |
-| File of a bag with one manifest, without the digest | approximately 52,000 | 480 | 960 |
-| C2PA manifest, without its assertions | approximately 21,000 | 1,100 | the same |
-| C2PA assertion that the claim does not name | approximately 11,700 | 1,900 | the same |
-| One byte of a SHA-512 or SHA-384 digest | approximately 100 | 150,000 | the same |
-| One byte of a SHA-256 digest | approximately 140 | 105,000 | the same |
-| One byte of text in a tar archive with gzip compression, before the compression | approximately 50 | 420,000 | the same |
-| One byte of a PDF file, to find the manifest store | approximately 3 | 8,000,000 | 10,000,000 |
+| Concordance document with 8 fields | approximately 40,000 | 590 | 12,900 |
+| Concordance document with 20 fields | approximately 120,000 | 195 | 4,300 |
+| Opticon page image | approximately 21,000 | 1,100 | 25,000 |
+| EDRM document with 3 tags and 2 files | approximately 240,000 | 95 | 2,100 |
+| PREMIS event with an outcome and no detail | approximately 65,000 | 360 | 7,800 |
+| METS file with a page | approximately 77,000 | 300 | 6,600 |
+| Audit trail event | approximately 36,000 | 650 | 14,000 |
+| File of a bag with one manifest, without the digest | approximately 41,000 | 590 | 11,700 |
+| File of a bag with approximately 2,000 letters and a SHA-256 digest | approximately 305,000 | 65 | 1,300 |
+| C2PA manifest with its signature and no assertion | approximately 110,000 | 190 | 1,100 |
+| C2PA assertion that the claim does not name | approximately 19,000 | 650 | 11,000 |
+| One byte of a SHA-512 or SHA-384 digest | approximately 85 | 215,000 | 4,100,000 |
+| One byte of a SHA-256 digest | approximately 130 | 150,000 | 3,000,000 |
+| One byte of text in a tar archive with gzip compression, before the compression | approximately 16 | 1,300,000 | 4,100,000 |
+| One byte of a PDF file, to find the manifest store | approximately 2 | 9,000,000 | 180,000,000 |
 
-The plugin cannot read the fuel limit of the host. So one run has a fixed budget (`Budget::plugin` in `src/digest.rs`), which fits the restricted limit. A digest that does not fit gets the result `not checked`.
+Each number is the largest input that converts, and all its parts have the same simple content. The number for a digest is the length of one file of a bag whose digests have all their checks. A tar archive with gzip compression also has the cap `MAX_TAR_IN_MEMORY_BYTES`.
 
-The steps of a bag that give no output also use the budget, and the run ends with `Limit` when a step does not fit. Examples are a folder, a line that a manifest repeats, and the decompression of a tar archive. A step that gives output uses only a part of the budget, so a large bag can use the full limit of the host.
+The plugin reads the fuel limit of the host at the start of the run, and the budget of the run (`Budget::plugin` in `src/digest.rs`) scales with this limit. A digest that does not fit in the budget, or in the fuel that is left, gets the result `not checked`.
+
+The steps of a bag that give no output also use the budget. Examples are a folder, a line that a manifest repeats, and the decompression of a tar archive. The run ends with `Limit` when a step does not fit. The plugin also asks the host for the fuel that is left before it reads a file, a record, or an XML document, and before it writes a row. So a file that is too large ends with `Limit`.
+
+The plugin counts the fuel of an XML document before the parse, from its tags, attributes, namespace declarations, and entities. After the parse, each step that reads or checks a part of the document asks the host for its own fuel. The parser compares a prefix with all prefixes of the document, so a file with thousands of different prefixes can end with `Limit`.
 
 A file with Content Credentials has a different budget (`Budget::credentials`). It has the measured fuel of each box, value, key, certificate, manifest, assertion, and result. The run ends with `Limit` when these steps do not fit. The digest of a short assertion has priority over the digest of a picture.
 

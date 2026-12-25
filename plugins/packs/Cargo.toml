@@ -42,6 +42,10 @@ dbg_macro = "warn"
 [profile.dev]
 debug = false
 
+# The tests run the modules in this crate, and it interprets each instruction.
+[profile.dev.package.weavon-wasm-filter]
+opt-level = 3
+
 [profile.test]
 debug = false
 

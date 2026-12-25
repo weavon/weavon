@@ -3,19 +3,77 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_sdk::{Failure, Input, has_fuel};
 
-/// A plugin cannot read its fuel limit. This budget fits the limit of a
-/// restricted run, and the other fuel of the run is for the output.
+/// This budget fits the limit of a restricted run, and the other fuel of the run
+/// is for the output.
 const UNITS: u64 = 18_000_000;
+
+/// The fuel that a run keeps for the steps between two questions to the host.
+const KEPT_UNITS: u64 = 300_000;
+/// The units of small steps that a run spends between two questions to the host.
+const UNASKED_UNITS: u64 = 100_000;
+
+/// Asks the host for the fuel of a step of `units`, so the run ends with a status before
+/// the host stops it.
+///
+/// # Errors
+///
+/// [`Failure::Limit`] when the fuel of the host is not sufficient.
+pub fn check_fuel(units: u64) -> Result<(), Failure> {
+    let has_fuel = has_fuel(units.saturating_add(KEPT_UNITS));
+    has_fuel.then_some(()).ok_or(Failure::Limit)
+}
+
+/// Collects the parts of a block while the host has fuel. After a failure the run
+/// ends, so this does not use fuel to release the parts.
+///
+/// # Errors
+///
+/// The first failure of `parts`, and the errors of [`check_fuel`].
+pub fn collect<T>(parts: impl IntoIterator<Item = Result<T, Failure>>) -> Result<Vec<T>, Failure> {
+    let mut all = Vec::new();
+    let result = for_each(parts, |part| {
+        all.push(check_fuel(0).and(part)?);
+        Ok(())
+    });
+    if let Err(failure) = result {
+        std::mem::forget(all);
+        return Err(failure);
+    }
+    Ok(all)
+}
+
+/// Runs `step` for each of `items`. After a failure the run ends, so this does not use
+/// fuel to release the other items.
+///
+/// # Errors
+///
+/// The first failure of `step`.
+pub fn for_each<T>(
+    items: impl IntoIterator<Item = T>,
+    step: impl FnMut(T) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    let mut items = items.into_iter();
+    let result = items.by_ref().try_for_each(step);
+    if result.is_err() {
+        std::mem::forget(items);
+    }
+    result
+}
 
 /// The fuel that the steps of one run can use. A plugin spends the measured
 /// fuel of a step before the step, or after a small group of steps. So a file
 /// that gives much work and no output ends with [`Failure::Limit`] before the
 /// host stops the plugin. A clone uses the same budget.
 #[derive(Debug, Clone)]
-pub struct Work {
-    left: Rc<Cell<u64>>,
+pub struct Work(Rc<Left>);
+
+#[derive(Debug)]
+struct Left {
+    units: Cell<u64>,
+    /// The run asks the host again when `units` is not above this number.
+    ask_at: Cell<u64>,
 }
 
 impl Default for Work {
@@ -25,33 +83,59 @@ impl Default for Work {
 }
 
 impl Work {
+    /// The budget of the run of `input`. It scales with the fuel of the host.
+    pub fn of(input: &Input) -> Self {
+        Work::new(input.scale(UNITS))
+    }
+
     /// A budget of `units`.
     pub fn new(units: u64) -> Self {
-        Work {
-            left: Rc::new(Cell::new(units)),
-        }
+        Work(Rc::new(Left {
+            units: Cell::new(units),
+            ask_at: Cell::new(units.saturating_sub(UNASKED_UNITS)),
+        }))
     }
 
     /// The units that the run can still use.
     pub fn left(&self) -> u64 {
-        self.left.get()
+        self.0.units.get()
     }
 
     /// Takes `units` of fuel for each of `steps`.
     ///
     /// # Errors
     ///
-    /// [`Failure::Limit`] when the budget does not have the units.
+    /// [`Failure::Limit`] when the budget or the host does not have the units.
     pub fn spend(&self, steps: usize, units: u64) -> Result<(), Failure> {
         let units = (steps as u64).saturating_mul(units);
-        let left = self.left.get().checked_sub(units);
-        self.left.set(left.ok_or(Failure::Limit)?);
-        Ok(())
+        let left = self.left().checked_sub(units).ok_or(Failure::Limit)?;
+        self.0.units.set(left);
+        if left > self.0.ask_at.get() {
+            return Ok(());
+        }
+        self.0.ask_at.set(left.saturating_sub(UNASKED_UNITS));
+        check_fuel(units)
     }
 
     /// Adds `units` to the budget, for example after a step that gave output.
     pub fn give_back(&self, units: u64) {
-        self.left.set(self.left.get().saturating_add(units));
+        self.0.units.set(self.left().saturating_add(units));
+        let ask_at = self.0.ask_at.get();
+        self.0.ask_at.set(ask_at.saturating_add(units));
+    }
+
+    /// Makes the budget `units` or smaller.
+    pub fn cap(&self, units: u64) {
+        self.0.units.set(self.left().min(units));
+    }
+
+    /// Runs `step`, which can take at most `units` from the budget.
+    pub fn with_cap<T>(&self, units: u64, step: impl FnOnce() -> T) -> T {
+        let kept = self.left().saturating_sub(units);
+        self.cap(units);
+        let result = step();
+        self.give_back(kept);
+        result
     }
 }
 
@@ -75,6 +159,16 @@ mod tests {
         assert_eq!(work.left(), 2);
         assert_eq!(work.spend(2, 1), Ok(()));
         assert_eq!(work.spend(1, 1), Err(Failure::Limit));
+    }
+
+    #[test]
+    fn a_step_with_a_cap_leaves_the_other_units() {
+        let work = Work::new(100);
+        assert_eq!(work.with_cap(10, || work.spend(1, 8)), Ok(()));
+        assert_eq!(work.left(), 92);
+        assert_eq!(work.with_cap(10, || work.spend(1, 11)), Err(Failure::Limit));
+        assert_eq!(work.with_cap(1_000, || work.spend(1, 92)), Ok(()));
+        assert_eq!(work.left(), 0);
     }
 
     #[test]

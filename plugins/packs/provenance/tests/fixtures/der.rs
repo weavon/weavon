@@ -156,6 +156,8 @@ pub(crate) struct StampParts<'b> {
     pub(crate) signature_parameters: &'b [u8],
     pub(crate) revocations: &'b [u8],
     pub(crate) attributes: &'b [u8],
+    /// The parts of the name of the authority that gave the certificate.
+    pub(crate) issuer: &'b [u8],
     /// The signature, or no byte for a short signature.
     pub(crate) signature: &'b [u8],
     pub(crate) more: &'b [u8],
@@ -171,7 +173,7 @@ pub(crate) fn stamp_from(info: &[u8], parts: &StampParts) -> Vec<u8> {
     };
     let signer = sequence(&[
         &integer(1),
-        &sequence(&[&sequence(&[]), &integer(1)]),
+        &sequence(&[&sequence(&[parts.issuer]), &integer(1)]),
         &algorithm(),
         &algorithm_with(parts.signature_parameters),
         &element(4, signature),
@@ -211,13 +213,14 @@ pub(crate) fn stamp_response_with(status: &[u8], time: &[u8]) -> Vec<u8> {
 }
 
 /// The data of the answer of a certificate check (RFC 6960, section 4.2.1) for
-/// one certificate. `more` is after its status and its time.
-fn answer_data(time: &[u8], more: &[u8]) -> Vec<u8> {
+/// one certificate. `name` has the parts of the name of the authority, and `more`
+/// is after the status and the time of the certificate.
+fn answer_data(name: &[u8], time: &[u8], more: &[u8]) -> Vec<u8> {
     let time = element(GENERALIZED_TIME, time);
     let hash = element(4, &[7; 32]);
     let certificate = sequence(&[&algorithm(), &hash, &hash, &integer(1)]);
     let one = sequence(&[&certificate, b"\x80\0", &time, more]);
-    let name = element(0xA1, &sequence(&[]));
+    let name = element(0xA1, &sequence(&[name]));
     sequence(&[&name, &time, &sequence(&[&one])])
 }
 
@@ -231,7 +234,7 @@ fn answer(data: &[u8], more: &[u8]) -> Vec<u8> {
 
 /// The answer of a certificate check (RFC 6960).
 pub(crate) fn ocsp_response_with(more: &[u8]) -> Vec<u8> {
-    answer(&answer_data(ANSWER_TIME, b""), more)
+    answer(&answer_data(b"", ANSWER_TIME, b""), more)
 }
 
 pub(crate) fn ocsp_response() -> Vec<u8> {
@@ -243,11 +246,15 @@ pub(crate) fn ocsp_response_with_data(data: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) fn ocsp_response_with_fields(more: &[u8]) -> Vec<u8> {
-    answer(&answer_data(ANSWER_TIME, more), b"")
+    answer(&answer_data(b"", ANSWER_TIME, more), b"")
+}
+
+pub(crate) fn ocsp_response_of(name: &[u8]) -> Vec<u8> {
+    answer(&answer_data(name, ANSWER_TIME, b""), b"")
 }
 
 pub(crate) fn ocsp_response_at(time: &[u8]) -> Vec<u8> {
-    answer(&answer_data(time, b""), b"")
+    answer(&answer_data(b"", time, b""), b"")
 }
 
 pub(crate) fn ocsp_response_with_no_answer() -> Vec<u8> {
@@ -257,13 +264,14 @@ pub(crate) fn ocsp_response_with_no_answer() -> Vec<u8> {
 }
 
 /// A certificate revocation list (RFC 5280, section 5) with one certificate.
-pub(crate) fn revocation_list(extensions: &[u8]) -> Vec<u8> {
+/// `issuer` has the parts of the name of its authority.
+pub(crate) fn revocation_list(issuer: &[u8], extensions: &[u8]) -> Vec<u8> {
     let time = element(UTC_TIME, b"260101000000Z");
     let revoked = sequence(&[&integer(5), &time, extensions]);
     let body = sequence(&[
         &integer(1),
         &algorithm(),
-        &sequence(&[]),
+        &sequence(&[issuer]),
         &time,
         &time,
         &sequence(&[&revoked]),

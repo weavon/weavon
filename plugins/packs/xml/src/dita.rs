@@ -149,7 +149,7 @@ pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failur
     if is_map(root) {
         let items = map_items(root, &mut 0)?;
         if !items.is_empty() {
-            doc.block(&Block::BulletList(items))?;
+            doc.block(Block::BulletList(items))?;
         }
     } else {
         Walker::new(&Dita).write(&root.children, 1, &mut doc)?;
