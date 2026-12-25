@@ -31,12 +31,12 @@ impl Reference {
                         .and_then(|id| rels.get(id))
                         .and_then(|rel| internal_target(&main_path, rel))
                 })
-                .collect()
+                .gather()
         } else {
             Vec::new()
         };
-        main_rels.retain(|rel| !rel_kind(rel, "slide"));
-        roots.retain(|rel| !rel_kind(rel, "thumbnail"));
+        main_rels.keep(|rel| !rel_kind(rel, "slide"));
+        roots.keep(|rel| !rel_kind(rel, "thumbnail"));
         let mut width = 9_144_000;
         let mut height = 6_858_000;
         if let Some(size) = main.root.child(P, "sldSz") {
@@ -70,7 +70,7 @@ impl Reference {
             .entry_names()
             .into_iter()
             .map(str::to_owned)
-            .collect();
+            .gather();
         let entry_order = names
             .iter()
             .cloned()
@@ -297,7 +297,7 @@ impl Reference {
                             && weavon_ast::is_name!(*kind, "" | "obj" | "body" | "pic" | "tbl")
                     })
                     .map(|(_, slot)| *slot)
-                    .collect(),
+                    .gather(),
                 slots: Vec::new(),
                 placeholders: Vec::new(),
                 shape_ids: Vec::new(),
@@ -416,7 +416,7 @@ fn collect_parts(
     let mut queue: Vec<_> = roots
         .iter()
         .filter_map(|rel| internal_target("", rel))
-        .collect();
+        .gather();
     queue.extend(
         main_rels
             .iter()
@@ -486,7 +486,7 @@ fn collect_parts(
                 document
                     .root
                     .attrs
-                    .retain(|(name, _)| name.ns.is_some() || name.local != "lastView");
+                    .keep(|(name, _)| name.ns.is_some() || name.local != "lastView");
             }
             canonical_xml(&document)
         } else {

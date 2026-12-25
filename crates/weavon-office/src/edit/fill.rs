@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use super::types::{EditResult, FillMode, FillReport};
+use crate::gather::Gather as _;
 
 pub(super) struct Placeholder<'t> {
     pub(super) range: Range<usize>,
@@ -43,7 +44,7 @@ pub(super) fn substitute<'v>(
     let found: Vec<(Range<usize>, &str)> = placeholders(text)
         .into_iter()
         .filter_map(|placeholder| Some((placeholder.range, values(placeholder.key)?)))
-        .collect();
+        .gather();
     let removed: usize = found.iter().map(|(range, _)| range.len()).sum();
     let added = found
         .iter()
@@ -88,7 +89,7 @@ impl<'v, V> Tally<'v, V> {
 
     pub(super) fn finish(mut self, mode: FillMode) -> EditResult<FillReport> {
         if mode == FillMode::Strict && !self.report.missing.is_empty() {
-            let keys: Vec<&str> = self.report.missing.iter().map(String::as_str).collect();
+            let keys: Vec<&str> = self.report.missing.iter().map(String::as_str).gather();
             return Err(edit_err!(
                 UnfilledPlaceholder,
                 "The placeholders {} have no value",

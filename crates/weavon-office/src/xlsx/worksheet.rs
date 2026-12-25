@@ -1,6 +1,7 @@
 use weavon_core::Error;
 
 use super::*;
+use crate::gather::Gather as _;
 
 struct SheetWindow<'a> {
     cells: Vec<SheetCell<'a>>,
@@ -204,7 +205,7 @@ where
     let first_row = window.row(window.start_row);
     let first_row_cells = (window.start_col..=window.end_col)
         .map(|col| decode_cell(&mut book, cell_at(first_row, col)))
-        .collect::<Result<Vec<Cell>>>()?;
+        .try_gather()?;
 
     let selected = select_columns(&first_row_cells)?;
     if selected.is_empty() {
@@ -227,7 +228,7 @@ where
         let cells = selected
             .iter()
             .map(|&offset| decode_cell(&mut book, cell_at(row, window.start_col + offset)))
-            .collect::<Result<Vec<Cell>>>()?;
+            .try_gather()?;
         rows.push(Row {
             cells,
             ..Row::default()
@@ -294,7 +295,7 @@ pub(super) fn extract_sheet_values_inner(
                     decode_sheet_value(&mut book, cell)
                 })
             })
-            .collect::<Result<Vec<SheetValue>>>()?;
+            .try_gather()?;
         table.rows.push(values);
     }
 

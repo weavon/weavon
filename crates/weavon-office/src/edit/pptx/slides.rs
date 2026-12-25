@@ -14,6 +14,7 @@ use crate::edit::opc::{ContentTypes, Rels, is_rels_part, owner_of, relationship,
 use crate::edit::session::{Parts, Session, text_digest};
 use crate::edit::tree::{Tree, Vocab};
 use crate::edit::types::EditResult;
+use crate::gather::{Gather as _, Keep as _};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CopyRule {
@@ -61,20 +62,16 @@ pub(super) fn check(
 ) -> EditResult<()> {
     let mut parts = Parts::open(output, limits)?;
     let deck = Deck::open(&mut parts)?;
-    let paths: Vec<&str> = deck
-        .slides
-        .iter()
-        .map(|slide| slide.path.as_str())
-        .collect();
+    let paths: Vec<&str> = deck.slides.iter().map(|slide| slide.path.as_str()).gather();
     if paths != order.paths {
         return Err(edit_err!(
             VerifyFailed,
             "The slides are not in the expected order"
         ));
     }
-    let mut ids: Vec<u32> = deck.slides.iter().map(|slide| slide.id).collect();
+    let mut ids: Vec<u32> = deck.slides.iter().map(|slide| slide.id).gather();
     ids.sort_cold();
-    ids.dedup();
+    ids.keep_runs(|a, b| a == b);
     if ids.len() != deck.slides.len() {
         return Err(edit_err!(VerifyFailed, "Two slides have one id"));
     }
@@ -117,7 +114,7 @@ pub(super) fn duplicate(
     refuse_own_parts(&rels, &format!("Slide {source}"))?;
     let new_path = fresh_name(parts, &slide.path, "slide")?;
     let types = ContentTypes::load(parts)?;
-    let mut type_edits: Vec<Splice> = types.add_like(&slide.path, &new_path).into_iter().collect();
+    let mut type_edits: Vec<Splice> = types.add_like(&slide.path, &new_path).into_iter().gather();
     let bytes = parts
         .read(&slide.path)?
         .ok_or_else(|| edit_err!(Parse, "The package has no part {}", slide.path))?;
@@ -194,7 +191,7 @@ fn list_slide(
             ),
         ],
     )?;
-    let mut order: Vec<Item> = (0..count).map(Item::Existing).collect();
+    let mut order: Vec<Item> = (0..count).map(Item::Existing).gather();
     order.insert(at, Item::New(element));
     let previous = at
         .checked_sub(1)
@@ -204,14 +201,14 @@ fn list_slide(
     edits.extend(place_in_sections(tree, id, previous));
     session.parts.splice(&deck.presentation, edits)?;
 
-    let mut paths: Vec<String> = deck.slides.iter().map(|slide| slide.path.clone()).collect();
+    let mut paths: Vec<String> = deck.slides.iter().map(|slide| slide.path.clone()).gather();
     paths.insert(at, path);
     let locator = session.locator(Part::Page { page: to })?;
     session.changes.push(EditChange::Inserted {
         locator,
         after: text_digest(receipt_text),
     });
-    let moves = (at..count).map(|from| (from, from + 1)).collect();
+    let moves = (at..count).map(|from| (from, from + 1)).gather();
     record_moves(session, deck, moves)?;
     Ok(NewOrder { paths })
 }
@@ -254,11 +251,11 @@ pub(super) fn insert(
     let new_rels = xml::rels(&[("rId1", &layout_rel.kind, &layout_rel.target)]);
     parts.add(&rels_part_for(&new_path), new_rels.into_bytes())?;
     let types = ContentTypes::load(parts)?;
-    let type_edits = types.add_like(&like.path, &new_path).into_iter().collect();
+    let type_edits = types.add_like(&like.path, &new_path).into_iter().gather();
     replace_types(parts, &types, type_edits)?;
     let text: Vec<&str> = std::iter::once(title)
         .chain(body.iter().map(String::as_str))
-        .collect();
+        .gather();
     list_slide(session, deck, &like, new_path, to, &text.join("\n"))
 }
 
@@ -272,13 +269,13 @@ pub(super) fn delete(session: &mut Session<'_>, deck: &Deck, page: PageNo) -> Ed
         .flatten()
         .map(|path| rels_part_for(&path))
         .chain([deck.rels.path()])
-        .collect();
+        .gather();
     let others: Vec<String> = parts
         .names()
         .iter()
         .filter(|name| is_rels_part(name) && !own.contains(name))
         .cloned()
-        .collect();
+        .gather();
     for name in others {
         let links = Rels::load_part(parts, &name)?;
         if let Some(target) = links
@@ -321,10 +318,10 @@ pub(super) fn delete(session: &mut Session<'_>, deck: &Deck, page: PageNo) -> Ed
     let order: Vec<Item> = (0..deck.slides.len())
         .filter(|&idx| idx != at)
         .map(Item::Existing)
-        .collect();
+        .gather();
     let mut edits = vec![list_edit(tree, deck, order)];
     edits.extend(section_edits(tree, &mut |section| {
-        section.retain(|&known| known != slide.id);
+        section.keep(|&known| known != slide.id);
     }));
     edits.extend(custom_show_edits(tree, &slide.rel_id));
     session.parts.splice(&deck.presentation, edits)?;
@@ -336,7 +333,7 @@ pub(super) fn delete(session: &mut Session<'_>, deck: &Deck, page: PageNo) -> Ed
     });
     let moves = (at + 1..deck.slides.len())
         .map(|from| (from, from - 1))
-        .collect();
+        .gather();
     record_moves(session, deck, moves)?;
     let paths = deck
         .slides
@@ -344,7 +341,7 @@ pub(super) fn delete(session: &mut Session<'_>, deck: &Deck, page: PageNo) -> Ed
         .enumerate()
         .filter(|(idx, _)| *idx != at)
         .map(|(_, slide)| slide.path.clone())
-        .collect();
+        .gather();
     Ok(NewOrder { paths })
 }
 
@@ -365,7 +362,7 @@ pub(super) fn move_slide(
             to
         ));
     }
-    let mut indices: Vec<usize> = (0..deck.slides.len()).collect();
+    let mut indices: Vec<usize> = (0..deck.slides.len()).gather();
     let taken = indices.remove(from);
     indices.insert(at, taken);
     if from != at {
@@ -375,7 +372,7 @@ pub(super) fn move_slide(
             .and_then(|&idx| deck.slides.get(idx))
             .map(|slide| slide.id);
         let tree = &deck.presentation.tree;
-        let order: Vec<Item> = indices.iter().copied().map(Item::Existing).collect();
+        let order: Vec<Item> = indices.iter().copied().map(Item::Existing).gather();
         let mut edits = vec![list_edit(tree, deck, order)];
         edits.extend(place_in_sections(tree, slide.id, previous));
         session.parts.splice(&deck.presentation, edits)?;
@@ -385,14 +382,14 @@ pub(super) fn move_slide(
         .enumerate()
         .filter(|&(to, &from)| from != to)
         .map(|(to, &from)| (from, to))
-        .collect();
+        .gather();
     record_moves(session, deck, moves)?;
     Ok(NewOrder {
         paths: indices
             .iter()
             .filter_map(|&idx| deck.slides.get(idx))
             .map(|slide| slide.path.clone())
-            .collect(),
+            .gather(),
     })
 }
 
@@ -429,7 +426,7 @@ fn list_edit(tree: &Tree, deck: &Deck, order: Vec<Item>) -> Splice {
         .slides
         .iter()
         .map(|slide| tree.outer(slide.node))
-        .collect();
+        .gather();
     let list = tree.child(0, Vocab::Presentation, "sldIdLst").unwrap_or(0);
     markup::rewrite_list(tree, list, &items, order)
 }
@@ -442,16 +439,16 @@ fn section_lists(tree: &Tree) -> Vec<(usize, Vec<u32>)> {
                 .children(list)
                 .filter(|&entry| tree.is(entry, Vocab::PowerPoint2010, "sldId"))
                 .filter_map(|entry| weavon_data::parse_u32(tree.attr(entry, "id")?))
-                .collect();
+                .gather();
             (list, ids)
         })
-        .collect()
+        .gather()
 }
 
 fn place_in_sections(tree: &Tree, id: u32, previous: Option<u32>) -> Vec<Splice> {
     let mut first = true;
     section_edits(tree, &mut |section| {
-        section.retain(|&known| known != id);
+        section.keep(|&known| known != id);
         match previous {
             Some(previous) => {
                 if let Some(found) = section.iter().position(|&known| known == previous) {
@@ -476,17 +473,17 @@ fn section_edits(tree: &Tree, change: &mut dyn FnMut(&mut Vec<u32>)) -> Vec<Spli
         let entries: Vec<usize> = tree
             .children(list)
             .filter(|&entry| tree.is(entry, Vocab::PowerPoint2010, "sldId"))
-            .collect();
+            .gather();
         let name = tree.sibling_name(entries.first().copied().unwrap_or(list), "sldId");
         let element = |id: u32| markup::element(&name, &[("id", &id.to_string())]);
-        let items: Vec<Range<usize>> = entries.iter().map(|&entry| tree.outer(entry)).collect();
+        let items: Vec<Range<usize>> = entries.iter().map(|&entry| tree.outer(entry)).gather();
         let order: Vec<Item> = new
             .iter()
             .map(|id| match old.iter().position(|known| known == id) {
                 Some(at) => Item::Existing(at),
                 None => Item::New(element(*id)),
             })
-            .collect();
+            .gather();
         edits.push(markup::rewrite_list(tree, list, &items, order));
     }
     edits
@@ -501,7 +498,7 @@ fn custom_show_edits(tree: &Tree, rel_id: &str) -> Vec<Splice> {
                 && tree.rel_id(entry) == Some(rel_id)
         })
         .map(|entry| markup::remove(tree, entry))
-        .collect()
+        .gather()
 }
 
 fn refuse_own_parts(rels: &Rels, what: &str) -> EditResult<()> {
@@ -535,7 +532,7 @@ fn copy_notes(parts: &mut Parts<'_>, notes: &str, slide: &str) -> EditResult<Str
             .iter()
             .filter(|rel| rel.is("slide"))
             .map(|rel| markup::set_attr(tree, rel.node, "Target", &retarget(&rel.target, slide)))
-            .collect();
+            .gather();
         let copied = markup::apply(&rels_part.tree.bytes, edits)?;
         parts.add(&rels_part_for(&path), copied)?;
     }

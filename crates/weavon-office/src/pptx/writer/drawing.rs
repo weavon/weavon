@@ -3,6 +3,7 @@ use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_ast::{Block, Caption, Table};
 use weavon_core::shared::{IntoText as _, stringify, stringify_blocks};
 use weavon_core::{Diagnostic, LogMessage};
@@ -125,7 +126,7 @@ pub(super) fn draw_slide<'d>(
                 Block::Div(b) if b.0.has_class("column") => Some(&b.1),
                 _ => None,
             })
-            .collect();
+            .gather();
         let count = if native {
             columns.len()
         } else {

@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::walk::{query_blocks, walk_blocks_mut};
 use weavon_ast::{Attr, Block, Inline};
@@ -143,7 +144,7 @@ pub(super) fn split(
             chapter.blocks.push(block);
         }
     }
-    let paths: Vec<_> = (0..chapters.len()).map(name).collect();
+    let paths: Vec<_> = (0..chapters.len()).map(name).gather();
     rewrite_chunk_links(
         paths
             .iter()
@@ -188,7 +189,7 @@ fn flatten(sections: Vec<Block>, output: &mut Vec<Block>) {
                         }
                     }
                     output.push(Block::header(level, heading, text));
-                    flatten(items.collect(), output);
+                    flatten(items.gather(), output);
                 }
             }
             other => output.push(other),

@@ -6,6 +6,7 @@ use weavon_archive::xml::{
 
 use super::tree::Tree;
 use super::types::EditResult;
+use crate::gather::Gather as _;
 
 /// XML end-of-line handling reads a literal carriage return as a line feed,
 /// so a carriage return becomes the character reference `&#13;`.
@@ -81,7 +82,7 @@ pub(super) fn rewrite_list(
                 Item::Existing(_) => None,
             })
             .flatten()
-            .collect();
+            .gather();
         return append_child(tree, parent, &content);
     };
     let bytes = tree.bytes.as_slice();
@@ -92,7 +93,7 @@ pub(super) fn rewrite_list(
             [a, b] => bytes.get(a.end..b.start),
             _ => None,
         })
-        .collect();
+        .gather();
     let mut out = Vec::new();
     for (idx, item) in order.into_iter().enumerate() {
         if idx > 0 {
@@ -163,7 +164,7 @@ pub(super) fn extend(
         let mut splices: Vec<Splice> = values
             .iter()
             .map(|(name, value)| set_attr(tree, idx, name, value))
-            .collect();
+            .gather();
         if !content.is_empty() {
             splices.push(Splice {
                 range: inner.end..inner.end,
@@ -192,7 +193,7 @@ pub(super) fn element_with(
     let edits = values
         .iter()
         .map(|(name, value)| set_attr(tree, idx, name, value))
-        .collect();
+        .gather();
     apply_within(tree, tree.outer(idx), edits)
 }
 
@@ -205,16 +206,12 @@ pub(super) fn apply_within(
         at.checked_sub(range.start)
             .ok_or_else(|| edit_err!(Parse, "An edit is outside its element"))
     };
-    let edits = edits
-        .into_iter()
-        .map(|splice| {
-            Ok(Splice {
-                range: shift(splice.range.start)?..shift(splice.range.end)?,
-                bytes: splice.bytes,
-            })
-        })
-        .collect::<EditResult<_>>()?;
-    apply(tree.slice(range), edits)
+    let mut shifted = Vec::with_capacity(edits.len());
+    for Splice { range, bytes } in edits {
+        let range = shift(range.start)?..shift(range.end)?;
+        shifted.push(Splice { range, bytes });
+    }
+    apply(tree.slice(range), shifted)
 }
 
 fn opened(tree: &Tree, idx: usize, tag: &[u8], content: &[u8]) -> Vec<u8> {

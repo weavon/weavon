@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use weavon_ast::SortCold as _;
 
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_archive::xml::{self, XmlElement, XmlNode};
 use weavon_ast::{Meta, MetaValue};
 use weavon_citeproc::{Lang, parse_lang};
@@ -387,7 +388,7 @@ fn metadata(meta: &Meta, timestamp: i64) -> Vec<String> {
         weavon_core::PANDOC_VERSION,
         "</meta:generator>",
     )];
-    for (field, tag) in [
+    for &(field, tag) in &[
         ("title", "dc:title"),
         ("description", "dc:description"),
         ("subject", "dc:subject"),
@@ -400,16 +401,14 @@ fn metadata(meta: &Meta, timestamp: i64) -> Vec<String> {
             .0
             .get(field)
             .map(|field_value| match field_value {
-                MetaValue::MetaList(values) if field == "keywords" => values
-                    .iter()
-                    .map(keyword_text)
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                MetaValue::MetaList(values) if field == "keywords" => {
+                    values.iter().map(keyword_text).gather().join(", ")
+                }
                 _ if field == "keywords" => String::new(),
                 MetaValue::MetaList(values) => values
                     .iter()
                     .filter_map(meta_text)
-                    .collect::<Vec<_>>()
+                    .gather()
                     .join(if field == "author" { "; " } else { ", " }),
                 _ => meta_text(field_value).unwrap_or_default(),
             })

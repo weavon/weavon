@@ -1,8 +1,10 @@
 //! The packed texts of the messages and of the XML parts.
 
 use std::fmt::{self, Display, Write as _};
+use std::ops::Range;
 use std::sync::OnceLock;
 
+use crate::gather::Gather as _;
 use weavon_ast::slicing::SliceExt as _;
 
 pub(crate) const MESSAGES: &[&str] = include!(concat!(env!("OUT_DIR"), "/messages.rs"));
@@ -48,19 +50,24 @@ fn unpack(pack: &[u8]) -> Vec<&'static str> {
     let literals = usize::from(*pack.at(0));
     let pairs = 1 + literals;
     let codes = pairs + 2 * (256 - literals);
-    let mut words: Vec<String> = Vec::with_capacity(256);
-    for &byte in pack.at(1..pairs) {
-        words.push(char::from(byte).into());
+    let mut words: Vec<Range<usize>> = Vec::with_capacity(256);
+    let mut out = pack.at(1..pairs).to_vec();
+    for at in 0..literals {
+        words.push(at..at + 1);
     }
     for pair in pack.at(pairs..codes).as_chunks::<2>().0 {
-        let [a, b] = pair.map(|code| words.at(usize::from(code)));
-        words.push(weavon_data::concat2(a, b));
+        let start = out.len();
+        for &code in pair {
+            out.extend_from_within(words.at(usize::from(code)).clone());
+        }
+        words.push(start..out.len());
     }
-    let mut texts = String::new();
+    let start = out.len();
     for &code in pack.at(codes..) {
-        texts.push_str(words.at(usize::from(code)));
+        out.extend_from_within(words.at(usize::from(code)).clone());
     }
-    texts.leak().split('\0').collect()
+    let texts = String::from_utf8(out.split_off(start)).unwrap_or_default();
+    texts.leak().split('\0').gather()
 }
 
 fn message(id: u16) -> &'static str {

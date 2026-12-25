@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 use crate::edit::markup;
 use crate::edit::tree::{Tree, Vocab};
 use crate::edit::types::EditResult;
+use crate::gather::Gather as _;
 use crate::package::{A, P, R};
 
 const TITLES: &[&str] = &["title", "ctrTitle"];
@@ -70,7 +71,7 @@ pub(super) fn slide_xml(
                 }),
                 Frame::Placeholder,
             ),
-            paragraphs: body.iter().map(String::as_str).collect(),
+            paragraphs: body.iter().map(String::as_str).gather(),
         });
     }
     let mut out = filled!(

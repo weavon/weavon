@@ -73,8 +73,8 @@ impl LayoutPart {
                 if !is_title || has_title {
                     continue;
                 }
-                part.slots.retain(|&(k, _)| k != slot);
-                part.placeholders.retain(|&(k, _)| k != slot);
+                part.slots.keep(|&(k, _)| k != slot);
+                part.placeholders.keep(|&(k, _)| k != slot);
             } else {
                 seen_slots.push(slot);
             }

@@ -358,7 +358,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         self.suppress_notes = true;
         let mut xml = weavon_data::concat4("<p:notes ", NAMESPACES, "><p:cSld><p:spTree>", TREE);
         let body = self.open_text_shape(&mut xml, Some("body"), 1, None);
-        let mut pending: Vec<_> = notes.iter().rev().copied().collect();
+        let mut pending: Vec<_> = notes.iter().rev().copied().gather();
         let max_depth = self.state.context.limits.max_nesting_depth;
         let relationship_count = self.relationships.len();
         while let Some((blocks, depth)) = pending.pop() {

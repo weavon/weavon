@@ -8,6 +8,7 @@ mod texts;
 
 pub mod charts;
 pub mod edit;
+mod gather;
 mod package;
 mod pptx;
 mod xlsx;

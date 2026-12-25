@@ -7,6 +7,7 @@ use crate::edit::opc::Rels;
 use crate::edit::session::{Parts, Session};
 use crate::edit::tree::{Tree, Vocab, XmlPart};
 use crate::edit::types::EditResult;
+use crate::gather::Gather as _;
 
 /// The `p:sldSz` of a 4:3 slide, in EMU.
 const DEFAULT_SLIDE_SIZE: (u64, u64) = (9_144_000, 6_858_000);
@@ -198,7 +199,7 @@ impl SlideText {
             }
         }
         match paragraph {
-            None => Ok(found.collect()),
+            None => Ok(found.gather()),
             Some(number) => found
                 .nth(usize::try_from(number.get() - 1).unwrap_or(usize::MAX))
                 .map(|idx| vec![idx])
@@ -284,7 +285,7 @@ fn paragraphs(tree: &Tree, holder: Holder) -> Vec<Para> {
                 .find(|&at| is_shape(tree, at))
                 .and_then(|shape| shape_id(tree, shape)),
         })
-        .collect()
+        .gather()
 }
 
 fn shape_id(tree: &Tree, shape: usize) -> Option<u32> {
@@ -301,5 +302,5 @@ fn shape_ids(tree: &Tree) -> Vec<u32> {
         .into_iter()
         .filter(|&idx| is_shape(tree, idx))
         .filter_map(|idx| shape_id(tree, idx))
-        .collect()
+        .gather()
 }

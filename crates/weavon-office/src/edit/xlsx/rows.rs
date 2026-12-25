@@ -9,6 +9,7 @@ use crate::edit::opc::{CONTENT_TYPES, ContentTypes, Rels, is_rels_part};
 use crate::edit::session::{Parts, Session, text_digest};
 use crate::edit::tree::{Tree, Vocab};
 use crate::edit::types::EditResult;
+use crate::gather::Gather as _;
 use crate::texts::Quoted;
 
 mod formula;
@@ -101,7 +102,7 @@ impl RowCells {
     fn of(number: u32, row: &RowAt) -> Self {
         RowCells {
             number,
-            cols: row.cells.iter().map(|cell| cell.col).collect(),
+            cols: row.cells.iter().map(|cell| cell.col).gather(),
         }
     }
 }
@@ -118,7 +119,7 @@ pub(super) fn check(
         .rows
         .iter()
         .map(|row| RowCells::of(row.number, row))
-        .collect();
+        .gather();
     if rows != expected.rows {
         return Err(edit_err!(
             VerifyFailed,
@@ -145,7 +146,7 @@ fn formula_texts(tree: &Tree) -> Vec<String> {
                 .map(|el| el.text().to_string())
                 .unwrap_or_default()
         })
-        .collect()
+        .gather()
 }
 
 pub(super) fn apply(
@@ -326,7 +327,7 @@ fn area_edits(tree: &Tree, edit: RowEdit) -> EditResult<Vec<Splice>> {
     let merges: Vec<usize> = tree
         .children(list)
         .filter(|&merge| tree.is(merge, Vocab::Spreadsheet, "mergeCell"))
-        .collect();
+        .gather();
     let mut kept = 0;
     let mut edits = Vec::new();
     for &merge in &merges {
@@ -494,7 +495,7 @@ fn refuse_dependents(
         .iter()
         .filter(|name| is_rels_part(name))
         .cloned()
-        .collect();
+        .gather();
     for name in rels_parts {
         let rels = Rels::load_part(parts, &name)?;
         if let Some(rel) = rels
@@ -514,7 +515,7 @@ fn refuse_dependents(
         .sheets
         .iter()
         .filter(|known| parts.has(&known.path))
-        .collect();
+        .gather();
     for other in present {
         let part = parts.xml(&other.path)?;
         let tree = &part.tree;

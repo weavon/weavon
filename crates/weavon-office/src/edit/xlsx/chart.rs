@@ -12,6 +12,7 @@ use crate::edit::opc::{ContentTypes, Rels, free_number, next_shape_id, refuse_st
 use crate::edit::session::{Parts, Session, archive_error};
 use crate::edit::tree::{Tree, Vocab};
 use crate::edit::types::{EditError, EditOptions, EditOutcome, EditResult};
+use crate::gather::Gather as _;
 use crate::texts::Quoted;
 use crate::xlsx::read_without_tables;
 
@@ -245,22 +246,14 @@ fn read_range(
     let xs = if spec.kind.is_categorical() {
         spec.categories = points
             .clone()
-            .map(|row| Ok(shown(first, row)?.1.text()))
-            .collect::<EditResult<_>>()?;
+            .map(|row| -> EditResult<_> { Ok(shown(first, row)?.1.text()) })
+            .try_gather()?;
         None
     } else {
-        Some(
-            points
-                .clone()
-                .map(|row| number(first, row))
-                .collect::<EditResult<Vec<f64>>>()?,
-        )
+        Some(points.clone().map(|row| number(first, row)).try_gather()?)
     };
     for col in first + 1..=area.to().col.get() {
-        let values = points
-            .clone()
-            .map(|row| number(col, row))
-            .collect::<EditResult<_>>()?;
+        let values = points.clone().map(|row| number(col, row)).try_gather()?;
         let mut series = ChartSeries::new(shown(col, top)?.1.text(), values);
         series.x_values.clone_from(&xs);
         spec.series.push(series);
@@ -368,7 +361,7 @@ fn held_elements(tree: &Tree, child: usize) -> Vec<usize> {
                         || tree.is(branch, Vocab::Compatibility, "Fallback")
                 })
                 .flat_map(|branch| tree.children(branch))
-                .collect();
+                .gather();
             pending.extend(inner.into_iter().rev());
         } else {
             held.push(node);

@@ -11,6 +11,7 @@ use crate::edit::markup;
 use crate::edit::session::Session;
 use crate::edit::tree::{Tree, Vocab};
 use crate::edit::types::EditResult;
+use crate::gather::Gather as _;
 use crate::texts::Quoted;
 
 enum Item {
@@ -194,7 +195,7 @@ fn add_strings(
     let items: Vec<usize> = tree
         .children(0)
         .filter(|&item| tree.is(item, Vocab::Spreadsheet, "si"))
-        .collect();
+        .gather();
     let mut added = Vec::new();
     for &old in changed {
         let item = *items
@@ -252,7 +253,7 @@ fn cut(tree: &Tree, item: usize, find: &str, replace: &str) -> EditResult<Vec<Sp
     let matches: Vec<Range<usize>> = logical
         .match_indices(find)
         .map(|(start, found)| start..start + found.len())
-        .collect();
+        .gather();
     let slice = |range: Range<usize>| logical.get(range).unwrap_or_default();
     let mut splices = Vec::new();
     for (text, run, piece) in pieces {

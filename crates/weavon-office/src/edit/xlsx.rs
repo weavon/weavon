@@ -6,6 +6,7 @@ use weavon_core::locator::{Cell, FormatFamily, Locator, Part, RowNo};
 use super::fill::Tally;
 use super::session::{Parts, Session};
 use super::types::{CellValue, EditError, EditOptions, EditOutcome, EditResult, FillMode};
+use crate::gather::Gather as _;
 use crate::xlsx::read_without_tables;
 
 mod book;
@@ -210,7 +211,7 @@ fn fill(
     let mut written = Vec::new();
     for (sheet, writes) in plans {
         let refs: Vec<(Cell, &CellValue)> =
-            writes.iter().map(|(cell, value)| (*cell, value)).collect();
+            writes.iter().map(|(cell, value)| (*cell, value)).gather();
         let cells = write_cells(&mut session, &book, &sheet, &refs)?;
         for change in &cells.cells {
             let locator = session.locator(Area::cell(change.cell).part(&sheet.name)?)?;
@@ -297,10 +298,10 @@ fn set_cells(
             .map(|line| {
                 line.iter()
                     .map(|change| pick(change).text())
-                    .collect::<Vec<_>>()
+                    .gather()
                     .join("\t")
             })
-            .collect();
+            .gather();
         lines.join("\n")
     };
     let locator = session.locator(area.part(&sheet.name)?)?;

@@ -6,6 +6,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText as _;
 
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_archive::media::{image_size_and_mime, sanitize_media_path};
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{Alignment, Attr, Block, Cell, ColWidth, Inline, Pandoc, Row, Target};
@@ -51,7 +52,7 @@ fn read_pptx_inner(
             .entry_names()
             .into_iter()
             .map(str::to_owned)
-            .collect();
+            .gather();
         let mut entries = BTreeMap::new();
         for name in names {
             context.check_deadline()?;
@@ -520,7 +521,7 @@ impl SlideReader<'_, '_> {
                         .and_then(weavon_data::parse_u32)
                         .unwrap_or_default()
                 })
-                .collect();
+                .gather();
             let total: f64 = sizes.iter().map(|w| f64::from(*w)).sum();
             for (spec, size) in value
                 .col_specs
@@ -681,7 +682,7 @@ fn body_words(body: &XmlElement) -> Vec<Inline> {
     let text = body
         .children_ns(A, "p")
         .map(paragraph_text)
-        .collect::<Vec<_>>()
+        .gather()
         .join(" ");
     weavon_core::shared::ascii_words_to_inlines(&text)
 }

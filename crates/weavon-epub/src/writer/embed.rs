@@ -17,6 +17,7 @@ use weavon_tagsoup::{PANDOC, TokenKind, render, tokenize};
 use super::figure::leave_text_to_caption;
 use super::resources::Resources;
 use crate::CrateResult as Result;
+use crate::gather::{Gather as _, Keep as _};
 
 pub(super) fn embed_media(
     doc: &mut Pandoc,
@@ -149,7 +150,7 @@ fn is_html(format: &Format, version: EpubVersion) -> bool {
 /// package and matches tag and attribute names without regard to case.
 fn raw_html(text: &str, resources: &mut Resources, context: &mut Context) -> Result<Text> {
     let native = context.compat_mode().is_native();
-    let mut tokens: Vec<TokenKind> = tokenize(text).into_iter().map(|token| token.kind).collect();
+    let mut tokens: Vec<TokenKind> = tokenize(text).into_iter().map(|token| token.kind).gather();
     for token in &mut tokens {
         let TokenKind::Open(name, attributes) = token else {
             continue;
@@ -163,7 +164,7 @@ fn raw_html(text: &str, resources: &mut Resources, context: &mut Context) -> Res
             else {
                 continue;
             };
-            attributes.retain(|(name, _)| !same(name));
+            attributes.keep(|(name, _)| !same(name));
             if !source.is_empty() {
                 let url = resources.embed(&source, context)?;
                 attributes.push(((*key).into_text(), url.into_text()));

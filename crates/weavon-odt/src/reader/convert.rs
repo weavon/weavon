@@ -11,6 +11,7 @@ mod tables_and_lists;
 use std::collections::HashMap;
 
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_archive::xml::{XmlElement, XmlNode};
 use weavon_archive::zip::Archive;
 use weavon_ast::{Attr, Block, Caption, Inline, Meta, Pandoc};
@@ -382,7 +383,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         let Some(textbox) = frame.child(DRAW, "text-box") else {
             return Ok(None);
         };
-        let paras: Vec<&XmlElement> = textbox.elements().filter(|e| is_el(e, TEXT, "p")).collect();
+        let paras: Vec<&XmlElement> = textbox.elements().filter(|e| is_el(e, TEXT, "p")).gather();
         if paras.len() != 1 {
             return Ok(None);
         }

@@ -139,9 +139,9 @@ impl Renderer<'_> {
             vcat(content),
         );
         if caption_above {
-            Ok(vcat([caption, table_doc]))
+            Ok(vcat(vec![caption, table_doc]))
         } else {
-            Ok(vcat([
+            Ok(vcat(vec![
                 table_doc,
                 self.caption(
                     &table.caption,

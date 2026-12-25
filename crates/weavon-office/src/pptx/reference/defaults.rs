@@ -112,7 +112,7 @@ pub(super) fn data_dir_reference(context: &mut Context) -> Option<String> {
         .state
         .all_data_dirs()
         .map(ToOwned::to_owned)
-        .collect();
+        .gather();
     dirs.into_iter()
         .map(|dir| weavon_data::concat2(&dir, "/reference.pptx"))
         .find(|name| context.host().path_kind(name, true).ok() == Some(PathKind::File))

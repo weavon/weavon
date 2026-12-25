@@ -10,6 +10,7 @@ use crate::edit::markup;
 use crate::edit::session::{Parts, Session};
 use crate::edit::tree::{Tree, Vocab};
 use crate::edit::types::{Budget, EditResult};
+use crate::gather::Gather as _;
 
 pub(super) enum TextOp<'a> {
     Set(&'a str),
@@ -78,7 +79,7 @@ pub(super) fn edit_slide(
                     .get(idx)
                     .is_some_and(|para| para.holder == holder)
             })
-            .collect();
+            .gather();
         if chosen.is_empty() {
             continue;
         }
@@ -123,7 +124,7 @@ fn edit_paragraph(
         TextOp::Set(_) => tree
             .children(node)
             .filter(|&child| tree.is(child, Vocab::Drawing, "fld"))
-            .collect(),
+            .gather(),
         TextOp::Replace { .. } | TextOp::Fill(_) => Vec::new(),
     };
     if old == new && fields.is_empty() {
@@ -134,7 +135,7 @@ fn edit_paragraph(
             let mut edits: Vec<Splice> = fields
                 .into_iter()
                 .map(|field| markup::remove(tree, field))
-                .collect();
+                .gather();
             if old.is_empty() && !text.is_empty() {
                 edits.push(fill_empty(tree, node, text)?);
             }
@@ -313,7 +314,7 @@ pub(super) fn fill_deck(
                 known > 0
             })
             .map(|(idx, _)| idx)
-            .collect();
+            .gather();
         if !targets.is_empty() {
             changes.push(edit_slide(
                 session,

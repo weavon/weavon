@@ -5,6 +5,7 @@ use crate::charts::model::{
     ChartError, ChartGrouping, ChartKind, ChartSeries, ChartSpec, LegendPosition,
 };
 use crate::charts::value::Val;
+use crate::gather::Gather as _;
 
 const VEGA_UNSUPPORTED: &[&str] = &[
     "transform",
@@ -353,5 +354,5 @@ fn scatter(
             series.x_values = Some(xs);
             series
         })
-        .collect())
+        .gather())
 }

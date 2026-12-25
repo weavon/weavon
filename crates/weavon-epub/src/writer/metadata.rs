@@ -8,6 +8,7 @@ use weavon_core::{
 
 use super::conform::Content;
 use super::{accessibility, escape_package as escape, fill};
+use crate::gather::Keep as _;
 
 #[derive(Clone, Copy)]
 pub(super) struct Form {
@@ -379,7 +380,7 @@ fn named<'a>(elements: &'a [XmlElement], key: &'a str) -> impl Iterator<Item = &
 
 /// EPUB permits no empty element.
 fn remove_empty(entries: &mut Vec<Entry>) {
-    entries.retain(|entry| !entry.text.trim().is_empty());
+    entries.keep(|entry| !entry.text.trim().is_empty());
 }
 
 fn field(value: &MetaValue, key: &str) -> Option<String> {

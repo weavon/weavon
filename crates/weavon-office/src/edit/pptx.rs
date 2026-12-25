@@ -7,6 +7,7 @@ use super::fill::Tally;
 use super::opc::refuse_strict;
 use super::session::Session;
 use super::types::{Budget, EditError, EditOptions, EditOutcome, EditResult, FillMode};
+use crate::gather::Gather as _;
 use crate::pptx::PptxReader;
 
 pub(crate) mod chart;
@@ -177,7 +178,7 @@ fn apply(bytes: &[u8], edit: &PptxEdit, options: &EditOptions) -> EditResult<Edi
                 .iter()
                 .filter_map(|&idx| Some((idx, text.get(idx)?.matches(find.as_str()).count())))
                 .filter(|&(_, count)| count > 0)
-                .collect();
+                .gather();
             match found.iter().map(|&(_, count)| count).sum::<usize>() {
                 0 => {
                     return Err(edit_err!(
@@ -204,7 +205,7 @@ fn apply(bytes: &[u8], edit: &PptxEdit, options: &EditOptions) -> EditResult<Edi
                     return Err(error);
                 }
             }
-            let changed: Vec<usize> = found.iter().map(|&(idx, _)| idx).collect();
+            let changed: Vec<usize> = found.iter().map(|&(idx, _)| idx).gather();
             let op = TextOp::Replace { find, replace };
             let change = text::edit_slide(&mut session, &deck, page, &changed, &op, &mut budget)?;
             finish_text(session, bytes, vec![change])
@@ -353,7 +354,7 @@ fn resolve(
                 }
                 Part::Page { page } if reach == Reach::Many => {
                     let text = SlideText::load(&mut session.parts, deck.slide(*page)?)?;
-                    (*page, (0..text.paras.len()).collect())
+                    (*page, (0..text.paras.len()).gather())
                 }
                 _ => {
                     return Err(edit_err!(

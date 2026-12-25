@@ -7,6 +7,7 @@ use crate::edit::opc::{ContentTypes, Rels};
 use crate::edit::session::{Parts, Session};
 use crate::edit::tree::{Vocab, XmlPart};
 use crate::edit::types::EditResult;
+use crate::gather::Gather as _;
 use crate::texts::Quoted;
 
 /// The children of `workbook` that come after `calcPr`, in schema order.
@@ -118,11 +119,8 @@ impl Book {
                         return Err(error);
                     }
                     (None, _) => {
-                        let names: Vec<&str> = self
-                            .sheets
-                            .iter()
-                            .map(|sheet| sheet.name.as_str())
-                            .collect();
+                        let names: Vec<&str> =
+                            self.sheets.iter().map(|sheet| sheet.name.as_str()).gather();
                         return Err(edit_err!(
                             NotFound,
                             "The workbook has no sheet {}. Its sheets are {}",
@@ -159,14 +157,14 @@ impl Book {
                 let text = tree.el(node)?.text().to_string();
                 Some((tree.attr(node, "localSheetId").is_none(), text))
             })
-            .collect();
+            .gather();
         let global: Vec<&String> = names
             .iter()
             .filter(|(global, _)| *global)
             .map(|(_, text)| text)
-            .collect();
+            .gather();
         let candidates = if global.is_empty() {
-            names.iter().map(|(_, text)| text).collect()
+            names.iter().map(|(_, text)| text).gather()
         } else {
             global
         };
@@ -237,7 +235,7 @@ impl Book {
             .children(0)
             .filter(|&item| tree.is(item, Vocab::Spreadsheet, "si"))
             .map(|item| item_text(tree, item))
-            .collect())
+            .gather())
     }
 }
 
@@ -288,7 +286,7 @@ pub(super) fn values_changed(
             .find(Vocab::Spreadsheet, "f")
             .filter(|&formula| tree.attr(formula, "t") == Some("array"))
             .filter_map(|formula| tree.attr(formula, "ref").and_then(Area::parse))
-            .collect();
+            .gather();
         let in_array = |cell: usize| {
             tree.attr(cell, "r")
                 .and_then(parse_cell)
@@ -299,7 +297,7 @@ pub(super) fn values_changed(
             .filter(|&cell| tree.child(cell, Vocab::Spreadsheet, "f").is_some() || in_array(cell))
             .filter_map(|cell| tree.child(cell, Vocab::Spreadsheet, "v"))
             .map(|result| markup::remove(tree, result))
-            .collect();
+            .gather();
         if !results.is_empty() {
             session.parts.splice(&part, results)?;
         }

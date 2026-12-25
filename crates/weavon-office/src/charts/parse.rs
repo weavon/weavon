@@ -6,6 +6,7 @@ use super::model::{
     ChartError, ChartGrouping, ChartKind, ChartSeries, ChartSpec, LegendPosition, MAX_SERIES,
 };
 use super::value::{Val, from_json, from_yaml};
+use crate::gather::Gather as _;
 use crate::texts::Quoted;
 use vega::vega_lite;
 
@@ -259,7 +260,7 @@ fn block(root: &Val) -> Result<ChartSpec, ChartError> {
             seq(value, "labels")?
                 .iter()
                 .map(|label| text_of(label, "label"))
-                .collect::<Result<Vec<_>, _>>()?,
+                .try_gather()?,
         ),
         None => None,
     };
@@ -273,7 +274,7 @@ fn block(root: &Val) -> Result<ChartSpec, ChartError> {
                 .map(|series| series.values.len())
                 .max()
                 .unwrap_or(0);
-            (1..=count).map(|n| n.to_string()).collect()
+            (1..=count).map(|n| n.to_string()).gather()
         }
         None => Vec::new(),
     };
@@ -381,10 +382,7 @@ fn x_y_series(
         ));
     }
     if kind.is_categorical() {
-        let labels = xs
-            .iter()
-            .map(|x| text_of(x, "label"))
-            .collect::<Result<_, _>>()?;
+        let labels = xs.iter().map(|x| text_of(x, "label")).try_gather()?;
         return Ok((ChartSeries::new(name, values), labels));
     }
     let mut series = ChartSeries::new(name.clone(), values);
@@ -392,7 +390,7 @@ fn x_y_series(
         xs.iter()
             .enumerate()
             .map(|(at, x)| number(x, &name, at + 1))
-            .collect::<Result<_, _>>()?,
+            .try_gather()?,
     );
     Ok((series, Vec::new()))
 }
@@ -506,7 +504,7 @@ fn block_data(
                 keys.iter()
                     .enumerate()
                     .map(|(at, key)| number(&Val::Plain(key.clone()), &name, at + 1))
-                    .collect::<Result<_, _>>()?,
+                    .try_gather()?,
             );
         }
         one.color_rgb = color(root.get("color"))?;
@@ -565,13 +563,13 @@ fn row_objects(
         Some(Val::Seq(items)) => items
             .iter()
             .map(|item| text_of(item, "y column"))
-            .collect::<Result<_, _>>()?,
+            .try_gather()?,
         Some(value) => vec![text_of(value, "y column")?],
         None => keys
             .iter()
             .filter(|key| **key != x_column)
             .map(|key| (*key).to_owned())
-            .collect(),
+            .gather(),
     };
     if y_columns.len() > MAX_SERIES {
         return Err(chart_err!(
@@ -647,5 +645,5 @@ fn row_objects(
             }
             one
         })
-        .collect())
+        .gather())
 }

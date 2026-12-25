@@ -3,6 +3,7 @@ use std::ops::{Deref, DerefMut};
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_archive::opc::{self, Relationship};
 use weavon_archive::xml::{self, XmlBudget, XmlDoc, XmlElement, XmlOptions, XmlParseError};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveOpenError};
@@ -76,7 +77,7 @@ impl<'a> Package<'a> {
 
     /// Reads each entry of the package.
     pub(crate) fn entries(&mut self) -> Result<BTreeMap<String, Vec<u8>>> {
-        let names: Vec<String> = self.entry_names().into_iter().map(str::to_owned).collect();
+        let names: Vec<String> = self.entry_names().into_iter().map(str::to_owned).gather();
         let mut entries = BTreeMap::new();
         for name in names {
             let bytes = self.read(&name)?;
@@ -88,7 +89,7 @@ impl<'a> Package<'a> {
     pub(crate) fn entry_names(&self) -> Vec<&str> {
         match &self.source {
             PackageSource::Zip(archive) => archive.entry_names(),
-            PackageSource::Shadow(package) => package.entries.keys().map(String::as_str).collect(),
+            PackageSource::Shadow(package) => package.entries.keys().map(String::as_str).gather(),
         }
     }
 

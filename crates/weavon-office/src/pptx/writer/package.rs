@@ -88,7 +88,7 @@ pub(super) fn finish(
         .parts
         .iter()
         .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
-        .collect();
+        .gather();
     entries.sort_cold_by(|a, b| a.0.cmp(b.0));
     write_entries(&entries, stamp, context)
 }
@@ -236,9 +236,9 @@ fn content_types_xml(reference: &Reference) -> String {
             .defaults
             .iter()
             .map(|(ext, mime)| (ext.as_str(), mime.as_str()))
-            .collect()
+            .gather()
     };
-    let mut overrides: Vec<_> = reference.overrides.iter().collect();
+    let mut overrides: Vec<_> = reference.overrides.iter().gather();
     if reference.imported {
         // pandoc_defaults already gives the order of Pandoc.
         if reference.from_shadow {

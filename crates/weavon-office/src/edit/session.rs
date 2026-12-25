@@ -11,6 +11,7 @@ use super::types::{
     SEGMENTATION_VERSION,
 };
 use super::verify::{self, ReadDocument};
+use crate::gather::{Gather as _, Keep as _};
 use crate::texts::Quoted;
 
 pub(super) struct Parts<'a> {
@@ -27,7 +28,7 @@ impl<'a> Parts<'a> {
             .entry_names()
             .into_iter()
             .map(str::to_owned)
-            .collect();
+            .gather();
         Ok(Parts {
             overlay: ArchiveOverlay::open(bytes, archive_limits).map_err(archive_error)?,
             names,
@@ -79,7 +80,7 @@ impl<'a> Parts<'a> {
 
     pub(super) fn remove(&mut self, name: &str) -> EditResult<()> {
         self.overlay.remove(name).map_err(archive_error)?;
-        self.names.retain(|known| known != name);
+        self.names.keep(|known| known != name);
         Ok(())
     }
 }

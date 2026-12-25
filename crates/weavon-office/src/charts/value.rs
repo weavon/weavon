@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use weavon_ast::json::{JsonKind, JsonTape, JsonValue};
 
 use super::model::ChartError;
+use crate::gather::Gather as _;
 use crate::texts::Quoted;
 
 pub(crate) const MAX_DEPTH: usize = 64;
@@ -138,7 +139,7 @@ fn json_value(value: JsonValue<'_>, depth: usize) -> Result<Val, ChartError> {
             value
                 .items()
                 .map(|item| json_value(item, depth + 1))
-                .collect::<Result<_, _>>()?,
+                .try_gather()?,
         ),
         JsonKind::Object => {
             let mut entries = Entries::default();

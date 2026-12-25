@@ -6,6 +6,7 @@ use weavon_core::locator::{Cell, ColNo, RowNo};
 use super::model::{ChartError, ChartFrame, ChartGrouping, ChartKind, ChartSpec, LegendPosition};
 use crate::edit::CellValue;
 use crate::edit::markup::{attr, number, text};
+use crate::gather::Gather as _;
 
 pub(crate) const CHART_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
@@ -179,7 +180,7 @@ fn placed(spec: &ChartSpec, sheet: &str, from: Cell, to: Cell, layout: Layout) -
                 values: span(&value, count),
             }
         })
-        .collect();
+        .gather();
     Placed { from, to, refs }
 }
 
@@ -199,9 +200,9 @@ pub(crate) fn table(spec: &ChartSpec) -> Vec<Vec<CellValue>> {
                         .get(at)
                         .map_or(CellValue::Empty, |v| CellValue::Number(*v))
                 }))
-                .collect()
+                .gather()
         });
-        return std::iter::once(header.collect()).chain(body).collect();
+        return std::iter::once(header.gather()).chain(body).gather();
     }
     let (rows, _) = spec.table_size();
     let x_label = spec.x_title.clone().unwrap_or_else(|| "X".to_owned());

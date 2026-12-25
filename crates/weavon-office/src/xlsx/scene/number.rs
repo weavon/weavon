@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 
+use crate::gather::Gather as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::civil_date;
 use weavon_data::{parse_f64, parse_usize, push_u64, push_u64_padded};
@@ -334,7 +335,7 @@ impl Digits {
                 .bytes()
                 .filter(u8::is_ascii_digit)
                 .map(|digit| digit - b'0')
-                .collect(),
+                .gather(),
             point: weavon_data::parse_i32(exponent).unwrap_or(0) + 1,
         };
         new.trim();

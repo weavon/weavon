@@ -7,6 +7,7 @@ use weavon_core::locator::{Cell, CellRange, ColNo, Part, RowNo, SheetName};
 use crate::edit::markup;
 use crate::edit::tree::{Tree, Vocab};
 use crate::edit::types::{CellValue, EditResult};
+use crate::gather::Gather as _;
 
 /// Excel stores at most 32,767 characters in a cell.
 pub(super) const MAX_TEXT_CHARS: usize = 32_767;
@@ -627,7 +628,7 @@ impl Locks {
         let mut locks: Vec<(Area, &'static str)> = headers
             .into_iter()
             .map(|area| (area, "a table header"))
-            .collect();
+            .gather();
         for row in &grid.rows {
             for cell in &row.cells {
                 let Some(formula) = tree.child(cell.node, Vocab::Spreadsheet, "f") else {

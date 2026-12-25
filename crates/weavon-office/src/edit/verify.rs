@@ -3,6 +3,7 @@ use weavon_archive::zip::{Archive, ArchiveLimits, OverlayOutput, RawEntry};
 use weavon_core::{Context, Limits};
 
 use super::types::EditResult;
+use crate::gather::Gather as _;
 use crate::package::PartXml;
 
 /// The ZIP64 extended information extra field (APPNOTE.TXT 4.5.3).
@@ -70,7 +71,7 @@ pub(super) fn package(
         }
         untouched += 1;
     }
-    let added: Vec<&[u8]> = after_entries.map(RawEntry::name).collect();
+    let added: Vec<&[u8]> = after_entries.map(RawEntry::name).gather();
     if !added
         .iter()
         .copied()
@@ -79,7 +80,7 @@ pub(super) fn package(
         let added: Vec<_> = added
             .iter()
             .map(|name| String::from_utf8_lossy(name))
-            .collect();
+            .gather();
         return Err(failed(
             "has other added entries than the edit",
             &added.join(", "),
@@ -182,16 +183,13 @@ fn le_u32(bytes: &[u8], at: usize) -> Option<u32> {
 }
 
 fn raw_entries<'a>(archive: &Archive<'a>) -> EditResult<Vec<RawEntry<'a>>> {
-    archive
-        .raw_entries()
-        .collect::<Result<_, _>>()
-        .map_err(|error| {
-            edit_err!(
-                VerifyFailed,
-                "The output has an entry with no valid record: {}",
-                error
-            )
-        })
+    archive.raw_entries().try_gather().map_err(|error| {
+        edit_err!(
+            VerifyFailed,
+            "The output has an entry with no valid record: {}",
+            error
+        )
+    })
 }
 
 fn read_with(read: ReadDocument, bytes: &[u8], limits: &Limits) -> weavon_core::Result<()> {

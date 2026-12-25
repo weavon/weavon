@@ -7,6 +7,7 @@ use super::markup;
 use super::session::Parts;
 use super::tree::{Tree, Vocab, XmlPart};
 use super::types::EditResult;
+use crate::gather::Gather as _;
 use crate::pptx::relative_target;
 
 pub(super) const CONTENT_TYPES: &str = "[Content_Types].xml";
@@ -66,7 +67,7 @@ impl Rels {
                     node,
                 })
             })
-            .collect();
+            .gather();
         Rels {
             owner,
             part: Some(part),

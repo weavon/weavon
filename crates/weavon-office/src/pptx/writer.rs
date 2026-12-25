@@ -12,6 +12,7 @@ use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_archive::media::{decode_data_uri, extension_for_mime, image_size_and_mime, sha1_hex};
 use weavon_archive::xml::escape_xml_attr;
 use weavon_ast::{Attr, Block, Inline, MetaValue, Pandoc};
@@ -99,7 +100,7 @@ fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> 
             .entries
             .iter()
             .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
-            .collect();
+            .gather();
         return write_entries(&entries, stamp, context);
     }
     let headings = index_headings(&slides, depth)?;
@@ -123,7 +124,7 @@ fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> 
                 .or_else(|| paths.next())
                 .unwrap_or_default()
         })
-        .collect();
+        .gather();
     slide_paths.extend(paths.next());
     let stamp = archive_timestamp(context);
     let mut state = DocumentState {
@@ -215,7 +216,7 @@ fn insert_title_slide(slides: &mut Vec<Slide<'_>>) {
             .iter()
             .take_while(|block| is_notes(block))
             .count();
-        title.body = first.body.drain(..lead).collect();
+        title.body = first.body.drain(..lead).gather();
         if first.body.is_empty() {
             slides.remove_at(0);
         }
@@ -299,7 +300,7 @@ impl Slide<'_> {
             self.title.to_vec(),
         ))
         .chain(self.body.iter().map(|block| (*block).clone()))
-        .collect();
+        .gather();
         origin.content_hash == Some(OfficeShadow::hash_blocks(&blocks))
     }
 }
@@ -324,7 +325,7 @@ fn replay_slide(
 }
 
 fn plan(blocks: &[Block], level: i64, depth: usize) -> Result<Vec<Slide<'_>>> {
-    let mut source: Vec<_> = blocks.iter().collect();
+    let mut source: Vec<_> = blocks.iter().gather();
     // A leading wrapper can contain the first slide heading.
     while let Some(Block::Div(b)) = source.first()
         && b.0.is_empty()
@@ -342,7 +343,7 @@ fn plan(blocks: &[Block], level: i64, depth: usize) -> Result<Vec<Slide<'_>>> {
             Block::HorizontalRule => Block::HorizontalRule,
             _ => Block::Plain(Vec::new()),
         })
-        .collect();
+        .gather();
     let prepared = prepare_slides(boundaries, level, depth)?;
     let mut slides = Vec::new();
     let mut current = Slide::default();
@@ -451,7 +452,7 @@ fn index_headings<'a>(slides: &[Slide<'a>], depth: usize) -> Result<Vec<Heading<
         if let Some(attr) = slide.attr {
             headings.push((attr.id.as_str(), slide.heading_level, slide.title, index));
         }
-        let mut work: Vec<_> = slide.body.iter().rev().map(|block| (*block, 1)).collect();
+        let mut work: Vec<_> = slide.body.iter().rev().map(|block| (*block, 1)).gather();
         while let Some((block, level)) = work.pop() {
             check_depth(level, depth)?;
             match block {
@@ -510,11 +511,9 @@ fn check_depth(depth: usize, max: usize) -> Result<()> {
 
 fn meta_value(doc: &Pandoc, key: &str, separator: &str) -> String {
     match doc.meta.get(key) {
-        Some(MetaValue::MetaList(values)) => values
-            .iter()
-            .map(stringify_meta)
-            .collect::<Vec<_>>()
-            .join(separator),
+        Some(MetaValue::MetaList(values)) => {
+            values.iter().map(stringify_meta).gather().join(separator)
+        }
         Some(value) => (stringify_meta(value)).into_string(),
         None => String::new(),
     }

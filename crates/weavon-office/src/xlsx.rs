@@ -4,6 +4,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_scene::tree::PandocCell;
 
 use crate::CrateResult as Result;
+use crate::gather::Keep as _;
 use weavon_archive::opc::Relationship;
 use weavon_archive::xml::{XmlElement, XmlNode};
 use weavon_ast::{
@@ -344,7 +345,7 @@ fn parse_clipped_merges(
     }
     spans.sort_cold_by_key(|&(place, _)| place);
     rects.sort_cold();
-    rects.dedup();
+    rects.keep_runs(|a, b| a == b);
     ClippedMerges { spans, rects }
 }
 
