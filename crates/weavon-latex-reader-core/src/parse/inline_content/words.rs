@@ -86,39 +86,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 if !known_words::is_maybe_known_word_for(name.as_bytes(), parser.native_features) {
                     return parser.unknown_inline(source, out);
                 }
-                match name {
-                    "emph" | "textit" | "textsl" | "textbf" => {
-                        if parser.peek_raw().is_some_and(|t| t.is_other('*')) {
-                            parser.bump();
-                            parser.skip_word_spaces();
-                        }
-                        parser.require_text_argument()?;
-                        let mut content = parser.argument_inlines_buf()?;
-                        let wrap: fn(Vec<Inline>) -> Inline = if name == "textbf" {
-                            Inline::Strong
-                        } else {
-                            Inline::Emph
-                        };
-                        push_extracting_spaces_from(out, &mut content, wrap);
-                        parser.recycle_inlines(content);
-                        Ok(())
-                    }
-                    "texttt" => {
-                        if parser.peek_raw().is_some_and(|t| t.is_other('*')) {
-                            parser.bump();
-                            parser.skip_word_spaces();
-                        }
-                        parser.require_text_argument()?;
-                        parser.code_text += 1;
-                        let content = parser.argument_inlines_buf();
-                        parser.code_text -= 1;
-                        let mut content = content?;
-                        code_inlines_into(&mut content.0, out);
-                        parser.recycle_inlines(content);
-                        Ok(())
-                    }
-                    _ => (parser.cold.command)(parser, name, source, depth, out, until),
-                }
+                (parser.cold.command)(parser, name, source, depth, out, until)
             })?;
         }
         Ok(())

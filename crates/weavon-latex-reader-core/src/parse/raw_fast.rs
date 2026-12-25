@@ -7,6 +7,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{PushCold as _, text_from};
 
 impl<'a, 'c> Parser<'a, 'c> {
+    #[inline(never)]
     pub fn unknown_inline(&mut self, source: &str, out: &mut Inlines) -> R<()> {
         let after_overlay = self.bumps == self.overlay_end;
         // Pandoc drops the overlay but keeps the spaces before it.
@@ -195,6 +196,7 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     /// Scans the arguments of an unknown command without a copy. False when
     /// an overlay or a line end before an option needs the full grammar.
+    #[inline(never)]
     fn skip_raw_inline_suffix_fast(&mut self, skip_spaces: bool) -> R<bool> {
         let start_pos = self.position;
         let mut pos = start_pos;
@@ -255,6 +257,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
+    #[inline(never)]
     fn try_raw_inline_suffix_zero_copy(&mut self) -> R<bool> {
         let source = self.option_source();
         if raw_options_end(&self.tokens, self.position, source, &mut 0)?.is_none() {
@@ -563,6 +566,7 @@ pub(super) fn skip_raw_brace_groups(
     Ok((pos, true))
 }
 
+#[inline(never)]
 pub(super) fn may_start_raw_dimension(
     tokens: &[Tok],
     mut pos: usize,
@@ -602,7 +606,7 @@ pub(super) fn may_start_raw_dimension(
 }
 
 fn is_raw_dimension_unit(unit: &str) -> bool {
-    weavon_ast::is_name!(
+    matches!(
         unit,
         "pt" | "pc" | "in" | "bp" | "cm" | "mm" | "dd" | "cc" | "sp" | "em" | "ex" | "mu" | "px"
     )
@@ -623,6 +627,7 @@ pub(super) struct OptionSource<'r> {
 /// starts with `if`, or an option that no `]` ends within `MAX_OPTION_TOKENS`
 /// tokens needs the full grammar.
 /// `extra` gets the bumps of the text runs in the options.
+#[inline(never)]
 pub(super) fn raw_options_end(
     tokens: &[Tok],
     mut scan: usize,

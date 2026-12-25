@@ -619,11 +619,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     fn titlecase_exclusions_command(&mut self) -> R<bool> {
         self.bump();
-        self.titlecase_exclusions = self
+        let mut exclusions: Vec<Text> = self
             .argument_text()?
             .split(',')
             .map(|word| weavon_core::shared::text_owned(word.trim().to_lowercase()))
             .collect();
+        exclusions.sort_unstable();
+        exclusions.dedup();
+        self.titlecase_exclusions = exclusions;
         Ok(true)
     }
 

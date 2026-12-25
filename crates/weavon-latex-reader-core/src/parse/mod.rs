@@ -33,17 +33,15 @@ pub use raw_fast::{code_inlines_into, is_option_space};
 pub use recorders::{RecordMark, Recorders};
 pub use sections::{
     Identifiers, NumberMark, SectionCounter, SectionUnit, Sectioning, Series, SeriesCounts,
-    auto_identifier_checked,
 };
 pub use stream::{EnvironmentMarks, Rounds, after_document};
 use weavon_ast::slicing::SliceExt as _;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use weavon_ast::{Attr, Block, Format, Inline, MathType, Meta, QuoteType, Text};
-use weavon_core::shared::nfc;
 use weavon_core::{Context, Extension, Extensions, LogMessage, SourcePos};
 
 use crate::FieldOptions;
@@ -377,17 +375,34 @@ pub struct TheoremDefinition {
 #[derive(Default)]
 pub struct Theorems {
     pub style: TheoremStyle,
-    pub definitions: HashMap<Text, TheoremDefinition>,
+    by_name: HashMap<Text, usize>,
+    definitions: Vec<TheoremDefinition>,
 }
 
 impl Theorems {
     pub fn contains(&self, name: &str) -> bool {
-        self.definitions.contains_key(name)
+        self.by_name.contains_key(name)
+    }
+
+    pub fn get(&self, name: &str) -> Option<&TheoremDefinition> {
+        self.definitions.get(*self.by_name.get(name)?)
+    }
+
+    pub fn insert(&mut self, name: Text, definition: TheoremDefinition) {
+        if let Some(&idx) = self.by_name.get(&name) {
+            if let Some(slot) = self.definitions.get_mut(idx) {
+                *slot = definition;
+            }
+        } else {
+            let idx = self.definitions.len();
+            self.definitions.push(definition);
+            self.by_name.insert(name, idx);
+        }
     }
 }
 
 /// Translation tables loaded per language tag.
-pub type TranslationTables = HashMap<&'static str, BTreeMap<Text, Text>>;
+pub type TranslationTables = Vec<(&'static str, BTreeMap<Text, Text>)>;
 
 /// Static function-pointer hooks into cold modules compiled at `opt-level = "z"`.
 pub struct ColdHooks {
@@ -395,6 +410,8 @@ pub struct ColdHooks {
     pub expand_tokens: for<'a, 'c> fn(&mut Parser<'a, 'c>, Vec<Tok>) -> R<Vec<Tok>>,
     pub check_argument_slow: for<'a, 'c> fn(&Parser<'a, 'c>, &str, usize) -> R<()>,
     pub command: for<'a, 'c> fn(&mut Parser<'a, 'c>, &str, &str, u32, &mut Inlines, Until) -> R<()>,
+    pub accent: for<'a, 'c> fn(&mut Parser<'a, 'c>, char, &mut Inlines) -> R<()>,
+    pub auto_identifier_large: fn(&[Inline], Extensions, &Context) -> R<Text>,
     pub definition: for<'a, 'c> fn(&mut Parser<'a, 'c>, &str, Origin) -> R<()>,
     pub is_active_definition: for<'a, 'c> fn(&Parser<'a, 'c>, &str) -> bool,
     pub field_definition_name: for<'a, 'c> fn(&Parser<'a, 'c>) -> Option<Text>,
@@ -530,7 +547,7 @@ pub struct Parser<'a, 'c> {
     pub group_block_scans: std::cell::Cell<usize>,
     pub failed_arguments: Option<(usize, usize, usize)>,
     /// By [`Delimiters::id`], the places where the macro has no match.
-    pub failed_delimiters: HashMap<usize, RangeInclusive<usize>>,
+    pub failed_delimiters: Vec<Option<RangeInclusive<usize>>>,
     pub next_delimiter_id: usize,
     pub restricted_inlines: bool,
     pub in_list: bool,
@@ -559,7 +576,7 @@ pub struct Parser<'a, 'c> {
     /// The start of the body of the innermost environment. See [`Body`].
     pub body: Option<Body>,
     pub quote_kinds: Vec<QuoteType>,
-    pub titlecase_exclusions: HashSet<Text>,
+    pub titlecase_exclusions: Vec<Text>,
     pub case_depth: usize,
     pub translation_tables: TranslationTables,
     pub scanned: std::cell::Cell<usize>,
@@ -677,7 +694,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             next_block_tokens: std::cell::OnceCell::new(),
             group_block_scans: std::cell::Cell::new(0),
             failed_arguments: None,
-            failed_delimiters: HashMap::new(),
+            failed_delimiters: Vec::new(),
             next_delimiter_id: 0,
             restricted_inlines: false,
             in_list: false,
@@ -693,9 +710,9 @@ impl<'a, 'c> Parser<'a, 'c> {
             rescans: std::cell::Cell::new(0),
             math_failed: false,
             quote_kinds: Vec::new(),
-            titlecase_exclusions: HashSet::new(),
+            titlecase_exclusions: Vec::new(),
             case_depth: 0,
-            translation_tables: TranslationTables::new(),
+            translation_tables: Vec::new(),
             flags: Scoped::default(),
             changed_words: Vec::new(),
             flag_work: std::cell::Cell::new(0),

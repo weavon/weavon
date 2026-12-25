@@ -187,6 +187,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(false)
     }
 
+    #[cold]
+    #[inline(never)]
     pub fn skip_raw_environment(&mut self, name: &str, end: RawEnd) -> R<()> {
         self.bump();
         self.skip_argument_tokens();
@@ -687,8 +689,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
         }
         if attr.id.is_empty() && self.extensions.contains(Extension::AutoIdentifiers) {
-            let exts = self.extensions;
-            let raw_id = sections::auto_identifier_checked(&title, exts, self.context)?;
+            let raw_id = self.auto_identifier_checked(&title)?;
             attr.id = self.identifiers.unique(&raw_id);
         }
         blocks.push(Block::header(level, attr, title));

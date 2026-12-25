@@ -53,6 +53,7 @@ impl<V> Store<V> {
         self.get(name).is_some()
     }
 
+    #[inline(never)]
     fn insert(&mut self, name: Text, value: (V, u32)) -> Option<(V, u32)> {
         match self {
             Self::Small(entries) => {
@@ -78,6 +79,7 @@ impl<V> Store<V> {
         }
     }
 
+    #[inline(never)]
     fn remove(&mut self, name: &str) {
         match self {
             Self::Small(entries) => {
@@ -218,7 +220,7 @@ impl<V> Scoped<V> {
         self.end_groups_with(level, |_, _, _| {})
     }
 
-    #[inline]
+    #[inline(never)]
     pub fn end_groups_with(
         &mut self,
         level: u32,

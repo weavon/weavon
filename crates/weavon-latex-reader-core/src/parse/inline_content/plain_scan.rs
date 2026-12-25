@@ -193,6 +193,7 @@ pub(super) fn scan_plain_group_inlines(
     code_text: bool,
 ) -> Option<(usize, usize, Inlines)> {
     if let Some(&first) = tokens.get(start_pos)
+        && first.tag() == KindTag::Letters
         && first.span.is_source()
         && tokens
             .get(start_pos + 1)
@@ -200,33 +201,11 @@ pub(super) fn scan_plain_group_inlines(
     {
         let start_byte = first.span.byte_start();
         let slice = input.at(start_byte..start_byte + first.span.len());
-        if first.tag() == KindTag::Letters {
-            return Some((
-                start_pos + 1,
-                0,
-                Inlines(vec![Inline::Str(text_from(slice))]),
-            ));
-        }
-        if first.tag() == KindTag::TextRun {
-            let words = first.raw_payload() as usize;
-            let mut vec = Vec::with_capacity(words * 2 - 1);
-            let run_bytes = slice.as_bytes();
-            let mut w_start = 0usize;
-            for (idx, &b) in run_bytes.iter().enumerate() {
-                if b == b' ' {
-                    if !vec.is_empty() {
-                        vec.push(Inline::Space);
-                    }
-                    vec.push(Inline::Str(text_from(slice.at(w_start..idx))));
-                    w_start = idx + 1;
-                }
-            }
-            if !vec.is_empty() {
-                vec.push(Inline::Space);
-            }
-            vec.push(Inline::Str(text_from(slice.at(w_start..))));
-            return Some((start_pos + 1, words * 2 - 2, Inlines(vec)));
-        }
+        return Some((
+            start_pos + 1,
+            0,
+            Inlines(vec![Inline::Str(text_from(slice))]),
+        ));
     }
     let cap = tokens
         .get(start_pos)
@@ -281,6 +260,7 @@ pub fn plain_cell_inlines(
 /// Returns the place where the scan ends and the number of `bump` steps above
 /// one for each token. The last text can end up to [`MAX_FAST_SCAN_TOKENS`] tokens after
 /// `range`.
+#[inline(never)]
 pub(super) fn scan_plain_inlines(
     tokens: &[Tok],
     input: &str,

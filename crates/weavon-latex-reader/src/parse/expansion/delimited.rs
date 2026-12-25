@@ -28,7 +28,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     ) -> R<Option<DelimitedMatch>> {
         self.split_text_runs();
         let place = self.next_place();
-        let failed = self.failed_delimiters.get(&delimiters.id);
+        let failed = self
+            .failed_delimiters
+            .get(delimiters.id)
+            .and_then(|slot| slot.as_ref());
         if failed.is_some_and(|places| places.contains(&place)) && !plain_scans() {
             return Ok(None);
         }
@@ -37,8 +40,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             Err(DelimiterMiss::End(places)) => {
                 if let Some(places) = places {
                     let last = self.tokens.len().min(*places.end());
-                    self.failed_delimiters
-                        .insert(delimiters.id, *places.start()..=last);
+                    if self.failed_delimiters.len() <= delimiters.id {
+                        self.failed_delimiters.resize(delimiters.id + 1, None);
+                    }
+                    if let Some(slot) = self.failed_delimiters.get_mut(delimiters.id) {
+                        *slot = Some(*places.start()..=last);
+                    }
                 }
                 Ok(None)
             }

@@ -759,7 +759,7 @@ struct SavedStream {
     state: ConditionalState,
     block_tokens: std::cell::OnceCell<Vec<u32>>,
     failed: Option<(usize, usize, usize)>,
-    delimiters: HashMap<usize, RangeInclusive<usize>>,
+    delimiters: Vec<Option<RangeInclusive<usize>>>,
 }
 
 /// The `\begin{NAME}` and the `\end{NAME}` tokens of the input.

@@ -212,6 +212,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
+    #[inline(never)]
     #[allow(
         clippy::too_many_arguments,
         reason = "internal zero-copy row scanner passing borrow state"
@@ -236,9 +237,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 return Ok(None);
             }
             pos = skip_table_ws(tokens, pos, false, steps, self.context)?;
-            if let Some((cell, next_pos, row_done)) =
-                try_single_token_cell(tokens, pos, input, extra_bumps)
-            {
+            if let Some((cell, next_pos, row_done)) = try_single_word_cell(tokens, pos, input) {
                 cells.push(cell);
                 pos = next_pos;
                 if row_done {
@@ -416,23 +415,13 @@ fn finish_row_terminator(tokens: &[Tok], mut pos: usize, cells: &[Cell]) -> Opti
 }
 
 #[inline]
-fn try_single_token_cell(
-    tokens: &[Tok],
-    pos: usize,
-    input: &str,
-    extra_bumps: &mut usize,
-) -> Option<(Cell, usize, bool)> {
+fn try_single_word_cell(tokens: &[Tok], pos: usize, input: &str) -> Option<(Cell, usize, bool)> {
     let tok = *tokens.get(pos)?;
-    if !tok.span.is_source() || !matches!(tok.tag(), KindTag::Letters | KindTag::TextRun) {
+    if !tok.span.is_source() || tok.tag() != KindTag::Letters {
         return None;
     }
     let mut next = pos + 1;
-    while tokens.get(next).is_some_and(|t| {
-        matches!(
-            t.tag(),
-            KindTag::Space | KindTag::Newline | KindTag::Comment
-        )
-    }) {
+    while tokens.get(next).is_some_and(|t| is_option_space(t.tag())) {
         next += 1;
     }
     let term = *tokens.get(next)?;
@@ -443,25 +432,9 @@ fn try_single_token_cell(
     };
     let s = tok.span.byte_start();
     let text = input.at(s..s + tok.span.len());
-    let inlines = if tok.tag() == KindTag::Letters {
-        vec![Inline::Str(text_from(text))]
-    } else {
-        let words = tok.raw_payload() as usize;
-        *extra_bumps += words * 2 - 2;
-        let mut vec = Vec::with_capacity(words * 2 - 1);
-        let mut iter = text.split(' ');
-        if let Some(first) = iter.next() {
-            vec.push(Inline::Str(text_from(first)));
-            for word in iter {
-                vec.push(Inline::Space);
-                vec.push(Inline::Str(text_from(word)));
-            }
-        }
-        vec
-    };
     Some((
         Cell {
-            content: vec![Block::Plain(inlines)],
+            content: vec![Block::Plain(vec![Inline::Str(text_from(text))])],
             ..Cell::default()
         },
         next_pos,

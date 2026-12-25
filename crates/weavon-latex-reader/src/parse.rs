@@ -4,6 +4,7 @@
 
 mod arguments;
 mod attempts;
+mod auto_id;
 mod block_probe;
 mod conditionals;
 mod definitions;
@@ -249,6 +250,8 @@ pub(crate) static COLD_HOOKS: ColdHooks = ColdHooks {
     expand_tokens: |p, tokens| Cold(p).expand_tokens(tokens),
     check_argument_slow: |p, name, skip| ColdRef(p).check_argument_slow(name, skip),
     command: |p, name, source, depth, out, until| Cold(p).command(name, source, depth, out, until),
+    accent: |p, accent, out| Cold(p).accent(accent, out),
+    auto_identifier_large: auto_id::auto_identifier_large,
     definition: |p, name, origin| Cold(p).definition(name, origin),
     is_active_definition: |p, name| ColdRef(p).is_active_definition(name),
     field_definition_name: |p| ColdRef(p).field_definition_name(),

@@ -334,10 +334,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     &mut |text| {
                         if title {
                             if (first
-                                || all_words
-                                    && !self
-                                        .titlecase_exclusions
-                                        .contains(text.as_str().to_lowercase().as_str()))
+                                || all_words && {
+                                    let lower = text.as_str().to_lowercase();
+                                    self.titlecase_exclusions
+                                        .binary_search_by(|s| s.as_str().cmp(lower.as_str()))
+                                        .is_err()
+                                })
                                 && let Some((index, ch)) =
                                     text.char_indices().find(|(_, ch)| ch.is_alphabetic())
                             {
