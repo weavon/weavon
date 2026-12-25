@@ -1,5 +1,3 @@
-/// Two-stack double-ended queue with O(1) amortized push/pop at both ends and
-/// O(1) random access, backed only by `Vec<T>`.
 #[derive(Debug)]
 #[cfg_attr(test, derive(Clone))]
 pub(super) struct Deque<T> {

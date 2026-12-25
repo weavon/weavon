@@ -84,7 +84,7 @@ pub enum DocxEditError {
 pub(super) type EditResult<T> = std::result::Result<T, Box<DocxEditError>>;
 
 impl DocxEditError {
-    #[cfg_attr(not(test), allow(dead_code, reason = "used in edit unit tests"))]
+    #[cfg(test)]
     pub(super) fn verify(part: Option<&str>, detail: impl Into<String>) -> Self {
         DocxEditError::Verify {
             part: part.map(str::to_owned),

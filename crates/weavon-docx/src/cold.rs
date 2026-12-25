@@ -1,5 +1,3 @@
-//! Compressed cold string and symbol tables unpacked lazily on first use.
-
 use std::fmt;
 use std::sync::OnceLock;
 use weavon_ast::slicing::SliceExt as _;

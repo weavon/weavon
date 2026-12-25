@@ -495,8 +495,6 @@ pub(crate) struct Source {
     pub(crate) uris: Vec<String>,
 }
 
-/// Reference lookup table backed by `HashMap<String, usize>` to share one map
-/// monomorphization with other string-indexed tables in the crate.
 #[derive(Debug, Default)]
 pub(crate) struct Sources {
     index: HashMap<String, usize>,
