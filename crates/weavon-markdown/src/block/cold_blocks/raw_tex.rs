@@ -129,11 +129,13 @@ pub(in super::super) fn raw_tex_commands(
         if let Some((from, to)) = space {
             blank_bytes(&mut parsed, from, to);
         }
-        parsed.push(if def_target || matches!(args, Some((Arguments::AfterSpace, _))) {
-            ' '
-        } else {
-            '\n'
-        });
+        parsed.push(
+            if def_target || matches!(args, Some((Arguments::AfterSpace, _))) {
+                ' '
+            } else {
+                '\n'
+            },
+        );
         let line_start = parsed.len();
         parsed.push_str(t);
         joined.push('\n');

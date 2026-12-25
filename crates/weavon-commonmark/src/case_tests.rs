@@ -802,7 +802,10 @@ fn short_html_comments_end_on_line_one() {
         options.strip_comments = strip_comments;
         let json = read_json_with("commonmark", input, options).unwrap();
         let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(doc["blocks"], expected, "{input:?} (strip={strip_comments})");
+        assert_eq!(
+            doc["blocks"], expected,
+            "{input:?} (strip={strip_comments})"
+        );
     }
 }
 
