@@ -335,6 +335,248 @@ fn an_unrelated_paragraph_in_an_equal_count_gap_stays_new() {
     );
 }
 
+#[test]
+fn short_single_token_edits_pair_by_position_alone_and_between_anchors() {
+    let edits = [
+        ("100", "105"),
+        ("$1,250.00", "$1,375.00"),
+        ("2025-12-01", "2026-01-15"),
+        ("v1.0", "v1.1"),
+        ("Draft", "Final"),
+        ("Introduction", "Overview"),
+        ("Recieved", "Received"),
+        ("Invoice", "Invoices"),
+        ("John Doe", "[REDACTED]"),
+        ("你好", "您好"),
+        ("二月", "三月"),
+        ("안녕하세요", "안녕하십니까"),
+        ("Text", ""),
+    ];
+    for (a, b) in edits {
+        let alone = run(&[p(a)], &[p(b)]);
+        assert_eq!(
+            (alone[0].kind, alone[0].fmt.as_str()),
+            ("Edited", a),
+            "alone: {a} -> {b}"
+        );
+        let anchored = run(&[p("X"), p(a), p("Y")], &[p("X"), p(b), p("Y")]);
+        assert_eq!(
+            (anchored[1].kind, anchored[1].fmt.as_str()),
+            ("Edited", a),
+            "anchored: {a} -> {b}"
+        );
+    }
+
+    let number_list = run(
+        &[
+            p("A"),
+            p("B"),
+            p("C"),
+            p("100"),
+            p("200"),
+            p("300"),
+            p("D"),
+            p("E"),
+        ],
+        &[
+            p("A"),
+            p("B"),
+            p("C"),
+            p("105"),
+            p("205"),
+            p("305"),
+            p("D"),
+            p("E"),
+        ],
+    );
+    assert_eq!(
+        (
+            number_list[3].kind,
+            number_list[4].kind,
+            number_list[5].kind
+        ),
+        ("Edited", "Edited", "Edited"),
+        "{number_list:?}"
+    );
+}
+
+#[test]
+fn whole_sequence_translation_pairs_by_position_and_keeps_swaps_accurate() {
+    let translated = run(
+        &[
+            p("Introduction").heading(1),
+            p("The weather is good today"),
+            p("Closing remarks here"),
+        ],
+        &[
+            p("Einführung").heading(1),
+            p("Das Wetter ist heute gut"),
+            p("Abschließende Bemerkungen hier"),
+        ],
+    );
+    let got: Vec<(&str, &str)> = translated
+        .iter()
+        .map(|r| (r.kind, r.fmt.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("Edited", "Introduction"),
+            ("Edited", "The weather is good today"),
+            ("Edited", "Closing remarks here"),
+        ]
+    );
+
+    let with_unchanged_year = run(
+        &[
+            p("Introduction").heading(1),
+            p("2026"),
+            p("The weather is good today"),
+            p("Sales grew in spring"),
+            p("Costs stayed low all year"),
+            p("Closing remarks here"),
+        ],
+        &[
+            p("Einführung").heading(1),
+            p("2026"),
+            p("Das Wetter ist heute gut"),
+            p("Umsatz wuchs im Frühling"),
+            p("Kosten blieben das ganze Jahr niedrig"),
+            p("Abschließende Bemerkungen hier"),
+        ],
+    );
+    let got: Vec<&str> = with_unchanged_year.iter().map(|r| r.kind).collect();
+    assert_eq!(
+        got,
+        [
+            "Edited",
+            "Unchanged",
+            "Edited",
+            "Edited",
+            "Edited",
+            "Edited"
+        ]
+    );
+
+    let swapped_whole = run(
+        &[p("alpha beta gamma delta"), p("one two three four")],
+        &[p("one two three five"), p("alpha beta gamma epsilon")],
+    );
+    assert_eq!(
+        (swapped_whole[0].kind, swapped_whole[0].fmt.as_str()),
+        ("Edited", "one two three four")
+    );
+    assert_eq!(
+        (swapped_whole[1].kind, swapped_whole[1].fmt.as_str()),
+        ("Edited", "alpha beta gamma delta")
+    );
+}
+
+#[test]
+fn paired_table_cells_keep_format_when_column_values_and_cell_prose_change() {
+    let src_rows = [
+        ["Item", "Price"],
+        ["Rent", "1000"],
+        ["Food", "2000"],
+        ["Power", "3000"],
+        ["Water", "4000"],
+        ["Notes", "Weather report for Monday"],
+    ];
+    let tree_rows = [
+        ["Item", "Price"],
+        ["Rent", "1100"],
+        ["Food", "2200"],
+        ["Power", "3300"],
+        ["Water", "4400"],
+        ["Notes", "Quarterly revenue grew"],
+    ];
+    let table_block = |rows: &[[&str; 2]]| {
+        let rows = rows
+            .iter()
+            .map(|cells| weavon_ast::Row {
+                attr: Attr::default(),
+                cells: cells
+                    .iter()
+                    .map(|text| weavon_ast::Cell {
+                        content: vec![block(&p(text))],
+                        ..Default::default()
+                    })
+                    .collect(),
+            })
+            .collect();
+        Block::Table(Box::new(weavon_ast::Table {
+            bodies: vec![weavon_ast::TableBody {
+                body: rows,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }))
+    };
+
+    let mut b = builder();
+    let body = b.body();
+    let cells: Vec<Cell> = (0..src_rows.len() as u32)
+        .flat_map(|r| (0..2u32).map(move |c| Cell::new(r, c)))
+        .collect();
+    let grid = Table::new(
+        vec![Length::twips(2000); 2],
+        vec![weavon_scene::Row::default(); src_rows.len()],
+        cells,
+        TableFormat::default(),
+    )
+    .unwrap();
+    let (table, stories) = b.table(body, grid).unwrap();
+    b.attach(TreePath::top(0), Attach::Table { table }).unwrap();
+    let mut paras = Vec::new();
+    for (r, row) in src_rows.iter().enumerate() {
+        for (c, text) in row.iter().enumerate() {
+            let word = (r * 2 + c) as u32;
+            let run = text_run(&b, text);
+            let para = para_of(&mut b, stories[word as usize], vec![run]);
+            paras.push(para);
+            let path = TreePath::top(0).child(
+                Slot::Cell {
+                    row: r as u32,
+                    col: c as u32,
+                },
+                0,
+            );
+            b.attach(path, pieces(para, 0..1)).unwrap();
+            b.attach_cell(TreePath::top(0), PandocCell::new(r as u32, c as u32), word)
+                .unwrap();
+        }
+    }
+    b.end_section(word_section()).unwrap();
+
+    let source_doc = doc(vec![table_block(&src_rows)]);
+    let built = b.finish(&source_doc);
+    assert!(built.faults.is_empty(), "{:?}", built.faults);
+    let filtered = doc(vec![table_block(&tree_rows)]);
+    let linked = link(&built.scene, &filtered, 1 << 30);
+
+    for (i, node) in linked.nodes().iter().enumerate() {
+        if let (Slot::Cell { row, col }, Some(_)) = (node.slot, node.inlines()) {
+            let placed = linked.placed(TreeIx::new(i as u32)).unwrap();
+            let expected_para = paras[row as usize * 2 + col as usize];
+            let got_para = placed
+                .format
+                .source()
+                .map(|s| match &built.scene.node(s).attach {
+                    Some(Attach::Paras { pieces }) => pieces.first().para,
+                    other => panic!("unexpected attach: {other:?}"),
+                });
+            assert_eq!(got_para, Some(expected_para), "cell ({row}, {col})");
+            if row > 0 && col == 1 {
+                assert!(
+                    matches!(placed.format, crate::Format::Edited { .. }),
+                    "cell ({row}, {col}) expected Edited, got {:?}",
+                    placed.format
+                );
+            }
+        }
+    }
+}
+
 fn boxed(box_text: &[&str]) -> (Pandoc, Built, DrawingId) {
     let mut b = builder();
     let body = b.body();
