@@ -8,6 +8,8 @@ use weavon_plugin_kit::doc::words;
 use weavon_plugin_kit::work::check_fuel;
 use weavon_plugin_sdk::Failure;
 
+use super::fuel::units_to_read;
+
 const MAX_NESTING: usize = 12;
 
 const MARKS: [char; 15] = [
@@ -46,7 +48,7 @@ impl Markdown {
         if is_plain(text) {
             return Ok(vec![Block::Para(words(text))]);
         }
-        check_fuel(0)?;
+        check_fuel(units_to_read(text))?;
         let sources = Sources::from_text(text);
         let document = self.reader.read(&sources, &self.options, &mut self.context);
         document

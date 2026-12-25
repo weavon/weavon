@@ -13,7 +13,7 @@ use std::mem::ManuallyDrop;
 
 use weavon_core::decode_text;
 use weavon_plugin_kit::read_all;
-use weavon_plugin_kit::work::Work;
+use weavon_plugin_kit::work::{Work, check_fuel};
 use weavon_plugin_sdk::{Failure, Input, Output};
 
 pub use score::{Outcome, Reading, Score, Thresholds};
@@ -184,6 +184,8 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let tag_lines = fuel::units_to_compare_tags(&text);
     work.spend(1, marks.price + tag_lines)?;
     let mut units = marks.units + tag_lines;
+    let counted = text.len() as u64 * fuel::UNITS_PER_COUNTED_BYTE;
+    check_fuel(units.saturating_sub(counted))?;
     // The run ends after the quiz, so it uses no fuel to release the tree and the quiz.
     let tree = if fuel::has_alias(&text, &work)? {
         let tree = ManuallyDrop::new(parse::tree(&text, fuel::alias_budget(&text, &work)?)?);

@@ -230,8 +230,8 @@ fn json_entries<T>(
         b'"' | b':' => 130,
         _ => 0,
     });
-    work.spend(1, marks.sum())?;
-    work.spend(text.len(), UNITS_PER_JSON_BYTE)?;
+    let units = marks.sum::<u64>() + text.len() as u64 * UNITS_PER_JSON_BYTE;
+    work.spend(1, units)?;
     let tape = parse_value(text, MAX_JSON_DEPTH).map_err(|_| Failure::Malformed)?;
     work.spend(tape.root().entries().count(), UNITS_PER_JSON_ENTRY)?;
     let entries = tape.root().entries();

@@ -387,7 +387,13 @@ fn run_with(entry: Entry, input: &Input, output: &mut Output) -> i32 {
 #[doc(hidden)]
 #[cfg(target_arch = "wasm32")]
 pub fn __run(entry: Entry) -> i32 {
-    run_with(entry, &Input::from_host(), &mut Output::default())
+    /// The fuel that a plugin can use before it asks the host for the first time.
+    const UNITS_TO_START: u64 = 300_000;
+    let input = Input::from_host();
+    if !has_fuel(UNITS_TO_START) {
+        return Failure::Limit.status();
+    }
+    run_with(entry, &input, &mut Output::default())
 }
 
 /// Exports `entry`, a function of type [`Entry`], as `weavon_plugin_run`

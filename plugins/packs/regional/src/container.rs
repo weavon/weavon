@@ -3,7 +3,7 @@ use std::io;
 use weavon_archive::cfb::{CfbArchive, CfbEntryKind, CfbError, CfbLimits};
 use weavon_core::Limits;
 use weavon_core::byte_source::ByteSource;
-use weavon_plugin_kit::work::Work;
+use weavon_plugin_kit::work::{Work, check_fuel};
 use weavon_plugin_sdk::{Failure, Input};
 
 use crate::{MAX_INPUT_BYTES, MAX_STREAM_BYTES, MAX_STREAMS, MAX_TOTAL_BYTES};
@@ -26,7 +26,10 @@ impl ByteSource for PluginSource<'_> {
         self.0.len()
     }
 
+    /// Asks for fuel before each read, because the archive reads each of its sectors and
+    /// each of its entries with one call.
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+        check_fuel(buf.len() as u64).map_err(|_| io::ErrorKind::QuotaExceeded)?;
         Ok(self.0.read_at(offset, buf)?)
     }
 }
@@ -95,7 +98,8 @@ impl<'a> Container<'a> {
 fn failure(error: CfbError) -> Failure {
     match error {
         CfbError::NotCompoundFile => Failure::UnknownFormat,
-        CfbError::Io { .. } => Failure::Input,
+        // The error does not tell if the host refused the read or had no fuel for it.
+        CfbError::Io { .. } => check_fuel(0).err().unwrap_or(Failure::Input),
         CfbError::InputTooLarge { .. }
         | CfbError::TooManyEntries { .. }
         | CfbError::TooDeep { .. }

@@ -51,8 +51,11 @@ const UNITS_PER_STAR: u64 = 900;
 /// text.
 const UNITS_PER_VALUE: u64 = 1_300;
 const UNITS_PER_VALUE_BYTE: u64 = 12;
-/// The measured fuel to read a byte that is not a space.
-const UNITS_PER_READ_LETTER: u64 = 300;
+/// The measured fuel to read a letter and a space.
+const UNITS_PER_READ_LETTER: u64 = 230;
+const UNITS_PER_READ_SPACE: u64 = 300;
+/// The part of these units that a byte takes before the parse, to decode and to count it.
+pub(super) const UNITS_PER_COUNTED_BYTE: u64 = 65;
 
 /// The measured fuel of the parts of the output with no text.
 const UNITS_PER_ROW: u64 = 5_000;
@@ -128,7 +131,7 @@ impl Marks {
                 _ => 0,
             };
             match byte {
-                b' ' => units -= UNITS_PER_READ_LETTER,
+                b' ' => units += UNITS_PER_READ_SPACE - UNITS_PER_READ_LETTER,
                 b'[' | b'{' => has_list = true,
                 b':' | b',' | b'\n' | b'\r' => {
                     price += units_of_long_text(at - start);
@@ -232,6 +235,14 @@ fn units_of_text(text: &str, needs_table: &Cell<bool>) -> u64 {
     }
     let words = 1 + text.bytes().filter(u8::is_ascii_whitespace).count();
     text.len() as u64 * UNITS_PER_BYTE + words as u64 * UNITS_PER_WORD
+}
+
+/// The fuel to read and to write `text`, with the fuel of the table of names when the
+/// text can be the first one to need it.
+pub(super) fn units_to_read(text: &str) -> u64 {
+    let needs_table = Cell::new(false);
+    let units = units_of_text(text, &needs_table);
+    units + u64::from(needs_table.get()) * entity::UNITS_PER_TABLE
 }
 
 fn units_of_markdown(text: &str, needs_table: &Cell<bool>) -> u64 {

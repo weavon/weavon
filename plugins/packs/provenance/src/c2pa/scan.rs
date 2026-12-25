@@ -15,6 +15,8 @@ const START_AT: u64 = 12;
 const UNITS_PER_BYTE: u64 = 1;
 const UNITS_PER_MOVE: u64 = 28;
 const MOVES_PER_COMPARISON: u64 = 2;
+/// The number of moves between two questions to the host.
+const UNASKED_MOVES: u64 = 4_000;
 const UNITS_PER_MATCH: u64 = 800;
 const MAX_MATCHES: usize = 1 << 12;
 /// The largest number of bytes of `1 0 obj <<...>> stream` before a store in a
@@ -72,6 +74,10 @@ impl<'i> Horspool<'i> {
             let from = (self.from - self.start).min(bytes.len() as u64) as usize;
             let mut end = from + last;
             while let Some(&byte) = bytes.get(end) {
+                if moves > UNASKED_MOVES {
+                    self.work.spend(1, moves * UNITS_PER_MOVE)?;
+                    moves = 0;
+                }
                 moves += 1;
                 let step = usize::from(steps[usize::from(byte)]);
                 if step > 0 {
