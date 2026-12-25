@@ -291,10 +291,9 @@ fn times_ratio(x: i64, n: i64, d: i64) -> (i64, i64) {
 }
 
 pub(crate) fn rounded_quotient(n: i64, d: i64) -> Option<i64> {
-    if d == 0 {
-        return None;
-    }
-    let quotient = (2 * n.abs() + d.abs()) / (2 * d.abs());
+    let [dividend, divisor] = [n, d].map(|number| u128::from(number.unsigned_abs()));
+    let quotient = (2 * dividend + divisor).checked_div(2 * divisor)?;
+    let quotient = i64::try_from(quotient).unwrap_or(i64::MAX);
     Some(if (n < 0) == (d < 0) {
         quotient
     } else {
