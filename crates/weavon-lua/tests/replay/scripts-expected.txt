@@ -1,11 +1,11 @@
 @@@ reader-sources 0
-{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"one"},{"t":"SoftBreak"},{"t":"Str","c":"two"},{"t":"SoftBreak"}]},{"t":"Para","c":[{"t":"Str","c":"in.txt=one"},{"t":"SoftBreak"},{"t":"Str","c":"two"},{"t":"SoftBreak"}]},{"t":"Para","c":[{"t":"Str","c":"72"},{"t":"Space"},{"t":"Str","c":"nil"},{"t":"Space"},{"t":"Str","c":"1"},{"t":"Space"},{"t":"Str","c":"table"},{"t":"Space"},{"t":"Str","c":"Sources"},{"t":"Space"},{"t":"Str","c":"s.lua"},{"t":"Space"},{"t":"Str","c":"ReaderOptions"}]}]}
+{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"one"},{"t":"SoftBreak"},{"t":"Str","c":"two"},{"t":"SoftBreak"}]},{"t":"Para","c":[{"t":"Str","c":"in.txt=one"},{"t":"SoftBreak"},{"t":"Str","c":"two"},{"t":"SoftBreak"}]},{"t":"Para","c":[{"t":"Str","c":"72"},{"t":"Space"},{"t":"Str","c":"nil"},{"t":"Space"},{"t":"Str","c":"1"},{"t":"Space"},{"t":"Str","c":"table"},{"t":"Space"},{"t":"Str","c":"Sources"},{"t":"Space"},{"t":"Str","c":"s.lua"},{"t":"Space"},{"t":"Str","c":"ReaderOptions"}]}]}
 @@@ reader-markdown 0
-{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Header","c":[1,["title",[],[]],[{"t":"Str","c":"Title"}]]},{"t":"Para","c":[{"t":"Emph","c":[{"t":"Str","c":"a"}]},{"t":"Space"},{"t":"Str","c":"and"},{"t":"Space"},{"t":"Quoted","c":[{"t":"DoubleQuote"},[{"t":"Str","c":"b"}]]}]}]}
+{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Header","c":[1,["title",[],[]],[{"t":"Str","c":"Title"}]]},{"t":"Para","c":[{"t":"Emph","c":[{"t":"Str","c":"a"}]},{"t":"Space"},{"t":"Str","c":"and"},{"t":"Space"},{"t":"Quoted","c":[{"t":"DoubleQuote"},[{"t":"Str","c":"b"}]]}]}]}
 @@@ reader-bytes 0
-{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"string"},{"t":"Space"},{"t":"Str","c":"8"},{"t":"Space"},{"t":"Str","c":"ReaderOptions"}]}]}
+{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"string"},{"t":"Space"},{"t":"Str","c":"8"},{"t":"Space"},{"t":"Str","c":"ReaderOptions"}]}]}
 @@@ reader-both 0
-{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"text"}]}]}
+{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"text"}]}]}
 @@@ reader-none 4
 s.lua does not contain a custom reader
 @@@ reader-reader-table 84
@@ -38,7 +38,7 @@ s.lua:1: at load
 stack traceback:
 	s.lua:1: in main chunk
 @@@ reader-globals 0
-{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"nil"},{"t":"Space"},{"t":"Str","c":"nil"},{"t":"Space"},{"t":"Str","c":"table"},{"t":"Space"},{"t":"Str","c":"nil"},{"t":"Space"},{"t":"Str","c":"function"}]}]}
+{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"nil"},{"t":"Space"},{"t":"Str","c":"nil"},{"t":"Space"},{"t":"Str","c":"table"},{"t":"Space"},{"t":"Str","c":"nil"},{"t":"Space"},{"t":"Str","c":"function"}]}]}
 @@@ writer-basic 0
 w:3 nil WriterOptions Heada bc
 @@@ writer-newline 0
