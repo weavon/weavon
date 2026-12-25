@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 
 use weavon_core::{Host, PureHost, Timestamp};
 use weavon_tex::{
-    Area, Border, Color, Config, Destination, DisplayItem, DisplayPage, Encoding, Engine, Graphic,
-    Halt, Limit, Limits, Link, Paper, Point, Scaled, Target,
+    Area, Border, BorderLine, Color, Config, Destination, DisplayItem, DisplayPage, Document,
+    Encoding, Engine, Graphic, Halt, ImageKind, Limit, Limits, Link, Outline, Paper, Place, Point,
+    Scaled, Target, View,
 };
 
 #[path = "../examples/support/display.rs"]
@@ -27,7 +28,11 @@ struct CaseHost;
 
 impl Host for CaseHost {
     fn read_regular_file(&mut self, path: &str, _: Option<usize>) -> io::Result<Vec<u8>> {
-        std::fs::read(cases().join(path))
+        let read = |folder: &str| std::fs::read(cases().with_file_name(folder).join(path));
+        match path {
+            "picture.eps" => Ok(b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 10 20 110 70\n".into()),
+            _ => read("cases").or_else(|_| read("pdf")),
+        }
     }
 
     fn current_time(&mut self) -> Timestamp {
@@ -102,6 +107,10 @@ const CATEGORIES: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\/
     \font\f=wvtext \f ";
 
 fn pages(bodies: &[&str]) -> Tested<Vec<DisplayPage>> {
+    Ok(run(bodies)?.0)
+}
+
+fn run(bodies: &[&str]) -> Tested<(Vec<DisplayPage>, Document)> {
     let ship = |body: &&str| format!(r"\setbox9\hbox{{{body}}}\ht9=0pt \dp9=0pt \shipout\box9 ");
     let bodies: String = bodies.iter().map(ship).collect();
     let mut host = CaseHost;
@@ -109,7 +118,7 @@ fn pages(bodies: &[&str]) -> Tested<Vec<DisplayPage>> {
     engine.push_text("test", format!("{CATEGORIES}{bodies}\\end"))?;
     let pages: Result<Vec<_>, _> = engine.display_pages().collect();
     assert_eq!(engine.diagnostics(), [], "{bodies}");
-    Ok(pages?)
+    Ok((pages?, engine.document().clone()))
 }
 
 fn page(body: &str) -> Tested<DisplayPage> {
@@ -229,6 +238,7 @@ fn a_link_of_hyperref_in_the_text_has_the_height_of_the_line() -> Tested<()> {
         border: Some(Border {
             width: 1.0,
             color: Color::Rgb([0.0, 1.0, 0.0]),
+            line: BorderLine::Solid,
         }),
     };
     assert_eq!(page.links, [expected]);
@@ -245,6 +255,7 @@ fn a_destination_of_hyperref_starts_at_the_first_corner() -> Tested<()> {
         let expected = Destination {
             name: "sec.1".into(),
             at: point(5.0, y),
+            view: View::Place { zoom: None },
         };
         assert_eq!(page.destinations, [expected]);
         assert_eq!(page.items, []);
@@ -309,8 +320,225 @@ fn a_transformation_moves_the_area_of_a_link() -> Tested<()> {
     let red = Border {
         width: 1.0,
         color: Color::Rgb([1.0, 0.0, 0.0]),
+        line: BorderLine::Solid,
     };
-    assert!(page.links.iter().all(|link| link.border == Some(red)));
+    assert!(
+        page.links
+            .iter()
+            .all(|link| link.border.as_ref() == Some(&red))
+    );
+    Ok(())
+}
+
+#[test]
+fn an_anchor_of_hypertex_is_a_link_or_a_destination() -> Tested<()> {
+    let tag = |tag: &str| format!(r"\special{{html:<{tag}>}}");
+    let [end, name] = [tag("/a"), tag(r#"a name="q""#)];
+    let [web, local] = [r"https://example.org/a\string#b", r"\string#q"]
+        .map(|to| tag(&format!(r#"a href="{to}""#)));
+    let page = page(&format!(
+        "{web}{RULE}{name}{RULE}{end}{RULE}{end}{RULE}{name}{local}{RULE}{end}{RULE}{end}"
+    ))?;
+    let link = |x: f64, width: f64, target| Link {
+        areas: vec![area(x, 2.0, width, 9.0)],
+        target,
+        border: None,
+    };
+    let links = [
+        link(0.0, 60.0, uri("https://example.org/a#b")),
+        link(80.0, 20.0, Target::Destination("q".into())),
+    ];
+    assert_eq!(page.links, links);
+    let places: Vec<_> = page.destinations.iter().map(|one| one.at).collect();
+    assert_eq!(places, [point(20.0, 0.0), point(80.0, 0.0)]);
+    assert!(
+        page.items
+            .iter()
+            .all(|item| matches!(item, DisplayItem::Graphic(_)))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_link_of_breakurl_has_one_area_for_each_line() -> Tested<()> {
+    let hyperref = |program: &str| format!(r"\special{{ps:SDict begin {program} end}}");
+    let part = |shift: &str| {
+        let start = hyperref(r"/BU.L (https://example.org/a\string\(b) def")
+            + &hyperref(r"/burl@bordercolor {0 1 1} def /burl@border {0 0 2} def")
+            + r"\lower2pt\hbox{"
+            + &hyperref("BU.SS")
+            + "}";
+        format!(
+            r"{start}{RULE}\raise7pt\hbox{{{}}}{shift}",
+            hyperref("BU.SE")
+        )
+    };
+    let next_line = r"\kern-40pt \lower12pt";
+    let lines = format!(
+        r"{}{}\hbox{{{}{}}}{RULE}",
+        part(""),
+        part(next_line),
+        part(""),
+        hyperref("BU.E")
+    );
+    let pages = pages(&[&lines, &part(""), "a"])?;
+    let parts = |page: &DisplayPage| -> Vec<_> {
+        page.links.iter().map(|link| link.areas.clone()).collect()
+    };
+    let expected = [area(-1.0, 3.0, 42.0, 11.0), area(-1.0, 15.0, 22.0, 11.0)];
+    assert_eq!(parts(&pages[0]), expected.map(|area| vec![area]));
+    assert_eq!(parts(&pages[1]), [vec![area(-1.0, 3.0, 22.0, 11.0)]]);
+    assert_eq!(pages[2].links, []);
+    for link in &pages[0].links {
+        assert_eq!(link.target, uri("https://example.org/a(b"));
+        let border = link.border.as_ref().ok_or("the link has a border")?;
+        assert_eq!(
+            (border.width, border.color),
+            (2.0, Color::Rgb([0.0, 1.0, 1.0]))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_marks_of_hyperref_give_the_outlines_and_the_information() -> Tested<()> {
+    let marks = [
+        r"[/Title (a \string\(b)/Author () /DOCINFO pdfmark",
+        r"[/Count -2/Dest (section.1) cvn/Title (\string\376\string\377\string\000A) /OUT pdfmark",
+        r"[/Count -0/Action <</Subtype/URI/URI(https://example.org)>>/Title (B) /OUT pdfmark",
+        r"[/Count 0/Dest (section.1.2) cvn/Title (C) /OUT pdfmark",
+        r"[/Dest (section.2) cvn/Title (D) /OUT pdfmark",
+        r"[/PageMode /UseOutlines/Page 2/View [/Fit] /DOCVIEW pdfmark",
+        r"[ {Catalog}<</Lang(en)>> /PUT pdfmark",
+    ];
+    let marks = marks.map(|mark| format!(r"\special{{ps:SDict begin {mark} end}}"));
+    let (pages, document) = run(&[&marks.concat()])?;
+    assert_eq!(pages[0].items, []);
+    assert_eq!(document.info_text("Title").as_deref(), Some("a (b"));
+    assert_eq!(document.catalog, "/PageMode /UseOutlines\n/Lang(en)\n");
+    let first = Place::Page {
+        number: 2,
+        view: "/Fit".into(),
+    };
+    assert_eq!(document.open_action, Some(Target::Destination(first)));
+    let outline = |title: &str, target, level, is_open| Outline {
+        title: title.into(),
+        target,
+        level,
+        is_open,
+        attributes: "".into(),
+    };
+    let section = |name: &str| Target::Destination(name.into());
+    let expected = [
+        outline("A", section("section.1"), 0, false),
+        outline("B", uri("https://example.org"), 1, true),
+        outline("C", section("section.1.2"), 1, true),
+        outline("D", section("section.2"), 0, true),
+    ];
+    assert_eq!(document.outlines, expected);
+    Ok(())
+}
+
+#[test]
+fn a_picture_of_dvips_has_its_part_and_its_size() -> Tested<()> {
+    const POINT_OF_PDF: f64 = 72.27 / 72.0;
+    let bounds = "llx=10 lly=20 urx=110 ury=70";
+    for (special, kind, part, size) in [
+        (
+            format!("PSfile=\"picture.eps\" {bounds} rwi=500 "),
+            ImageKind::PostScript,
+            [10.0, 20.0, 110.0, 70.0],
+            [50.0, 25.0],
+        ),
+        (
+            format!("psfile=picture.eps {bounds} rwi=500 rhi=1000 clip"),
+            ImageKind::PostScript,
+            [10.0, 20.0, 110.0, 70.0],
+            [50.0, 100.0],
+        ),
+        (
+            format!("psfile=picture.eps {bounds} rhi=1000"),
+            ImageKind::PostScript,
+            [10.0, 20.0, 110.0, 70.0],
+            [200.0, 100.0],
+        ),
+        (
+            "psfile=pages.pdf llx=1 lly=2 urx=31 ury=12".into(),
+            ImageKind::Pdf,
+            [1.0, 2.0, 31.0, 12.0],
+            [30.0, 10.0],
+        ),
+        (
+            "psfile=bitmap.png llx=0 lly=0 urx=1 ury=2 rwi=100".into(),
+            ImageKind::Png,
+            [0.0, 0.0, 1.0, 2.0],
+            [10.0, 20.0],
+        ),
+    ] {
+        let page = page(&format!(r"\kern3pt\lower2pt\hbox{{\special{{{special}}}}}"))?;
+        let [
+            DisplayItem::Image {
+                image,
+                at,
+                width,
+                height,
+            },
+        ] = &page.items[..]
+        else {
+            return Err(format!("{special}: {:?}", page.items).into());
+        };
+        assert_eq!((image.kind, *at), (kind, point(3.0, 2.0)), "{special}");
+        let is_near = |(found, expected): (f64, f64)| (found - expected).abs() < 1e-3;
+        assert!(
+            image.bounds.into_iter().zip(part).all(is_near),
+            "{special}: {image:?}"
+        );
+        let found = [width, height].map(|side| f64::from(side.0) / 65_536.0 / POINT_OF_PDF);
+        assert!(
+            found.into_iter().zip(size).all(is_near),
+            "{special}: {found:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_program_of_graphics_changes_the_directions() -> Tested<()> {
+    let change = |start: &str, change: &str| {
+        format!(
+            r"\special{{ps: {start}currentpoint currentpoint translate {change} neg exch neg exch translate}}"
+        )
+    };
+    let at_end = r"\special{pdf:dest (a)}";
+    let scaled = page(&format!(
+        r"\kern10pt{}\hbox to0pt{{\kern5pt\raise1pt\hbox{{{at_end}}}\hskip0pt minus1fil}}{}\kern1pt{at_end}",
+        change("", "2 -3 scale"),
+        change("", "1 2 div 1 -3 div scale")
+    ))?;
+    let turned = page(&format!(
+        r"\kern10pt{}\hbox to0pt{{\kern5pt\raise1pt\hbox{{{at_end}}}\hskip0pt minus1fil}}\special{{ps: currentpoint grestore moveto}}{at_end}{}",
+        change("gsave ", "90 neg rotate"),
+        change("gsave ", "45 neg rotate")
+    ))?;
+    let places = |page: &DisplayPage| {
+        page.destinations
+            .iter()
+            .map(|one| one.at)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(places(&scaled), [point(20.0, 3.0), point(11.0, 0.0)]);
+    assert_eq!(places(&turned), [point(9.0, -5.0), point(10.0, 0.0)]);
+    let scopes: String = turned
+        .items
+        .iter()
+        .map(|item| match item {
+            DisplayItem::Graphic(Graphic::Save) => 'q',
+            DisplayItem::Graphic(Graphic::Transform(_)) => 'c',
+            DisplayItem::Graphic(Graphic::Restore) => 'Q',
+            _ => '?',
+        })
+        .collect();
+    assert_eq!(scopes, "qcQqcQ");
     Ok(())
 }
 
@@ -359,8 +587,16 @@ fn a_special_with_no_known_meaning_stays_in_the_page() -> Tested<()> {
         "ps:: 1 setlinecap",
         "pdf:eann",
         "ps:SDict begin H.R end",
-        "ps:SDict begin [/Title (a) /DOCINFO pdfmark end",
+        "ps:SDict begin [/Title (a) /OBJ pdfmark end",
         "papersize=1in,0in",
+        "html:</a>",
+        "html:<img src=\"a.png\">",
+        "ps:SDict begin BU.SE end",
+        "ps: currentpoint grestore moveto",
+        "ps: currentpoint currentpoint translate 1 0 div 1 scale neg exch neg exch translate",
+        "psfile=missing.png llx=0 lly=0 urx=1 ury=1",
+        "psfile=bitmap.png hscale=50",
+        "psfile=bitmap.png llx=0 lly=0 urx=0 ury=1",
     ];
     let specials = texts.map(|text| format!(r"\kern1pt\special{{{text}}}"));
     let page = page(&specials.concat())?;
@@ -372,8 +608,8 @@ fn a_special_with_no_known_meaning_stays_in_the_page() -> Tested<()> {
             _ => Err("the page has only specials"),
         })
         .collect::<Result<_, _>>()?;
-    let places = [1.0, 2.0, 3.0, 4.0, 5.0].map(pt);
-    assert_eq!(found, places.into_iter().zip(texts).collect::<Vec<_>>());
+    let places = (1..).map(|place| pt(f64::from(place)));
+    assert_eq!(found, places.zip(texts).collect::<Vec<_>>());
     Ok(())
 }
 

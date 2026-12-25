@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use crate::budget::{Lease, Meter, MeteredVec};
 use crate::error::Halt;
+use crate::pdf::{Late, PdfNode};
 use crate::primitives::GlueParam;
 use crate::scaled::{Glue, Order, Scaled};
 use crate::token::{Shared, TokenList};
@@ -336,12 +337,22 @@ impl Language {
 
 #[derive(Debug, Clone)]
 pub(crate) enum Whatsit {
-    Special(TokenList),
+    Special(Late),
     Write(i32, TokenList),
     OpenOut(i32, Shared<u8>),
     CloseOut(i32),
     Language(Language),
     SavePosition,
+    Pdf(Held<PdfNode>),
+}
+
+impl Whatsit {
+    pub(crate) fn size(&self) -> Option<Rule> {
+        match self {
+            Whatsit::Pdf(node) => node.size(),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -570,6 +581,10 @@ impl Node {
             Node::Adjust(list) => list.level(),
             Node::Noad(noad) => noad.level(),
             Node::Choice(lists) => lists.iter().map(List::level).fold(0, usize::max),
+            Node::Whatsit(whatsit) => match &**whatsit {
+                Whatsit::Pdf(node) => node.level(),
+                _ => 0,
+            },
             Node::Char(_)
             | Node::Ligature(_)
             | Node::Kern(..)
@@ -577,7 +592,6 @@ impl Node {
             | Node::Penalty(_)
             | Node::Rule(_)
             | Node::Mark(_)
-            | Node::Whatsit(_)
             | Node::Math(..)
             | Node::Style(_) => 0,
         }

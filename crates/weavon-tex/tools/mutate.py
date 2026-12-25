@@ -319,7 +319,7 @@ FAULTS = [
         "T40",
         "a run that did not end saves a format",
         "format.rs",
-        "!self.ended || ",
+        "self.ended && ",
         "",
     ),
     (
@@ -396,15 +396,15 @@ FAULTS = [
         "T51",
         "a font in a format can have the name of a command",
         "format.rs",
-        "engine.names.is_font(name) && identifiers.insert(name)",
+        "engine.names.is_hidden(name) && identifiers.insert(name)",
         "identifiers.insert(name)",
     ),
     (
         "T52",
         "two fonts in a format can have the same name",
         "format.rs",
-        "engine.names.is_font(name) && identifiers.insert(name)",
-        "engine.names.is_font(name) && (identifiers.insert(name) || true)",
+        "engine.names.is_hidden(name) && identifiers.insert(name)",
+        "engine.names.is_hidden(name) && (identifiers.insert(name) || true)",
     ),
     (
         "T53",
@@ -495,7 +495,7 @@ FAULTS = [
         "T65",
         "the name of a font can end a paragraph",
         "execute.rs",
-        "&& !self.names.is_font(name)",
+        "&& !self.names.is_hidden(name)",
         "&& true",
     ),
     (
@@ -509,20 +509,20 @@ FAULTS = [
         "T67",
         "a display page does not pay for its parts",
         "display_list.rs",
-        "        self.engine.charge(items.len() + text)?;\n",
+        "        self.engine.charge(count + text)?;\n",
         "",
     ),
     (
         "T68",
         "a display page does not count as live bytes",
         "display_list.rs",
-        "_lease: self.engine.meter.lease(size)?,",
-        "_lease: self.engine.meter.lease(size.min(1))?,",
+        "        self.engine.meter.lease(size)\n",
+        "        self.engine.meter.lease(size.min(1))\n",
     ),
     (
         "T69",
         "a value of a special can have any number of values in each other",
-        "special.rs",
+        "values.rs",
         "let depth = depth.checked_sub(1)?;",
         "let depth = depth.max(2) - 1;",
     ),
@@ -533,10 +533,101 @@ FAULTS = [
         "if text.len() > MAX_SPECIAL_BYTES {",
         "if false {",
     ),
+    (
+        "T71",
+        "a form does not count as a box in a box",
+        "pdf/scan.rs",
+        "                let level = level + 1;\n",
+        "                let level = level - level;\n",
+    ),
+    (
+        "T72",
+        "the text of a literal does not count for the output",
+        "pdf/literal.rs",
+        "        self.add_output(text.len())?;\n",
+        "",
+    ),
+    (
+        "T73",
+        "a page tree with a loop has no end",
+        "pdf/pages.rs",
+        "if std::mem::replace(&mut seen[index], true) {",
+        "if seen[index] {",
+    ),
+    (
+        "T74",
+        "the values of a text of any length fit in the memory",
+        "values.rs",
+        "        self.meter.check_room(bytes * size_of::<Value>())\n",
+        "        Ok(())\n",
+    ),
+    (
+        "T75",
+        "a number of a literal has no range",
+        "canvas.rs",
+        "    Scaled(value.clamp(-max, max) as i32)\n",
+        "    Scaled(value as i64 as i32)\n",
+    ),
+    (
+        "T76",
+        "a picture can have no size",
+        "pdf/image.rs",
+        "sizes.iter().all(|size| Scaled::ZERO < *size)",
+        "sizes.iter().all(|size| Scaled::ZERO <= *size)",
+    ),
+    (
+        "T77",
+        "the program can end the PDF mode after the first page",
+        "pdf/mod.rs",
+        "        let fixed = *self.pdf.makes_pdf.get_or_insert(asked > 0);\n",
+        "        let fixed = *self.pdf.makes_pdf.insert(asked > 0);\n",
+    ),
+    (
+        "T78",
+        "the texts of a color stack do not count as live bytes",
+        "pdf/ship.rs",
+        "                values.outer.push(outer)?;\n",
+        "                let _ = values.outer.push(outer);\n",
+    ),
+    (
+        "T79",
+        "the text of a PDF object does not count for the output",
+        "pdf/ship.rs",
+        "        self.add_output(size_of::<PdfObject>() + contents.len() + entries)?;\n",
+        "",
+    ),
+    (
+        "T80",
+        "a run that has PDF objects saves a format",
+        "pdf/mod.rs",
+        "if !is_empty || *makes_pdf == Some(true) {",
+        "if false {",
+    ),
+    (
+        "T81",
+        "a program of graphics can end a scope that it did not start",
+        "display_list.rs",
+        "        let Some(left) = self.open_scopes.checked_sub(1) else {\n            return false;\n        };\n",
+        "        let left = self.open_scopes.saturating_sub(1);\n",
+    ),
+    (
+        "T82",
+        "each color stack starts each page",
+        "pdf/mod.rs",
+        "        if starts_page {\n",
+        "        if starts_page || true {\n",
+    ),
+    (
+        "T83",
+        "a word in a string ends an object of a PDF file",
+        "pdf/pages.rs",
+        "if !matches!(first, b'(' | b'/' | b'%')",
+        "if *first > 0",
+    ),
 ]
 
 # A line that is a complete statement and only pays or checks.
-GATE = re.compile(r"(?m)^( *)(?:\w+\.charge|require)(\(.*\))\?;\n")
+GATE = re.compile(r"(?m)^( *)(?:[\w.]+\.charge|require)(\(.*\))\?;\n")
 
 
 def replace_once(file: Path, old: str, new: str):
@@ -559,7 +650,7 @@ def hand_written() -> list:
 def gates() -> list:
     found = []
     known = {old.strip() for _, _, _, old, _ in FAULTS}
-    for file in sorted(Path(SRC).glob("*.rs")):
+    for file in sorted(Path(SRC).rglob("*.rs")):
         text = file.read_text(encoding="utf-8")
         for match in GATE.finditer(text):
             if match.group().strip() in known:
@@ -570,7 +661,7 @@ def gates() -> list:
             unused = match.expand(r"\1let _ = \2;\n")
             found.append(
                 (
-                    f"{file.name}:{line}",
+                    f"{file.relative_to(SRC)}:{line}",
                     match.group().strip(),
                     file,
                     lambda text, start=start, end=end, unused=unused: (

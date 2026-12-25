@@ -32,11 +32,11 @@ fn has_no_size(node: &Node) -> bool {
         | Node::Mark(_)
         | Node::Adjust(_)
         | Node::Penalty(_)
-        | Node::Whatsit(_)
         | Node::Kern(_, KernKind::Font) => true,
         Node::Discretionary(parts) => {
             parts.pre.is_empty() && parts.post.is_empty() && parts.replace == 0
         }
+        Node::Whatsit(whatsit) => whatsit.size().is_none(),
         Node::Math(_, width) | Node::Kern(width, _) => *width == Scaled::ZERO,
         Node::Glue(glue, _) => *glue == Glue::default(),
         Node::Leaders(leaders) => leaders.glue == Glue::default(),

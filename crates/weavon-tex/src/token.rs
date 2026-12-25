@@ -197,9 +197,10 @@ impl Token {
 pub(crate) enum Spelling {
     Control(Rc<str>),
     Active(char),
-    /// The name that `\the` gives for a font. It has the text of the name in the
-    /// last definition of the font, but no program can define it.
-    Font(Rc<str>),
+    /// A name that no program can define. `\the` gives such a name for a font,
+    /// with the text of the name in the last definition of the font.
+    /// `\pdfprimitive` gives such a name for a primitive.
+    Hidden(Rc<str>),
 }
 
 const NAME_OVERHEAD: usize = 96;
@@ -271,7 +272,11 @@ impl Names {
     }
 
     pub(crate) fn add_font(&mut self) -> Result<Name, Halt> {
-        self.add(Spelling::Font("inaccessible".into()))
+        self.add_hidden("inaccessible")
+    }
+
+    pub(crate) fn add_hidden(&mut self, text: &str) -> Result<Name, Halt> {
+        self.add(Spelling::Hidden(text.into()))
     }
 
     /// Gives the name of a font the text of the name `defined`, in the form that
@@ -279,10 +284,10 @@ impl Names {
     pub(crate) fn set_font_text(&mut self, font: Name, defined: Name) {
         let text = match self.spelling(defined) {
             Spelling::Control(text) if text.is_empty() => "FONT".into(),
-            Spelling::Control(text) | Spelling::Font(text) => text.clone(),
+            Spelling::Control(text) | Spelling::Hidden(text) => text.clone(),
             Spelling::Active(ch) => format!("FONT{ch}").into(),
         };
-        self.spellings[font.index()] = Spelling::Font(text);
+        self.spellings[font.index()] = Spelling::Hidden(text);
     }
 
     fn add(&mut self, spelling: Spelling) -> Result<Name, Halt> {
@@ -290,7 +295,7 @@ impl Names {
             return Err(Halt::Limit(Limit::Names));
         }
         let text = match &spelling {
-            Spelling::Control(text) | Spelling::Font(text) => text.len(),
+            Spelling::Control(text) | Spelling::Hidden(text) => text.len(),
             Spelling::Active(_) => 0,
         };
         self.meter.keep(text + NAME_OVERHEAD)?;
@@ -302,8 +307,8 @@ impl Names {
         &self.spellings[name.index()]
     }
 
-    pub(crate) fn is_font(&self, name: Name) -> bool {
-        matches!(self.spelling(name), Spelling::Font(_))
+    pub(crate) fn is_hidden(&self, name: Name) -> bool {
+        matches!(self.spelling(name), Spelling::Hidden(_))
     }
 
     pub(crate) fn save(&self, out: &mut Writer) -> Formatted<()> {
@@ -319,7 +324,7 @@ impl Names {
         self.par = Name(par as u32);
         for number in 0..count {
             match (self.spellings.get_mut(number), Spelling::load(input)?) {
-                (Some(Spelling::Font(known)), Spelling::Font(text)) => {
+                (Some(Spelling::Hidden(known)), Spelling::Hidden(text)) => {
                     self.meter.keep(text.len())?;
                     *known = text;
                 }
@@ -337,7 +342,7 @@ impl Names {
             }
         }
         require(self.spellings.len() == count)?;
-        require(!self.is_font(self.par))?;
+        require(!self.is_hidden(self.par))?;
         Ok(count)
     }
 }

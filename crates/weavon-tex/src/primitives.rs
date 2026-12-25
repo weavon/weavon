@@ -53,8 +53,21 @@ family! {
         EscapeHex "pdfescapehex"
         UnescapeHex "pdfunescapehex"
         FileSize "pdffilesize"
+        FileDate "pdffilemoddate"
+        FileDump "pdffiledump"
         CreationDate "pdfcreationdate"
         PdfTexRevision "pdftexrevision"
+        Banner "pdftexbanner"
+        Primitive "pdfprimitive"
+        ColorStackInit "pdfcolorstackinit"
+        PageReference "pdfpageref"
+        FormName "pdfxformname"
+        ImageBounds "pdfximagebbox"
+        FontResource "pdffontname"
+        FontObject "pdffontobjnum"
+        InsertHeight "pdfinsertht"
+        UniformDeviate "pdfuniformdeviate"
+        NormalDeviate "pdfnormaldeviate"
         Revision "eTeXrevision"
         Else "else"
         Or "or"
@@ -96,6 +109,9 @@ family! {
         IfCsName "ifcsname"
         IfFontChar "iffontchar"
         IfInCsName "ifincsname"
+        IfPrimitive "ifpdfprimitive"
+        IfAbsNum "ifpdfabsnum"
+        IfAbsDim "ifpdfabsdim"
     }
 }
 
@@ -193,6 +209,7 @@ family! {
         PdfUniqueResName "pdfuniqueresname"
         PdfGenToUnicode "pdfgentounicode"
         PdfDraftMode "pdfdraftmode"
+        PdfMoveChars "pdfmovechars"
         PdfOmitCharSet "pdfomitcharset"
         PdfOmitInfoDict "pdfomitinfodict"
         PdfOmitProcSet "pdfomitprocset"
@@ -235,6 +252,11 @@ family! {
         PdfLinkMargin "pdflinkmargin"
         PdfDestMargin "pdfdestmargin"
         PdfThreadMargin "pdfthreadmargin"
+        PdfFirstLineHeight "pdffirstlineheight"
+        PdfLastLineDepth "pdflastlinedepth"
+        PdfEachLineHeight "pdfeachlineheight"
+        PdfEachLineDepth "pdfeachlinedepth"
+        PdfIgnoredDimen "pdfignoreddimen"
     }
 }
 
@@ -444,6 +466,16 @@ family! {
         ShellEscape "pdfshellescape"
         LastXPosition "pdflastxpos"
         LastYPosition "pdflastypos"
+        LastObject "pdflastobj"
+        LastForm "pdflastxform"
+        LastImage "pdflastximage"
+        LastImagePages "pdflastximagepages"
+        LastImageDepth "pdflastximagecolordepth"
+        LastAnnotation "pdflastannot"
+        LastLink "pdflastlink"
+        ReturnValue "pdfretval"
+        RandomSeed "pdfrandomseed"
+        ElapsedTime "pdfelapsedtime"
         GroupLevel "currentgrouplevel"
         GroupType "currentgrouptype"
         IfLevel "currentiflevel"
@@ -486,6 +518,8 @@ family! {
         CloseIn "closein"
         Immediate "immediate"
         ParTokenName "partokenname"
+        SetRandomSeed "pdfsetrandomseed"
+        ResetTimer "pdfresettimer"
         Par "par"
         End "end"
         Dump "dump"
@@ -561,6 +595,7 @@ family! {
         Hyphen "-"
         Discretionary "discretionary"
         NoBoundary "noboundary"
+        QuitVMode "quitvmode"
         SetLanguage "setlanguage"
         BeginL "beginL"
         EndL "endL"
@@ -689,6 +724,16 @@ macro_rules! primitives {
                     rest -= $family::ALL.len();
                 )*
                 let _ = rest;
+                None
+            }
+
+            pub(crate) fn with_name(name: &str) -> Option<Primitive> {
+                $(
+                    let index = $family::NAMES.split('\n').position(|own| own == name);
+                    if let Some(code) = index.and_then(|index| $family::ALL.get(index)) {
+                        return Some(Primitive::$family(*code));
+                    }
+                )*
                 None
             }
 

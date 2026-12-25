@@ -154,11 +154,6 @@ impl Engine<'_> {
                 let value = value.coerced_int().clamp(*range.start(), *range.end());
                 return self.vars.set(var, Value::Int(value), true);
             }
-            // The engine makes no PDF file, so a package that tests this
-            // parameter has to use `\special`.
-            if var == IntParam::PdfOutput.into() {
-                value = Value::Int(0);
-            }
             return self.vars.set(var, value, global);
         }
         let primitive = match cmd {
@@ -322,7 +317,7 @@ impl Engine<'_> {
         self.scanning = outer;
         let name = token.and_then(Token::as_name);
         match name.map(|name| (name, self.spelling(name))) {
-            Some((_, Spelling::Font(_))) => {
+            Some((_, Spelling::Hidden(_))) => {
                 self.report_token(Problem::MissingControlSequence, token)?;
             }
             Some((name, _)) => return Ok(name),

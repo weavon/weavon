@@ -1,18 +1,22 @@
-//! The specials that describe the paper, a link or a destination.
+//! The specials that describe the paper, a link, a destination or a picture.
 //!
 //! - `papersize=WIDTH,HEIGHT` is a special of dvips.
-//! - `ps:SDict begin ... end` is a special of hyperref in the DVI mode. It has
-//!   an operation `pdfmark` or a PostScript procedure of hyperref, which is
-//!   `H.S`, `H.L`, `H.A` or `H.R`.
+//! - [`postscript`](crate::postscript) reads the programs in PostScript and the
+//!   pictures of dvips.
 //! - `pdf:bann`, `pdf:eann`, `pdf:ann` and `pdf:dest` are specials of dvipdfmx.
+//! - `html:<a href="...">`, `html:<a name="...">` and `html:</a>` are specials
+//!   of HyperTeX.
 
 use std::rc::Rc;
 
-use crate::color::{color_of, number};
+use crate::color::color_of;
 use crate::drawing::Color;
+use crate::pdf::Anchor;
+use crate::postscript::{Picture, postscript_mark, read_picture};
 use crate::scaled::Scaled;
 use crate::scan::UNITS;
 use crate::ship::rounded;
+use crate::values::{Value, all_values, entry};
 
 /// The size of the paper.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,17 +32,69 @@ pub struct Paper {
 pub enum Target {
     /// An address, for example `https://example.org`.
     Uri(Rc<str>),
-    /// The name of a [`Destination`](crate::Destination).
-    Destination(Rc<str>),
+    /// A place in this document.
+    Destination(Place),
+    /// A different file.
+    File {
+        /// The name of the file.
+        path: Rc<str>,
+        /// The place in the file.
+        place: Option<Place>,
+        /// Tells if a viewer opens a new window. `None` lets the viewer select.
+        new_window: Option<bool>,
+    },
+    /// The start of an article thread.
+    Thread {
+        /// The name of the file, or `None` for this document.
+        file: Option<Rc<str>>,
+        /// The identifier of the thread.
+        thread: Anchor,
+    },
+    /// The entries of a PDF dictionary with an action that the engine does not
+    /// know, as the program wrote them.
+    Action(Rc<str>),
+}
+
+/// A place in a document.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Place {
+    /// The identifier of a [`Destination`](crate::Destination).
+    Anchor(Anchor),
+    /// A page.
+    Page {
+        /// The number of the page. The first page is 1.
+        number: i32,
+        /// The view in the language of PDF, for example `/Fit`.
+        view: Rc<str>,
+    },
+}
+
+impl From<&str> for Place {
+    fn from(name: &str) -> Self {
+        Place::Anchor(name.into())
+    }
 }
 
 /// The line around the area of a [`Link`](crate::Link).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Border {
     /// The width of the line in points of PDF.
     pub width: f32,
     /// The color of the line.
     pub color: Color,
+    /// The form of the line.
+    pub line: BorderLine,
+}
+
+/// The form of the line of a [`Border`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum BorderLine {
+    /// A line around the area.
+    Solid,
+    /// The lengths of a dash and of a space in turn, in points of PDF.
+    Dashed(Rc<[f32]>),
+    /// A line only at the lower side.
+    Underline,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -74,6 +130,33 @@ pub(crate) enum Mark {
         depth: Scaled,
     },
     DestinationHere(Rc<str>),
+    OpenTarget(Target),
+    OpenName(Rc<str>),
+    CloseAnchor,
+    UrlAddress(Rc<str>),
+    UrlBorder(Option<Border>),
+    UrlStart,
+    UrlEnd,
+    UrlClose,
+    Outline {
+        title: Rc<str>,
+        target: Target,
+        count: i32,
+    },
+    Information(Rc<str>),
+    Catalog(Rc<str>),
+    FirstView {
+        mode: Option<Rc<str>>,
+        place: Option<Place>,
+    },
+    /// The new directions of `x` and `y`, which go right and up, around the
+    /// current point.
+    Directions {
+        directions: [f64; 4],
+        starts_scope: bool,
+    },
+    EndScope,
+    Picture(Picture),
 }
 
 /// It limits the memory for the values of one special.
@@ -92,39 +175,29 @@ pub(crate) fn read_mark(text: &str) -> Option<Mark> {
     if let Some(operation) = text.strip_prefix("pdf:") {
         return pdf_mark(operation.trim_ascii());
     }
-    let program = text.strip_prefix("ps:SDict begin ")?.strip_suffix(" end")?;
-    postscript_mark(program.trim_ascii())
+    if let Some(tag) = text.strip_prefix("html:") {
+        return html_mark(tag.trim_ascii());
+    }
+    if let Some(program) = text.strip_prefix("ps:") {
+        return postscript_mark(program);
+    }
+    read_picture(text).map(Mark::Picture)
 }
 
-/// hyperref puts the corner lower than the height of the line by this size.
-const HEIGHT_MARGIN: f64 = 2.0;
-
-fn postscript_mark(program: &str) -> Option<Mark> {
-    if let Some(values) = program.strip_prefix('[') {
-        let values = all_values(values.strip_suffix("pdfmark")?)?;
-        let (Value::Name(kind), values) = values.split_last()? else {
-            return None;
-        };
-        return match *kind {
-            "ANN" => link_form(values).map(Mark::Link),
-            "DEST" => entry(values, &["Dest"])?.to_text().map(Mark::Destination),
-            _ => None,
-        };
+fn html_mark(tag: &str) -> Option<Mark> {
+    if tag == "</a>" {
+        return Some(Mark::CloseAnchor);
     }
-    let above = |size: &str, moves_destination| {
-        let height = size.trim_ascii().parse::<f64>().ok()? - HEIGHT_MARGIN;
-        height.is_finite().then_some(Mark::EndAbove {
-            height,
-            moves_destination,
-        })
-    };
-    match program {
-        "H.S" => Some(Mark::Start),
-        "H.R" => Some(Mark::End),
-        _ => match program.strip_suffix("H.L") {
-            Some(size) => above(size, false),
-            None => above(program.strip_suffix("H.A")?, true),
-        },
+    let attribute = tag.strip_prefix("<a ")?.strip_suffix('>')?;
+    let (key, value) = attribute.trim_ascii().split_once('=')?;
+    let value = value.strip_prefix('"')?.strip_suffix('"')?;
+    match key {
+        "name" => Some(Mark::OpenName(value.into())),
+        "href" => Some(Mark::OpenTarget(match value.strip_prefix('#') {
+            Some(name) => Target::Destination(name.into()),
+            None => Target::Uri(value.into()),
+        })),
+        _ => None,
     }
 }
 
@@ -182,221 +255,152 @@ fn read_size(text: &str) -> Option<Scaled> {
     is_size.then(|| rounded(size))
 }
 
-#[derive(Debug, Clone, PartialEq)]
-enum Value<'a> {
-    Name(&'a str),
-    Text(String),
-    Number(f64),
-    List(Vec<Value<'a>>),
-    Dictionary(Vec<Value<'a>>),
-    Other,
-}
-
-impl<'a> Value<'a> {
-    fn as_dictionary(&self) -> Option<&[Value<'a>]> {
-        match self {
-            Value::Dictionary(values) => Some(values),
-            _ => None,
-        }
-    }
-
-    fn to_text(&self) -> Option<Rc<str>> {
-        match self {
-            Value::Text(text) => Some(text.as_str().into()),
-            Value::Name(name) => Some((*name).into()),
-            _ => None,
-        }
-    }
-}
-
-fn entry<'v, 'a>(values: &'v [Value<'a>], names: &[&str]) -> Option<&'v Value<'a>> {
-    let (pairs, _) = values.as_chunks::<2>();
-    pairs.iter().find_map(|pair| match pair {
-        [Value::Name(name), value] if names.contains(name) => Some(value),
-        _ => None,
-    })
-}
-
-fn link_form(values: &[Value]) -> Option<LinkForm> {
+pub(crate) fn link_form(values: &[Value]) -> Option<LinkForm> {
     if entry(values, &["Subtype"]) != Some(&Value::Name("Link")) {
         return None;
     }
-    let target = match entry(values, &["Dest"]) {
-        Some(name) => Target::Destination(name.to_text()?),
-        None => {
-            let action = entry(values, &["Action", "A"])?.as_dictionary()?;
-            match entry(action, &["URI"]) {
-                Some(address) => Target::Uri(address.to_text()?),
-                None if entry(action, &["S", "Subtype"]) == Some(&Value::Name("GoTo")) => {
-                    Target::Destination(entry(action, &["D", "Dest"])?.to_text()?)
-                }
-                None => return None,
-            }
-        }
-    };
-    let numbers = |names: &[&str]| -> Option<Vec<f64>> {
-        let Value::List(values) = entry(values, names)? else {
-            return None;
+    Some(LinkForm {
+        target: target_of(values)?,
+        border: border_of(values),
+    })
+}
+
+pub(crate) fn target_of(values: &[Value]) -> Option<Target> {
+    match entry(values, &["Action", "A"]) {
+        Some(Value::Dictionary(action)) => action_target(action),
+        // The operation `pdfmark` can have the entries of the action in the
+        // list of the annotation.
+        Some(Value::Name(kind)) => target_of_kind(kind, values),
+        _ => place_of_values(values).map(Target::Destination),
+    }
+}
+
+pub(crate) fn action_target(action: &[Value]) -> Option<Target> {
+    match entry(action, &["S", "Subtype"]) {
+        Some(Value::Name(kind)) => target_of_kind(kind, action),
+        _ => entry(action, &["URI"])?.to_text().map(Target::Uri),
+    }
+}
+
+fn target_of_kind(kind: &str, values: &[Value]) -> Option<Target> {
+    let file = || {
+        let file = entry(values, &["F", "File"])?;
+        let path = match file.as_dictionary() {
+            Some(names) => entry(names, &["UF", "F"])?,
+            None => file,
         };
-        let numbers = values.iter().map_while(|value| match value {
-            Value::Number(number) => Some(*number),
-            _ => None,
+        path.to_text()
+    };
+    Some(match kind {
+        "URI" => Target::Uri(entry(values, &["URI"])?.to_text()?),
+        "GoTo" => Target::Destination(place_of_values(values)?),
+        "GoToR" | "Launch" => Target::File {
+            path: file()?,
+            place: place_of_values(values),
+            new_window: match entry(values, &["NewWindow"]) {
+                Some(Value::Boolean(new_window)) => Some(*new_window),
+                _ => None,
+            },
+        },
+        _ => return None,
+    })
+}
+
+pub(crate) fn place_of_values(values: &[Value]) -> Option<Place> {
+    /// PDF counts the pages of a different file from zero.
+    fn page_after(number: f64) -> i32 {
+        (number as i32).saturating_add(1)
+    }
+    if let Some(Value::Number(number)) = entry(values, &["Page"]) {
+        let view = match entry(values, &["View"]) {
+            Some(Value::List(view)) => text_of_view(view),
+            _ => "/Fit".into(),
+        };
+        return Some(Place::Page {
+            number: *number as i32,
+            view,
         });
-        Some(numbers.collect())
+    }
+    match entry(values, &["Dest", "D"])? {
+        Value::List(place) => match &place[..] {
+            [Value::Number(number), view @ ..] => Some(Place::Page {
+                number: page_after(*number),
+                view: text_of_view(view),
+            }),
+            _ => None,
+        },
+        name => name.to_text().map(|name| Place::Anchor(Anchor::Name(name))),
+    }
+}
+
+fn text_of_view(view: &[Value]) -> Rc<str> {
+    let words = view.iter().map(|value| match value {
+        Value::Name(name) => format!("/{name}"),
+        Value::Number(number) => number.to_string(),
+        _ => "null".to_owned(),
+    });
+    words.collect::<Vec<_>>().join(" ").into()
+}
+
+/// Reads the line around a link. A link of PDF has a black border of one point
+/// when the program gives none.
+pub(crate) fn border_of(values: &[Value]) -> Option<Border> {
+    let list = |value: &Value| match value {
+        Value::List(values) => {
+            let numbers = values.iter().map_while(|value| match value {
+                Value::Number(number) => Some(*number),
+                _ => None,
+            });
+            numbers.collect()
+        }
+        _ => Vec::new(),
     };
-    // A link of PDF has a black border of one point when the file gives none.
-    let width = match numbers(&["Border"]).as_deref() {
-        Some([_, _, width, ..]) => *width as f32,
-        _ => 1.0,
-    };
-    let color = numbers(&["Color", "C"]).and_then(|numbers| color_of(&numbers));
-    let border = Border {
+    let mut width = 1.0;
+    let mut line = BorderLine::Solid;
+    if let Some(Value::List(border)) = entry(values, &["Border"])
+        && let [_, _, Value::Number(asked), rest @ ..] = &border[..]
+    {
+        width = *asked as f32;
+        line = dashes(&rest.first().map(list).unwrap_or_default());
+    }
+    if let Some(Value::Dictionary(style)) = entry(values, &["BS"]) {
+        if let Some(Value::Number(asked)) = entry(style, &["W"]) {
+            width = *asked as f32;
+        }
+        line = match entry(style, &["S"]) {
+            Some(Value::Name("D")) => {
+                let lengths = entry(style, &["D"]).map(list);
+                dashes(&lengths.unwrap_or_else(|| vec![DEFAULT_DASH]))
+            }
+            Some(Value::Name("U")) => BorderLine::Underline,
+            _ => BorderLine::Solid,
+        };
+    }
+    let color = entry(values, &["Color", "C"]).map(list);
+    let color = color.and_then(|numbers| color_of(&numbers));
+    (width > 0.0).then(|| Border {
         width,
         color: color.unwrap_or(Color::BLACK),
-    };
-    Some(LinkForm {
-        target,
-        border: (width > 0.0).then_some(border),
+        line,
     })
 }
 
-fn all_values(text: &str) -> Option<Vec<Value<'_>>> {
-    const MAX_DEPTH: usize = 8;
-    let mut reader = Reader { rest: text };
-    let values = reader.values("", MAX_DEPTH)?;
-    reader.rest.is_empty().then_some(values)
-}
+/// The dash of a border that asks for dashes and gives no lengths.
+const DEFAULT_DASH: f64 = 3.0;
 
-struct Reader<'a> {
-    rest: &'a str,
-}
-
-impl<'a> Reader<'a> {
-    fn values(&mut self, end: &str, depth: usize) -> Option<Vec<Value<'a>>> {
-        let depth = depth.checked_sub(1)?;
-        let mut values = Vec::new();
-        loop {
-            self.rest = self.rest.trim_ascii_start();
-            if self.rest.is_empty() || !end.is_empty() && self.rest.starts_with(end) {
-                self.rest = self.rest.strip_prefix(end)?;
-                return Some(values);
-            }
-            values.extend(self.value(depth)?);
-        }
+fn dashes(lengths: &[f64]) -> BorderLine {
+    if !lengths.iter().any(|length| *length > 0.0) {
+        return BorderLine::Solid;
     }
-
-    fn skips(&mut self, start: &str) -> bool {
-        let rest = self.rest.strip_prefix(start);
-        self.rest = rest.unwrap_or(self.rest);
-        rest.is_some()
-    }
-
-    fn value(&mut self, depth: usize) -> Option<Option<Value<'a>>> {
-        let value = if self.skips("<<") {
-            Value::Dictionary(self.values(">>", depth)?)
-        } else if self.skips("[") {
-            Value::List(self.values("]", depth)?)
-        } else if self.skips("(") {
-            Value::Text(self.string()?)
-        } else if self.skips("<") {
-            let (digits, rest) = self.rest.split_once('>')?;
-            self.rest = rest;
-            Value::Text(hexadecimal(digits)?)
-        } else if self.skips("/") {
-            Value::Name(self.word())
-        } else {
-            let word = self.word();
-            match word {
-                "" => return None,
-                "true" | "false" | "null" => Value::Other,
-                _ if word.starts_with('@') => Value::Other,
-                _ => match number(word) {
-                    Some(number) => Value::Number(number),
-                    None => return Some(None),
-                },
-            }
-        };
-        Some(Some(value))
-    }
-
-    fn word(&mut self) -> &'a str {
-        let is_end = |ch: char| ch.is_ascii_whitespace() || "()<>[]{}/%".contains(ch);
-        let end = self.rest.find(is_end).unwrap_or(self.rest.len());
-        let (word, rest) = self.rest.split_at(end);
-        self.rest = rest;
-        word
-    }
-
-    fn string(&mut self) -> Option<String> {
-        let mut text = Vec::new();
-        let mut depth = 1;
-        let bytes = self.rest.as_bytes();
-        let mut at = 0;
-        loop {
-            let byte = *bytes.get(at)?;
-            at += 1;
-            match byte {
-                b'(' => depth += 1,
-                b')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        self.rest = self.rest.get(at..)?;
-                        return Some(text_of(text));
-                    }
-                }
-                b'\\' => {
-                    let (escaped, size) = escape(bytes.get(at..)?)?;
-                    text.extend(escaped);
-                    at += size;
-                    continue;
-                }
-                _ => {}
-            }
-            text.push(byte);
-        }
-    }
-}
-
-fn escape(bytes: &[u8]) -> Option<(Option<u8>, usize)> {
-    let digits = bytes.iter().take(3);
-    let digits = digits.take_while(|byte| matches!(byte, b'0'..=b'7'));
-    let (code, size) = digits.fold((0_u32, 0), |(code, size), digit| {
-        (code * 8 + u32::from(digit - b'0'), size + 1)
-    });
-    if size > 0 {
-        return Some((Some(code as u8), size));
-    }
-    let byte = match *bytes.first()? {
-        b'\n' => return Some((None, 1)),
-        b'n' => b'\n',
-        b'r' => b'\r',
-        b't' => b'\t',
-        b'b' => 0x08,
-        b'f' => 0x0c,
-        byte => byte,
-    };
-    Some((Some(byte), 1))
-}
-
-fn hexadecimal(digits: &str) -> Option<String> {
-    let digits = digits.chars().filter(|ch| !ch.is_ascii_whitespace());
-    let digits: Vec<u8> = digits
-        .map(|ch| Some(ch.to_digit(16)? as u8))
-        .collect::<Option<_>>()?;
-    let bytes = digits
-        .chunks(2)
-        .map(|pair| pair[0] * 16 + pair.get(1).unwrap_or(&0));
-    Some(text_of(bytes.collect()))
-}
-
-fn text_of(bytes: Vec<u8>) -> String {
-    String::from_utf8(bytes).unwrap_or_else(|error| {
-        error
-            .as_bytes()
+    // The lengths of an odd list change from a dash to a space each time that
+    // the list starts again.
+    let lengths = lengths.repeat(1 + lengths.len() % 2);
+    BorderLine::Dashed(
+        lengths
             .iter()
-            .map(|byte| char::from(*byte))
-            .collect()
-    })
+            .map(|length| length.max(0.0) as f32)
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -434,16 +438,30 @@ mod tests {
 
     #[test]
     fn a_link_has_the_border_of_pdf() {
-        let border = |width, color| Some(Border { width, color });
+        let bordered = |width, color, line| Some(Border { width, color, line });
+        let border = |width, color| bordered(width, color, BorderLine::Solid);
+        let dashed = |lengths: &[f32]| {
+            let line = BorderLine::Dashed(lengths.into());
+            bordered(1.0, Color::BLACK, line)
+        };
         for (entries, expected) in [
             ("", border(1.0, Color::BLACK)),
             ("/Border[0 0 0]", None),
             ("/Border[0 0 2]/C[0.5]", border(2.0, Color::Gray(0.5))),
             (
-                "/Border[0 0 1[3 3]]/C[1 0 0]",
+                "/Border[0 0 1[0 0]]/C[1 0 0]",
                 border(1.0, Color::Rgb([1.0, 0.0, 0.0])),
             ),
             ("/Border[0 0 -1]", None),
+            ("/Border[0 0 1[3 2]]", dashed(&[3.0, 2.0])),
+            ("/Border[0 0 1[3]]", dashed(&[3.0, 3.0])),
+            ("/BS<</S/D/W 1>>", dashed(&[3.0, 3.0])),
+            ("/BS<</S/D/D[4 1]>>", dashed(&[4.0, 1.0])),
+            (
+                "/BS<</S/U/W 2>>",
+                bordered(2.0, Color::BLACK, BorderLine::Underline),
+            ),
+            ("/BS<</W 0>>", None),
             ("/C[1 0]", border(1.0, Color::BLACK)),
         ] {
             let text = format!("pdf:ann <</Subtype/Link/Dest(a){entries}>>");
@@ -462,13 +480,34 @@ mod tests {
 
     #[test]
     fn a_target_can_be_an_action_or_a_destination() {
+        let page = |number, view: &str| Place::Page {
+            number,
+            view: view.into(),
+        };
+        let file = |place, new_window| {
+            Some(Target::File {
+                path: "b.pdf".into(),
+                place,
+                new_window,
+            })
+        };
         for (entries, target) in [
             ("/Dest/a", Some(Target::Destination("a".into()))),
             ("/Dest(a)", Some(Target::Destination("a".into()))),
             ("/A<</S/GoTo/D(a)>>", Some(Target::Destination("a".into()))),
-            ("/A<</S/GoToR/D(a)/F(b.pdf)>>", None),
-            ("/A<</S/Launch/F(b)>>", None),
-            ("/Dest[3 /Fit]", None),
+            ("/A<</S/GoToR/D(a)/F(b.pdf)>>", file(Some("a".into()), None)),
+            (
+                "/A<</S/GoToR/D[3/XYZ null 5 0]/F<</F(b.pdf)>>/NewWindow true>>",
+                file(Some(page(4, "/XYZ null 5 0")), Some(true)),
+            ),
+            ("/A<</S/Launch/F(b.pdf)>>", file(None, None)),
+            ("/Dest[3 /Fit]", Some(Target::Destination(page(4, "/Fit")))),
+            (
+                "/A/GoToR/File(b.pdf)/Page 2/View[/FitH 7]",
+                file(Some(page(2, "/FitH 7")), None),
+            ),
+            ("/A<</S/GoToR/D(a)>>", None),
+            ("/A<</S/Named/N/NextPage>>", None),
             ("", None),
         ] {
             assert_eq!(target_of(entries), target, "{entries}");

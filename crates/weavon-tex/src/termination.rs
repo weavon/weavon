@@ -147,7 +147,7 @@ fn each_short_program_ends_at_its_last_step() {
 #[test]
 fn an_endless_loop_of_each_primitive_ends() {
     on_a_small_stack(|| {
-        const STARTS: [&str; 7] = [
+        const STARTS: [&str; 8] = [
             "",
             r"\count0=",
             r"\skip0=",
@@ -155,15 +155,17 @@ fn an_endless_loop_of_each_primitive_ends() {
             r"\the",
             r"\font\x=",
             r"\edef\x{",
+            r"\shipout\hbox{",
         ];
         const OPERANDS: [&str; 4] = ["", "0", "{", "=1pt "];
         let mut runs = 0;
-        Primitive::try_each(|name, _| {
+        Primitive::try_each(|name, primitive| {
+            let mode = i32::from(matches!(primitive, Primitive::PdfMode(_)));
             for (start, operand) in STARTS
                 .iter()
                 .flat_map(|start| OPERANDS.iter().map(move |operand| (start, operand)))
             {
-                let program = format!(r"\def\q{{\{name}{operand}\q}}{start}\q");
+                let program = format!(r"\pdfoutput={mode} \def\q{{\{name}{operand}\q}}{start}\q");
                 run(&program, with_steps(5_000));
                 runs += 1;
             }
@@ -176,12 +178,13 @@ fn an_endless_loop_of_each_primitive_ends() {
 
 #[test]
 fn each_endless_program_stops_at_its_limit() {
-    const PROGRAMS: [(&str, Limit); 22] = [
+    const PROGRAMS: [(&str, Limit); 26] = [
         (r"\def\a{\a}\a", Limit::Steps),
         (r"\def\a{\expandafter\a}\a", Limit::Steps),
         (r"\def\a{\afterassignment\a\count0=1 }\a", Limit::Steps),
         (r"\def\a{\uppercase{\a}}\a", Limit::Steps),
         (r"\def\a#1{\a{#1}}\a x", Limit::Steps),
+        (r"\def\a{\pdfprimitive\a}\a", Limit::Steps),
         (r"\def\a{\iftrue\expandafter\a\fi}\a", Limit::Steps),
         (r"\def\a{\a\a}\a", Limit::InputDepth),
         (r"\input self ", Limit::InputDepth),
@@ -190,6 +193,7 @@ fn each_endless_program_stops_at_its_limit() {
         (r"\def\a{x\a}\csname\a", Limit::PendingTokens),
         (r"\def\a{x\a}\input \a", Limit::PendingTokens),
         (r"\def\a{\aftergroup x\a}{\a", Limit::PendingTokens),
+        (r"\pdfoutput=1 \def\a{\pdfliteral{\a}}\a", Limit::InputDepth),
         (
             r"\def\a{1pt \a}\parshape 2000000000 \a",
             Limit::PendingTokens,
@@ -202,6 +206,14 @@ fn each_endless_program_stops_at_its_limit() {
         (r"\def\a{\ifnum\a}\a", Limit::Nesting),
         (r"\def\a{\undefined\a}\a", Limit::Problems),
         (r"\def\a{\message{x}\a}\a", Limit::OutputBytes),
+        (
+            r"\pdfoutput=1 \def\a{\immediate\pdfobj{x}\a}\a",
+            Limit::OutputBytes,
+        ),
+        (
+            r"\pdfoutput=1 \def\a{\setbox0\hbox{}\pdfxform0 \a}\a",
+            Limit::LiveBytes,
+        ),
     ];
     for (program, limit) in PROGRAMS {
         assert_eq!(run(program, small()).1, Some(limit), "{program}");
@@ -258,6 +270,11 @@ fn the_default_nesting_is_safe_on_the_stack_of_a_thread() {
             r"\def\a{\pdfmdfivesum{\a}}\a",
             r"\def\a{\leftmarginkern\a}\a",
             r"\def\a{\fontdimen\a}\dimen0=\a",
+            r"\def\a{\pdfcolorstackinit{\a}}\a",
+            r"\def\a{\pdfximagebbox\a}\a",
+            r"\def\a{\pdfuniformdeviate\a}\a",
+            r"\def\a{\pdfpageref\a}\a",
+            r"\def\a{\pdffiledump{\a}}\a",
         ] {
             let (_, limit) = run(program, Limits::default());
             assert_eq!(limit, Some(Limit::Nesting), "{program}");
@@ -267,7 +284,7 @@ fn the_default_nesting_is_safe_on_the_stack_of_a_thread() {
 
 fn nested_boxes(body: &str, levels: usize) -> String {
     format!(
-        r"\input fonts.inc \def\x{{#}}\def\a{{\setbox0{body}\advance\count1 1
+        r"\pdfoutput=1 \input fonts.inc \def\x{{#}}\def\a{{\setbox0{body}\advance\count1 1
           \ifnum\count1<{levels} \expandafter\a\fi}}\a\showbox0 \shipout\box0 "
     )
 }
@@ -286,6 +303,7 @@ fn the_default_nesting_of_boxes_is_safe_on_the_stack_of_a_thread() {
             (r"\hbox{$\box0$}", 2),
             (r"\hbox{$\left(\box0\right)^{\box0}$}", 4),
             (r"\vbox{\halign{#\cr\box0\cr}}", 4),
+            (r"\hbox{\pdfxform0 \pdfrefxform\pdflastxform}", 2),
         ] {
             let levels = most / lists - 1;
             let program = nested_boxes(body, levels);

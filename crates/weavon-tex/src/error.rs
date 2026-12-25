@@ -163,6 +163,15 @@ problems! {
     ExtraFence "Extra \\middle or \\right"
     BadSpecial "Incorrect \\special for a drawing, a color or a character"
     NeedsPdfMode "The command is only for the PDF mode of pdfTeX"
+    LatePdfOutput "\\pdfoutput can only change before the first page"
+    MissingObject "The object of the PDF file does not exist"
+    BadPdfOperand "Incorrect or missing operand of a command of the PDF mode"
+    BadColorStack "Unknown color stack, or a missing action for it"
+    EmptyColorStack "The color stack has no color to pop"
+    BadImage "The engine cannot read the picture"
+    UnbalancedSave "\\pdfsave and \\pdfrestore do not agree"
+    UnbalancedLink "\\pdfendlink without \\pdfstartlink"
+    MarkInForm "A link, an annotation or a destination cannot be in a form"
     ErrorMessage "\\errmessage"
 }
 

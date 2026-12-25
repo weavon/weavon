@@ -86,10 +86,15 @@
 \def\pgfsys@color@cmy@fill#1#2#3{\pgfsys@color@cmyk@fill{#1}{#2}{#3}{0}}
 \def\pgfsys@color@cmy#1#2#3{\pgfsys@color@cmyk{#1}{#2}{#3}{0}}
 \def\pgfsys@color@reset{\pgfsysprotocol@literal{reset\space}}
+% In the PDF mode the text also has the color of the operations.
 \def\pgfsys@color@unstacked#1{%
   \begingroup
     \weavon@rgb{color}{#1}%
-    \special{color rgb \weavon@color}%
+    \ifnum\pdfoutput>0
+      \pgfsys@invoke{\weavon@color RG \weavon@color rg }%
+    \else
+      \special{color rgb \weavon@color}%
+    \fi
   \endgroup
   \pgfsys@color@reset}
 

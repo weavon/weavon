@@ -364,6 +364,7 @@ impl Engine<'_> {
             Node::Kern(width, _) | Node::Math(_, width) => *width,
             Node::Box(boxed) => boxed.width,
             Node::Rule(rule) => rule.width,
+            Node::Whatsit(whatsit) => whatsit.size().map_or(Scaled::ZERO, |size| size.width),
             _ => Scaled::ZERO,
         }
     }

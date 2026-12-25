@@ -1,0 +1,17 @@
+\input setup.inc
+\chardef\a=\pdfcolorstackinit direct{1 1 1 rg}
+\chardef\b=\pdfcolorstackinit page{0 1 1 rg}
+\chardef\c=\pdfcolorstackinit page page{0 1 1 RG}
+\chardef\d=\pdfcolorstackinit {0 1 .5 RG}
+\say{\meaning\a\meaning\b\meaning\c\meaning\d}
+\setbox3\hbox{F\pdfcolorstack0 push{.5 g}G\pdfcolorstack\b push{.6 g}H}\pdfxform3
+\shipout\hbox{A\pdfcolorstack\a push{1 0 0 rg}B\pdfcolorstack\b push{0 0 1 rg}C\pdfcolorstack\c push{0 1 1 RG 0 0 3 3 re S}D\pdfcolorstack\d push{0 0 4 4 re f}E\pdfrefxform\pdflastxform F}
+\shipout\hbox{A\pdfcolorstack\a pop B\pdfcolorstack\b pop C\pdfcolorstack\c pop D\pdfcolorstack\d pop E}
+\shipout\hbox{A\pdfcolorstack0 push{0 1 0 rg}D\pdfcolorstack0 current E\pdfcolorstack0 set{0 0 1 rg}F\vrule width 2pt height 3pt}
+\shipout\hbox{G\pdfcolorstack0 pop H}
+\setbox1\hbox{\pdfcolorstack0 push{1 g}\pdfcolorstack0 set{2 g}\pdfcolorstack0 pop\pdfcolorstack0 current}\showbox1
+\noindent some words \pdfcolorstack0 push{1 0 0 rg}and a red text that goes over more than one page because the page is short,
+with many lines and still more lines, and more lines, and more lines, and the last lines are here, and
+they are more, and these are on the second page of the text\pdfcolorstack0 pop{} and black again \par
+\vfil\penalty-10000
+\end

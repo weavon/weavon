@@ -583,9 +583,16 @@ fn initial_scalar(table: usize, index: usize) -> i32 {
         const PIXEL: usize = DimenParam::PdfPxDimen as usize;
         const LEFT: usize = DimenParam::PdfHOrigin as usize;
         const TOP: usize = DimenParam::PdfVOrigin as usize;
+        const IGNORED: usize = DimenParam::PdfIgnoredDimen as usize;
+        const FIRST_HEIGHT: usize = DimenParam::PdfFirstLineHeight as usize;
+        const LAST_DEPTH: usize = DimenParam::PdfLastLineDepth as usize;
+        const EACH_HEIGHT: usize = DimenParam::PdfEachLineHeight as usize;
+        const EACH_DEPTH: usize = DimenParam::PdfEachLineDepth as usize;
+        const IGNORED_DIMEN: i32 = -1000 * 65_536;
         match index {
             PIXEL => BIG_POINT,
             LEFT | TOP => INCH,
+            IGNORED | FIRST_HEIGHT | LAST_DEPTH | EACH_HEIGHT | EACH_DEPTH => IGNORED_DIMEN,
             _ => 0,
         }
     } else {

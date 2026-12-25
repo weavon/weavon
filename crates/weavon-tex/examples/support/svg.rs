@@ -1,10 +1,11 @@
-//! Writes a page as SVG. `tools/draw.py` adds the outlines of the glyphs.
+//! Writes a page as SVG. `tools/draw.py` adds the outlines of the glyphs. A page
+//! of a PDF file is a gray rectangle.
 
 use std::fmt::{Result, Write};
 
 use weavon_tex::{
-    Color, Drawing, Engine, FillRule, Gradient, Graphic, Ink, Item, LineCap, LineJoin, Matrix,
-    Page, Paint, Point, Scaled, Segment, Shading, Tiles,
+    Color, DisplayItem, DisplayPage, Drawing, FillRule, Gradient, Graphic, ImageKind, Ink, LineCap,
+    LineJoin, Matrix, Paint, Point, Scaled, Segment, Shading, TextRun, Tiles,
 };
 
 const POINT: f64 = 65_536.0;
@@ -84,8 +85,7 @@ struct Scope {
     open_elements: usize,
 }
 
-struct Svg<'a, 'h> {
-    engine: &'a Engine<'h>,
+struct Svg {
     text: String,
     ink: Ink,
     ids: usize,
@@ -93,7 +93,7 @@ struct Svg<'a, 'h> {
     outer: Vec<Scope>,
 }
 
-impl Svg<'_, '_> {
+impl Svg {
     fn new_id(&mut self) -> usize {
         self.ids += 1;
         self.ids
@@ -104,23 +104,58 @@ impl Svg<'_, '_> {
             .push_str(&"</g>\n".repeat(self.scope.open_elements));
     }
 
-    fn item(&mut self, item: &Item) -> Result {
+    fn items(&mut self, items: &[DisplayItem]) -> Result {
+        items.iter().try_for_each(|item| self.item(item))
+    }
+
+    fn item(&mut self, item: &DisplayItem) -> Result {
         match item {
-            Item::Glyph { font, code, at } => {
-                let Some(info) = self.engine.font_info(*font) else {
-                    return Ok(());
-                };
-                let (x, y, size) = (points(at.x), points(at.y), points(info.size) / 1000.0);
-                let (name, ink) = (&info.name, inked("fill", self.ink));
-                let place = matrix([size, 0.0, 0.0, -size, x, y]);
+            DisplayItem::Text(run) => self.run(run),
+            DisplayItem::Special { .. } | DisplayItem::Literal { .. } => Ok(()),
+            DisplayItem::Graphic(graphic) => self.graphic(graphic),
+            DisplayItem::Image {
+                image,
+                at,
+                width,
+                height,
+            } => {
+                if image.kind == ImageKind::Pdf {
+                    return self.rectangle(*at, *width, *height, "fill=\"silver\"");
+                }
+                let [x, y, width, height] = [at.x, at.y - *height, *width, *height].map(points);
                 writeln!(
                     self.text,
-                    "<use href=\"#{name}-{code}\" {ink} transform=\"{place}\"/>"
+                    "<image href=\"{}\" x=\"{x}\" y=\"{y}\" width=\"{width}\" \
+                     height=\"{height}\" preserveAspectRatio=\"none\"/>",
+                    image.path
                 )
             }
-            Item::Special { .. } => Ok(()),
-            Item::Graphic(graphic) => self.graphic(graphic),
+            DisplayItem::Form { form, at } => {
+                let black = Ink {
+                    color: Color::Gray(0.0),
+                    opacity: 1.0,
+                };
+                let ink = std::mem::replace(&mut self.ink, black);
+                let (x, y) = (points(at.x), points(at.y));
+                writeln!(self.text, "<g transform=\"translate({x} {y})\">")?;
+                self.items(&form.items)?;
+                self.ink = ink;
+                writeln!(self.text, "</g>")
+            }
         }
+    }
+
+    fn run(&mut self, run: &TextRun) -> Result {
+        let (y, size) = (points(run.baseline), points(run.font.size) / 1000.0);
+        let (name, ink) = (&run.font.name, inked("fill", self.ink));
+        run.glyphs.iter().try_for_each(|glyph| {
+            let place = matrix([size, 0.0, 0.0, -size, points(glyph.x), y]);
+            let code = glyph.code;
+            writeln!(
+                self.text,
+                "<use href=\"#{name}-{code}\" {ink} transform=\"{place}\"/>"
+            )
+        })
     }
 
     fn graphic(&mut self, graphic: &Graphic) -> Result {
@@ -191,6 +226,7 @@ impl Svg<'_, '_> {
             Some(fill) => {
                 let paint = match &fill.paint {
                     Paint::Ink(ink) => inked("fill", *ink),
+                    Paint::Resource(_) => "fill=\"silver\"".to_owned(),
                     Paint::Tiles { tiles, opacity } => {
                         let id = self.tiles(tiles)?;
                         format!("fill=\"url(#i{id})\" fill-opacity=\"{opacity}\"")
@@ -313,13 +349,16 @@ impl Svg<'_, '_> {
     }
 }
 
-pub(crate) fn page_svg(engine: &Engine, page: &Page, width: f64, height: f64) -> String {
+pub(crate) fn page_svg(page: &DisplayPage, default_width: f64, default_height: f64) -> String {
+    let (width, height) = match page.paper {
+        Some(paper) => (points(paper.width), points(paper.height)),
+        None => (default_width, default_height),
+    };
     let black = Ink {
         color: Color::Gray(0.0),
         opacity: 1.0,
     };
     let mut svg = Svg {
-        engine,
         text: String::new(),
         ink: black,
         ids: 0,
@@ -329,12 +368,7 @@ pub(crate) fn page_svg(engine: &Engine, page: &Page, width: f64, height: f64) ->
         },
         outer: Vec::new(),
     };
-    if page
-        .items()
-        .iter()
-        .try_for_each(|item| svg.item(item))
-        .is_ok()
-    {
+    if svg.items(&page.items).is_ok() {
         svg.close();
     }
     let [print_width, print_height] = [width, height].map(|size| size * 72.0 / INCH);

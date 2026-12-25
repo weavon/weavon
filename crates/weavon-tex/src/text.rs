@@ -66,7 +66,7 @@ impl Engine<'_> {
                 self.write_command(out, "csname")?;
                 self.write_command(out, "endcsname")
             }
-            Spelling::Control(text) | Spelling::Font(text) => self.write_command(out, text),
+            Spelling::Control(text) | Spelling::Hidden(text) => self.write_command(out, text),
         }
     }
 
@@ -86,7 +86,7 @@ impl Engine<'_> {
         match self.spelling(name) {
             Spelling::Active(_) => Ok(()),
             Spelling::Control(text) if self.is_symbol(text) => Ok(()),
-            Spelling::Control(_) | Spelling::Font(_) => out.write_char(' '),
+            Spelling::Control(_) | Spelling::Hidden(_) => out.write_char(' '),
         }
     }
 

@@ -15,6 +15,7 @@ use crate::node::{
     LeaderItem, LeaderKind, Leaders, Ligature, List, Margin, Mark, MathEdge, Node, Nodes, Rule,
     Whatsit,
 };
+use crate::pdf::Late;
 use crate::primitives::{GlueParam, Primitive};
 use crate::scaled::{Glue, Order, Scaled};
 use crate::scan::MAX_REGISTER;
@@ -91,6 +92,7 @@ records! {
     Language { number left_min right_min }
     Leaders { kind glue item }
     Level { letters level }
+    Late { at_ship_out text }
     Ligature { glyph original left_boundary right_boundary }
     Mark { class text }
     PatternNode { letter sibling child levels }
@@ -126,7 +128,7 @@ choices! {
         8 Discretionary(parts) 9 Mark(mark) 10 Insert(insert) 11 Adjust(list)
         12 Whatsit(whatsit) 13 Math(edge, size)
     }
-    Spelling { 0 Control(text) 1 Active(ch) 2 Font(text) }
+    Spelling { 0 Control(text) 1 Active(ch) 2 Hidden(text) }
     Scalars { 0 Count 1 Dimen }
     Glues { 0 Skip 1 MuSkip }
     Lists { 0 Toks }

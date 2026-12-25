@@ -157,6 +157,7 @@ fn box_height(node: &Node) -> Option<(Scaled, Scaled)> {
     match node {
         Node::Box(boxed) => Some((boxed.height, boxed.depth)),
         Node::Rule(rule) => Some((rule.height, rule.depth)),
+        Node::Whatsit(whatsit) => whatsit.size().map(|size| (size.height, size.depth)),
         _ => None,
     }
 }
@@ -178,6 +179,14 @@ impl PageBuilder {
             marks: BTreeMap::new(),
             output: None,
         }
+    }
+
+    pub(crate) fn insert_height(&self, class: u32) -> Scaled {
+        let insert = self
+            .inserts
+            .iter()
+            .find(|insert| u32::from(insert.class) == class);
+        insert.map_or(Scaled::ZERO, |insert| insert.size)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -310,6 +319,14 @@ impl Engine<'_> {
             Node::Insert(insert) => {
                 let insert = insert.clone();
                 self.add_insert(&insert)?;
+                None
+            }
+            Node::Whatsit(_) if has_boxes => {
+                if let Some((height, depth)) = box_height(node) {
+                    let mut heights = self.page.heights();
+                    heights.add(height, depth);
+                    self.page.set_heights(heights);
+                }
                 None
             }
             _ => None,

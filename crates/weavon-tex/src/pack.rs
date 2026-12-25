@@ -105,6 +105,7 @@ fn outer_size(node: &Node) -> Option<(Rule, Scaled)> {
             },
             Scaled::ZERO,
         ),
+        Node::Whatsit(whatsit) => (whatsit.size()?, Scaled::ZERO),
         _ => return None,
     })
 }
