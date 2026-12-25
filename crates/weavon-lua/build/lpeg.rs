@@ -43,6 +43,7 @@ fn patches(name: &str) -> Patches {
         "lpvm.c" => LPVM_C,
         "lpcap.c" => LPCAP_C,
         "lpcap.h" => LPCAP_H,
+        "lpvm.h" => LPVM_H,
         _ => &[],
     }
 }
@@ -886,6 +887,11 @@ const LPVM_C: Patches = &[
         "      case ISpan: {\n        for (; s < e; s++) {\n          WEAVON_POLL(L);\n",
     ),
 ];
+
+const LPVM_H: Patches = &[(
+    "#define utf_to(inst)\t(((inst)->i.aux2.key << 8) | (inst)->i.aux1)\n",
+    "#define utf_to(inst)\t(((inst)->i.aux2.key * 256) | (inst)->i.aux1)\n",
+)];
 
 const LPCAP_H: Patches = &[(
     "  int reclevel;  /* recursion level */\n} CapState;\n",

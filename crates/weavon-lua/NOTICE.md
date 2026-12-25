@@ -83,7 +83,8 @@ the copy. The files in `lpeg-1.1.0/` stay unchanged.
   that began the walk.
 - `getfirst` adds no byte above `UCHAR_MAX` to the first set of an
   `lpeg.utfR` range. For a negative code point, `codeutftree` can store such
-  a first byte (`lpcode.c`).
+  a first byte (`lpcode.c`). `utf_to` multiplies this byte, because C does
+  not define the left shift of a negative number (`lpvm.h`).
 - The captures of a match also stop with the Lua error "subcapture nesting
   too deep" when the C stack of the thread has less than
   `WEAVON_LPEG_RESERVE` bytes left (`lpcap.c`). String and substitution
