@@ -334,6 +334,38 @@ fn xml_close_tag_span() {
 }
 
 #[test]
+fn xml_mismatched_tag_names_the_open_element_after_wide_characters() {
+    for (format, open, inner, close) in [
+        ("jats", "<article><body><p>", "i", "p"),
+        ("docbook", "<article><para>", "b", "para"),
+        ("fb2", "<FictionBook><body><section><p>", "b", "p"),
+    ] {
+        for text in [
+            "ee",
+            "éé",
+            "😀é",
+            "漢字漢字",
+            "é\né é\n",
+            "<b>é</b>é",
+            "\u{feff}é",
+        ] {
+            let before = format!("{open}{text}<{inner}>x");
+            let error = read(format, &format!("{before}</{close}>"), &mut Context::pure())
+                .unwrap_err()
+                .to_string();
+            let line = before.matches('\n').count() + 1;
+            let column = before.rsplit('\n').next().unwrap().chars().count() + 3;
+            assert!(
+                error.ends_with(&format!(
+                    "{line}:{column}: mismatched end tag: expected </{inner}>, found </{close}>"
+                )),
+                "{format} {text:?} {error}"
+            );
+        }
+    }
+}
+
+#[test]
 fn xml_entity_span() {
     for format in ["jats", "bits"] {
         let error = read(format, "<p>&hellip;</p>", &mut Context::pure()).unwrap_err();
