@@ -995,7 +995,7 @@ mod tests {
     }
 
     #[test]
-    fn native_zero_rowspan_stops_at_each_row_group() {
+    fn zero_rowspan_stops_at_each_row_group() {
         use weavon_core::CompatMode;
 
         let input = r#"<table>
@@ -1013,11 +1013,10 @@ mod tests {
             let mut context = Context::pure().with_compat(mode);
             read_html(input, SOURCE_NAME, &ReaderOptions::default(), &mut context).unwrap()
         };
-        let compat = read(input, CompatMode::Pandoc3_14);
-        let [Block::Table(table)] = compat.blocks.as_slice() else {
-            panic!("expected a table");
-        };
-        assert_eq!(table.bodies[0].body[0].cells[0].row_span, 1);
+        assert_eq!(
+            read(input, CompatMode::Pandoc3_14),
+            read(&explicit, CompatMode::Pandoc3_14)
+        );
         assert_eq!(
             read(input, CompatMode::Native),
             read(&explicit, CompatMode::Native)

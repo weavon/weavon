@@ -916,8 +916,63 @@ mod tests {
         TEX_STEPS.with(std::cell::Cell::get)
     }
 
-    // Each `\ref` reads the bracket groups up to the last `{`, which has no
-    // end, so each command fails. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives one `Str`.
+    #[test]
+    fn raw_tex_keeps_command_before_unclosed_brace_and_allows_line_break_after_begin() {
+        let raw = |text: &str| Inline::raw_inline(Format::new("tex"), weavon_ast::Text::new(text));
+        assert_eq!(
+            inlines(r"\ref{a", &[Extension::RawTex]),
+            vec![raw(r"\ref"), word("{a")]
+        );
+        assert_eq!(
+            inlines(r"\ref{a}{b", &[Extension::RawTex]),
+            vec![raw(r"\ref{a}"), word("{b")]
+        );
+        assert_eq!(
+            inlines(r"\ref12.5{[", &[Extension::RawTex]),
+            vec![raw(r"\ref12.5"), word("{[")]
+        );
+        assert_eq!(
+            inlines("\\begin\n{equation}a\\end{equation}", &[Extension::RawTex]),
+            vec![raw("\\begin\n{equation}a\\end{equation}")]
+        );
+        assert_eq!(
+            inlines(
+                "\\begin\n\n{equation}a\\end{equation}",
+                &[Extension::RawTex]
+            ),
+            vec![
+                word(r"\begin"),
+                Inline::SoftBreak,
+                word(r"{equation}a\end{equation}")
+            ]
+        );
+    }
+
+    #[test]
+    fn math_trim_keeps_outer_newlines_and_pads_trailing_backslash() {
+        let math = |kind, text: &str| Inline::Math(kind, weavon_ast::Text::new(text));
+        assert_eq!(
+            inlines("$$\na\n$$", &[Extension::TexMathDollars]),
+            vec![math(MathType::DisplayMath, "\na\n")]
+        );
+        assert_eq!(
+            inlines("$$ \n a \n $$", &[Extension::TexMathDollars]),
+            vec![math(MathType::DisplayMath, "\na\n")]
+        );
+        assert_eq!(
+            inlines("$$\n a \n b \n$$", &[Extension::TexMathDollars]),
+            vec![math(MathType::DisplayMath, "\na \n b\n")]
+        );
+        assert_eq!(
+            inlines(r"$a\\$", &[Extension::TexMathDollars]),
+            vec![math(MathType::InlineMath, r"a\\ ")]
+        );
+        assert_eq!(
+            inlines(r"\(a\\\)", &[Extension::TexMathSingleBackslash]),
+            vec![math(MathType::InlineMath, r"a\\ ")]
+        );
+    }
+
     #[test]
     fn a_failed_reference_does_not_scan_its_brackets_again() {
         let nested = |count: usize| format!("{}x]{{", r"\ref[".repeat(count));
@@ -929,9 +984,10 @@ mod tests {
             )
         };
         let digits = |count: usize| format!("{}x]{}{{", r"\ref[".repeat(count), "1".repeat(count));
+        let raw = |text: &str| Inline::raw_inline(Format::new("tex"), weavon_ast::Text::new(text));
         assert_eq!(
             inlines(&nested(2), &[Extension::RawTex]),
-            vec![word(r"\ref[\ref[x]{")]
+            vec![raw(r"\ref"), word("["), raw(r"\ref[x]"), word("{")]
         );
         for family in [nested, run, digits] {
             let (small, large) = (
