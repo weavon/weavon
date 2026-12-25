@@ -21,6 +21,11 @@ mod properties {
     pub(crate) mod flags;
     pub(crate) mod source;
 }
+#[path = "src/grapheme"]
+mod grapheme {
+    pub(crate) mod classes;
+    pub(crate) mod source;
+}
 
 use std::collections::{BTreeSet, HashMap};
 use std::iter::once;
@@ -162,6 +167,12 @@ fn properties() -> io::Result<String> {
     value_table("RUNS", "VALUES", |c| {
         let code = u32::from(c);
         (source::script(code) as u16) << flags::BITS | source::flags_of(code)
+    })
+}
+
+fn grapheme() -> io::Result<String> {
+    run_table("GRAPHEME_BREAK", |c| {
+        usize::from(grapheme::source::class_of(u32::from(c)))
     })
 }
 
@@ -316,6 +327,7 @@ fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
     for file in [
         "bidi/classes.rs",
+        "grapheme",
         "nfc",
         "properties",
         "runs.rs",
@@ -327,6 +339,7 @@ fn main() -> io::Result<()> {
         env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("OUT_DIR is missing"))?,
     );
     fs::write(out.join("bidi.rs"), bidi()?)?;
+    fs::write(out.join("grapheme.rs"), grapheme()?)?;
     fs::write(out.join("nfc.rs"), nfc()?)?;
     fs::write(out.join("properties.rs"), properties()?)?;
     fs::write(out.join("line_break.rs"), line_break_state_machine()?)

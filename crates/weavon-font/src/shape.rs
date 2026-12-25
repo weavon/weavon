@@ -11,9 +11,9 @@ use crate::facedata::FaceData;
 use crate::fallback::{
     grapheme_clusters, is_ignorable_char, is_preserved_variation_or_tag, resolve_cluster_in_faces,
 };
+use crate::grapheme::is_extended_pictographic;
 use crate::nfc::nfc_clusters;
 use crate::otl;
-use crate::properties::{self, flags};
 use crate::text::{Direction, needs_complex_shaper};
 
 /// An ordered list of fonts. A character uses the first font that has it.
@@ -349,19 +349,16 @@ struct ArabicLookups {
 }
 
 impl ArabicLookups {
-    /// Returns `None` when the font has no joined form in its `GSUB` table.
     fn new(face: &Face<'_>) -> Option<Self> {
         let gsub = face.opt_table(face.idx.gsub);
         let lookups = |feature: &[u8; 4]| otl::feature_lookups(gsub, *feature);
         let forms = [b"isol", b"fina", b"init", b"medi"].map(lookups);
-        let [_, joined @ ..] = &forms;
-        joined
+        let ligatures = [b"rlig", b"liga"].map(lookups);
+        forms
             .iter()
+            .chain(&ligatures)
             .any(|lookups| !lookups.is_empty())
-            .then(|| Self {
-                ligatures: [b"rlig", b"liga"].map(lookups),
-                forms,
-            })
+            .then_some(Self { forms, ligatures })
     }
 
     fn form(&self, form: Form) -> &[u16] {
@@ -496,9 +493,7 @@ fn itemize(
         if group.is_empty() {
             continue;
         }
-        let cluster_has_pictograph = group
-            .iter()
-            .any(|(_, c)| properties::flags(*c) & flags::PICTOGRAPHIC != 0);
+        let cluster_has_pictograph = group.iter().any(|(_, c)| is_extended_pictographic(*c));
 
         // When a grapheme cluster has multiple visible code points (such as a
         // base letter plus combining mark or an emoji sequence), pick the first

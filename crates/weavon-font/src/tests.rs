@@ -1148,7 +1148,6 @@ fn gpos_halt_palt_and_chws_features_return_expected_adjustments() {
 }
 
 fn arabic_gsub_without_joined_forms(lig_feature: &[u8; 4], with_isol: bool) -> Vec<u8> {
-    // Lookup 0: ligature (1, 2) -> 4.
     let cov_lam = u16s(&[1, 1, 1]);
     let lig = u16s(&[4, 2, 2]);
     let mut lig_set = u16s(&[1, 4]);
@@ -1157,7 +1156,6 @@ fn arabic_gsub_without_joined_forms(lig_feature: &[u8; 4], with_isol: bool) -> V
     lig_sub.extend(&cov_lam);
     lig_sub.extend(&lig_set);
 
-    // Lookup 1: single substitution 1 -> 3.
     let mut single_sub = u16s(&[2, 8, 1, 3]);
     single_sub.extend(&cov_lam);
 

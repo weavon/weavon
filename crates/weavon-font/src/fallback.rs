@@ -48,6 +48,7 @@ use std::sync::Arc;
 use weavon_ast::SortCold as _;
 
 use crate::facedata::FaceData;
+use crate::grapheme::{self, classes};
 use crate::properties::{self, flags};
 pub use crate::script::ScriptId;
 
@@ -291,20 +292,15 @@ pub fn prefers_picture(cluster: &str) -> bool {
 
 /// Returns `true` when UAX #29 keeps two Hangul characters in one cluster
 /// (GB6, GB7 and GB8).
-fn is_hangul_sequence(prev: char, prev_flags: u16, next_flags: u16) -> bool {
-    use flags::{HANGUL_L, HANGUL_SYLLABLE, HANGUL_T, HANGUL_V};
-    let is_lv = prev_flags & HANGUL_SYLLABLE != 0 && (u32::from(prev) - 0xAC00).is_multiple_of(28);
-    let mut after = 0;
-    if prev_flags & HANGUL_L != 0 {
-        after |= HANGUL_L | HANGUL_V | HANGUL_SYLLABLE;
-    }
-    if is_lv || prev_flags & HANGUL_V != 0 {
-        after |= HANGUL_V;
-    }
-    if prev_flags & (HANGUL_SYLLABLE | HANGUL_V | HANGUL_T) != 0 {
-        after |= HANGUL_T;
-    }
-    next_flags & after != 0
+fn is_hangul_sequence(prev: char, prev_cls: u8, curr: char, curr_cls: u8) -> bool {
+    let prev_syl = matches!(prev, '\u{AC00}'..='\u{D7A3}');
+    let prev_lv = prev_syl && (u32::from(prev) - 0xAC00).is_multiple_of(28);
+    let curr_syl = matches!(curr, '\u{AC00}'..='\u{D7A3}');
+    (prev_cls == classes::HANGUL_L
+        && (matches!(curr_cls, classes::HANGUL_L | classes::HANGUL_V) || curr_syl))
+        || ((prev_lv || prev_cls == classes::HANGUL_V)
+            && matches!(curr_cls, classes::HANGUL_V | classes::HANGUL_T))
+        || ((prev_syl || prev_cls == classes::HANGUL_T) && curr_cls == classes::HANGUL_T)
 }
 
 /// Segments `text` into extended grapheme cluster byte ranges (UAX #29).
@@ -337,44 +333,60 @@ pub fn grapheme_clusters(text: &str) -> Vec<Range<usize>> {
     let Some((mut start, mut prev)) = iter.next() else {
         return out;
     };
-    let mut prev_flags = properties::flags(prev);
+    let mut prev_cls = grapheme::class(prev);
     let mut ri_odd = is_regional_indicator(prev);
-    let mut ext_pict_chain = prev_flags & flags::PICTOGRAPHIC != 0;
-    let mut prev_was_ext_pict_zwj = false;
+    let mut ep_state: u8 = u8::from(prev_cls == classes::EXT_PICT);
+    let mut incb_state: u8 = u8::from(prev_cls == classes::INCB_CONSONANT);
 
     for (idx, curr) in iter {
-        let curr_flags = properties::flags(curr);
-        let extends = curr_flags & flags::EXTEND != 0;
-        let pictographic = curr_flags & flags::PICTOGRAPHIC != 0;
-        let regional = is_regional_indicator(curr);
-        let is_break = |c| matches!(c, '\r' | '\n');
-        let join = if is_break(prev) || is_break(curr) {
-            prev == '\r' && curr == '\n'
+        let curr_cls = grapheme::class(curr);
+        let curr_is_ri = is_regional_indicator(curr);
+        let join = if prev == '\r' && curr == '\n' {
+            true
+        } else if prev_cls == classes::CONTROL || curr_cls == classes::CONTROL {
+            false
         } else {
-            // GB9 and GB9a cover ZWJ, Extend and SpacingMark. GB11 covers a
-            // pictograph after a pictograph and ZWJ. GB12 and GB13 cover regional
-            // indicators.
-            curr == '\u{200D}'
-                || extends
-                || (prev_was_ext_pict_zwj && pictographic)
-                || (ri_odd && regional && is_regional_indicator(prev))
-                || is_hangul_sequence(prev, prev_flags, curr_flags)
+            // GB6-GB8 Hangul, GB9 Extend/ZWJ, GB9a SpacingMark, GB9b Prepend,
+            // GB9c Indic Conjunct Break, GB11 Extended_Pictographic ZWJ, and
+            // GB12-GB13 Regional_Indicator pairs.
+            curr_cls == classes::EXTEND
+                || curr_cls == classes::SPACING_MARK
+                || prev_cls == classes::PREPEND
+                || (incb_state == 2 && curr_cls == classes::INCB_CONSONANT)
+                || (ep_state == 2 && curr_cls == classes::EXT_PICT)
+                || (ri_odd && is_regional_indicator(prev) && curr_is_ri)
+                || is_hangul_sequence(prev, prev_cls, curr, curr_cls)
         };
 
         if join {
-            ri_odd = regional && !ri_odd;
-            prev_was_ext_pict_zwj = curr == '\u{200D}' && ext_pict_chain;
-            if curr != '\u{200D}' && !extends {
-                ext_pict_chain = pictographic;
-            }
+            ri_odd = curr_is_ri && !ri_odd;
         } else {
             out.push(start..idx);
             start = idx;
-            ri_odd = regional;
-            ext_pict_chain = pictographic;
-            prev_was_ext_pict_zwj = false;
+            ri_odd = curr_is_ri;
         }
-        (prev, prev_flags) = (curr, curr_flags);
+
+        ep_state = if curr_cls == classes::EXT_PICT {
+            1
+        } else if curr == '\u{200D}' {
+            if ep_state == 1 { 2 } else { 0 }
+        } else if curr_cls == classes::EXTEND {
+            if ep_state == 1 { 1 } else { 0 }
+        } else {
+            0
+        };
+
+        incb_state = if curr_cls == classes::INCB_CONSONANT {
+            1
+        } else if grapheme::is_indic_linker(curr) {
+            if incb_state > 0 { 2 } else { 0 }
+        } else if curr_cls == classes::EXTEND && curr != '\u{200C}' {
+            incb_state
+        } else {
+            0
+        };
+
+        (prev, prev_cls) = (curr, curr_cls);
     }
     out.push(start..text.len());
     out
@@ -412,30 +424,38 @@ mod tests {
 
     #[test]
     fn uax29_boundaries_cover_thaana_control_prepend_indic_spacing_hangul_and_ri() {
-        // Thaana Abafili U+07A6 is GCB=Extend.
-        assert_eq!(slice_clusters("\u{0780}\u{07A6}a"), vec!["\u{0780}\u{07A6}", "a"]);
+        assert_eq!(
+            slice_clusters("\u{0780}\u{07A6}a"),
+            vec!["\u{0780}\u{07A6}", "a"]
+        );
         assert_eq!(slice_clusters("a\u{07A6}b"), vec!["a\u{07A6}", "b"]);
         assert_eq!(slice_clusters("\u{07A6}a"), vec!["\u{07A6}", "a"]);
-        // GB4 and GB5 break around Control characters even before Extend or ZWJ.
         assert_eq!(slice_clusters("\0\u{0301}"), vec!["\0", "\u{0301}"]);
-        assert_eq!(slice_clusters("\u{200B}\u{0301}"), vec!["\u{200B}", "\u{0301}"]);
-        assert_eq!(slice_clusters("\u{200B}\u{200D}"), vec!["\u{200B}", "\u{200D}"]);
-        // GB9b keeps Prepend with the following non-control character.
+        assert_eq!(
+            slice_clusters("\u{200B}\u{0301}"),
+            vec!["\u{200B}", "\u{0301}"]
+        );
+        assert_eq!(
+            slice_clusters("\u{200B}\u{200D}"),
+            vec!["\u{200B}", "\u{200D}"]
+        );
         assert_eq!(slice_clusters("\u{0600}a"), vec!["\u{0600}a"]);
         assert_eq!(slice_clusters("\u{0600}\n"), vec!["\u{0600}", "\n"]);
-        // GB9c keeps Indic conjunct sequences together.
         assert_eq!(slice_clusters("क\u{094D}ष"), vec!["क\u{094D}ष"]);
-        // GB11 allows Extend* before ZWJ, not SpacingMark.
-        assert_eq!(slice_clusters("👩\u{0301}\u{200D}💻"), vec!["👩\u{0301}\u{200D}💻"]);
+        assert_eq!(
+            slice_clusters("👩\u{0301}\u{200D}💻"),
+            vec!["👩\u{0301}\u{200D}💻"]
+        );
         assert_eq!(
             slice_clusters("👩\u{0903}\u{200D}💻"),
             vec!["👩\u{0903}\u{200D}", "💻"]
         );
-        // GB6, GB7, GB8 Hangul sequences.
-        assert_eq!(slice_clusters("\u{1100}\u{1161}\u{11A8}"), vec!["\u{1100}\u{1161}\u{11A8}"]);
+        assert_eq!(
+            slice_clusters("\u{1100}\u{1161}\u{11A8}"),
+            vec!["\u{1100}\u{1161}\u{11A8}"]
+        );
         assert_eq!(slice_clusters("가\u{11A8}"), vec!["가\u{11A8}"]);
         assert_eq!(slice_clusters("각\u{1161}"), vec!["각", "\u{1161}"]);
-        // GB12 and GB13 pair regional indicators from each non-RI boundary.
         assert_eq!(slice_clusters("🇺🇸🇺"), vec!["🇺🇸", "🇺"]);
         assert_eq!(slice_clusters("🇺🇸a🇺🇸"), vec!["🇺🇸", "a", "🇺🇸"]);
     }
