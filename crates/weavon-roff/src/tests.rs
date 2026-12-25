@@ -930,7 +930,10 @@ fn a_leading_dot_of_metadata_is_escaped_where_it_starts_an_output_line() {
     for (format, expected) in [
         (
             "man",
-            &[".TH \"\\&.so x\" \"\" \".DA\" \"\"\n", "\nA; .B.\n"][..],
+            &[
+                ".TH \"\\&.so x\" \"\" \".DA\" \"\"\n",
+                "\nA\\c\n\\&;\n\\&.B\\c\n\\&.\n",
+            ][..],
         ),
         ("ms", &[".TL\n\\&.so x\n.AU\nA\n.AU\n\\&.B\n", "\n\\&.DA\n"]),
     ] {

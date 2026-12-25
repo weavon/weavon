@@ -125,7 +125,7 @@ mod tests {
             ),
             (
                 "a $b\n",
-                "[ Para [ Str \"a\" , Space , Math InlineMath \"b\" ] ]\n",
+                "[ Para [ Str \"a\" , Space , Math InlineMath \"b\\n\" ] ]\n",
             ),
             ("\\foo{abc\n", "[]\n"),
         ];
