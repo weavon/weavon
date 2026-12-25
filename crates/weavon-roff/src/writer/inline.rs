@@ -71,13 +71,19 @@ impl Renderer<'_> {
                 continue;
             }
             let (clean, tail) = (text.at(copied..pos), text.at(pos..));
-            if let Some(ch) = tail.chars().next()
-                && let Some(escaped) = self.escaped(ch)
-            {
+            let Some(ch) = tail.chars().next() else {
+                continue;
+            };
+            if let Some(escaped) = self.escaped(ch) {
                 out.push_str(clean);
                 out.push_str(escaped);
-                copied = pos + ch.len_utf8();
+            } else if self.options.prefer_ascii && !ch.is_ascii() {
+                out.push_str(clean);
+                super::glyphs::escape_glyph(ch, out);
+            } else {
+                continue;
             }
+            copied = pos + ch.len_utf8();
         }
         out.push_str(text.at(copied..));
     }
@@ -99,14 +105,6 @@ impl Renderer<'_> {
             '^' => "\\(ha",
             '\u{a0}' => "\\ ",
             '-' if self.format == Format::Man => "\\-",
-            'ä' if self.options.prefer_ascii => "\\(:a",
-            'é' if self.options.prefer_ascii => "\\('e",
-            'ı' if self.options.prefer_ascii => "\\(.i",
-            'å' if self.options.prefer_ascii => "\\(oa",
-            'ö' if self.options.prefer_ascii => "\\(:o",
-            'ü' if self.options.prefer_ascii => "\\(:u",
-            'ß' if self.options.prefer_ascii => "\\(ss",
-            'α' if self.options.prefer_ascii => "\\(*a",
             '@' => "\\(at",
             _ => return None,
         })

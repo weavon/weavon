@@ -3,7 +3,7 @@ use weavon_ast::{Alignment, Block, Cell, ColWidth, Row, Table};
 
 use crate::escape::charge_cells;
 
-use super::{Breaks, Format, Renderer};
+use super::{Breaks, Font, Format, Renderer};
 
 const MAX_WIDTH_IN_LINES: f64 = 1e6;
 
@@ -231,11 +231,15 @@ impl Renderer<'_> {
         if ncols > 0 {
             for section in &sections {
                 let limits = ms && fixed && !section.is_head;
+                if section.is_head && self.ctx.compat_mode().is_compat() {
+                    self.heading_font = Font::BOLD;
+                }
                 for row in &section.rows {
                     self.cr();
                     self.emit_row(row, &widths, limits)?;
                 }
                 if section.is_head {
+                    self.heading_font = Font::ROMAN;
                     self.line(start, "_");
                 }
             }

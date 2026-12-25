@@ -1,6 +1,7 @@
 use weavon_core::shared::IntoText as _;
 
 mod depth;
+mod glyphs;
 mod highlight;
 mod inline;
 mod table;
