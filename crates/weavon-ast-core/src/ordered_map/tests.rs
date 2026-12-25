@@ -67,7 +67,7 @@ fn a_new_value_keeps_the_position_of_its_key() {
 #[test]
 fn random_changes_give_the_entries_of_a_plain_list() {
     for (seed, keys) in [(1, 6), (2, 18), (3, 40), (4, 40), (5, 700)] {
-        let mut random = Random(seed * 0x9e37_79b9_7f4a_7c15);
+        let mut random = Random(0x9e37_79b9_7f4a_7c15u64.wrapping_mul(seed));
         let mut map = OrderedMap::new();
         let mut list: Vec<(Text, usize)> = Vec::new();
         for step in 0..4_000 {
