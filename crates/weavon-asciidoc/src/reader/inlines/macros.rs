@@ -117,14 +117,14 @@ impl State<'_> {
                 return Ok(Some((close + 1, nodes)));
             }
             "btn:" => strong_span("button", weavon_data::concat3("[", value, "]")),
-            "menu:" => strong_span(
-                "menu",
-                std::iter::once(target)
-                    .chain(value.split('>'))
-                    .map(str::trim)
-                    .collect::<Vec<_>>()
-                    .join("\u{a0}›\u{a0}"),
-            ),
+            "menu:" => {
+                let mut label = String::from(target.trim());
+                for part in value.split('>') {
+                    label.push_str("\u{a0}›\u{a0}");
+                    label.push_str(part.trim());
+                }
+                strong_span("menu", label)
+            }
             "icon:" => {
                 let mut parsed = attrs::Attributes::default();
                 parsed.parse(value, mode);

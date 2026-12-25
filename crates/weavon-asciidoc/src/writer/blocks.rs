@@ -50,6 +50,7 @@ impl ListDepth {
 pub(super) struct Vcat(pub(super) bool);
 
 impl Vcat {
+    #[inline(never)]
     pub(super) fn begin(&self, out: &mut Sink) -> (Mark, Option<DeferredCr>) {
         if self.0 {
             (out.mark(), Some(out.defer_cr()))
@@ -58,6 +59,7 @@ impl Vcat {
         }
     }
 
+    #[inline(never)]
     pub(super) fn end(&mut self, out: &mut Sink, state: (Mark, Option<DeferredCr>)) {
         match state.1 {
             Some(deferred) => {
@@ -67,6 +69,25 @@ impl Vcat {
                 self.0 = out.wrote_since(state.0);
             }
         }
+    }
+
+    #[inline(never)]
+    pub(super) fn text(&mut self, out: &mut Sink, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if self.0 {
+            out.cr();
+        }
+        out.text(text);
+        self.0 = true;
+    }
+
+    #[inline(never)]
+    pub(super) fn parts(&mut self, out: &mut Sink, parts: &[&str]) {
+        let s = self.begin(out);
+        out.text_parts(parts);
+        self.end(out, s);
     }
 }
 
@@ -320,9 +341,7 @@ impl Renderer<'_> {
                     let mut inner = Vcat(true);
                     for (index, definition) in definitions.iter().enumerate() {
                         if index > 0 {
-                            let s = inner.begin(out);
-                            out.text("  +");
-                            inner.end(out, s);
+                            inner.text(out, "  +");
                         }
                         let s = inner.begin(out);
                         self.definition_into(definition, depth, table, out);
@@ -342,9 +361,7 @@ impl Renderer<'_> {
                     self.caption_into(caption, table, Captioned::Figure, out);
                     v.end(out, s);
                     if !attr.id.is_empty() {
-                        let s = v.begin(out);
-                        out.text_parts(&["[#", &attr.id, "]"]);
-                        v.end(out, s);
+                        v.parts(out, &["[#", &attr.id, "]"]);
                     }
                     let s = v.begin(out);
                     self.image_into(
@@ -389,9 +406,7 @@ impl Renderer<'_> {
         };
         let mut v = Vcat(false);
         if own_id != id && !own_id.is_empty() {
-            let s = v.begin(out);
-            emit_anchor(own_id, out);
-            v.end(out, s);
+            v.parts(out, &["[[", own_id, "]]"]);
         }
         let s = v.begin(out);
         let markers = "=".repeat((level.saturating_add(1)).clamp(1, 64) as usize);
@@ -537,9 +552,7 @@ impl Renderer<'_> {
         else {
             let mut v = Vcat(false);
             if !attr.id.is_empty() {
-                let s = v.begin(out);
-                emit_anchor(&attr.id, out);
-                v.end(out, s);
+                v.parts(out, &["[[", &attr.id, "]]"]);
             }
             let s = v.begin(out);
             out.begin();
@@ -570,34 +583,24 @@ impl Renderer<'_> {
         let marker = if style == "sidebar" { "****" } else { "====" };
         let mut v = Vcat(false);
         if !attr.id.is_empty() {
-            let s = v.begin(out);
-            emit_anchor(&attr.id, out);
-            v.end(out, s);
+            v.parts(out, &["[[", &attr.id, "]]"]);
         }
         if style != "example" {
-            let s = v.begin(out);
-            out.text_parts(&["[", &style.to_ascii_uppercase(), "]"]);
-            v.end(out, s);
+            v.parts(out, &["[", &style.to_ascii_uppercase(), "]"]);
         }
         if let Some(value) = title_text {
-            let s = v.begin(out);
-            out.text_parts(&[".", &value]);
-            v.end(out, s);
+            v.parts(out, &[".", &value]);
         } else if let Some(title_blocks) = title_blocks_opt {
             let s = v.begin(out);
             out.text(".");
             self.blocks_into(title_blocks, list, table, out);
             v.end(out, s);
         }
-        let s = v.begin(out);
-        out.text(marker);
-        v.end(out, s);
+        v.text(out, marker);
         let s = v.begin(out);
         self.blocks_into(body, list, table, out);
         v.end(out, s);
-        let s = v.begin(out);
-        out.text(marker);
-        v.end(out, s);
+        v.text(out, marker);
     }
 
     fn list_into(
@@ -646,9 +649,7 @@ impl Renderer<'_> {
             let s = v.begin(out);
             let mut item_v = Vcat(false);
             if index > 0 {
-                let s2 = item_v.begin(out);
-                out.text("+");
-                item_v.end(out, s2);
+                item_v.text(out, "+");
             }
             let s2 = item_v.begin(out);
             self.block_into(block, level, table, out);
@@ -800,10 +801,6 @@ fn emit_list_style(options: &ListAttributes, out: &mut Sink) {
             "]",
         ]);
     }
-}
-
-fn emit_anchor(id: &str, out: &mut Sink) {
-    out.text_parts(&["[[", id, "]]"]);
 }
 
 /// Joins the paragraphs of a caption with a hard break, as Pandoc does.

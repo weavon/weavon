@@ -454,14 +454,18 @@ impl State<'_> {
         let generated = attributes.attr.id.is_empty() && !discrete;
         let base = if generated {
             let title = heading_text(&title).to_lowercase();
-            weavon_data::concat2(
-                prefix,
-                &(title
-                    .split(|ch: char| ch.is_whitespace() || matches!(ch, '.' | '-'))
-                    .filter(|part| !part.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(separator)),
-            )
+            let mut base = String::from(prefix);
+            let mut first = true;
+            for part in title.split(|ch: char| ch.is_whitespace() || matches!(ch, '.' | '-')) {
+                if !part.is_empty() {
+                    if !first {
+                        base.push_str(separator);
+                    }
+                    first = false;
+                    base.push_str(part);
+                }
+            }
+            base
         } else {
             attributes.attr.id.to_string()
         };
@@ -502,11 +506,14 @@ impl State<'_> {
                 .map(|line| line.len() - line.trim_start_matches([' ', '\t']).len())
                 .min()
                 .unwrap_or(0);
-            slice
-                .iter()
-                .map(|line| weavon_core::shared::str_from(line, indent))
-                .collect::<Vec<_>>()
-                .join("\n")
+            let mut out = String::new();
+            for (index, line) in slice.iter().enumerate() {
+                if index > 0 {
+                    out.push('\n');
+                }
+                out.push_str(weavon_core::shared::str_from(line, indent));
+            }
+            out
         } else {
             self.listing_text(slice, path, depth)?
         };
@@ -600,13 +607,13 @@ impl State<'_> {
         body: &mut Vec<Block>,
         depth: usize,
     ) -> Result<()> {
-        let attribution = attrs
-            .position
-            .iter()
-            .skip(1)
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join(", ");
+        let mut attribution = String::new();
+        for (index, part) in attrs.position.iter().skip(1).enumerate() {
+            if index > 0 {
+                attribution.push_str(", ");
+            }
+            attribution.push_str(part);
+        }
         if !attribution.is_empty() {
             body.push(Block::Para(
                 self.inlines(&weavon_data::concat2("— ", &attribution), depth + 1)?,

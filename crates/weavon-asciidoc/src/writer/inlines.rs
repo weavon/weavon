@@ -714,11 +714,20 @@ fn split_hard_breaks(body: Doc) -> Result<(Doc, Doc), Doc> {
 /// Replaces spaces with U+00A0, except the space of a ` +` hard break,
 /// which Asciidoctor needs to see the break.
 fn non_breaking(text: &str) -> String {
-    let lines = text.split('\n').map(|line| match line.strip_suffix(" +") {
-        Some(words) => weavon_data::concat2(&words.replace(' ', "\u{a0}"), " +"),
-        None => line.replace(' ', "\u{a0}"),
-    });
-    lines.collect::<Vec<_>>().join("\n")
+    let mut out = String::with_capacity(text.len());
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        match line.strip_suffix(" +") {
+            Some(words) => {
+                out.push_str(&words.replace(' ', "\u{a0}"));
+                out.push_str(" +");
+            }
+            None => out.push_str(&line.replace(' ', "\u{a0}")),
+        }
+    }
+    out
 }
 
 /// Pandoc's rule: neighbours pair up from left to right. A pair whose left

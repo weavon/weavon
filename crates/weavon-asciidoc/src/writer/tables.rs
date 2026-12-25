@@ -102,12 +102,8 @@ impl Renderer<'_> {
         let s = v.begin(out);
         self.caption_into(&table.caption, level, Captioned::Table, out);
         v.end(out, s);
-        let s = v.begin(out);
-        out.text(&attributes);
-        v.end(out, s);
-        let s = v.begin(out);
-        out.text(fence);
-        v.end(out, s);
+        v.text(out, &attributes);
+        v.text(out, fence);
 
         let mut head_rows = self.table_rows(
             table,
@@ -175,9 +171,7 @@ impl Renderer<'_> {
             v.end(out, s);
             out.recycle(row);
         }
-        let s = v.begin(out);
-        out.text(fence);
-        v.end(out, s);
+        v.text(out, fence);
     }
 
     fn table_rows(
