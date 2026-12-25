@@ -187,6 +187,7 @@ impl Alt {
         })
     }
 
+    #[inline(always)]
     fn candidates(&self, byte: Option<&u8>) -> u64 {
         match byte {
             None => self.empty,

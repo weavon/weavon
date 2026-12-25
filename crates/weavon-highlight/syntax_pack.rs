@@ -12,6 +12,7 @@ pub(crate) const STREAMS: usize = 5;
 
 const MAX_SHARED: usize = 29;
 const INCLUDED_LIST: char = '\u{1f}';
+const MAX_INDEXED_RULES: usize = 64;
 const LIST_FLAG_SORTED: u64 = 1;
 const LIST_FLAG_ASCII_LOWER: u64 = 2;
 const RESTART_BYTES: usize = 1024;
@@ -115,7 +116,8 @@ pub(crate) fn parse_and_pack_syntax(
     encoded: &[u8],
     emit_ctx_lens: bool,
 ) -> io::Result<(ParsedSyntax, Packed)> {
-    let parsed = parse_encoded(syntax_name, encoded, emit_ctx_lens)?;
+    let mut parsed = parse_encoded(syntax_name, encoded, emit_ctx_lens)?;
+    inline_nested_includes(&mut parsed, syntax_name);
     let packed = pack_parsed(&parsed, emit_ctx_lens)?;
     Ok((parsed, packed))
 }
@@ -178,6 +180,75 @@ fn parse_encoded(
         lists,
         contexts,
     })
+}
+
+fn is_same_syntax(other: &str, syntax_name: &str) -> bool {
+    other.is_empty() || (!syntax_name.is_empty() && other == syntax_name)
+}
+
+fn is_include(rule: &ParsedRule) -> bool {
+    rule.tag == 13 || rule.tag == 20
+}
+
+fn inline_nested_includes(parsed: &mut ParsedSyntax, syntax_name: &str) {
+    let mut pending: Vec<String> = parsed
+        .contexts
+        .iter()
+        .flat_map(|ctx| ctx.rules.iter())
+        .filter_map(|rule| {
+            let (other, target) = rule.included.as_ref()?;
+            let include_attribute = rule.tag == 20 && (rule.flags & 32 != 0);
+            if is_same_syntax(other, syntax_name) && !include_attribute {
+                Some(target.clone())
+            } else {
+                None
+            }
+        })
+        .collect();
+    pending.sort();
+    pending.dedup();
+    loop {
+        let before = pending.len();
+        pending.retain(|name| {
+            let Some(rules) = without_includes(parsed, syntax_name, name) else {
+                return true;
+            };
+            if rules.len() <= MAX_INDEXED_RULES
+                && let Some(ctx) = parsed.contexts.iter_mut().find(|c| c.name == *name)
+            {
+                ctx.rules = rules;
+            }
+            false
+        });
+        if pending.len() == before {
+            return;
+        }
+    }
+}
+
+fn without_includes(
+    parsed: &ParsedSyntax,
+    syntax_name: &str,
+    name: &str,
+) -> Option<Vec<ParsedRule>> {
+    let ctx = parsed.contexts.iter().find(|c| c.name == name)?;
+    let mut rules = Vec::new();
+    for rule in &ctx.rules {
+        let Some((other, target)) = &rule.included else {
+            rules.push(rule.clone());
+            continue;
+        };
+        let included = &parsed.contexts.iter().find(|c| c.name == *target)?.rules;
+        let include_attribute = rule.tag == 20 && (rule.flags & 32 != 0);
+        if !is_same_syntax(other, syntax_name)
+            || include_attribute
+            || included.iter().any(is_include)
+        {
+            return None;
+        }
+        rules.extend(included.iter().cloned());
+    }
+    Some(rules)
 }
 
 fn pack_parsed(parsed: &ParsedSyntax, emit_ctx_lens: bool) -> io::Result<Packed> {

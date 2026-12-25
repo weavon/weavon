@@ -149,17 +149,26 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
 
     #[inline(always)]
     fn index_of(&self, context: &'s Context) -> Option<&'s FirstCharIndex> {
-        let build = self.hooks.build_rule_index;
-        let registry = self.registry;
-        let index = context
-            .index
-            .0
-            .get_or_init(|| build(&context.syntax, &context.rules, registry))
-            .as_deref()?;
-        if index.used_embedded_cross_masks && !registry.uses_embedded_cross_masks() {
+        let index = match context.index.0.get() {
+            Some(cached) => cached.as_deref()?,
+            None => self.init_index(context)?,
+        };
+        if index.used_embedded_cross_masks && !self.uses_embedded_cross_masks {
             return None;
         }
         Some(index)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn init_index(&self, context: &'s Context) -> Option<&'s FirstCharIndex> {
+        let build = self.hooks.build_rule_index;
+        let registry = self.registry;
+        context
+            .index
+            .0
+            .get_or_init(|| build(&context.syntax, &context.rules, registry))
+            .as_deref()
     }
 
     #[inline(always)]
@@ -356,16 +365,21 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                             self.attempts += sub.rules.len();
                             return Ok(LeafAttempt::Failed);
                         }
-                        if !sub_index.has_includes {
-                            self.rule_depth += 1;
+                        self.rule_depth += 1;
+                        let res = if !sub_index.has_includes {
+                            self.try_rules_indexed(&sub.rules, sub_index)
+                        } else {
+                            self.including.push(sub);
                             let res = self.try_rules_indexed(&sub.rules, sub_index);
-                            self.rule_depth -= 1;
-                            if let Some(token) = res? {
-                                self.clear_captures();
-                                return Ok(LeafAttempt::Matched(token));
-                            }
-                            return Ok(LeafAttempt::Failed);
+                            self.including.pop();
+                            res
+                        };
+                        self.rule_depth -= 1;
+                        if let Some(token) = res? {
+                            self.clear_captures();
+                            return Ok(LeafAttempt::Matched(token));
                         }
+                        return Ok(LeafAttempt::Failed);
                     }
                 }
                 self.rule_depth += 1;
@@ -701,10 +715,11 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         if self.including.iter().any(|c| std::ptr::eq(*c, context)) {
             return Ok(None);
         }
+        let cached_index = self.index_of(context);
         let limit = MAX_RULE_DEPTH.min(self.max_depth);
         if self.rule_depth < limit
             && self.attempts.saturating_add(context.rules.len()) <= MAX_RULE_ATTEMPTS
-            && let Some(index) = self.index_of(context)
+            && let Some(index) = cached_index
             && index.rest.is_none()
         {
             let candidates = match self.line.as_bytes().get(self.cursor.byte_pos) {
@@ -719,7 +734,10 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             }
         }
         self.including.push(context);
-        let found = self.try_rules(context);
+        let found = match cached_index {
+            Some(index) if index.rest.is_none() => self.try_rules_indexed(&context.rules, index),
+            _ => self.try_rules(context),
+        };
         self.including.pop();
         let Some(token) = found? else {
             return Ok(None);

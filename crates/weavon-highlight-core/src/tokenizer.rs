@@ -24,6 +24,14 @@ pub trait SyntaxLookup {
         lookup_context(syntax, name)
     }
 
+    /// True when `syntax` is the registry's own resolved definition for
+    /// `syntax.name`, allowing same-syntax targets to resolve directly from
+    /// `syntax` without another registry lookup.
+    fn is_own(&self, syntax: &Syntax) -> bool {
+        self.get(&syntax.name)
+            .is_some_and(|own| std::ptr::eq(own, syntax))
+    }
+
     /// True when this registry has no overlays and embedded cross-syntax start
     /// masks apply.
     fn uses_embedded_cross_masks(&self) -> bool {
@@ -255,10 +263,7 @@ impl<'s> SliceSessionCore<'s> {
                     .ok_or_else(|| {
                         HighlightError::Failed("No starting context specified".into())
                     })?;
-                let own = self
-                    .registry
-                    .get(&syntax.name)
-                    .filter(|own| std::ptr::eq(*own, syntax));
+                let own = self.registry.is_own(syntax).then_some(syntax);
                 self.last_syntax = Some((syntax_ptr, start, own));
                 (start, own)
             }
@@ -481,6 +486,7 @@ pub struct EngineCheck {
 
 pub struct Tokenizer<'s, 'l> {
     registry: &'s dyn SyntaxLookup,
+    uses_embedded_cross_masks: bool,
     hooks: RegexHooks,
     /// The syntax of the call when the registry holds it under its name:
     /// most targets are in it, and it needs no registry lookup.
@@ -542,9 +548,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         let start = registry
             .context(syntax, &syntax.starting_context)
             .ok_or_else(|| "No starting context specified".to_string())?;
-        let own = registry
-            .get(&syntax.name)
-            .filter(|own| std::ptr::eq(*own, syntax));
+        let own = registry.is_own(syntax).then_some(syntax);
         Ok(Self::new_resolved(
             registry, hooks, start, own, text, max_depth,
         ))
@@ -560,6 +564,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
     ) -> Self {
         Tokenizer {
             registry,
+            uses_embedded_cross_masks: registry.uses_embedded_cross_masks(),
             hooks,
             own,
             stack: FrameStack::with_root(Frame::new(start)),
@@ -801,19 +806,21 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                 return Some(context);
             }
         }
-        self.target_cold(target, key)
+        if !self.more_targets.is_empty()
+            && let Some(&context) = self.more_targets.get(&key)
+        {
+            return Some(context);
+        }
+        self.resolve_target_cold(target, key)
     }
 
     #[cold]
     #[inline(never)]
-    fn target_cold(
+    fn resolve_target_cold(
         &mut self,
         target: &'s ContextName,
         key: *const ContextName,
     ) -> Option<&'s Context> {
-        if let Some(&context) = self.more_targets.get(&key) {
-            return Some(context);
-        }
         let (syn, name) = target;
         let syntax = match self.own {
             Some(own) if own.name == *syn => Some(own),

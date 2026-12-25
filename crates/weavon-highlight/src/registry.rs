@@ -319,6 +319,29 @@ impl weavon_highlight_core::SyntaxLookup for Registry {
         Registry::get(self, name)
     }
 
+    fn is_own(&self, syntax: &Syntax) -> bool {
+        if let Some(entry) = self.overlays.get(&syntax.name) {
+            return entry
+                .resolved()
+                .is_some_and(|own| std::ptr::eq(own, syntax));
+        }
+        if let Some(slots) = self.builtin.as_ref()
+            && let Ok(idx) = builtins().binary_search_by_key(&syntax.name.as_str(), |m| m.name())
+        {
+            if let Some(Some(lazy)) = slots.lazy_slots().get(idx).and_then(OnceLock::get)
+                && std::ptr::eq(&lazy.syntax, syntax)
+            {
+                return true;
+            }
+            if let Some(Some(full)) = slots.full_slots().get(idx).and_then(OnceLock::get)
+                && std::ptr::eq(full.as_ref(), syntax)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     fn context<'a>(&'a self, syntax: &'a Syntax, name: &str) -> Option<&'a Context> {
         Registry::resolve_context(self, syntax, name)
     }
@@ -1121,20 +1144,22 @@ mod tests {
         let mut custom = Registry::embedded().clone();
         assert_eq!(custom.add_definition("scss.xml", &scss), Ok(()));
         let sass = custom.get("SASS").expect("SASS resolves");
-        let populated = custom
+        let mut distinct = std::collections::HashSet::new();
+        for rule in custom
             .all_contexts(sass)
             .into_iter()
             .flat_map(|ctx| &ctx.rules)
-            .filter(|rule| match &rule.matcher {
-                syntax::Matcher::Keyword(_, syntax::KeywordList::Resolved(words)) => {
-                    words.contains(&big)
-                }
-                _ => false,
-            })
-            .count();
+        {
+            if let syntax::Matcher::Keyword(_, syntax::KeywordList::Resolved(words)) = &rule.matcher
+                && words.contains(&big)
+            {
+                distinct.insert(Arc::as_ptr(words));
+            }
+        }
         assert!(
-            populated <= 8,
-            "SASS resolved {populated} copies of a 4 MiB word, exceeding the 32 MiB per-syntax budget"
+            (1..=8).contains(&distinct.len()),
+            "SASS allocated {} distinct 4 MiB word sets, exceeding the 32 MiB per-syntax budget",
+            distinct.len()
         );
     }
 
@@ -1174,7 +1199,8 @@ mod tests {
             .split('\u{c}')
             .filter_map(|part| part.split_once('\n'))
         {
-            let original = parse_definition(path, text).unwrap();
+            let mut original = parse_definition(path, text).unwrap();
+            builtin::inline_nested_includes(&mut original);
             let meta = builtins().iter().find(|meta| meta.path() == path).unwrap();
             let compact = parse_builtin(meta).unwrap();
             assert!(original == compact, "{path}");

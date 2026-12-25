@@ -171,10 +171,12 @@ struct Run<'i> {
 }
 
 impl Run<'_> {
+    #[inline(always)]
     fn byte(&self, pos: usize) -> Option<&u8> {
         self.input.as_bytes().get(pos)
     }
 
+    #[inline(always)]
     fn step(&self, pred: &Pred, pos: usize) -> Option<usize> {
         let byte = *self.byte(pos)?;
         if byte < 128 {
@@ -189,6 +191,7 @@ impl Run<'_> {
         pred.matches(c).then(|| pos - c.len_utf8())
     }
 
+    #[inline(always)]
     fn charge(&mut self, steps: usize) -> Result<(), Bail> {
         self.steps = self.steps.saturating_add(steps);
         if self.limit.is_over(self.steps) {
@@ -197,6 +200,7 @@ impl Run<'_> {
         Ok(())
     }
 
+    #[inline(always)]
     fn try_choice(&mut self) -> Result<(), Bail> {
         self.tries += 1;
         if self.tries > self.max_tries {
@@ -663,6 +667,7 @@ impl Run<'_> {
         next.map_or(1, char::len_utf8)
     }
 
+    #[inline(always)]
     fn any_exists(&mut self, nodes: &[Node], mut mask: u64, pos: usize) -> Result<bool, Bail> {
         while mask != 0 {
             let i = mask.trailing_zeros() as usize;
