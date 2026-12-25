@@ -3,8 +3,7 @@
 use std::collections::HashMap;
 
 use weavon_archive::xml::XmlElement;
-use weavon_ast::slicing::{EditExt as _, SliceExt as _};
-use weavon_ast::{ListNumberDelim, ListNumberStyle};
+use weavon_ast::{ListNumberDelim, ListNumberStyle, SortCold as _};
 use weavon_core::Context;
 
 use crate::CrateResult as Result;
@@ -264,8 +263,8 @@ impl StyleTable {
         level: usize,
     ) -> Option<ListLevelKind> {
         let levels = self.list_styles.get(list_style_name)?;
-        let nearest = levels.iter().rev().find(|(known, _)| *known <= level);
-        nearest.or(levels.first()).map(|(_, kind)| *kind)
+        let above = levels.partition_point(|(known, _)| *known <= level);
+        levels.get(above.saturating_sub(1)).map(|(_, kind)| *kind)
     }
 }
 
@@ -434,11 +433,16 @@ fn parse_list_style(el: &XmlElement) -> ListStyle {
         } else {
             continue;
         };
-        match levels.binary_search_by_key(&level, |(known, _)| *known) {
-            Ok(at) => levels.at_mut(at).1 = kind,
-            Err(at) => levels.insert_at(at, (level, kind)),
-        }
+        levels.push((level, kind));
     }
+    levels.sort_cold_by_key(|(level, _)| *level);
+    levels.dedup_by(|later, earlier| {
+        let same = later.0 == earlier.0;
+        if same {
+            *earlier = *later;
+        }
+        same
+    });
     levels
 }
 

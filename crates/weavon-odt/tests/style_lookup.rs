@@ -1,5 +1,6 @@
 //! Checks how the ODT reader finds the definition of a style name.
 
+use std::time::{Duration, Instant};
 use weavon_ast::{Block, Inline};
 use weavon_core::{Context, Error, Reader, ReaderOptions, Result, Sources};
 
@@ -134,6 +135,87 @@ fn the_last_definition_of_a_list_style_wins() -> Result<()> {
             matches!(blocks.as_slice(), [Block::BulletList(..)]),
             !ordered,
             "{name}: {blocks:?}"
+        );
+    }
+    Ok(())
+}
+
+fn list_style(levels: &[(usize, i64)]) -> String {
+    let levels: String = levels
+        .iter()
+        .map(|(level, start)| {
+            format!(
+                r#"<text:list-level-style-number text:level="{level}" text:start-value="{start}"/>"#
+            )
+        })
+        .collect();
+    format!(r#"<text:list-style style:name="L">{levels}</text:list-style>"#)
+}
+
+fn starts_by_depth(levels: &[(usize, i64)]) -> Result<Vec<i64>> {
+    let body = [
+        r#"<text:list text:style-name="L"><text:list-item><text:p>x</text:p>"#,
+        &"<text:list><text:list-item><text:p>x</text:p>".repeat(9),
+        &"</text:list-item></text:list>".repeat(10),
+    ]
+    .concat();
+    let blocks = read(&document("", &list_style(levels), &body))?;
+    let mut starts = Vec::new();
+    let mut blocks = blocks.as_slice();
+    while let Some(Block::OrderedList(list)) = blocks.last() {
+        let (attributes, items) = &**list;
+        starts.push(attributes.start);
+        blocks = items.first().map_or(&[], Vec::as_slice);
+    }
+    Ok(starts)
+}
+
+#[test]
+fn a_list_takes_the_nearest_lower_level_of_its_style() -> Result<()> {
+    for (case, levels, expected) in [
+        (
+            "descending levels with gaps",
+            vec![(9, 90), (7, 70), (3, 30)],
+            [30, 30, 30, 30, 30, 30, 70, 70, 90, 90],
+        ),
+        (
+            "levels out of order",
+            vec![(5, 50), (2, 20), (8, 80), (1, 10)],
+            [10, 20, 20, 20, 50, 50, 50, 80, 80, 80],
+        ),
+        (
+            "the last of the equal levels",
+            vec![(4, 41), (2, 21), (4, 42), (2, 22), (4, 43), (6, 61)],
+            [22, 22, 22, 43, 43, 61, 61, 61, 61, 61],
+        ),
+        ("one level below each list", vec![(0, 5)], [5; 10]),
+        ("one level above each list", vec![(11, 7)], [7; 10]),
+        ("no level", vec![], [1; 10]),
+    ] {
+        assert_eq!(starts_by_depth(&levels)?, expected, "{case}");
+    }
+    Ok(())
+}
+
+#[test]
+fn many_descending_list_levels_take_linear_time() -> Result<()> {
+    let list = r#"<text:list text:style-name="L"><text:list-item><text:p>x</text:p></text:list-item></text:list>"#;
+    let input = |count: usize| {
+        let levels: Vec<_> = (1..=count).rev().map(|level| (level, 3)).collect();
+        document("", &list_style(&levels), &list.repeat(count / 2))
+    };
+    let (small, large) = (input(5_000), input(20_000));
+    let started = Instant::now();
+    let few = read(&small)?;
+    let small_time = started.elapsed();
+    let started = Instant::now();
+    let many = read(&large)?;
+    let large_time = started.elapsed();
+    assert_eq!((few.len(), many.len()), (2_500, 10_000));
+    if std::env::var_os("WEAVON_TIMING").is_some() {
+        assert!(
+            large_time < small_time * 8 + Duration::from_millis(20),
+            "5,000 levels took {small_time:?} and 20,000 took {large_time:?}"
         );
     }
     Ok(())
