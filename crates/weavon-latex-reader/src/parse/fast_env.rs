@@ -630,6 +630,23 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     if self.can_expand(&tok) || matches!(tok.kind(), Kind::Symbol('(' | '[')) {
                         return Ok(false);
                     }
+                    if matches!(
+                        tok.kind(),
+                        Kind::Symbol('\'' | '`' | '^' | '"' | '~' | '=' | '.')
+                    ) {
+                        let mut look = pos + 1;
+                        while tokens.get(look).is_some_and(|t| {
+                            matches!(
+                                t.tag(),
+                                KindTag::Space | KindTag::Newline | KindTag::Comment
+                            )
+                        }) {
+                            look += 1;
+                        }
+                        if tokens.get(look).is_some_and(|t| t.tag() == KindTag::Word) {
+                            return Ok(false);
+                        }
+                    }
                     pos += 1;
                 }
                 KindTag::Word => {
@@ -934,5 +951,7 @@ fn is_fast_description_unsafe_word(w: &str) -> bool {
                 | "lstinline"
                 | "mintinline"
                 | "nocite"
+                | "bibliography"
+                | "addbibresource"
         )
 }

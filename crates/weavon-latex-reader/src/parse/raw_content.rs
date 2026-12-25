@@ -300,8 +300,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         loop {
             self.round(&mut rounds)?;
             chain_len += 1;
-            if chain_safe {
-                chain_safe = self.peek_raw().is_some_and(|tok| {
+            let cmd_plain_unknown = chain_safe
+                && self.peek_raw().is_some_and(|tok| {
                     tok.tag() == KindTag::Word
                         && !tok.is_group_word()
                         && self.tok_word(tok).is_some_and(|name| {
@@ -311,7 +311,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                             )
                         })
                 });
-            }
             let first = consumed.len();
             if raw_tex || report {
                 self.start_record();
@@ -319,26 +318,55 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.unknown_command_tokens(&mut consumed)?;
             if chain_safe {
                 let cmd_tokens = consumed.at(first..);
+                let mut has_inner_cmd = false;
                 let mut has_bracket = false;
+                let mut has_break = false;
+                let mut brace_depth = 0usize;
+                let mut unbalanced_brace = false;
                 let mut expanded_len = 0usize;
-                for tok in cmd_tokens {
-                    if matches!(
-                        tok.tag(),
-                        KindTag::Newline | KindTag::Par | KindTag::Comment
-                    ) {
-                        chain_safe = false;
-                        break;
+                for tok in cmd_tokens.iter().skip(1) {
+                    if tok.tag() == KindTag::Word
+                        || tok.is_group_word()
+                        || (tok.tag() == KindTag::Symbol && self.can_expand(tok))
+                    {
+                        has_inner_cmd = true;
                     }
-                    if tok.is_other('[') {
-                        has_bracket = true;
+                    match tok.literal_tag() {
+                        KindTag::Open => brace_depth += 1,
+                        KindTag::Close => {
+                            if brace_depth == 0 {
+                                unbalanced_brace = true;
+                            } else {
+                                brace_depth -= 1;
+                            }
+                        }
+                        KindTag::Newline | KindTag::Par | KindTag::Comment => {
+                            has_break = true;
+                        }
+                        _ if brace_depth == 0 && tok.is_other('[') => {
+                            has_bracket = true;
+                        }
+                        _ => {}
                     }
                     expanded_len += tok.bump_count();
                 }
-                if has_bracket && expanded_len >= MAX_OPTION_TOKENS {
+                if has_inner_cmd
+                    && (!cmd_plain_unknown
+                        || brace_depth != 0
+                        || unbalanced_brace
+                        || (has_bracket && (has_break || expanded_len >= MAX_OPTION_TOKENS)))
+                {
                     chain_safe = false;
                 }
-                if chain_safe && self.pending.is_empty() && self.skips.is_empty() {
+                if chain_safe
+                    && self.pending.is_empty()
+                    && self.skips.is_empty()
+                    && self.flags.is_empty()
+                    && self.toggles.is_empty()
+                {
                     safe_end = self.position;
+                } else {
+                    chain_safe = false;
                 }
             }
             if raw_tex {
