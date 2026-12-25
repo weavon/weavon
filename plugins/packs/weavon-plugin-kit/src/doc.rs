@@ -8,8 +8,8 @@ use std::mem::ManuallyDrop;
 
 use weavon_ast::json::{ToJson, to_json, write_escaped_str, write_json};
 use weavon_ast::{
-    self as ast, Attr, Block, Caption, ColSpec, Inline, Meta, MetaValue, PANDOC_API_VERSION, Pandoc, Row,
-    Table, TableBody, TableHead,
+    self as ast, Attr, Block, Caption, ColSpec, Inline, Meta, MetaValue, PANDOC_API_VERSION,
+    Pandoc, Row, Table, TableBody, TableHead,
 };
 use weavon_plugin_sdk::Failure;
 

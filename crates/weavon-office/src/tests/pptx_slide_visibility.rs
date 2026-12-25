@@ -124,7 +124,8 @@ fn pptx_ordered_list_indents_follow_reference_other_style() {
     let parts = pptx_parts(&bytes);
     let slide1 = std::str::from_utf8(&parts["ppt/slides/slide1.xml"]).unwrap();
     assert!(
-        slide1.contains(r#"<a:pPr lvl="0"><a:buAutoNum startAt="3" type="arabicPeriod" /></a:pPr>"#),
+        slide1
+            .contains(r#"<a:pPr lvl="0"><a:buAutoNum startAt="3" type="arabicPeriod" /></a:pPr>"#),
         "{slide1}"
     );
 }
