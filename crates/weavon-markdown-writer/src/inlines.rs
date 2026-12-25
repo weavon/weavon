@@ -590,13 +590,12 @@ impl W<'_> {
     fn math_fallback(&mut self, kind: MathType, tex: &str) -> Result<()> {
         let display = kind == MathType::DisplayMath;
         let remaining = self.max_depth.saturating_sub(self.depth);
-        let trimmed = tex.trim();
-        let mut inlines = match weavon_math::to_inlines(kind, trimmed, remaining) {
+        let mut inlines = match weavon_math::to_inlines(kind, tex, remaining) {
             Ok(inlines) => inlines,
             Err(error) => {
                 self.messages.push(LogMessage::CouldNotConvertTexMath(
                     text_from(tex),
-                    error.detail(trimmed).into_text(),
+                    error.detail(tex).into_text(),
                 ));
                 let delimiter = if display { "$$" } else { "$" };
                 vec![Inline::Str(
