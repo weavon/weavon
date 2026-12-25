@@ -46,6 +46,24 @@ signature() {
 		-certfile issuing.pem -outform DER -out "$data/$name.p7s" "$@"
 }
 
+compressed_key() {
+	name=$1 curve=$2 prefix=$3
+	while :; do
+		openssl ecparam -name "$curve" -genkey -noout -out "$name.key" 2>/dev/null
+		openssl ec -in "$name.key" -pubout -conv_form compressed -out "$name.pub" 2>/dev/null
+		got=$(openssl pkey -pubin -in "$name.pub" -text -noout 2>/dev/null \
+			| awk '/pub:/{getline; gsub(/[^0-9a-f]/,""); print substr($0,1,2); exit}')
+		[ "$got" = "$prefix" ] && break
+	done
+}
+
+compressed_signature() {
+	name=$1 signer=$2
+	shift 2
+	openssl cms -sign -binary -in message -signer "$signer.pem" -inkey "$signer.key" \
+		-outform DER -out "$data/$name.p7s" "$@"
+}
+
 can_issue='basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\nsubjectKeyIdentifier=hash\n'
 can_sign='basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nsubjectKeyIdentifier=hash\n'
 
@@ -64,6 +82,14 @@ key p384 -algorithm EC -pkeyopt ec_paramgen_curve:P-384
 certificate p384 issuing "$can_sign" -sha256
 key p521 -algorithm EC -pkeyopt ec_paramgen_curve:P-521
 certificate p521 issuing "$can_sign" -sha256
+compressed_key root-compressed secp384r1 02
+certificate root-compressed root-compressed "$can_issue" -force_pubkey root-compressed.pub -sha384
+compressed_key p256-compressed prime256v1 02
+certificate p256-compressed root-compressed "$can_sign" -force_pubkey p256-compressed.pub -sha384
+compressed_key p384-compressed secp384r1 03
+certificate p384-compressed root-compressed "$can_sign" -force_pubkey p384-compressed.pub -sha384
+compressed_key p521-compressed secp521r1 03
+certificate p521-compressed root-compressed "$can_sign" -force_pubkey p521-compressed.pub -sha384
 key rsa1024 -algorithm RSA -pkeyopt rsa_keygen_bits:1024
 certificate rsa1024 issuing "$can_sign" -sha256
 fixed_key signer 7
@@ -95,6 +121,9 @@ signature rsa2049-pkcs1 rsa2049 -md sha384
 signature p256 p256 -md sha256
 signature p384 p384 -md sha384 -cades -keyid
 signature p521 p521 -md sha512
+compressed_signature p256-compressed p256-compressed -md sha256 -cades
+compressed_signature p384-compressed p384-compressed -md sha384 -cades
+compressed_signature p521-compressed p521-compressed -md sha512 -cades
 signature p256-no-attributes p256 -md sha256 -noattr
 signature ed25519 signer -md sha512
 signature rsa1024 rsa1024 -md sha256
