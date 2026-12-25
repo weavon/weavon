@@ -697,8 +697,22 @@ fn run_process_inner(
     })
 }
 
+#[cfg(unix)]
+pub(super) fn exit_code(status: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    status
+        .code()
+        .or_else(|| status.signal().map(|signal| -signal))
+        .unwrap_or(-1)
+}
+
+#[cfg(not(unix))]
+pub(super) fn exit_code(status: std::process::ExitStatus) -> i32 {
+    status.code().unwrap_or(-1)
+}
+
 pub(super) use super::native_pipe::{
-    PipeCollector, PipeRecv, exit_code, read_process_pipe, spawn_pipe_reader,
+    PipeCollector, PipeRecv, read_process_pipe, spawn_pipe_reader,
 };
 
 /// A [`NativeHost`] with a [`NetworkPolicy`] of its own.

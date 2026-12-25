@@ -145,6 +145,9 @@ pub(crate) fn system_resolve_with_timeout(
             "the request timed out during host resolution",
         ));
     }
+    let Some(deadline) = std::time::Instant::now().checked_add(limit) else {
+        return system_resolve(host, port);
+    };
     let host_owned = host.to_owned();
     let slot = std::sync::Arc::new((
         std::sync::Mutex::new(None::<io::Result<Vec<IpAddr>>>),
@@ -163,7 +166,6 @@ pub(crate) fn system_resolve_with_timeout(
             cvar.notify_one();
         })?;
     let (lock, cvar) = &*slot;
-    let deadline = std::time::Instant::now() + limit;
     let mut guard = lock
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -714,6 +716,9 @@ mod tests {
         assert!(host.fetch(&req).is_err());
 
         let idle_req = FetchRequest::new("http://localhost:1/", &[]);
-        assert!(host.fetch_with_idle(&idle_req, Some(Duration::MAX)).is_err());
+        assert!(
+            host.fetch_with_idle(&idle_req, Some(Duration::MAX))
+                .is_err()
+        );
     }
 }

@@ -3,6 +3,7 @@
 //! Callers check document structure, namespaces, and entity references.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::ops::Range;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -536,7 +537,7 @@ pub struct AttributeNames<'a> {
     raw: &'a str,
     small: [(usize, usize); 32],
     count: usize,
-    large: Vec<(&'a str, usize)>,
+    large: Option<HashMap<&'a str, usize>>,
 }
 
 impl<'a> AttributeNames<'a> {
@@ -546,24 +547,14 @@ impl<'a> AttributeNames<'a> {
             raw,
             small: [(0, 0); 32],
             count: 0,
-            large: Vec::new(),
+            large: None,
         }
     }
 
     /// Adds a name and returns the previous offset if the name is duplicated.
     pub fn insert(&mut self, attr: &Attribute<'a>) -> Option<usize> {
-        if !self.large.is_empty() {
-            return match self.large.binary_search_by(|&(k, _)| k.cmp(attr.name)) {
-                Ok(idx) => {
-                    let prev = self.large[idx].1;
-                    self.large[idx].1 = attr.at;
-                    Some(prev)
-                }
-                Err(idx) => {
-                    self.large.insert(idx, (attr.name, attr.at));
-                    None
-                }
-            };
+        if let Some(large) = &mut self.large {
+            return insert_large(large, attr);
         }
         for &(start, end) in self.small.get(..self.count).unwrap_or_default() {
             if self.raw.get(start..end) == Some(attr.name) {
@@ -581,16 +572,22 @@ impl<'a> AttributeNames<'a> {
     #[cold]
     #[inline(never)]
     fn insert_overflow(&mut self, attr: &Attribute<'a>) -> Option<usize> {
-        self.large.reserve(self.small.len() + 1);
+        let mut large = HashMap::with_capacity(self.small.len() * 2);
         for (start, end) in self.small {
             if let Some(k) = self.raw.get(start..end) {
-                self.large.push((k, start));
+                large.insert(k, start);
             }
         }
-        self.large.push((attr.name, attr.at));
-        weavon_ast::SortCold::sort_cold_by(self.large.as_mut_slice(), |a, b| a.0.cmp(b.0));
+        large.insert(attr.name, attr.at);
+        self.large = Some(large);
         None
     }
+}
+
+#[cold]
+#[inline(never)]
+fn insert_large<'a>(large: &mut HashMap<&'a str, usize>, attr: &Attribute<'a>) -> Option<usize> {
+    large.insert(attr.name, attr.at)
 }
 
 #[cfg(test)]

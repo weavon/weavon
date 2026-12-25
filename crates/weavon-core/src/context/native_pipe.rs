@@ -45,7 +45,7 @@ impl PipeCollector {
     #[inline(never)]
     pub(super) fn recv(&self, timeout: Option<Duration>) -> PipeRecv {
         let (lock, cvar) = &*self.0;
-        let deadline = timeout.map(|d| Instant::now() + d);
+        let deadline = timeout.and_then(|d| Instant::now().checked_add(d));
         let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             for (index, slot) in state.ready.iter_mut().enumerate() {
@@ -151,20 +151,6 @@ pub(super) fn read_process_pipe(
         }
     }
     Ok(bytes)
-}
-
-#[cfg(unix)]
-pub(super) fn exit_code(status: std::process::ExitStatus) -> i32 {
-    use std::os::unix::process::ExitStatusExt;
-    status
-        .code()
-        .or_else(|| status.signal().map(|signal| -signal))
-        .unwrap_or(-1)
-}
-
-#[cfg(not(unix))]
-pub(super) fn exit_code(status: std::process::ExitStatus) -> i32 {
-    status.code().unwrap_or(-1)
 }
 
 #[cfg(test)]
