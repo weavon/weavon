@@ -1,4 +1,5 @@
 mod cases;
+mod containers;
 mod docx;
 mod generator;
 mod parts;
@@ -14,6 +15,7 @@ use crate::{Format, Linked, StoryRef, StorySpan, TreeIx, link};
 pub(super) enum Kind {
     Para,
     Heading(i64),
+    Code,
     Rule,
 }
 
@@ -50,6 +52,11 @@ impl S {
         self
     }
 
+    pub(super) fn code(mut self) -> Self {
+        self.kind = Kind::Code;
+        self
+    }
+
     pub(super) fn rule(mut self) -> Self {
         self.kind = Kind::Rule;
         self
@@ -71,6 +78,7 @@ pub(super) fn block(s: &S) -> Block {
     match s.kind {
         Kind::Para => Block::Para(inlines(&s.text)),
         Kind::Heading(level) => Block::header(level, Attr::default(), inlines(&s.text)),
+        Kind::Code => Block::CodeBlock(Box::new((Attr::default(), s.text.as_str().into()))),
         Kind::Rule => Block::HorizontalRule,
     }
 }
