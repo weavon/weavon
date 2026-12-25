@@ -904,6 +904,7 @@ fn write_document(
     } else {
         context.report_progress(&ProgressEvent::new(Stage::Write));
     }
+    resources::drop_unused_syntax_definitions(&doc, writer, writer_options);
     if embedded_pdf {
         apply_embedded_pdf_css(settings, writer_options, context)?;
         let converted = write_embedded_pdf_output(
