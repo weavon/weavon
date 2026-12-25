@@ -6,7 +6,11 @@ pub(super) struct GroupEnds {
     count: usize,
 }
 
-impl Html<'_> {
+/// Writes the items of a range of a list, at a depth.
+type RenderPart<'f, 'h> =
+    dyn FnMut(&mut Html<'h>, std::ops::Range<usize>, usize) -> Result<()> + 'f;
+
+impl<'h> Html<'h> {
     pub(crate) fn revealjs(&self) -> bool {
         self.slides
             .is_some_and(|slides| slides.format == SlideFormat::RevealJs)
@@ -56,10 +60,10 @@ impl Html<'_> {
     }
 
     #[inline(never)]
-    pub(super) fn slide_section<B: Borrow<Block>>(
+    pub(super) fn slide_section(
         &mut self,
         slides: Slides,
-        section: &LooseSection<'_, B>,
+        section: &LooseSection<'_>,
         attrs: &Attrs,
         number: Option<&SectionNumber>,
         depth: usize,
@@ -69,7 +73,7 @@ impl Html<'_> {
             section
                 .rest
                 .iter()
-                .position(|block| self.section_level(block.borrow()).is_some())
+                .position(|placed| self.section_level(placed.block).is_some())
                 .unwrap_or(section.rest.len())
         } else {
             section.rest.len()
@@ -100,19 +104,18 @@ impl Html<'_> {
             )?;
         }
         self.flush_after_block(false, &[])?;
-        let spans = section.rest_spans.and_then(|spans| spans.get(..split));
         if untitled {
-            let children = self.record(|w| w.section_content(blocks, spans, depth, "\n", &[]))?;
-            if title || !children.is_empty() || self.has_section_blocks(blocks) {
+            let children = self.record(|w| w.section_content(blocks, depth, "\n", &[]))?;
+            if title || !children.is_empty() || self.has_section_blocks(&mut unplaced(blocks)) {
                 self.out.newline();
             }
             self.emit(children);
         } else {
             let deferred = self.out.defer_cr();
-            let result = self.section_content(blocks, spans, depth, "\n", &[]);
+            let result = self.section_content(blocks, depth, "\n", &[]);
             let wrote = self.out.end_deferred_cr(deferred);
             result?;
-            if !wrote && (title || self.has_section_blocks(blocks)) {
+            if !wrote && (title || self.has_section_blocks(&mut unplaced(blocks))) {
                 self.out.newline();
             }
         }
@@ -122,15 +125,7 @@ impl Html<'_> {
         self.group_ends = self.group_ends_here(0);
         if title {
             self.slide_group_depth += 1;
-            let result = self.stream_then_lines(|w| {
-                w.section_units(
-                    descendants,
-                    section.rest_spans.and_then(|spans| spans.get(split..)),
-                    depth,
-                    "\n",
-                    &[],
-                )
-            });
+            let result = self.stream_then_lines(|w| w.section_units(descendants, depth, "\n", &[]));
             self.slide_group_depth -= 1;
             result?;
             if wrap {
@@ -158,66 +153,39 @@ impl Html<'_> {
             .map(|ends| ends.count)
     }
 
-    pub(super) fn section_children<B: Borrow<Block>>(
+    pub(super) fn section_content(
         &mut self,
-        blocks: &[B],
-        spans: Option<&[usize]>,
-        depth: usize,
-        extra: &[(String, String)],
-    ) -> Result<()> {
-        if self.slides.is_some() {
-            self.section_content(blocks, spans, depth, "\n", extra)
-        } else {
-            self.section_units(blocks, spans, depth, "\n", extra)
-        }
-    }
-
-    pub(super) fn section_content<B: Borrow<Block>>(
-        &mut self,
-        blocks: &[B],
-        spans: Option<&[usize]>,
+        blocks: Blocks<'_>,
         depth: usize,
         separator: &str,
         extra: &[(String, String)],
     ) -> Result<()> {
         let Some(slides) = self.slides else {
-            return self.section_units(blocks, spans, depth, separator, extra);
-        };
-        let computed;
-        let spans = match spans {
-            Some(spans) => spans,
-            None => {
-                computed = self.section_spans(blocks);
-                &computed
-            }
+            return self.section_units(blocks, depth, separator, extra);
         };
         // A heading owns its following blocks. Its section handles any pauses
         // there, even when there is no section element around those blocks.
         let mut index = 0;
         let mut pauses = std::iter::from_fn(|| {
-            while let Some(block) = blocks.get(index).map(Borrow::borrow) {
+            while let Some(placed) = blocks.get(index) {
                 let start = index;
-                index += if matches!(block, Block::Header(..)) {
-                    spans.get(index).copied().unwrap_or(1).max(1)
-                } else {
-                    1
-                };
-                if slides::is_pause(block) {
+                index += placed.unit_len();
+                if slides::is_pause(placed.block) {
                     return Some(start);
                 }
             }
             None
         });
         let Some(first) = pauses.next() else {
-            return self.section_units(blocks, Some(spans), depth, separator, extra);
+            return self.section_units(blocks, depth, separator, extra);
         };
         self.pause_groups(
-            blocks,
-            (first, pauses),
+            blocks.len(),
+            (first, &mut pauses),
             depth,
             (separator, slides.format.fragment_class()),
-            |writer, group, span, depth| {
-                writer.section_units(group, spans.get(span), depth, separator, extra)
+            &mut |writer, group, depth| {
+                writer.section_units(blocks.at(group), depth, separator, extra)
             },
         )
     }
@@ -233,34 +201,37 @@ impl Html<'_> {
             .iter()
             .enumerate()
             .filter_map(|(index, block)| slides::is_pause(block).then_some(index));
-        let Some((slides, first)) = self.slides.zip(pauses.next()) else {
+        let Some(slides) = self.slides else {
+            return self.lines(blocks, depth, separator, extra);
+        };
+        let Some(first) = pauses.next() else {
             return self.lines(blocks, depth, separator, extra);
         };
         self.pause_groups(
-            blocks,
-            (first, pauses),
+            blocks.len(),
+            (first, &mut pauses),
             depth,
             (separator, slides.format.fragment_class()),
-            |writer, group, _, depth| writer.lines(group, depth, separator, extra),
+            &mut |writer, group, depth| writer.lines(blocks.at(group), depth, separator, extra),
         )
     }
 
-    fn pause_groups<B: Borrow<Block>>(
+    fn pause_groups(
         &mut self,
-        blocks: &[B],
-        (first, pauses): (usize, impl Iterator<Item = usize>),
+        count: usize,
+        (first, pauses): (usize, &mut dyn Iterator<Item = usize>),
         depth: usize,
         (separator, class): (&str, &str),
-        mut render: impl FnMut(&mut Self, &[B], std::ops::Range<usize>, usize) -> Result<()>,
+        render: &mut RenderPart<'_, 'h>,
     ) -> Result<()> {
         let mark = self.out.mark();
-        render(self, blocks.at(..first), 0..first, depth)?;
+        render(self, 0..first, depth)?;
         let attrs = [("class".into(), class.into())];
         let mut start = first + 1;
-        for end in pauses.chain(std::iter::once(blocks.len())) {
-            if let Some(group) = blocks.get(start..end).filter(|group| !group.is_empty()) {
+        for end in pauses.chain(std::iter::once(count)) {
+            if start < end {
                 let inner = self.enter(depth)?;
-                let body = self.record(|w| render(w, group, start..end, inner))?;
+                let body = self.record(|w| render(w, start..end, inner))?;
                 if self.out.wrote_since(mark) {
                     self.out.text(separator);
                 }

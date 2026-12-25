@@ -149,6 +149,19 @@ impl Engine<'_> {
                 self.push_string(&date)
             }
             Expand::Revision => self.push_string(".6"),
+            Expand::FileDump
+            | Expand::FileDate
+            | Expand::Banner
+            | Expand::Primitive
+            | Expand::ImageBounds
+            | Expand::InsertHeight
+            | Expand::ColorStackInit
+            | Expand::PageReference
+            | Expand::FormName
+            | Expand::FontResource
+            | Expand::FontObject
+            | Expand::UniformDeviate
+            | Expand::NormalDeviate => self.run_pdf_expandable(code),
             Expand::PdfTexRevision => self.push_string("29"),
             Expand::Else | Expand::Or | Expand::Fi => self.end_branch(token, code),
             Expand::TopMarks
@@ -369,7 +382,7 @@ impl Engine<'_> {
                 let mut chars = text.chars();
                 chars.next().filter(|_| chars.next().is_none())
             }
-            Spelling::Font(_) => None,
+            Spelling::Hidden(_) => None,
         }
     }
 

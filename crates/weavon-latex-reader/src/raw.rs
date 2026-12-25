@@ -292,7 +292,7 @@ fn environment(text: &str) -> Option<RawTex> {
         return None;
     }
     let body_start = "\\begin{".len() + close + 1;
-    let end_marker = format!("\\end{{{name}}}");
+    let end_marker = weavon_ast::join_text!("\\end{", name, "}");
     let end = text.get(body_start..)?.find(&end_marker)? + body_start + end_marker.len();
     Some(RawTex {
         len: end,
@@ -532,14 +532,13 @@ impl<'t, 'c> Scan<'t, 'c> {
             "global" => return None,
             _ => {
                 self.star();
-                let groups = match name {
+                let groups = weavon_ast::match_name! { name,
                     "NewDocumentEnvironment"
                     | "RenewDocumentEnvironment"
                     | "DeclareDocumentEnvironment"
                     | "ProvideDocumentEnvironment" => 4,
                     "newenvironment" | "renewenvironment" => 3,
-                    name if name.ends_with("DocumentCommand") => 3,
-                    _ => 2,
+                    _ => if name.ends_with("DocumentCommand") { 3 } else { 2 },
                 };
                 let mut found = 0;
                 if let Some(defined) = control_word(self.rest(), self.at_letter) {
@@ -590,13 +589,8 @@ fn argument_count(name: &str) -> usize {
     }
     weavon_ast::match_name! { name,
         "ifstrequal" => 4,
-        "textfrench" | "textgerman" | "textngerman" | "textswissgerman" | "textnswissgerman"
-        | "textenglish" | "textitalian" | "textspanish" | "vref" => 1,
-        "foreignlanguage" | "hyphenquote" => 2,
-        "MakeTitlecase" | "NoCaseChange" | "Glspl" | "acp" | "glsdesc" | "Glsdesc" | "acrlong"
-        | "Acrlong" | "acrfull" | "Acrfull" | "acrshort" | "Acrshort" => 1,
-        "href" | "textcolor" | "colorbox" | "hyperlink" | "hypertarget" | "texorpdfstring"
-        | "foreignquote" => 2,
+        "foreignlanguage" | "hyphenquote" | "href" | "textcolor" | "colorbox" | "hyperlink"
+        | "hypertarget" | "texorpdfstring" | "foreignquote" => 2,
         "em" | "it" | "itshape" | "sl" | "slshape" | "bf" | "bfseries" | "tt" | "ttfamily"
         | "scshape" | "rm" | "noindent" | "today" | "ldots" | "dots" | "LaTeX" | "TeX"
         | "newline" | "small" | "footnotesize" | "large" | "Large" | "tiny" | "scriptsize"

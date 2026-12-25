@@ -1,5 +1,6 @@
 use std::borrow::Borrow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use std::iter::Peekable;
 use std::ops::Range;
 
@@ -62,38 +63,53 @@ impl<'a> Contents<'a> {
         let waiting: Vec<_> = self.merges_in(rows).collect();
         MergesByRow {
             waiting: waiting.into_iter().peekable(),
-            by_first_col: BTreeMap::new(),
-            by_last_row: BTreeSet::new(),
+            by_first_col: Vec::new(),
+            by_last_row: BinaryHeap::new(),
         }
     }
 }
 
 pub(super) struct MergesByRow<'a> {
     waiting: Peekable<std::vec::IntoIter<&'a CellRange>>,
-    by_first_col: BTreeMap<u32, &'a CellRange>,
-    by_last_row: BTreeSet<(u32, u32)>,
+    /// The merges of the row, in the order of their first columns.
+    by_first_col: Vec<&'a CellRange>,
+    by_last_row: BinaryHeap<Reverse<(u32, u32)>>,
 }
 
 impl<'a> MergesByRow<'a> {
     pub(super) fn go_to(&mut self, row: u32) {
-        while let Some(&end) = self.by_last_row.first()
-            && end.0 < row
+        while let Some(&Reverse((last, col))) = self.by_last_row.peek()
+            && last < row
         {
-            self.by_last_row.remove(&end);
-            self.by_first_col.remove(&end.1);
+            self.by_last_row.pop();
+            if let Ok(at) = self.find(col) {
+                self.by_first_col.remove(at);
+            }
         }
         let starts = |merge: &&CellRange| merge.rows.first().get() <= row;
         while let Some(merge) = self.waiting.next_if(starts) {
             let (last, col) = (merge.rows.last().get(), merge.cols.first().get());
             if last >= row {
-                self.by_last_row.insert((last, col));
-                self.by_first_col.insert(col, merge);
+                self.by_last_row.push(Reverse((last, col)));
+                let at = self.find(col);
+                let old = at.map_or_else(|at| at..at, |at| at..at + 1);
+                self.by_first_col.splice(old, [merge]);
             }
         }
     }
 
+    fn find(&self, col: u32) -> Result<usize, usize> {
+        self.by_first_col
+            .binary_search_by_key(&col, |merge| merge.cols.first().get())
+    }
+
+    fn from(&self, col: u32) -> usize {
+        self.find(col).unwrap_or_else(|at| at)
+    }
+
     fn at(&self, col: u32) -> Option<&'a CellRange> {
-        let (_, merge) = self.by_first_col.range(..=col).next_back()?;
+        let (before, _) = self.by_first_col.split_at(self.from(col.saturating_add(1)));
+        let merge = before.last()?;
         (merge.cols.last().get() >= col).then_some(*merge)
     }
 
@@ -106,14 +122,13 @@ impl<'a> MergesByRow<'a> {
         cols: Range<u32>,
     ) -> impl Iterator<Item = (Range<u32>, &'a CellRange)> {
         let next = cols.start.saturating_add(1);
-        let after = self.by_first_col.range(next..cols.end.max(next));
+        let after = self.from(next)..self.from(cols.end.max(next));
+        let after = self.by_first_col.get(after).unwrap_or_default();
         let merges = self.at(cols.start).into_iter();
-        merges
-            .chain(after.map(|(_, merge)| *merge))
-            .map(move |merge| {
-                let own = indexes_of(merge.cols);
-                (own.start.max(cols.start)..own.end.min(cols.end), merge)
-            })
+        merges.chain(after.iter().copied()).map(move |merge| {
+            let own = indexes_of(merge.cols);
+            (own.start.max(cols.start)..own.end.min(cols.end), merge)
+        })
     }
 }
 

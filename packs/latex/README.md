@@ -12,7 +12,7 @@ The files in this folder are LaTeX and PGF files for `crates/weavon-tex`. They h
 \usepackage{tikz}
 ```
 
-The driver writes each operation in a `\special`, and `weavon-tex` changes the operations into typed paths, colors, transformations, clips, patterns and shadings.
+The driver writes each operation in a `\special`, and `weavon-tex` changes the operations into typed paths, colors, transformations, clips, patterns and shadings. The driver works in the DVI mode and in the PDF mode, where `\pdfoutput` is 1. In the PDF mode, a document can also use `pgfsys-pdftex.def`, which is the default of PGF.
 
 | Part of the PGF system layer | State |
 | --- | --- |

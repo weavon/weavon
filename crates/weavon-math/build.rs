@@ -1,12 +1,13 @@
-//! Compresses the math symbol tables using columnar and delta encoding.
+//! Compresses the math symbol tables.
+//!
+//! Each column is its length in bytes and its data. The data is a list of
+//! words with a NUL byte between two words, a list of numbers, or a list of
+//! class tags. A number is the difference from the number before it, in
+//! zigzag and variable-length encoding.
 
 #![forbid(unsafe_code)]
 
-use std::{
-    env,
-    io::{self, Write},
-    path::PathBuf,
-};
+use std::{env, io, path::PathBuf};
 
 #[path = "src/class.rs"]
 mod class;
@@ -27,50 +28,45 @@ fn write_varint(out: &mut Vec<u8>, mut value: u32) {
     out.push(value as u8);
 }
 
-fn write_zigzag(out: &mut Vec<u8>, value: i64) -> io::Result<()> {
-    let zz = if value >= 0 {
-        (value as u64) << 1
-    } else {
-        ((-value) as u64)
-            .checked_shl(1)
-            .and_then(|v| v.checked_sub(1))
-            .ok_or_else(|| io::Error::other("zigzag overflow"))?
+fn write_column(out: &mut Vec<u8>, data: &[u8]) -> io::Result<()> {
+    write_varint(out, u32::try_from(data.len()).map_err(io::Error::other)?);
+    out.extend_from_slice(data);
+    Ok(())
+}
+
+fn write_words<'a>(out: &mut Vec<u8>, words: impl Iterator<Item = &'a str>) -> io::Result<()> {
+    let words: Vec<&str> = words.collect();
+    if words.iter().any(|word| word.contains('\0')) {
+        return Err(io::Error::other("NUL byte in a math symbol"));
+    }
+    write_column(out, words.join("\0").as_bytes())
+}
+
+fn write_numbers(out: &mut Vec<u8>, numbers: impl Iterator<Item = u32>) -> io::Result<()> {
+    let mut data = Vec::new();
+    let mut previous = 0;
+    for number in numbers {
+        let delta =
+            i32::try_from(i64::from(number) - i64::from(previous)).map_err(io::Error::other)?;
+        write_varint(&mut data, ((delta << 1) ^ (delta >> 31)) as u32);
+        previous = number;
+    }
+    write_column(out, &data)
+}
+
+fn write_classes(out: &mut Vec<u8>, classes: impl Iterator<Item = class::Class>) -> io::Result<()> {
+    let tag = |class| {
+        class::Class::ALL
+            .iter()
+            .position(|&kind| kind == class)
+            .and_then(|position| u8::try_from(position).ok())
+            .ok_or_else(|| io::Error::other("Invalid math symbol class"))
     };
-    let zz32 = u32::try_from(zz).map_err(io::Error::other)?;
-    write_varint(out, zz32);
-    Ok(())
+    write_column(out, &classes.map(tag).collect::<io::Result<Vec<u8>>>()?)
 }
 
-fn write_usize(out: &mut Vec<u8>, value: usize) -> io::Result<()> {
-    write_varint(out, u32::try_from(value).map_err(io::Error::other)?);
-    Ok(())
-}
-
-/// Encodes a slice of `(start, end)` spans in three columns:
-/// low bytes of `start`, high bytes of `start`, and varint lengths (`end - start`).
-fn write_spans_col(out: &mut Vec<u8>, spans: &[Span]) -> io::Result<()> {
-    write_usize(out, spans.len())?;
-    for &(start, _) in spans {
-        out.push((start & 0xFF) as u8);
-    }
-    for &(start, _) in spans {
-        out.push((start >> 8) as u8);
-    }
-    for &(start, end) in spans {
-        let len = end
-            .checked_sub(start)
-            .ok_or_else(|| io::Error::other("inverted math span"))?;
-        write_varint(out, u32::from(len));
-    }
-    Ok(())
-}
-
-fn class_tag(class: class::Class) -> io::Result<u8> {
-    class::Class::ALL
-        .iter()
-        .position(|&kind| kind == class)
-        .and_then(|position| u8::try_from(position).ok())
-        .ok_or_else(|| io::Error::other("Invalid math symbol class"))
+fn text((start, end): Span) -> &'static str {
+    &table::SYMBOL_TEXT[usize::from(start)..usize::from(end)]
 }
 
 fn main() -> io::Result<()> {
@@ -83,108 +79,72 @@ fn main() -> io::Result<()> {
         PathBuf::from(env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("Missing OUT_DIR"))?);
     let mut raw = Vec::new();
 
-    // 1. Primary symbol string pool.
-    write_usize(&mut raw, table::SYMBOL_TEXT.len())?;
-    raw.write_all(table::SYMBOL_TEXT.as_bytes())?;
+    let symbols = table::SYMBOLS.iter();
+    write_words(&mut raw, symbols.clone().map(|row| text(row.0)))?;
+    write_classes(&mut raw, symbols.clone().map(|row| row.1))?;
+    write_words(&mut raw, symbols.clone().map(|row| text(row.2)))?;
+    // An empty inline text is the MathML text.
+    if symbols
+        .clone()
+        .any(|row| text(row.3).is_empty() && !text(row.2).is_empty())
+    {
+        return Err(io::Error::other("empty inline text of a math symbol"));
+    }
+    let own_inline = |row: &(Span, class::Class, Span, Span)| {
+        let inline = text(row.3);
+        if inline == text(row.2) { "" } else { inline }
+    };
+    write_words(&mut raw, symbols.map(own_inline))?;
 
-    // 2. SYMBOLS: bit 7 of class byte marks `inline == mathml`.
-    write_usize(&mut raw, table::SYMBOLS.len())?;
-    let mut sym_names = Vec::with_capacity(table::SYMBOLS.len());
-    let mut sym_mathml = Vec::with_capacity(table::SYMBOLS.len());
-    let mut sym_inline_diff = Vec::new();
-    for &(name, class, mathml, inline) in &table::SYMBOLS {
-        let same = inline == mathml;
-        raw.push(class_tag(class)? | if same { 0x80 } else { 0 });
-        sym_names.push(name);
-        sym_mathml.push(mathml);
-        if !same {
-            sym_inline_diff.push(inline);
-        }
-    }
-    write_spans_col(&mut raw, &sym_names)?;
-    write_spans_col(&mut raw, &sym_mathml)?;
-    write_spans_col(&mut raw, &sym_inline_diff)?;
+    write_numbers(&mut raw, table::CHARS.iter().map(|row| row.0.into()))?;
+    write_classes(&mut raw, table::CHARS.iter().map(|row| row.1))?;
 
-    // 3. CHARS: sorted by Unicode scalar -> delta varints + class column.
-    write_usize(&mut raw, table::CHARS.len())?;
-    let mut prev_c = 0u32;
-    for &(c, _) in &table::CHARS {
-        let code = u32::from(c);
-        let delta = code
-            .checked_sub(prev_c)
-            .ok_or_else(|| io::Error::other("CHARS out of order"))?;
-        write_varint(&mut raw, delta);
-        prev_c = code;
+    write_words(&mut raw, table::VARIANTS.iter().map(|row| text(row.0)))?;
+    let ends = table::VARIANTS.iter().map(|row| row.1.1);
+    let starts = table::VARIANTS.iter().map(|row| row.1.0);
+    if !starts.eq(std::iter::once(0)
+        .chain(ends.clone())
+        .take(table::VARIANTS.len()))
+    {
+        return Err(io::Error::other("a gap between two math variants"));
     }
-    for &(_, class) in &table::CHARS {
-        raw.push(class_tag(class)?);
-    }
+    write_numbers(&mut raw, ends.map(u32::from))?;
+    write_numbers(
+        &mut raw,
+        table::VARIANT_CHARS.iter().map(|row| row.0.into()),
+    )?;
+    write_numbers(
+        &mut raw,
+        table::VARIANT_CHARS.iter().map(|row| row.1.into()),
+    )?;
 
-    // 4. VARIANT_CHARS: split plain/styled columns with zigzag delta coding.
-    write_usize(&mut raw, table::VARIANT_CHARS.len())?;
-    let mut prev_a = 0i64;
-    for &(plain, _) in &table::VARIANT_CHARS {
-        let v = i64::from(u32::from(plain));
-        write_zigzag(&mut raw, v - prev_a)?;
-        prev_a = v;
+    write_words(&mut raw, table::NEGATIONS.iter().map(|row| text(row.0)))?;
+    write_words(&mut raw, table::NEGATIONS.iter().map(|row| text(row.1)))?;
+    write_words(
+        &mut raw,
+        table::ACCENT_SYMBOLS.iter().map(|&span| text(span)),
+    )?;
+    // `is_delimiter` answers for both lists.
+    if table::DELIMITERS != table::SIZED {
+        return Err(io::Error::other(
+            "the size commands have their own delimiters",
+        ));
     }
-    let mut prev_b = 0i64;
-    for &(_, styled) in &table::VARIANT_CHARS {
-        let v = i64::from(u32::from(styled));
-        write_zigzag(&mut raw, v - prev_b)?;
-        prev_b = v;
-    }
+    write_words(&mut raw, table::DELIMITERS.iter().map(|&span| text(span)))?;
 
-    // 5. Pair tables (VARIANTS, NEGATIONS) and single-span tables.
-    for rows in [&table::VARIANTS[..], &table::NEGATIONS] {
-        let firsts: Vec<Span> = rows.iter().map(|&(a, _)| a).collect();
-        let seconds: Vec<Span> = rows.iter().map(|&(_, b)| b).collect();
-        write_spans_col(&mut raw, &firsts)?;
-        write_spans_col(&mut raw, &seconds)?;
-    }
-    for rows in [
-        &table::ACCENT_SYMBOLS[..],
-        &table::DELIMITERS,
-        &table::SIZED,
-    ] {
-        write_spans_col(&mut raw, rows)?;
-    }
+    let ranges = unprintable::UNPRINTABLE.iter();
+    write_numbers(&mut raw, ranges.flat_map(|&(start, end)| [start, end]))?;
 
-    // 6. UNPRINTABLE ranges (already gap+span varint encoded).
-    write_usize(&mut raw, unprintable::UNPRINTABLE.len())?;
-    let mut prev = 0u32;
-    for &(start, end) in unprintable::UNPRINTABLE {
-        let gap = start
-            .checked_sub(prev)
-            .ok_or_else(|| io::Error::other("UNPRINTABLE ranges out of order"))?;
-        let span = end
-            .checked_sub(start)
-            .ok_or_else(|| io::Error::other("UNPRINTABLE range inverted"))?;
-        write_varint(&mut raw, gap);
-        write_varint(&mut raw, span);
-        prev = end;
-    }
-
-    // 7. Format symbol tables (TYPST, EQN, STARMATH): sorted NUL-separated `key\0val\0`.
     for rows in [
         format_symbols::TYPST,
         format_symbols::EQN,
         format_symbols::STARMATH,
     ] {
-        let mut sorted: Vec<(&str, &str)> = rows.to_vec();
-        sorted.sort_by(|a, b| a.0.cmp(b.0));
-        write_usize(&mut raw, sorted.len())?;
-        for (k, v) in sorted {
-            if k.as_bytes().contains(&0) || v.as_bytes().contains(&0) {
-                return Err(io::Error::other("NUL byte in format symbol"));
-            }
-            raw.extend_from_slice(k.as_bytes());
-            raw.push(0);
-            raw.extend_from_slice(v.as_bytes());
-            raw.push(0);
-        }
+        let mut rows = rows.to_vec();
+        rows.sort_by_key(|row| row.0);
+        write_words(&mut raw, rows.iter().map(|row| row.0))?;
+        write_words(&mut raw, rows.iter().map(|row| row.1))?;
     }
 
-    std::fs::write(out.join("symbols.zlib"), weavon_buildutil::zlib(&raw)?)?;
-    Ok(())
+    std::fs::write(out.join("symbols.zlib"), weavon_buildutil::zlib(&raw)?)
 }

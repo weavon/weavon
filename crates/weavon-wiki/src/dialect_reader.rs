@@ -754,11 +754,14 @@ fn indent(line: &str) -> usize {
 }
 
 fn join_lines(lines: &[&str]) -> String {
-    lines
-        .iter()
-        .map(|line| line.trim())
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut out = String::new();
+    for (index, line) in lines.iter().enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        out.push_str(line.trim());
+    }
+    out
 }
 
 fn tiki_table_start(line: &str) -> Option<&str> {

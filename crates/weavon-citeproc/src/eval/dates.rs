@@ -73,22 +73,21 @@ impl<'a> Eval<'a, '_> {
             self.update_var_count(0, -1);
             return Ok(Output::Null);
         }
-        let mut dates = date.parts.clone();
-        if let (Some(season), [DateParts(year)]) = (date.season, dates.as_slice())
+        let mut dates = date.parts.as_slice();
+        let season_date;
+        if let (Some(season), [DateParts(year)]) = (date.season, dates)
             && let [year] = year.as_slice()
         {
-            dates = vec![DateParts(vec![*year, season.wrapping_add(12)])];
+            season_date = [DateParts(vec![*year, season.wrapping_add(12)])];
+            dates = &season_date;
         }
         let mut xs = if self.in_sort_key {
-            let sort_date = |ymd: Ymd| format_sort_date(&parts, ymd);
-            match (dates.first(), dates.get(1)) {
-                (first, None) => vec![sort_date(bind_date_parts(first))],
-                (first, Some(next)) => vec![
-                    sort_date(bind_date_parts(first)),
-                    Output::Literal(output::from_text("-")),
-                    sort_date(bind_date_parts(Some(next))),
-                ],
+            let mut out = vec![format_sort_date(&parts, bind_date_parts(dates.first()))];
+            if let Some(next) = dates.get(1) {
+                out.push(Output::Literal(output::from_text("-")));
+                out.push(format_sort_date(&parts, bind_date_parts(Some(next))));
             }
+            out
         } else {
             self.date_parts(&parts, dates.first(), dates.get(1), depth)?
         };
@@ -270,16 +269,13 @@ impl<'a> Eval<'a, '_> {
 /// `formatSortDate`: the parts of the date that the element shows, as
 /// digits that sort (the year plus 5000).
 fn format_sort_date(specs: &[Cow<DatePart>], ymd: Ymd) -> Output {
-    let has = |name: DatePartName| specs.iter().any(|p| p.name == name);
     let mut text = String::new();
-    if let (Some(year), true) = (ymd[0], has(DatePartName::Year)) {
-        weavon_data::push_i64_padded(&mut text, year.saturating_add(5000), 4);
-    }
-    if let (Some(month), true) = (ymd[1], has(DatePartName::Month)) {
-        weavon_data::push_i64_padded(&mut text, month, 2);
-    }
-    if let (Some(day), true) = (ymd[2], has(DatePartName::Day)) {
-        weavon_data::push_i64_padded(&mut text, day, 2);
+    for (index, base, width) in [(0, 5000, 4), (1, 0, 2), (2, 0, 2)] {
+        if let Some(n) = ymd[index]
+            && specs.iter().any(|p| date_part_index(p.name) == index)
+        {
+            weavon_data::push_i64_padded(&mut text, n.saturating_add(base), width);
+        }
     }
     Output::Literal(output::from_text(&text))
 }
@@ -294,12 +290,14 @@ fn date_part_index(name: DatePartName) -> usize {
 }
 
 fn bind_date_parts(date: Option<&DateParts>) -> Ymd {
-    match date.map(|d| d.0.as_slice()) {
-        Some([y, m, d, ..]) => [Some(*y), Some(*m), Some(*d)],
-        Some([y, m]) => [Some(*y), Some(*m), None],
-        Some([y]) => [Some(*y), None, None],
-        _ => [None; 3],
+    let mut ymd = [None; 3];
+    for (slot, part) in ymd
+        .iter_mut()
+        .zip(date.into_iter().flat_map(|date| &date.0))
+    {
+        *slot = Some(*part);
     }
+    ymd
 }
 
 /// `removeLastSuffix`: the last part loses its suffix when it is formatted.

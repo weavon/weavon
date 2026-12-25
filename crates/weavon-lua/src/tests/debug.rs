@@ -4,7 +4,7 @@ use weavon_ast::{Block, Inline, Pandoc};
 use weavon_core::{Context, Error};
 
 use super::{environment, eval, state, unlimited};
-use crate::{INSTRUCTION_LIMIT_MESSAGE, LuaFilter, Mode, apply_filter};
+use crate::{INSTRUCTION_LIMIT_MESSAGE, LuaFilter, LuaRuntime, Mode, RuntimeLimits, apply_filter};
 
 fn filter_output(source: &str) -> String {
     let mut doc = Pandoc {
@@ -282,61 +282,225 @@ fn a_script_hook_does_not_remove_the_deadline() {
     }
 }
 
+fn assert_reaches_the_step_limit(source: &str) {
+    let filter_source = format!("function Pandoc(doc)\n{source}\nend");
+    let filter = LuaFilter {
+        path: "endless-hook.lua",
+        source: filter_source.as_bytes(),
+    };
+    let mut context = Context::pure();
+    context.limits.max_filter_steps = 50_000;
+    let error = apply_filter(
+        &mut Pandoc::default(),
+        &filter,
+        &unlimited(Mode::Full),
+        &mut context,
+    )
+    .unwrap_err();
+    assert_eq!(error.exit_code(), 83, "{source}: {error}");
+    assert!(
+        error.to_string().contains(INSTRUCTION_LIMIT_MESSAGE),
+        "{source}: {error}"
+    );
+}
+
 #[test]
 fn a_script_hook_does_not_remove_the_step_limit() {
     for source in [
-        "function Pandoc(doc) debug.sethook() while true do end end",
-        "function Pandoc(doc) debug.sethook(function() end, 'l') while true do end end",
+        "debug.sethook() while true do end",
+        "debug.sethook(function() end, 'l') while true do end",
     ] {
-        let filter = LuaFilter {
-            path: "endless-hook.lua",
-            source: source.as_bytes(),
-        };
-        let mut context = Context::pure();
-        context.limits.max_filter_steps = 50_000;
-        let error = apply_filter(
-            &mut Pandoc::default(),
-            &filter,
-            &unlimited(Mode::Full),
-            &mut context,
-        )
-        .unwrap_err();
-        assert_eq!(error.exit_code(), 83, "{source}: {error}");
-        assert!(
-            error.to_string().contains(INSTRUCTION_LIMIT_MESSAGE),
-            "{source}: {error}"
+        assert_reaches_the_step_limit(source);
+    }
+}
+
+/// Deletes each entry of the registry that has no name, or puts the hook
+/// record of a script there. Each `work` has an end, because a state without
+/// limits does not stop.
+#[test]
+fn a_change_of_the_registry_does_not_remove_the_deadline_or_the_step_limit() {
+    let delete = "for key in pairs(registry) do
+            if type(key) == 'userdata' then registry[key] = nil end
+        end";
+    let replace = "local other = coroutine.create(function() end)
+        local records = {}
+        for key, value in pairs(registry) do
+            if type(key) == 'userdata' and type(value) == 'userdata' then records[key] = value end
+        end
+        for key in pairs(records) do registry[key] = nil end
+        debug.sethook(other, function() end, 'l')
+        for key, value in pairs(registry) do
+            local record = type(value) == 'table' and rawget(value, other)
+            if record then for key in pairs(records) do registry[key] = record end end
+        end";
+    let instructions = "debug.sethook(function() end, 'l') for i = 1, 1000000 do end";
+    let one_c_call = "string.rep('a', 30000):find('.-b')";
+    for change in [delete, replace] {
+        for work in [instructions, one_c_call] {
+            let source = format!(
+                "local registry = debug.getregistry()
+                debug.sethook(function() end, 'l')
+                {change}
+                coroutine.wrap(function() {work} end)()"
+            );
+            assert_reaches_the_step_limit(&source);
+            let error = run_until_the_deadline(&source);
+            assert_eq!(error.to_string(), crate::DEADLINE_MESSAGE, "{source}");
+        }
+    }
+}
+
+/// The first loop has an end after the deadline. So a state that does not stop
+/// fails the test before the endless loop starts.
+#[test]
+fn m3_hook_gc_spin() {
+    for work in ["for i = 1, 300000000 do end", "while true do end"] {
+        let lose = format!(
+            "local function lose(n) \
+               for _ = 1, n do setmetatable({{}}, {{ __gc = function() {work} end }}) end \
+             end"
         );
+        for collect in [
+            "lose(1) collectgarbage()",
+            "lose(100) collectgarbage()",
+            "lose(1) for i = 1, 40000 do local garbage = {} end",
+            "coroutine.wrap(function() lose(1) collectgarbage() end)()",
+            "lose(1) pcall(collectgarbage)",
+            "setmetatable({}, { __gc = function() pcall(lose) end }) \
+             debug.sethook(function() end, 'l') lose(1) collectgarbage()",
+        ] {
+            let source = format!("{lose} {collect}");
+            assert_reaches_the_step_limit(&source);
+            let error = run_until_the_deadline(&source);
+            assert_eq!(error.to_string(), crate::DEADLINE_MESSAGE, "{source}");
+        }
     }
 }
 
 #[test]
-fn a_script_cannot_run_the_finalizer_of_a_capture_list() {
-    let output = filter_value(
-        r#"
-        local reached, refused = 0, 0
-        local letter = lpeg.C(lpeg.P'a')
-        local p = letter
-        for i = 1, 40 do p = p * letter end
-        p = p * lpeg.Cmt(lpeg.P'b', function()
-          for i = 1, 20 do
-            local name, value = debug.getlocal(2, i)
-            if not name then break end
-            local mt = type(value) == 'userdata' and debug.getmetatable(value)
-            local gc = type(mt) == 'table' and rawget(mt, '__gc')
-            if gc then
-              reached = reached + 1
-              for _, target in ipairs({ value, io.stdout, {} }) do
-                if not pcall(gc, target) then refused = refused + 1 end
-              end
-            end
-          end
-          return true
-        end) * lpeg.C(lpeg.P'c')
-        local captures = table.pack(p:match(string.rep('a', 41) .. 'bc'))
-        return reached .. ' ' .. refused .. ' ' .. captures.n .. ' ' .. captures[captures.n]
-        "#,
+fn the_step_limit_stops_the_finalizers_that_run_when_a_state_closes() {
+    let limits = RuntimeLimits {
+        max_instructions: Some(50_000),
+        ..super::TEST_LIMITS
+    };
+    let runtime = LuaRuntime::with_limits(Mode::Full, limits).unwrap();
+    super::run(
+        &runtime,
+        "kept = {} for i = 1, 100 do \
+           kept[i] = setmetatable({}, { __gc = function() while true do end end }) \
+         end",
+    )
+    .unwrap();
+    drop(runtime);
+}
+
+/// The expected text is the output of the oracle.
+#[test]
+fn a_script_hook_gets_no_event_in_a_finalizer() {
+    let events = filter_value(
+        "local inside, events = false, 0 \
+         debug.sethook(function() if inside then events = events + 1 end end, 'crl', 1) \
+         setmetatable({}, { __gc = function() \
+           inside = true for i = 1, 5000 do end inside = false \
+         end }) \
+         collectgarbage() \
+         debug.sethook() \
+         return events .. ' ' .. tostring(inside)",
     );
-    assert_eq!(output, "1 3 42 c");
+    assert_eq!(events, "0 false");
+}
+
+fn without_limits(mode: Mode, source: &str) -> LuaRuntime {
+    let limits = RuntimeLimits {
+        max_instructions: None,
+        ..super::TEST_LIMITS
+    };
+    let runtime = LuaRuntime::with_limits(mode, limits).unwrap();
+    super::run(&runtime, source).unwrap();
+    runtime
+}
+
+/// The first loop has an end after the deadline. So a state that does not stop
+/// fails the test before the endless loop starts.
+#[test]
+fn late_interrupt_coro() {
+    for work in ["for i = 1, 300000000 do end", "while true do end"] {
+        for (mode, create) in [
+            (Mode::Restricted, "co = coroutine.create(work)"),
+            (
+                Mode::Restricted,
+                "co = coroutine.create(function() coroutine.yield() work() end) \
+                 coroutine.resume(co)",
+            ),
+            (
+                Mode::Restricted,
+                "co = coroutine.create(function() \
+                   local inner = coroutine.create(work) \
+                   coroutine.yield() \
+                   coroutine.resume(inner) \
+                 end) \
+                 coroutine.resume(co)",
+            ),
+            (
+                Mode::Full,
+                "co = coroutine.create(work) debug.sethook(co, function() end, 'l')",
+            ),
+            (
+                Mode::Full,
+                "co = coroutine.create(work) debug.sethook(co, function() end, '', 7)",
+            ),
+        ] {
+            let runtime = without_limits(mode, &format!("function work() {work} end {create}"));
+            let deadline = Instant::now() + Duration::from_millis(20);
+            runtime.set_interrupt(Some(deadline), None).unwrap();
+            let error = super::run(&runtime, "coroutine.resume(co)").unwrap_err();
+            assert!(
+                error.to_string().contains(crate::DEADLINE_MESSAGE),
+                "{create}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_late_interrupt_keeps_the_hooks_of_a_script() {
+    let runtime = without_limits(
+        Mode::Full,
+        "main, worker = 0, 0 \
+         co = coroutine.create(function()\nlocal x = 1\nx = 2\nend) \
+         debug.sethook(co, function() worker = worker + 1 end, 'l') \
+         debug.sethook(function() main = main + 1 end, '', 100)",
+    );
+    let deadline = Instant::now() + Duration::from_secs(600);
+    runtime.set_interrupt(Some(deadline), None).unwrap();
+    let calls = eval(
+        &runtime,
+        "local before = main \
+         for i = 1, 100000 do end \
+         local counted = main - before \
+         coroutine.resume(co) \
+         return tostring(counted >= 900 and counted <= 1100) .. ' ' .. worker",
+    );
+    assert_eq!(calls, "true 3");
+}
+
+/// Each instruction of the loop is one count event of the program, so the
+/// count of the script passes the range of a C `int` in a short time.
+#[test]
+fn a_script_hook_with_the_largest_count_runs_after_that_count() {
+    let limits = RuntimeLimits {
+        max_instructions: Some(u64::MAX),
+        ..super::TEST_LIMITS
+    };
+    let runtime = LuaRuntime::with_limits(Mode::Full, limits).unwrap();
+    super::run(
+        &runtime,
+        "calls = 0 debug.sethook(function() calls = calls + 1 end, '', 2147483647)",
+    )
+    .unwrap();
+    crate::bridge::count_each_instruction(runtime.lua());
+    let calls = eval(&runtime, "for i = 1, 2200000 do end return calls");
+    assert_eq!(calls, "1");
 }
 
 #[test]
@@ -404,4 +568,120 @@ fn an_object_with_the_metatable_of_another_type_has_no_type() {
         "#,
     );
     assert_eq!(output, "false true false false ab");
+}
+
+#[test]
+fn a_hook_record_is_used_only_by_its_own_type() {
+    let output = filter_value(
+        r#"
+        local thread, victim, found = coroutine.running(), pandoc.Str 'other', 0
+        debug.sethook(function() end, '', 1000000)
+        for key, value in pairs(debug.getregistry()) do
+          if type(key) == 'userdata' and type(value) == 'table' and getmetatable(value) == value
+              and value[thread] then
+            found = found + 1
+            value[thread] = victim
+          end
+        end
+        debug.sethook(function() end, '', 2000000)
+        local _, _, count = debug.gethook()
+        local value = type(debug.getuservalue(victim))
+        debug.sethook()
+        return found .. ' ' .. count .. ' ' .. value
+        "#,
+    );
+    assert_eq!(output, "1 2000000 nil");
+}
+
+#[test]
+fn the_metamethods_of_a_type_do_not_reach_the_properties_of_another_type() {
+    let output = filter_value(
+        r#"
+        local keys = { 'text', 'columns', 'path', 'rows', 'level', 1 }
+        local makers = {
+          function() return pandoc.Str 'a' end,
+          function() return pandoc.Header(2, 'h') end,
+          function() return pandoc.types.Version '1.2' end,
+          function() return pandoc.ReaderOptions { columns = 33 } end,
+          function() return pandoc.WriterOptions { columns = 44 } end,
+          function() return pandoc.zip.Entry('p', 'c') end,
+          function() return pandoc.SimpleTable({}, {}, {}, {}, {}) end,
+          function() return PANDOC_READER_OPTIONS end,
+        }
+        local function values(object)
+          local result = {}
+          for i, key in ipairs(keys) do
+            local ok, value = pcall(function() return object[key] end)
+            result[i] = ok and type(value) ~= 'table' and tostring(value) or type(value)
+          end
+          return table.concat(result, ' ')
+        end
+        local reads, writes = {}, {}
+        for i, owner in ipairs(makers) do
+          local mt = debug.getmetatable(owner())
+          for j, maker in ipairs(makers) do
+            local target = maker()
+            if debug.getmetatable(target).__name ~= mt.__name then
+              local before = values(target)
+              for _, key in ipairs(keys) do
+                local ok, value = pcall(mt.__index, target, key)
+                local options = i ~= 1 and mt.__name:find 'Options' and debug.getmetatable(target).__name:find 'Options'
+                if ok and value ~= nil and not options then reads[#reads + 1] = i .. j .. key end
+                if not options then pcall(mt.__newindex, target, key, 'other') end
+              end
+              if values(target) ~= before then writes[#writes + 1] = i .. j end
+            end
+          end
+        end
+        return '[' .. table.concat(reads, ' ') .. '][' .. table.concat(writes, ' ') .. ']'
+        "#,
+    );
+    assert_eq!(output, "[][]");
+}
+
+#[test]
+fn an_object_that_a_finalizer_brings_back_has_no_type() {
+    let output = filter_value(
+        r#"
+        local results = {}
+        for _, make in ipairs {
+          function() return pandoc.Str 'a' end,
+          function() return pandoc.types.Version '1.2' end,
+          function() return pandoc.WriterOptions {} end,
+        } do
+          local back
+          local function lose()
+            local object = make()
+            setmetatable({}, { __gc = function() back = object end })
+          end
+          lose()
+          collectgarbage() collectgarbage()
+          results[#results + 1] = type(back)
+          results[#results + 1] = tostring(pcall(function() back[1] = 5 end))
+          results[#results + 1] = tostring(pcall(function() back.text = 'b' end))
+          results[#results + 1] = tostring(pcall(pandoc.utils.stringify, back))
+        end
+        return table.concat(results, ' ')
+        "#,
+    );
+    assert_eq!(output, ["userdata false false false"; 3].join(" "));
+}
+
+#[test]
+fn a_callback_of_the_host_cannot_yield() {
+    let output = filter_value(
+        r#"
+        local yield = coroutine.yield
+        local function message(f, ...) return tostring(select(2, coroutine.wrap(pcall)(f, ...))) end
+        local results = {
+          message(pandoc.system.with_environment, { PROBE = 'inside' }, yield),
+          tostring(os.getenv 'PROBE'),
+          message(pandoc.log.silence, yield),
+          pandoc.system.with_environment({ PROBE = 'inside' }, function() return os.getenv 'PROBE' end),
+        }
+        return table.concat(results, '|')
+        "#,
+    );
+    let refused = "attempt to yield across a C-call boundary";
+    assert_eq!(output, format!("{refused}|nil|{refused}|inside"));
 }

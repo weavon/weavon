@@ -7,6 +7,7 @@ use self::parts::{Chain, Part, with_children};
 use super::document::is_change;
 use super::formatting::{is_space, push_merging_space};
 
+mod deque;
 mod layers;
 mod parts;
 
@@ -52,10 +53,13 @@ impl Joiner {
             return;
         };
         let last = left.pop_if(|last| self.wrapper_children(last).is_some());
-        let mut parts = self.parts(last);
-        self.join(&mut parts, self.parts([first]));
-        for inline in parts.into_inlines().into_iter().chain(right.next()) {
+        let mut parts = self.parts_iter(&mut last.into_iter());
+        self.join(&mut parts, self.parts_one(first));
+        for inline in parts.into_inlines() {
             self.push(left, inline);
+        }
+        if let Some(next) = right.next() {
+            self.push(left, next);
         }
         left.extend(right);
     }
@@ -115,7 +119,7 @@ impl Joiner {
     /// apart.
     fn common_places(self, prev: &Chain, next: &Chain) -> Option<Vec<i64>> {
         let is_shared = |wrapper: &Inline| !(self.native && matches!(wrapper, Inline::Link(_)));
-        let places = prev.layers.shared_places(&next.layers, is_shared);
+        let places = prev.layers.shared_places(&next.layers, &is_shared);
         let joins = if prev.depth() + next.depth() > self.depth_left {
             let more = prev.layers.copies_missing_from(&places, &next.layers);
             !places.is_empty() && next.depth() + more <= self.depth_left
@@ -134,7 +138,7 @@ impl Joiner {
             return nest(prev.layers, nest(next.layers, next.content));
         }
         let mut shared = Layers::default();
-        for layer in prev.layers.remove_all(places) {
+        for layer in prev.layers.remove_all(&mut places.into_iter()) {
             next.layers
                 .remove_outermost_copies(&layer.wrapper, layer.count);
             shared.push(Edge::End, layer);
@@ -174,11 +178,17 @@ impl Joiner {
         nest(layers, content)
     }
 
-    pub(super) fn parts(self, inlines: impl IntoIterator<Item = Inline>) -> Parts {
+    pub(super) fn parts_one(self, inline: Inline) -> Parts {
+        self.parts_iter(&mut std::iter::once(inline))
+    }
+
+    #[inline(never)]
+    pub(super) fn parts_iter(self, inlines: &mut dyn Iterator<Item = Inline>) -> Parts {
         let mut parts = Parts::default();
         for mut inline in inlines {
             if let Some(children) = self.wrapper_children(&mut inline) {
-                let content = self.parts(std::mem::take(children));
+                let mut taken = std::mem::take(children).into_iter();
+                let content = self.parts_iter(&mut taken);
                 parts.extend(self.wrap(inline, content));
             } else {
                 parts.depth_bound = parts.depth_bound.max(depth(&inline));

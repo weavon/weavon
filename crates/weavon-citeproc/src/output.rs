@@ -110,14 +110,36 @@ impl Output {
 /// `formatted`: `Null` for no parts, the part itself for one part with no
 /// formatting, else the formatted parts.
 pub fn formatted(formatting: Formatting, mut parts: Vec<Output>) -> Output {
+    if formatting.is_empty() {
+        return plain(parts);
+    }
     parts.retain(|part| !part.is_null());
     if parts.is_empty() {
         Output::Null
-    } else if parts.len() == 1 && formatting.is_empty() {
-        parts.pop().unwrap_or(Output::Null)
     } else {
         Output::Formatted(Box::new(formatting), parts)
     }
+}
+
+/// [`formatted`] with no formatting.
+pub(crate) fn plain(mut parts: Vec<Output>) -> Output {
+    parts.retain(|part| !part.is_null());
+    if parts.len() > 1 {
+        Output::Formatted(Box::default(), parts)
+    } else {
+        parts.pop().unwrap_or(Output::Null)
+    }
+}
+
+/// [`formatted`] with only a delimiter.
+pub(crate) fn delimited(delimiter: &str, parts: Vec<Output>) -> Output {
+    formatted(
+        Formatting {
+            delimiter: Some(delimiter.to_owned()),
+            ..Formatting::default()
+        },
+        parts,
+    )
 }
 
 /// `renderOutput`.

@@ -70,11 +70,11 @@ pub(super) struct SceneFill {
     previous_headers: HeaderSet,
     previous_footers: HeaderSet,
     pending_story_parts: Vec<(String, StoryId)>,
-    part_stories: HashMap<String, StoryId>,
+    part_stories: Vec<(String, StoryId)>,
     /// The properties below the paragraph style. They are the document
     /// defaults, with the properties of the table style in a table cell.
     base: (ParaProps, RunProps),
-    images: HashMap<String, Text>,
+    images: Vec<(String, Text)>,
     in_body: bool,
     /// The file has the layout rules of Word 2010 or earlier, where the indent
     /// of a table is the place of its text and not of its edge.
@@ -127,9 +127,9 @@ impl SceneFill {
             previous_headers: HeaderSet::default(),
             previous_footers: HeaderSet::default(),
             pending_story_parts: Vec::new(),
-            part_stories: HashMap::new(),
+            part_stories: Vec::new(),
             base,
-            images: HashMap::new(),
+            images: Vec::new(),
             in_body: true,
             table_text_at_indent: compatibility_mode(settings.as_ref()) < 15,
             depth: 0,
@@ -147,7 +147,7 @@ impl SceneFill {
         ns: &DocxNs,
         child: ElemRef<'_>,
         added: &[BodyItem],
-        images: HashMap<String, Text>,
+        images: Vec<(String, Text)>,
         rels: &RelsIndex,
         rels_part: &str,
     ) {
@@ -189,18 +189,18 @@ impl SceneFill {
             owners,
             mut paras,
         } = self.story_table(ns, tbl, self.b.body())?;
-        let cells = sources
-            .iter()
-            .filter_map(|&(pandoc, tc)| {
-                let word = owners.get(tc as usize).copied().flatten()?;
-                let paras = std::mem::take(paras.get_mut(word as usize)?);
-                Some(SourceCell {
+        let mut cells = Vec::new();
+        for &(pandoc, tc) in sources {
+            if let Some(word) = owners.get(tc as usize).copied().flatten()
+                && let Some(cell_paras) = paras.get_mut(word as usize)
+            {
+                cells.push(SourceCell {
                     pandoc,
                     word,
-                    paras,
-                })
-            })
-            .collect();
+                    paras: std::mem::take(cell_paras),
+                });
+            }
+        }
         Some(SourceItem::Table { table, cells })
     }
 
@@ -217,20 +217,23 @@ impl SceneFill {
         };
         let outer = std::mem::take(&mut self.base);
         let mut paras = vec![Vec::new(); stories.len()];
-        let tcs = collect_table_children(tbl, ns, "tr")
-            .into_iter()
-            .flat_map(|tr| collect_table_children(tr, ns, "tc"));
-        for (tc, owner) in tcs.zip(&source.owners) {
-            let Some(at) = owner.map(|at| at as usize) else {
-                continue;
-            };
-            if let (Some(&story), Some(found), Some(&regions)) =
-                (stories.get(at), paras.get_mut(at), source.regions.get(at))
-            {
-                let mut base = (self.styles.para.clone(), self.styles.run.clone());
-                style.text(regions, &mut base.0, &mut base.1);
-                self.base = base;
-                self.story_items(ns, tc, story, found);
+        let mut owners = source.owners.iter();
+        for tr in collect_table_children(tbl, ns, "tr") {
+            for tc in collect_table_children(tr, ns, "tc") {
+                let Some(owner) = owners.next() else {
+                    break;
+                };
+                let Some(at) = owner.map(|at| at as usize) else {
+                    continue;
+                };
+                if let (Some(&story), Some(found), Some(&regions)) =
+                    (stories.get(at), paras.get_mut(at), source.regions.get(at))
+                {
+                    let mut base = (self.styles.para.clone(), self.styles.run.clone());
+                    style.text(regions, &mut base.0, &mut base.1);
+                    self.base = base;
+                    self.story_items(ns, tc, story, found);
+                }
             }
         }
         self.base = outer;
@@ -323,8 +326,12 @@ impl SceneFill {
             else {
                 continue;
             };
-            let story = match self.part_stories.get(&path) {
-                Some(story) => *story,
+            let story = match self
+                .part_stories
+                .iter()
+                .find_map(|(k, v)| (*k == path).then_some(*v))
+            {
+                Some(story) => story,
                 None => {
                     let story = if header {
                         self.b.header()
@@ -335,7 +342,7 @@ impl SceneFill {
                         self.failed = true;
                         return set;
                     };
-                    self.part_stories.insert(path.clone(), story);
+                    self.part_stories.push((path.clone(), story));
                     self.pending_story_parts.push((path, story));
                     story
                 }
@@ -653,13 +660,16 @@ impl SceneFill {
 
     fn drawings(&mut self, ns: &DocxNs, el: ElemRef<'_>, format: RunFormatId, out: &mut ParaRuns) {
         out.has_drawing = true;
-        let frames: Vec<_> = if ns.is_w(el, "drawing") {
-            el.elements()
-                .filter_map(|c| Some((c, Frame::of_drawing(ns, c)?)))
-                .collect()
+        let mut frames = Vec::new();
+        if ns.is_w(el, "drawing") {
+            for c in el.elements() {
+                if let Some(frame) = Frame::of_drawing(ns, c) {
+                    frames.push((c, frame));
+                }
+            }
         } else {
-            vec![(el, Frame::of_vml(ns, el))]
-        };
+            frames.push((el, Frame::of_vml(ns, el)));
+        }
         for (container, frame) in frames {
             let parts = if self.in_body {
                 Vec::new()
@@ -694,7 +704,14 @@ impl SceneFill {
         out: &mut ParaRuns,
     ) {
         let mut rids = picture_rids(ns, shape).into_iter().flatten();
-        if let Some(src) = rids.find_map(|rid| self.images.get(rid)).cloned() {
+        if let Some(src) = rids
+            .find_map(|rid| {
+                self.images
+                    .iter()
+                    .find_map(|(k, v)| (k == rid).then_some(v))
+            })
+            .cloned()
+        {
             self.drawing(frame.clone(), picture(ns, shape, src), format, out);
         }
         if self.in_body {
@@ -860,24 +877,30 @@ fn leaf_paths(block: &Block, path: TreePath, out: &mut Vec<TreePath>, depth: usi
 /// The WordprocessingML children of `parent`. An `mc:AlternateContent` gives
 /// the children of its first `mc:Choice` that has such an element. If there is
 /// none, it gives the children of its `mc:Fallback`.
-fn shown_children<'a>(ns: &DocxNs, parent: ElemRef<'a>) -> impl Iterator<Item = ElemRef<'a>> {
-    parent
-        .elements()
-        .flat_map(move |child| {
+#[inline(never)]
+fn shown_children<'a>(ns: &DocxNs, parent: ElemRef<'a>) -> Vec<ElemRef<'a>> {
+    let mut out = Vec::new();
+    for child in parent.elements() {
+        if ns.is_mc(child, "AlternateContent") {
             let branch = |name| {
-                let mut branches = child.elements().filter(move |c| ns.is_mc(*c, name));
-                branches.find(|branch| branch.elements().any(|c| ns.in_w(c)))
+                child
+                    .elements()
+                    .find(|&c| ns.is_mc(c, name) && c.elements().any(|inner| ns.in_w(inner)))
             };
-            let shown = ns
-                .is_mc(child, "AlternateContent")
-                .then(|| branch("Choice").or_else(|| branch("Fallback")))
-                .flatten();
-            let itself = shown.is_none().then_some(child);
-            itself
-                .into_iter()
-                .chain(shown.into_iter().flat_map(ElemRef::elements))
-        })
-        .filter(|c| ns.in_w(*c))
+            if let Some(shown) = branch("Choice").or_else(|| branch("Fallback")) {
+                for inner in shown.elements() {
+                    if ns.in_w(inner) {
+                        out.push(inner);
+                    }
+                }
+                continue;
+            }
+        }
+        if ns.in_w(child) {
+            out.push(child);
+        }
+    }
+    out
 }
 
 fn positional_tab(ns: &DocxNs, ptab: ElemRef<'_>) -> RunKind {

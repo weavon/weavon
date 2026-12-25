@@ -36,7 +36,7 @@ pub enum ReadDigest {
 #[derive(Debug, Default)]
 struct LogState {
     paths: Vec<String>,
-    read_digests: BTreeMap<String, ReadDigest>,
+    read_digests: Vec<(String, ReadDigest)>,
     untrackable: bool,
 }
 
@@ -62,35 +62,41 @@ impl DependencyLog {
         if let Err(idx) = state.paths.binary_search_by(|p| p.as_str().cmp(path)) {
             state.paths.insert_at(idx, path.to_owned());
         }
+        let pos = state
+            .read_digests
+            .binary_search_by(|(k, _)| k.as_str().cmp(path));
         match result {
             Ok(bytes) => {
                 let sha256 = sha256_hex(bytes);
                 let len = bytes.len() as u64;
-                match state.read_digests.get_mut(path) {
-                    None => {
-                        state.read_digests.insert(
-                            path.to_owned(),
-                            ReadDigest::Consistent { sha256, bytes: len },
+                match pos {
+                    Err(idx) => {
+                        state.read_digests.insert_at(
+                            idx,
+                            (
+                                path.to_owned(),
+                                ReadDigest::Consistent { sha256, bytes: len },
+                            ),
                         );
                     }
-                    Some(ReadDigest::Consistent {
-                        sha256: prev,
-                        bytes: prev_len,
-                    }) => {
-                        if *prev != sha256 || *prev_len != len {
-                            state
-                                .read_digests
-                                .insert(path.to_owned(), ReadDigest::Inconsistent);
+                    Ok(idx) => {
+                        if let ReadDigest::Consistent {
+                            sha256: prev,
+                            bytes: prev_len,
+                        } = &state.read_digests[idx].1
+                            && (*prev != sha256 || *prev_len != len)
+                        {
+                            state.read_digests[idx].1 = ReadDigest::Inconsistent;
                         }
                     }
-                    Some(ReadDigest::Inconsistent) => {}
                 }
             }
-            Err(_) => {
-                state
+            Err(_) => match pos {
+                Ok(idx) => state.read_digests[idx].1 = ReadDigest::Inconsistent,
+                Err(idx) => state
                     .read_digests
-                    .insert(path.to_owned(), ReadDigest::Inconsistent);
-            }
+                    .insert_at(idx, (path.to_owned(), ReadDigest::Inconsistent)),
+            },
         }
     }
 
@@ -113,7 +119,12 @@ impl DependencyLog {
     /// Returns the content digests computed directly from the bytes returned
     /// by each read call on the host.
     pub fn read_digests(&self) -> BTreeMap<String, ReadDigest> {
-        self.lock().read_digests.clone()
+        let state = self.lock();
+        let mut out = BTreeMap::new();
+        for (path, digest) in &state.read_digests {
+            out.insert(path.clone(), digest.clone());
+        }
+        out
     }
 
     /// Removes each recorded path and read digest.

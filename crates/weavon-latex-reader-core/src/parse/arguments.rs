@@ -253,7 +253,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             return Ok(self.argument_tokens().unwrap_or_default());
         }
         self.bump();
-        let (tokens, closed) = self.tokens_until_close_or_end();
+        let (tokens, closed) = self.tokens_until_close_or_end_checked()?;
         if !closed {
             self.ends_inside("unexpected end of input")?;
         }
@@ -267,30 +267,50 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     /// `tokens_until_close`, and false when the input ends before the `}`.
     pub fn tokens_until_close_or_end(&mut self) -> (Vec<Tok>, bool) {
-        let mut nesting = 0usize;
         let mut out = Vec::new();
-        while let Some(tok) = self.bump() {
-            match tok.literal_tag() {
-                KindTag::Open => nesting += 1,
-                KindTag::Close if nesting == 0 => return (out, true),
-                KindTag::Close => nesting -= 1,
-                _ => {}
-            }
-            out.push(tok);
+        let closed = self.drain_until_close(Some(&mut out));
+        (out, closed)
+    }
+
+    pub fn tokens_until_close_or_end_checked(&mut self) -> R<(Vec<Tok>, bool)> {
+        let result = self.tokens_until_close_or_end();
+        if self.late.get() {
+            return Err(Stop::Late);
         }
-        (out, false)
+        Ok(result)
     }
 
     /// Consumes tokens up to and including the matching `}`, without
     /// allocating a `Vec<Tok>`. Returns false if input ends before `}`.
     pub fn skip_until_close_or_end(&mut self) -> bool {
+        self.drain_until_close(None)
+    }
+
+    pub fn skip_until_close_or_end_checked(&mut self) -> R<bool> {
+        let closed = self.skip_until_close_or_end();
+        if self.late.get() {
+            return Err(Stop::Late);
+        }
+        Ok(closed)
+    }
+
+    #[inline(never)]
+    fn drain_until_close(&mut self, mut out: Option<&mut Vec<Tok>>) -> bool {
         let mut nesting = 0usize;
+        let mut steps = 0usize;
         while let Some(tok) = self.bump() {
+            steps += 1;
+            if steps & (DEADLINE_STEPS - 1) == 0 && self.is_late() {
+                return false;
+            }
             match tok.literal_tag() {
                 KindTag::Open => nesting += 1,
                 KindTag::Close if nesting == 0 => return true,
                 KindTag::Close => nesting -= 1,
                 _ => {}
+            }
+            if let Some(buf) = out.as_deref_mut() {
+                buf.push(tok);
             }
         }
         false
@@ -316,6 +336,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             && close.literal_tag() == KindTag::Close
         {
             let inner_bumps = inner.bump_count();
+            let close = *close;
+            self.record_source_end(close);
             self.position += 3;
             self.bumps += 2 + inner_bumps;
             self.expansion_call = None;
@@ -405,6 +427,8 @@ impl<'a, 'c> Parser<'a, 'c> {
                 idx += 1;
             }
             if let Some((close_idx, end_byte)) = fast_end {
+                let close = self.tokens[close_idx];
+                self.record_source_end(close);
                 let consumed = close_idx + 1 - self.position + extra_bumps;
                 self.position = close_idx + 1;
                 self.bumps += consumed;
@@ -630,6 +654,31 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     pub fn end_environment(&mut self) {
+        if !self.finished
+            && self.pending.is_empty()
+            && self.skips.is_empty()
+            && self.recorders.is_empty()
+            && self.spans.is_none()
+            && let Some([word, open, inner, close]) =
+                self.tokens.get(self.position..self.position + 4)
+            && word.tag() == KindTag::Word
+            && word.span.is_source()
+            && word.span.len() == 4
+            && self
+                .input
+                .as_bytes()
+                .get(word.span.byte_start()..word.span.byte_start() + 4)
+                == Some(b"\\end")
+            && open.literal_tag() == KindTag::Open
+            && !matches!(inner.literal_tag(), KindTag::Open | KindTag::Close)
+            && close.literal_tag() == KindTag::Close
+        {
+            let inner_bumps = inner.bump_count();
+            self.position += 4;
+            self.bumps += 3 + inner_bumps;
+            self.expansion_call = None;
+            return;
+        }
         if self.peek_raw().is_some_and(|tok| self.is_word(tok, "end")) {
             self.bump();
             self.skip_argument_tokens();
@@ -742,25 +791,27 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// An argument that a macro or a conditional can give is not checked.
     /// The end of the input, or a paragraph break, is `unexpected ()`.
     pub fn check_argument(&self, name: &str, skip: usize) -> R<()> {
-        let skip = skip + self.overlay_len(skip, true).unwrap_or(0);
-        if weavon_ast::is_name!(
-            name,
-            "item"
-                | "end"
-                | "textbar"
-                | "textless"
-                | "textgreater"
-                | "textbackslash"
-                | "textasciitilde"
-                | "textquotesingle"
-                | "textasciigrave"
-                | "tightlist"
-                | "protect"
-                | "phantomsection"
-        ) || !known_words::is_maybe_known_word_for(name.as_bytes(), self.native_features)
+        if self.native_features || !known_words::is_maybe_known_word_for(name.as_bytes(), false) {
+            return Ok(());
+        }
+        let b0 = name.as_bytes().first().copied().unwrap_or(0);
+        if matches!(name, "item" | "end" | "tightlist")
+            || (matches!(b0, b'p' | b't')
+                && weavon_ast::is_name!(
+                    name,
+                    "protect"
+                        | "phantomsection"
+                        | "textbar"
+                        | "textless"
+                        | "textgreater"
+                        | "textbackslash"
+                        | "textasciitilde"
+                        | "textquotesingle"
+                ))
         {
             return Ok(());
         }
+        let skip = skip + self.overlay_len(skip, true).unwrap_or(0);
         if !self.finished
             && self.pending.is_empty()
             && self.skips.is_empty()
@@ -769,7 +820,6 @@ impl<'a, 'c> Parser<'a, 'c> {
         {
             match next.literal_tag() {
                 KindTag::Open => {
-                    let b0 = name.as_bytes().first().copied().unwrap_or(0);
                     if !matches!(
                         b0,
                         b'd' | b'g' | b'e' | b'x' | b'l' | b'n' | b'r' | b'p' | b'D' | b'i'
@@ -790,7 +840,8 @@ impl<'a, 'c> Parser<'a, 'c> {
                     }
                 }
                 KindTag::Word | KindTag::Symbol
-                    if weavon_ast::is_name!(name, "def" | "gdef" | "edef" | "xdef" | "let") =>
+                    if matches!(b0, b'd' | b'g' | b'e' | b'x' | b'l')
+                        && weavon_ast::is_name!(name, "def" | "gdef" | "edef" | "xdef" | "let") =>
                 {
                     return Ok(());
                 }
@@ -857,12 +908,72 @@ pub fn without_comments() -> impl FnMut(&Tok) -> bool {
 }
 
 pub fn tokens_text_in(tokens: &[Tok], input: &str, pool: &TextPool) -> Text {
-    let cap: usize = tokens.iter().map(|tok| tok.span.len()).sum();
-    let mut out = Text::with_capacity(cap);
-    for tok in tokens {
-        out.push_str(tok.text(input, pool));
+    tokens_text_impl(tokens, input, pool, None).unwrap_or_default()
+}
+
+pub fn tokens_text_in_checked(
+    tokens: &[Tok],
+    input: &str,
+    pool: &TextPool,
+    context: &Context,
+) -> R<Text> {
+    tokens_text_impl(tokens, input, pool, Some(context))
+}
+
+#[inline(never)]
+fn tokens_text_impl(
+    tokens: &[Tok],
+    input: &str,
+    pool: &TextPool,
+    context: Option<&Context>,
+) -> R<Text> {
+    if tokens.is_empty() {
+        return Ok(Text::default());
     }
-    out
+    let mut cap = 0usize;
+    for (ci, chunk) in tokens.chunks(DEADLINE_STEPS).enumerate() {
+        if ci > 0 && context.is_some_and(|ctx| ctx.check_deadline().is_err()) {
+            return Err(Stop::Late);
+        }
+        for tok in chunk {
+            cap += tok.span.len();
+        }
+    }
+    let mut out = Text::with_capacity(cap);
+    let mut src_start: Option<usize> = None;
+    let mut src_end = 0usize;
+    for (ci, chunk) in tokens.chunks(DEADLINE_STEPS).enumerate() {
+        if ci > 0 && context.is_some_and(|ctx| ctx.check_deadline().is_err()) {
+            return Err(Stop::Late);
+        }
+        for tok in chunk {
+            if tok.span.is_source() {
+                let s = tok.span.byte_start();
+                let e = s + tok.span.len();
+                match src_start {
+                    Some(_) if s == src_end => src_end = e,
+                    Some(start) => {
+                        out.push_str(input.at(start..src_end));
+                        src_start = Some(s);
+                        src_end = e;
+                    }
+                    None => {
+                        src_start = Some(s);
+                        src_end = e;
+                    }
+                }
+            } else {
+                if let Some(start) = src_start.take() {
+                    out.push_str(input.at(start..src_end));
+                }
+                out.push_str(tok.text(input, pool));
+            }
+        }
+    }
+    if let Some(start) = src_start {
+        out.push_str(input.at(start..src_end));
+    }
+    Ok(out)
 }
 
 pub fn skip_option_gap(tokens: &mut Ahead, line_ends: usize) -> (usize, bool) {

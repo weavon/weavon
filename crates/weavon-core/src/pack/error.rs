@@ -212,110 +212,140 @@ impl fmt::Display for PackError {
     #[cold]
     #[inline(never)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use crate::cold_text::Quoted;
         match self {
-            PackError::Io(error) => write!(f, "A pack read or write failed ({error})."),
-            PackError::BadMagic => f.write_str("The file is not a Weavon pack."),
-            PackError::UnsupportedVersion(version) => {
-                write!(
-                    f,
-                    "The pack has the format version {version}, and Weavon reads only version 1."
-                )
+            PackError::Io(error) => {
+                fmt_say!(f, "A pack read or write failed ({}).", display: error)
             }
-            PackError::Truncated => {
-                f.write_str("The pack ends before the end of its manifest or signature.")
-            }
-            PackError::ManifestTooLarge { len, limit } => {
-                write!(
-                    f,
-                    "The manifest has {len} bytes, more than the limit of {limit} bytes."
-                )
-            }
-            PackError::IndexTooLarge { len, limit } => {
-                write!(
-                    f,
-                    "The index has {len} bytes, more than the limit of {limit} bytes."
-                )
-            }
-            PackError::TooManyFiles { count, limit } => {
-                write!(
-                    f,
-                    "The pack has {count} files, more than the limit of {limit} files."
-                )
-            }
-            PackError::TooLarge { total, limit } => {
-                write!(
-                    f,
-                    "The pack has {total} bytes of files, more than the limit of {limit} bytes."
-                )
-            }
-            PackError::FileTooLarge { path, size, limit } => {
-                write!(
-                    f,
-                    "The file {path} has {size} bytes, more than the read limit of {limit} bytes."
-                )
-            }
-            PackError::BadSignature => f.write_str("The signature is not valid."),
-            PackError::UnknownKey(key_id) => write!(f, "The index has no signing key {key_id}."),
-            PackError::RevokedKey(key_id) => {
-                write!(f, "The index revokes the signing key {key_id}.")
-            }
-            PackError::RevokedPack(sha256) => {
-                write!(f, "The index revokes the pack with the SHA-256 {sha256}.")
-            }
-            PackError::RollbackDetected { previous, received } => write!(
+            PackError::BadMagic => fmt_cold!(f, "The file is not a Weavon pack."),
+            PackError::UnsupportedVersion(version) => fmt_say!(
                 f,
-                "The index has the sequence {received}, lower than the sequence {previous} of the last accepted index."
+                "The pack has the format version {}, and Weavon reads only version 1.",
+                display: version
             ),
-            PackError::InvalidIndex(reason) => write!(f, "The index is not valid. {reason}"),
-            PackError::InvalidManifest(reason) => write!(f, "The manifest is not valid. {reason}"),
-            PackError::InvalidDescriptor(reason) => {
-                write!(f, "The plugin descriptor is not valid. {reason}")
-            }
-            PackError::InvalidName(name) => write!(f, "The pack name {name:?} is not valid."),
-            PackError::InvalidPath(path) => {
-                write!(f, "The file path {path:?} is not a safe relative path.")
-            }
-            PackError::OverlappingFiles { first, second } => {
-                write!(f, "The files {first} and {second} share bytes.")
-            }
-            PackError::FileOutOfRange(path) => {
-                write!(
+            PackError::Truncated => {
+                fmt_cold!(
                     f,
-                    "The file {path} is not between the signature and the end of the pack."
+                    "The pack ends before the end of its manifest or signature."
                 )
             }
-            PackError::LicenceRefused { path, licence } => {
-                write!(
-                    f,
-                    "The file {path} has the licence {licence:?}, which a pack of this kind cannot hold."
-                )
-            }
-            PackError::MissingNotice(path) => write!(
+            PackError::ManifestTooLarge { len, limit } => fmt_say!(
                 f,
-                "The file {path} names the licence MPL-2.0 and needs its notice."
+                "The manifest has {} bytes, more than the limit of {} bytes.",
+                display: len,
+                limit
+            ),
+            PackError::IndexTooLarge { len, limit } => fmt_say!(
+                f,
+                "The index has {} bytes, more than the limit of {} bytes.",
+                display: len,
+                limit
+            ),
+            PackError::TooManyFiles { count, limit } => fmt_say!(
+                f,
+                "The pack has {} files, more than the limit of {} files.",
+                display: count,
+                limit
+            ),
+            PackError::TooLarge { total, limit } => fmt_say!(
+                f,
+                "The pack has {} bytes of files, more than the limit of {} bytes.",
+                display: total,
+                limit
+            ),
+            PackError::FileTooLarge { path, size, limit } => fmt_say!(
+                f,
+                "The file {} has {} bytes, more than the read limit of {} bytes.",
+                display: path,
+                size,
+                limit
+            ),
+            PackError::BadSignature => fmt_cold!(f, "The signature is not valid."),
+            PackError::UnknownKey(key_id) => {
+                fmt_say!(f, "The index has no signing key {}.", key_id.as_str())
+            }
+            PackError::RevokedKey(key_id) => {
+                fmt_say!(f, "The index revokes the signing key {}.", key_id.as_str())
+            }
+            PackError::RevokedPack(sha256) => fmt_say!(
+                f,
+                "The index revokes the pack with the SHA-256 {}.",
+                display: sha256
+            ),
+            PackError::RollbackDetected { previous, received } => fmt_say!(
+                f,
+                "The index has the sequence {}, lower than the sequence {} of the last accepted index.",
+                display: received,
+                previous
+            ),
+            PackError::InvalidIndex(reason) => {
+                fmt_say!(f, "The index is not valid. {}", reason.as_str())
+            }
+            PackError::InvalidManifest(reason) => {
+                fmt_say!(f, "The manifest is not valid. {}", reason.as_str())
+            }
+            PackError::InvalidDescriptor(reason) => {
+                fmt_say!(f, "The plugin descriptor is not valid. {}", reason.as_str())
+            }
+            PackError::InvalidName(name) => {
+                fmt_say!(f, "The pack name {} is not valid.", display: Quoted(name))
+            }
+            PackError::InvalidPath(path) => fmt_say!(
+                f,
+                "The file path {} is not a safe relative path.",
+                display: Quoted(path)
+            ),
+            PackError::OverlappingFiles { first, second } => fmt_say!(
+                f,
+                "The files {} and {} share bytes.",
+                first.as_str(),
+                second.as_str()
+            ),
+            PackError::FileOutOfRange(path) => fmt_say!(
+                f,
+                "The file {} is not between the signature and the end of the pack.",
+                path.as_str()
+            ),
+            PackError::LicenceRefused { path, licence } => fmt_say!(
+                f,
+                "The file {} has the licence {}, which a pack of this kind cannot hold.",
+                display: path,
+                Quoted(licence)
+            ),
+            PackError::MissingNotice(path) => fmt_say!(
+                f,
+                "The file {} names the licence MPL-2.0 and needs its notice.",
+                path.as_str()
             ),
             PackError::InvalidTarget(PackKind::Executable) => {
-                f.write_str("An executable pack needs a target.")
+                fmt_cold!(f, "An executable pack needs a target.")
             }
             PackError::InvalidTarget(kind) => {
-                write!(f, "A pack of kind {} cannot have a target.", kind.as_str())
+                fmt_say!(f, "A pack of kind {} cannot have a target.", kind.as_str())
             }
-            PackError::FileHashMismatch(path) => write!(
+            PackError::FileHashMismatch(path) => fmt_say!(
                 f,
-                "The file {path} has a different SHA-256 than the manifest."
+                "The file {} has a different SHA-256 than the manifest.",
+                path.as_str()
             ),
-            PackError::PackHashMismatch { expected, actual } => write!(
+            PackError::PackHashMismatch { expected, actual } => fmt_say!(
                 f,
-                "The pack has the SHA-256 {actual}, and the index gives {expected}."
+                "The pack has the SHA-256 {}, and the index gives {}.",
+                display: actual,
+                expected
             ),
-            PackError::SizeMismatch { expected, actual } => {
-                write!(
-                    f,
-                    "The pack has {actual} bytes, and the index gives {expected} bytes."
-                )
+            PackError::SizeMismatch { expected, actual } => fmt_say!(
+                f,
+                "The pack has {} bytes, and the index gives {} bytes.",
+                display: actual,
+                expected
+            ),
+            PackError::UnknownPack(name) => {
+                fmt_say!(f, "The index has no pack {}.", name.as_str())
             }
-            PackError::UnknownPack(name) => write!(f, "The index has no pack {name}."),
-            PackError::NoSuchFile(path) => write!(f, "The pack has no file {path}."),
+            PackError::NoSuchFile(path) => {
+                fmt_say!(f, "The pack has no file {}.", path.as_str())
+            }
         }
     }
 }

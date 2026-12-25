@@ -1,8 +1,9 @@
 //! The check that a redacted output keeps no sensitive text.
 
 use super::markup::{
-    collect_xml_dom_text_and_attrs, decode_html_and_xml_entities, extract_markup_text_and_attrs,
-    extract_xml_comments, unescape_markdown_punctuation, unwrap_cdata_markers, walk_xml_elements,
+    collect_xml_dom_text_and_attrs, collect_xmp_dom_text_and_attrs, decode_html_and_xml_entities,
+    extract_markup_text_and_attrs, extract_xml_comments, unescape_markdown_punctuation,
+    unwrap_cdata_markers, walk_xml_elements,
 };
 use super::*;
 use weavon::ast::slicing::SliceExt as _;
@@ -210,14 +211,19 @@ fn scan_xmp_metadata(
     verifier: &mut RedactionVerifier,
     leaks: &mut Vec<RedactionLeak>,
 ) {
+    let start = leaks.len();
     let decoded = decode_html_and_xml_entities(&unwrap_cdata_markers(xmp));
     verifier.scan_metadata_text(loc, &decoded, leaks);
     for comment in extract_xml_comments(xmp) {
         verifier.scan_metadata_text(&weavon_data::concat2(loc, ":comment"), &comment, leaks);
     }
     if let Ok(doc) = xml::parse(xmp, &XmlLimits::default(), XmlOptions::default()) {
-        let dom_text = collect_xml_dom_text_and_attrs(&doc.root);
-        verifier.scan_metadata_text(loc, &dom_text, leaks);
+        let break_text = collect_xml_dom_text_and_attrs(&doc.root);
+        verifier.scan_metadata_text(loc, &break_text, leaks);
+        let inline_text = collect_xmp_dom_text_and_attrs(&doc.root);
+        if inline_text != break_text {
+            verifier.scan_metadata_text(loc, &inline_text, leaks);
+        }
         if verifier.scrubs_metadata() {
             for name in ["creator", "title"] {
                 let mut present = false;
@@ -246,6 +252,13 @@ fn scan_xmp_metadata(
             cold!("XMP metadata XML could not be parsed cleanly during verification.").to_owned(),
         );
     }
+    let mut unique = Vec::with_capacity(leaks.len().saturating_sub(start));
+    for leak in leaks.drain(start..) {
+        if !unique.contains(&leak) {
+            unique.push(leak);
+        }
+    }
+    leaks.extend(unique);
 }
 
 fn verify_zip_container(

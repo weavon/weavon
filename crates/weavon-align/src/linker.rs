@@ -506,7 +506,7 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
             );
         }
         self.budget.spend(4 * (src.len() + tree.len()) + 1);
-        let alignment = self.align_units(&src_units, &tree_units);
+        let alignment = self.align_units(&src_units, &tree_units, ctx.class);
         self.place(&src, &tree, &alignment, ctx);
         for &d in tree_divs.iter().rev() {
             let at = self
@@ -717,7 +717,7 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
         };
         let src_units = units(src, &self.src_keys);
         let pairs = self
-            .align_units(&src_units, &units(tree, &self.tree_keys))
+            .align_units(&src_units, &units(tree, &self.tree_keys), ctx.class)
             .pairs;
         for (pair, (_, members)) in pairs.iter().zip(tree) {
             self.jobs.push(Job::Blocks {
@@ -729,7 +729,7 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
         pairs
     }
 
-    fn align_units(&mut self, src: &UnitList, tree: &UnitList) -> Alignment {
+    fn align_units(&mut self, src: &UnitList, tree: &UnitList, class: Class) -> Alignment {
         let (scene, nodes) = (self.scene, &self.nodes);
         let (src_bags, tree_bags) = (&self.src_bags, &self.tree_bags);
         let mut bags = |side: Side, u: u32, budget: &mut Budget<'_>| {
@@ -750,6 +750,7 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
         align(
             &src.units(),
             &tree.units(),
+            class == Class::Cell,
             &mut bags,
             &self.rarity,
             &mut self.budget,

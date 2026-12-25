@@ -6,239 +6,74 @@ use super::{Parser, char_text, is_tex_space, quoted};
 #[derive(Clone, Copy)]
 pub(super) enum TextCommand {
     Symbol(&'static str),
-    Accent(&'static [(char, &'static str)]),
+    /// The letters that take the accent. Each word is a letter and then the
+    /// letter with its accent.
+    Accent(&'static str),
     Char,
 }
 
-use TextCommand::{Accent, Char, Symbol};
+/// The commands, in the order of the expecting list of the oracle. A row is
+/// a name, a tab, and the character that the command gives, or the letters
+/// that take its accent. `\char` has no such text. The oracle writes `o` and
+/// `O` with the combining cedilla.
+const TEXT_COMMANDS: &str = concat!(
+    " \t \n",
+    "\"\tAÄ EË IÏ OÖ UÜ aä eë iï oö uü yÿ\n",
+    "#\t#\n",
+    "$\t$\n",
+    "%\t%\n",
+    "&\t&\n",
+    "'\tAÁ CĆ EÉ IÍ LĹ NŃ OÓ RŔ SŚ UÚ YÝ ZŹ aá cć eé ií lĺ nń oó rŕ sś uú yý zź\n",
+    ".\tCĊ EĖ GĠ Iİ ZŻ cċ eė gġ zż\n",
+    "=\tAĀ EĒ IĪ OŌ UŪ aā eē iī oō uū\n",
+    "AA\tÅ\n",
+    "AE\tÆ\n",
+    "L\tŁ\n",
+    "O\tØ\n",
+    "OE\tŒ\n",
+    "^\tAÂ CĈ EÊ GĜ HĤ IÎ JĴ OÔ SŜ UÛ WŴ YŶ aâ cĉ eê gĝ hĥ iî jĵ oô sŝ uû wŵ yŷ\n",
+    "_\t_\n",
+    "`\tAÀ EÈ IÌ OÒ UÙ aà eè iì oò uù\n",
+    "aa\tå\n",
+    "ae\tæ\n",
+    "c\tCÇ EȨ HḨ OO\u{327} SŞ TŢ cç eȩ hḩ oo\u{327} sş tţ\n",
+    "char\t\n",
+    "l\tł\n",
+    "ldots\t…\n",
+    "o\tø\n",
+    "oe\tœ\n",
+    "quad\t\u{2000}\n",
+    "ss\tß\n",
+    "textasciicircum\t^\n",
+    "textasciitilde\t~\n",
+    "textbackslash\t\\\n",
+    "u\tAĂ EĔ GĞ IĬ OŎ UŬ aă eĕ gğ iĭ oŏ uŭ\n",
+    "v\tAǍ CČ DĎ EĚ GǦ HȞ IǏ KǨ LĽ NŇ OǑ RŘ SŠ TŤ UǓ ZŽ aǎ cč dď eě gǧ hȟ iǐ jǰ kǩ lľ nň oǒ rř sš tť uǔ zž\n",
+    "{\t{\n",
+    "}\t}\n",
+    "~\tAÃ IĨ NÑ OÕ UŨ aã iĩ nñ oõ uũ\n",
+);
 
-/// The commands, in the order of the expecting list of the oracle.
-const TEXT_COMMANDS: &[(&str, TextCommand)] = &[
-    (" ", Symbol(" ")),
-    ("\"", Accent(DIAERESIS)),
-    ("#", Symbol("#")),
-    ("$", Symbol("$")),
-    ("%", Symbol("%")),
-    ("&", Symbol("&")),
-    ("'", Accent(ACUTE)),
-    (".", Accent(DOT)),
-    ("=", Accent(MACRON)),
-    ("AA", Symbol("Å")),
-    ("AE", Symbol("Æ")),
-    ("L", Symbol("Ł")),
-    ("O", Symbol("Ø")),
-    ("OE", Symbol("Œ")),
-    ("^", Accent(CIRCUMFLEX)),
-    ("_", Symbol("_")),
-    ("`", Accent(GRAVE)),
-    ("aa", Symbol("å")),
-    ("ae", Symbol("æ")),
-    ("c", Accent(CEDILLA)),
-    ("char", Char),
-    ("l", Symbol("ł")),
-    ("ldots", Symbol("…")),
-    ("o", Symbol("ø")),
-    ("oe", Symbol("œ")),
-    ("quad", Symbol("\u{2000}")),
-    ("ss", Symbol("ß")),
-    ("textasciicircum", Symbol("^")),
-    ("textasciitilde", Symbol("~")),
-    ("textbackslash", Symbol("\\")),
-    ("u", Accent(BREVE)),
-    ("v", Accent(CARON)),
-    ("{", Symbol("{")),
-    ("}", Symbol("}")),
-    ("~", Accent(TILDE)),
-];
-
-const DIAERESIS: &[(char, &str)] = &[
-    ('A', "Ä"),
-    ('E', "Ë"),
-    ('I', "Ï"),
-    ('O', "Ö"),
-    ('U', "Ü"),
-    ('a', "ä"),
-    ('e', "ë"),
-    ('i', "ï"),
-    ('o', "ö"),
-    ('u', "ü"),
-    ('y', "ÿ"),
-];
-const ACUTE: &[(char, &str)] = &[
-    ('A', "Á"),
-    ('C', "Ć"),
-    ('E', "É"),
-    ('I', "Í"),
-    ('L', "Ĺ"),
-    ('N', "Ń"),
-    ('O', "Ó"),
-    ('R', "Ŕ"),
-    ('S', "Ś"),
-    ('U', "Ú"),
-    ('Y', "Ý"),
-    ('Z', "Ź"),
-    ('a', "á"),
-    ('c', "ć"),
-    ('e', "é"),
-    ('i', "í"),
-    ('l', "ĺ"),
-    ('n', "ń"),
-    ('o', "ó"),
-    ('r', "ŕ"),
-    ('s', "ś"),
-    ('u', "ú"),
-    ('y', "ý"),
-    ('z', "ź"),
-];
-const DOT: &[(char, &str)] = &[
-    ('C', "Ċ"),
-    ('E', "Ė"),
-    ('G', "Ġ"),
-    ('I', "İ"),
-    ('Z', "Ż"),
-    ('c', "ċ"),
-    ('e', "ė"),
-    ('g', "ġ"),
-    ('z', "ż"),
-];
-const MACRON: &[(char, &str)] = &[
-    ('A', "Ā"),
-    ('E', "Ē"),
-    ('I', "Ī"),
-    ('O', "Ō"),
-    ('U', "Ū"),
-    ('a', "ā"),
-    ('e', "ē"),
-    ('i', "ī"),
-    ('o', "ō"),
-    ('u', "ū"),
-];
-const CIRCUMFLEX: &[(char, &str)] = &[
-    ('A', "Â"),
-    ('C', "Ĉ"),
-    ('E', "Ê"),
-    ('G', "Ĝ"),
-    ('H', "Ĥ"),
-    ('I', "Î"),
-    ('J', "Ĵ"),
-    ('O', "Ô"),
-    ('S', "Ŝ"),
-    ('U', "Û"),
-    ('W', "Ŵ"),
-    ('Y', "Ŷ"),
-    ('a', "â"),
-    ('c', "ĉ"),
-    ('e', "ê"),
-    ('g', "ĝ"),
-    ('h', "ĥ"),
-    ('i', "î"),
-    ('j', "ĵ"),
-    ('o', "ô"),
-    ('s', "ŝ"),
-    ('u', "û"),
-    ('w', "ŵ"),
-    ('y', "ŷ"),
-];
-const GRAVE: &[(char, &str)] = &[
-    ('A', "À"),
-    ('E', "È"),
-    ('I', "Ì"),
-    ('O', "Ò"),
-    ('U', "Ù"),
-    ('a', "à"),
-    ('e', "è"),
-    ('i', "ì"),
-    ('o', "ò"),
-    ('u', "ù"),
-];
-/// The oracle writes `o` and `O` with the combining cedilla.
-const CEDILLA: &[(char, &str)] = &[
-    ('C', "Ç"),
-    ('E', "Ȩ"),
-    ('H', "Ḩ"),
-    ('O', "O\u{327}"),
-    ('S', "Ş"),
-    ('T', "Ţ"),
-    ('c', "ç"),
-    ('e', "ȩ"),
-    ('h', "ḩ"),
-    ('o', "o\u{327}"),
-    ('s', "ş"),
-    ('t', "ţ"),
-];
-const BREVE: &[(char, &str)] = &[
-    ('A', "Ă"),
-    ('E', "Ĕ"),
-    ('G', "Ğ"),
-    ('I', "Ĭ"),
-    ('O', "Ŏ"),
-    ('U', "Ŭ"),
-    ('a', "ă"),
-    ('e', "ĕ"),
-    ('g', "ğ"),
-    ('i', "ĭ"),
-    ('o', "ŏ"),
-    ('u', "ŭ"),
-];
-const CARON: &[(char, &str)] = &[
-    ('A', "Ǎ"),
-    ('C', "Č"),
-    ('D', "Ď"),
-    ('E', "Ě"),
-    ('G', "Ǧ"),
-    ('H', "Ȟ"),
-    ('I', "Ǐ"),
-    ('K', "Ǩ"),
-    ('L', "Ľ"),
-    ('N', "Ň"),
-    ('O', "Ǒ"),
-    ('R', "Ř"),
-    ('S', "Š"),
-    ('T', "Ť"),
-    ('U', "Ǔ"),
-    ('Z', "Ž"),
-    ('a', "ǎ"),
-    ('c', "č"),
-    ('d', "ď"),
-    ('e', "ě"),
-    ('g', "ǧ"),
-    ('h', "ȟ"),
-    ('i', "ǐ"),
-    ('j', "ǰ"),
-    ('k', "ǩ"),
-    ('l', "ľ"),
-    ('n', "ň"),
-    ('o', "ǒ"),
-    ('r', "ř"),
-    ('s', "š"),
-    ('t', "ť"),
-    ('u', "ǔ"),
-    ('z', "ž"),
-];
-const TILDE: &[(char, &str)] = &[
-    ('A', "Ã"),
-    ('I', "Ĩ"),
-    ('N', "Ñ"),
-    ('O', "Õ"),
-    ('U', "Ũ"),
-    ('a', "ã"),
-    ('i', "ĩ"),
-    ('n', "ñ"),
-    ('o', "õ"),
-    ('u', "ũ"),
-];
+fn text_commands() -> impl Iterator<Item = (&'static str, &'static str)> {
+    TEXT_COMMANDS
+        .split('\n')
+        .filter_map(|row| row.split_once('\t'))
+}
 
 pub(super) fn text_command(name: &str) -> Option<TextCommand> {
-    TEXT_COMMANDS
-        .iter()
-        .find(|(known, _)| *known == name)
-        .map(|(_, command)| *command)
+    let (_, text) = text_commands().find(|(known, _)| *known == name)?;
+    Some(if text.is_empty() {
+        TextCommand::Char
+    } else if text.contains(' ') && text != " " {
+        TextCommand::Accent(text)
+    } else {
+        TextCommand::Symbol(text)
+    })
 }
 
 pub(super) fn longest_word_prefix(word: &str) -> Option<&'static str> {
-    TEXT_COMMANDS
-        .iter()
-        .map(|(name, _)| *name)
+    text_commands()
+        .map(|(name, _)| name)
         .filter(|name| {
             name.starts_with(|c: char| c.is_ascii_alphabetic()) && word.starts_with(name)
         })
@@ -246,13 +81,11 @@ pub(super) fn longest_word_prefix(word: &str) -> Option<&'static str> {
 }
 
 pub(super) fn starts_command_name(word: &str) -> bool {
-    TEXT_COMMANDS
-        .iter()
-        .any(|(name, _)| name.len() > word.len() && name.starts_with(word))
+    text_commands().any(|(name, _)| name.len() > word.len() && name.starts_with(word))
 }
 
 pub(super) fn push_text_command_tokens(out: &mut String) {
-    for (index, (name, _)) in TEXT_COMMANDS.iter().enumerate() {
+    for (index, (name, _)) in text_commands().enumerate() {
         if index > 0 {
             out.push_str(", ");
         }
@@ -262,11 +95,10 @@ pub(super) fn push_text_command_tokens(out: &mut String) {
     }
 }
 
-pub(super) fn accented(pairs: &'static [(char, &'static str)], base: char) -> Option<&'static str> {
-    pairs
-        .iter()
-        .find(|(plain, _)| *plain == base)
-        .map(|(_, accented)| *accented)
+pub(super) fn accented(letters: &'static str, base: char) -> Option<&'static str> {
+    letters
+        .split(' ')
+        .find_map(|letter| letter.strip_prefix(base))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -351,10 +183,12 @@ impl Parser<'_> {
                 Text::new(value)
             }
             TextCommand::Char => char_text(self.char_argument()?),
-            TextCommand::Accent(pairs) => {
+            TextCommand::Accent(letters) => {
                 self.skip_text_command_end();
                 match self.accent_base() {
-                    Some(base) => accented(pairs, base).map_or_else(|| char_text(base), Text::new),
+                    Some(base) => {
+                        accented(letters, base).map_or_else(|| char_text(base), Text::new)
+                    }
                     None => Text::new(name),
                 }
             }

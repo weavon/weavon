@@ -5,6 +5,7 @@
 use std::ops::Range;
 
 use super::{CjkClass, classify_char, is_unambiguous_cjk};
+use crate::cold_tables;
 
 mod paper;
 
@@ -31,146 +32,11 @@ pub(crate) enum Orientation {
 /// Returns the `Vertical_Orientation` property of a character. Unicode turns
 /// a dash and an ellipsis, but a CJK font has a vertical form of them.
 pub(crate) fn orientation(c: char) -> Orientation {
-    match c {
-        '\u{3001}'
-        | '\u{3002}'
-        | '\u{309B}'
-        | '\u{309C}'
-        | '\u{32FF}'..='\u{3357}'
-        | '\u{337B}'..='\u{337F}'
-        | '\u{FE50}'..='\u{FE52}'
-        | '！'
-        | '，'
-        | '．'
-        | '？'
-        | '\u{1F200}'
-        | '\u{1F201}' => Orientation::FormOrUpright,
-        _ if is_small_kana(c) => Orientation::FormOrUpright,
-        '—'
-        | '―'
-        | '…'
-        | '‥'
-        | '‘'
-        | '’'
-        | '“'
-        | '”'
-        | '\u{2329}'
-        | '\u{232A}'
-        | '〈'..='】'
-        | '〔'..='〟'
-        | '〰'
-        | '゠'
-        | 'ー'
-        | '\u{FE59}'..='\u{FE5E}'
-        | '（'
-        | '）'
-        | '：'
-        | '；'
-        | '［'
-        | '］'
-        | '＿'
-        | '｛'..='｠'
-        | '￣' => Orientation::FormOrSideways,
-        '␣'
-        | '\u{218A}'
-        | '\u{218B}'
-        | '\u{FE58}'
-        | '\u{FE63}'..='\u{FE66}'
-        | '－'
-        | '＜'..='＞' => Orientation::Sideways,
-        '§'
-        | '©'
-        | '®'
-        | '±'
-        | '¼'..='¾'
-        | '×'
-        | '÷'
-        | '\u{2EA}'
-        | '\u{2EB}'
-        | '\u{1100}'..='\u{11FF}'
-        | '\u{1401}'..='\u{167F}'
-        | '\u{18B0}'..='\u{18FF}'
-        | '‖'
-        | '†'
-        | '‡'
-        | '‰'
-        | '‱'
-        | '※'
-        | '‼'
-        | '⁂'
-        | '⁇'..='⁉'
-        | '⁑'
-        | '\u{20DD}'..='\u{20E0}'
-        | '\u{20E2}'..='\u{20E4}'
-        | '℀'
-        | '℁'
-        | '℃'..='℉'
-        | 'ℏ'
-        | 'ℓ'
-        | '℔'
-        | '№'
-        | '℗'
-        | '℞'..='℣'
-        | '℥'
-        | '℧'
-        | '℩'
-        | '℮'
-        | 'ℵ'..='ℿ'
-        | 'ⅅ'..='⅊'
-        | '⅌'
-        | '⅍'
-        | '⅏'..='\u{218F}'
-        | '∞'
-        | '∴'
-        | '∵'
-        | '⌀'..='⌇'
-        | '⌌'..='⌟'
-        | '⌤'..='⌨'
-        | '⌫'
-        | '\u{237D}'..='\u{239A}'
-        | '\u{23BE}'..='\u{23CD}'
-        | '⏏'
-        | '\u{23D1}'..='\u{23DB}'
-        | '⏢'..='\u{24FF}'
-        | '■'..='☙'
-        | '☠'..='❧'
-        | '❶'..='➓'
-        | '⬒'..='⬯'
-        | '⭐'..='⭙'
-        | '\u{2B97}'
-        | '\u{2BB8}'..='\u{2BD1}'
-        | '\u{2BD3}'..='\u{2BEB}'
-        | '\u{2BF0}'..='\u{2BFF}'
-        | '\u{2E50}'
-        | '\u{2E51}'
-        | '\u{2E80}'..='\u{A4CF}'
-        | '\u{A960}'..='\u{A97F}'
-        | '\u{AC00}'..='\u{D7FF}'
-        | '\u{E000}'..='\u{FAFF}'
-        | '\u{FE10}'..='\u{FE1F}'
-        | '\u{FE30}'..='\u{FE48}'
-        | '\u{FE53}'..='\u{FE6F}'
-        | '\u{FF01}'..='\u{FF60}'
-        | '\u{FFE0}'..='\u{FFE7}'
-        | '\u{FFFC}'
-        | '\u{FFFD}'
-        | '\u{10980}'..='\u{1099F}'
-        | '\u{11580}'..='\u{115FF}'
-        | '\u{11A00}'..='\u{11ABF}'
-        | '\u{13000}'..='\u{1467F}'
-        | '\u{16FE0}'..='\u{191DF}'
-        | '\u{1AFF0}'..='\u{1B2FF}'
-        | '\u{1CEC0}'..='\u{1CEDC}'
-        | '\u{1CEE0}'..='\u{1CEF0}'
-        | '\u{1CF00}'..='\u{1CFCF}'
-        | '\u{1D000}'..='\u{1D1FF}'
-        | '\u{1D2E0}'..='\u{1D37F}'
-        | '\u{1D800}'..='\u{1DAAF}'
-        | '\u{1F000}'..='\u{1F7FF}'
-        | '\u{1F900}'..='\u{1FAFF}'
-        | '\u{20000}'..='\u{3FFFD}'
-        | '\u{F0000}'..='\u{10FFFD}' => Orientation::Upright,
-        _ => Orientation::Sideways,
+    match cold_tables::class(cold_tables::ORIENTATIONS, c) {
+        Some(0 | SMALL_KANA) => Orientation::FormOrUpright,
+        Some(2) => Orientation::FormOrSideways,
+        Some(_) => Orientation::Upright,
+        None => Orientation::Sideways,
     }
 }
 
@@ -185,15 +51,10 @@ pub(crate) fn orientation_after(before: Option<char>, c: char) -> Orientation {
     }
 }
 
+const SMALL_KANA: u8 = 1;
+
 pub(crate) fn is_small_kana(c: char) -> bool {
-    matches!(
-        c,
-        'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ' | 'っ' | 'ゃ' | 'ゅ' | 'ょ' | 'ゎ' | 'ゕ' | 'ゖ'
-            | 'ァ' | 'ィ' | 'ゥ' | 'ェ' | 'ォ' | 'ッ' | 'ャ' | 'ュ' | 'ョ' | 'ヮ' | 'ヵ'
-            | 'ヶ' | '\u{3127}' | '\u{31B4}'..='\u{31B7}' | '\u{31BB}'
-            | '\u{31F0}'..='\u{31FF}' | '\u{1B132}' | '\u{1B150}'..='\u{1B152}'
-            | '\u{1B155}' | '\u{1B164}'..='\u{1B168}'
-    )
+    cold_tables::class(cold_tables::ORIENTATIONS, c) == Some(SMALL_KANA)
 }
 
 pub(crate) fn fits_in_a_cell(text: &str) -> bool {

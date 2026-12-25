@@ -29,6 +29,7 @@ rustix = { version = "1.1.6", default-features = false, features = ["fs", "std"]
 # The access control list of a file, for the rule of a trusted program.
 [target.'cfg(target_os = "macos")'.dependencies]
 exacl = { version = "0.13", default-features = false }
+weavon-alloc = { workspace = true }
 
 # The processor time of the process on Windows, through `GetProcessTimes`.
 [target.'cfg(windows)'.dependencies]

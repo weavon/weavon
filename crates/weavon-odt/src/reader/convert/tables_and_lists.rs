@@ -385,6 +385,6 @@ impl<'a, 'b> Converter<'a, 'b> {
 
 fn table_count(el: &XmlElement, attr_name: &str) -> i64 {
     el.attr(TABLE, attr_name)
-        .and_then(|raw| raw.trim().parse().ok())
+        .and_then(|raw| weavon_data::parse_i64(raw.trim()))
         .unwrap_or(1)
 }

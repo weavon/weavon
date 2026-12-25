@@ -1,18 +1,18 @@
-//! Hot unknown-command raw-suffix scanning and `\texttt` inline code formatting.
+//! Hot unknown-command raw-suffix scanning.
 
 use super::options::is_conditional_word;
 use super::*;
-use weavon_ast::Block;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::shared::{PushCold as _, text_from};
+use weavon_core::shared::text_from;
 
 impl<'a, 'c> Parser<'a, 'c> {
+    #[inline(never)]
     pub fn unknown_inline(&mut self, source: &str, out: &mut Inlines) -> R<()> {
         let after_overlay = self.bumps == self.overlay_end;
         // Pandoc drops the overlay but keeps the spaces before it.
         let with_spaces;
         let source = if after_overlay && !self.overlay_spaces.is_empty() {
-            with_spaces = format!("{source}{}", self.overlay_spaces);
+            with_spaces = weavon_ast::join_text!(source, &self.overlay_spaces);
             with_spaces.as_str()
         } else {
             source
@@ -34,26 +34,18 @@ impl<'a, 'c> Parser<'a, 'c> {
         let space = !after_overlay && self.space_after_expanded(source);
         if !star
             && !space
+            && !self.raw_tex()
             && !self.finished
             && self.recorders.is_empty()
             && self.pending.is_empty()
             && self.skips.is_empty()
             && self.copies == 0
         {
-            let raw_tex = self.raw_tex();
             let start_pos = self.position;
             let start_bumps = self.bumps;
-            let zero_copy_ok = if raw_tex {
-                if skip_spaces {
-                    self.skip_word_spaces();
-                }
-                self.try_raw_inline_suffix_zero_copy()?
-            } else {
-                self.skip_raw_inline_suffix_fast(skip_spaces)?
-            };
-            if zero_copy_ok {
+            if self.skip_raw_inline_suffix_fast(skip_spaces)? {
                 let end_pos = self.position;
-                if raw_tex || (self.field.is_none() && self.context.records_info()) {
+                if self.field.is_none() && self.context.records_info() {
                     let raw = if end_pos == start_pos {
                         text_from(source)
                     } else if self.tokens.at(start_pos).span.is_source()
@@ -96,19 +88,15 @@ impl<'a, 'c> Parser<'a, 'c> {
                         s.push_str(&rest);
                         s
                     };
-                    if raw_tex {
-                        out.push(Inline::raw_inline(Format::new("latex"), raw));
+                    let pos = if let Some(&next) = self.tokens.get(end_pos)
+                        && next.span.is_source()
+                    {
+                        let (line, column) = self.offset_line_column(next.span.byte_start());
+                        SourcePos::new(self.source_name.clone(), line, column)
                     } else {
-                        let pos = if let Some(&next) = self.tokens.get(end_pos)
-                            && next.span.is_source()
-                        {
-                            let (line, column) = self.offset_line_column(next.span.byte_start());
-                            SourcePos::new(self.source_name.clone(), line, column)
-                        } else {
-                            self.position_of_next()
-                        };
-                        self.context.report(LogMessage::SkippedContent(raw, pos));
-                    }
+                        self.position_of_next()
+                    };
+                    self.context.report(LogMessage::SkippedContent(raw, pos));
                 }
                 return Ok(());
             }
@@ -168,7 +156,12 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     pub fn take_raw_while(&mut self, consumed: &mut Vec<Tok>, keep: impl Fn(&Tok) -> bool) {
+        let mut steps = 0usize;
         while self.peek_raw().is_some_and(&keep) {
+            steps += 1;
+            if steps & (DEADLINE_STEPS - 1) == 0 && self.is_late() {
+                break;
+            }
             self.take_raw(consumed);
         }
     }
@@ -190,65 +183,41 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     /// Scans the arguments of an unknown command without a copy. False when
     /// an overlay or a line end before an option needs the full grammar.
+    #[inline(never)]
     fn skip_raw_inline_suffix_fast(&mut self, skip_spaces: bool) -> R<bool> {
         let start_pos = self.position;
         let mut pos = start_pos;
         let mut extra_bumps = 0usize;
+        let mut steps = 0usize;
         if skip_spaces {
             while self
-                .scan_token(pos)
+                .tokens
+                .get(pos)
                 .is_some_and(|tok| tok.tag() == KindTag::Space)
             {
                 pos += 1;
+                steps += 1;
+                if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
+                    return Err(Stop::Late);
+                }
             }
         }
         let source = self.option_source();
-        let Some(end) = raw_options_end(&self.tokens, pos, source, &mut extra_bumps) else {
+        let Some(end) = raw_options_end(&self.tokens, pos, source, &mut extra_bumps)? else {
             return Ok(false);
         };
         pos = end;
         if may_start_raw_dimension(&self.tokens, pos, self.input, &self.pool) {
             return Ok(false);
         }
-        while let Some(&tok) = self.scan_token(pos) {
-            if tok.literal_tag() == KindTag::Open {
-                pos += 1;
-                let mut nesting = 0usize;
-                let mut closed = false;
-                while let Some(&t) = self.scan_token(pos) {
-                    pos += 1;
-                    match t.literal_tag() {
-                        KindTag::Open => nesting += 1,
-                        KindTag::Close if nesting == 0 => {
-                            closed = true;
-                            break;
-                        }
-                        KindTag::Close => nesting -= 1,
-                        KindTag::TextRun => {
-                            extra_bumps += t.raw_payload() as usize * 2 - 2;
-                        }
-                        _ => {}
-                    }
-                }
-                if !closed {
-                    if pos > start_pos {
-                        if self.spans.is_some() {
-                            let last = self.tokens.copy_at(pos - 1);
-                            if last.depth == 0 && last.span.is_source() {
-                                self.source_end = last.span.byte_start() + last.span.len();
-                            }
-                        }
-                        self.bumps += (pos - start_pos) + extra_bumps;
-                        self.position = pos;
-                        self.expansion_call = None;
-                    }
-                    self.ends_inside("unexpected end of input")?;
-                    return Ok(true);
-                }
-            } else {
-                break;
-            }
-        }
+        let (after_groups, closed) = skip_raw_brace_groups(
+            &self.tokens,
+            pos,
+            self.context,
+            &mut extra_bumps,
+            &mut steps,
+        )?;
+        pos = after_groups;
         if pos > start_pos {
             if self.spans.is_some() {
                 let last = self.tokens.copy_at(pos - 1);
@@ -260,177 +229,19 @@ impl<'a, 'c> Parser<'a, 'c> {
             self.position = pos;
             self.expansion_call = None;
         }
+        if !closed {
+            self.ends_inside("unexpected end of input")?;
+        }
         Ok(true)
     }
 
-    pub(super) fn option_source(&self) -> OptionSource<'_> {
+    pub fn option_source(&self) -> OptionSource<'_> {
         OptionSource {
             input: self.input,
             pool: &self.pool,
+            context: self.context,
             macros_open: self.macros_open,
         }
-    }
-
-    fn try_raw_inline_suffix_zero_copy(&mut self) -> R<bool> {
-        let source = self.option_source();
-        if raw_options_end(&self.tokens, self.position, source, &mut 0).is_none() {
-            return Ok(false);
-        }
-        let mut rounds = Rounds::default();
-        while self.peek_raw().is_some_and(|tok| tok.is_other('[')) && self.closed_raw_option(0) {
-            self.round(&mut rounds)?;
-            self.skip_bracket_tokens()?;
-            self.skip_spaces();
-        }
-        if may_start_raw_dimension(&self.tokens, self.position, self.input, &self.pool) {
-            return Ok(false);
-        }
-        let mut group_rounds = Rounds::default();
-        loop {
-            self.round(&mut group_rounds)?;
-            if self
-                .tokens
-                .get(self.position)
-                .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
-            {
-                let mut p = self.position + 1;
-                let mut nesting = 0usize;
-                let mut closed = false;
-                while let Some(&tok) = self.scan_token(p) {
-                    if !tok.span.is_source() {
-                        return Ok(false);
-                    }
-                    match tok.literal_kind() {
-                        Kind::Open => nesting += 1,
-                        Kind::Close if nesting == 0 => {
-                            p += 1;
-                            closed = true;
-                            break;
-                        }
-                        Kind::Close => nesting -= 1,
-                        Kind::Word => {
-                            let bytes = tok.text(self.input, &self.pool).as_bytes();
-                            if !self.word_bytes_cannot_expand(bytes)
-                                && (self.cold.expands_raw_token)(self, &tok)
-                            {
-                                return Ok(false);
-                            }
-                        }
-                        Kind::Symbol(_)
-                            if !self.macros.is_empty()
-                                && (self.cold.expands_raw_token)(self, &tok) =>
-                        {
-                            return Ok(false);
-                        }
-                        _ => {}
-                    }
-                    p += 1;
-                }
-                if !closed {
-                    return Ok(false);
-                }
-                self.bumps += p - self.position;
-                self.position = p;
-                self.expansion_call = None;
-            } else {
-                break;
-            }
-        }
-        Ok(true)
-    }
-
-    pub fn raw_dimension_tokens(&self) -> Option<usize> {
-        let mut iter = self.ahead();
-        let mut count = 0usize;
-        while iter.next_if(|tok| tok.tag() == KindTag::Space).is_some() {
-            count += 1;
-        }
-        if iter.next_if(|tok| tok.tag() == KindTag::Newline).is_some() {
-            count += 1;
-            while iter.next_if(|tok| tok.tag() == KindTag::Space).is_some() {
-                count += 1;
-            }
-        }
-        let mut dim = 0usize;
-        if iter.next_if(|tok| tok.is_other('=')).is_some() {
-            dim += 1;
-        }
-        if iter.next_if(|tok| tok.is_other('-')).is_some() {
-            dim += 1;
-        }
-        let first = iter.next()?;
-        match first.kind() {
-            Kind::Other('.') => {
-                let frac = iter.next()?;
-                if frac.kind() != Kind::Letters {
-                    return None;
-                }
-                let text = self.tok_first_text(frac);
-                if !text.as_bytes().first().is_some_and(u8::is_ascii_digit) {
-                    return None;
-                }
-                let unit = text.trim_start_matches(|c: char| c.is_ascii_digit());
-                if !unit.is_empty() && !is_raw_dimension_unit(unit) {
-                    return None;
-                }
-                dim += 2;
-            }
-            Kind::Letters => {
-                let text = self.tok_first_text(first);
-                if !text.as_bytes().first().is_some_and(u8::is_ascii_digit) {
-                    return None;
-                }
-                let unit = text.trim_start_matches(|c: char| c.is_ascii_digit());
-                if !unit.is_empty() {
-                    if !is_raw_dimension_unit(unit) {
-                        return None;
-                    }
-                    dim += 1;
-                } else {
-                    dim += 1;
-                    if first.tag() != KindTag::TextRun
-                        && iter.peek().is_some_and(|tok| tok.is_other('.'))
-                    {
-                        iter.next();
-                        if let Some(after) = iter.peek()
-                            && after.kind() == Kind::Letters
-                        {
-                            let after_text = self.tok_first_text(after);
-                            if after_text
-                                .as_bytes()
-                                .first()
-                                .is_some_and(u8::is_ascii_digit)
-                            {
-                                let after_unit =
-                                    after_text.trim_start_matches(|c: char| c.is_ascii_digit());
-                                if !after_unit.is_empty() && !is_raw_dimension_unit(after_unit) {
-                                    return None;
-                                }
-                                dim += 2;
-                            } else if after_text.chars().next().is_some_and(char::is_alphabetic) {
-                                return None;
-                            }
-                        }
-                    }
-                }
-            }
-            _ => return None,
-        }
-        Some(count + dim)
-    }
-
-    pub fn consume_raw_dimension(&mut self, mut consumed: Option<&mut Vec<Tok>>) -> bool {
-        let Some(count) = self.raw_dimension_tokens() else {
-            return false;
-        };
-        for _ in 0..count {
-            if let Some(tok) = self.bump()
-                && let Some(out) = consumed.as_deref_mut()
-            {
-                out.push(tok);
-            }
-        }
-        true
     }
 
     /// True when a `]` ends the option whose `[` is `offset` tokens ahead,
@@ -446,104 +257,51 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 }
 
-/// `\texttt`: text becomes code, also inside each container; a quotation
-/// becomes its quotation marks in the code text.
-pub fn code_inlines_into(content: &mut Vec<Inline>, out: &mut Inlines) {
-    if content.len() == 1 && matches!(content.first(), Some(Inline::Str(_))) {
-        if let Some(Inline::Str(text)) = content.pop()
-            && !text.is_empty()
-        {
-            out.push(Inline::code(Attr::default(), text));
+/// Skips zero or more consecutive balanced `{...}` groups starting at `pos`.
+/// Returns `(new_pos, all_closed)`.
+#[inline(never)]
+pub fn skip_raw_brace_groups(
+    tokens: &[Tok],
+    mut pos: usize,
+    context: &Context,
+    extra_bumps: &mut usize,
+    steps: &mut usize,
+) -> R<(usize, bool)> {
+    while let Some(&tok) = tokens.get(pos) {
+        if tok.literal_tag() != KindTag::Open {
+            break;
         }
-        return;
-    }
-    let mut code = Text::default();
-    code_into(content.drain(..), &mut code, out);
-    flush_code(&mut code, out);
-}
-
-fn code_inlines(content: Vec<Inline>) -> Inlines {
-    let mut out = Inlines::default();
-    let mut code = Text::default();
-    code_into(content.into_iter(), &mut code, &mut out);
-    flush_code(&mut code, &mut out);
-    out
-}
-
-fn flush_code(code: &mut Text, out: &mut Inlines) {
-    if !code.is_empty() {
-        out.push(Inline::code(Attr::default(), std::mem::take(code)));
-    }
-}
-
-fn code_into(content: impl Iterator<Item = Inline>, code: &mut Text, out: &mut Inlines) {
-    let container = |code: &mut Text, out: &mut Inlines, inline: Inline| {
-        flush_code(code, out);
-        out.push(inline);
-    };
-    for inline in content {
-        match inline {
-            Inline::Str(text) => code.push_str_cold(&text),
-            Inline::Space | Inline::SoftBreak => code.push_cold(' '),
-            Inline::Quoted(kind, inner) => {
-                let (open, close) = match kind {
-                    QuoteType::DoubleQuote => ('\u{201c}', '\u{201d}'),
-                    QuoteType::SingleQuote => ('\u{2018}', '\u{2019}'),
-                };
-                code.push_cold(open);
-                code_into(inner.into_iter(), code, out);
-                code.push_cold(close);
+        pos += 1;
+        let mut nesting = 0usize;
+        let mut closed = false;
+        while let Some(&inner) = tokens.get(pos) {
+            pos += 1;
+            *steps += 1;
+            if *steps & (DEADLINE_STEPS - 1) == 0 && context.check_deadline().is_err() {
+                return Err(Stop::Late);
             }
-            Inline::Emph(inner) => container(code, out, Inline::Emph(code_inlines(inner).0)),
-            Inline::Strong(inner) => container(code, out, Inline::Strong(code_inlines(inner).0)),
-            Inline::SmallCaps(inner) => {
-                container(code, out, Inline::SmallCaps(code_inlines(inner).0));
+            match inner.literal_tag() {
+                KindTag::Open => nesting += 1,
+                KindTag::Close if nesting == 0 => {
+                    closed = true;
+                    break;
+                }
+                KindTag::Close => nesting -= 1,
+                KindTag::TextRun => {
+                    *extra_bumps += inner.raw_payload() as usize * 2 - 2;
+                }
+                _ => {}
             }
-            Inline::Underline(inner) => {
-                container(code, out, Inline::Underline(code_inlines(inner).0));
-            }
-            Inline::Strikeout(inner) => {
-                container(code, out, Inline::Strikeout(code_inlines(inner).0));
-            }
-            Inline::Superscript(inner) => {
-                container(code, out, Inline::Superscript(code_inlines(inner).0));
-            }
-            Inline::Subscript(inner) => {
-                container(code, out, Inline::Subscript(code_inlines(inner).0));
-            }
-            Inline::Span(b) => {
-                let (attr, inner) = *b;
-                container(code, out, Inline::span(attr, code_inlines(inner).0));
-            }
-            Inline::Link(b) => {
-                let (attr, inner, target) = *b;
-                container(code, out, Inline::link(attr, code_inlines(inner).0, target));
-            }
-            Inline::Image(b) => {
-                let (attr, inner, target) = *b;
-                container(
-                    code,
-                    out,
-                    Inline::image(attr, code_inlines(inner).0, target),
-                );
-            }
-            Inline::Note(blocks) => {
-                let blocks = blocks
-                    .into_iter()
-                    .map(|block| match block {
-                        Block::Para(inner) => Block::Para(code_inlines(inner).0),
-                        Block::Plain(inner) => Block::Plain(code_inlines(inner).0),
-                        other => other,
-                    })
-                    .collect();
-                container(code, out, Inline::Note(blocks));
-            }
-            other => container(code, out, other),
+        }
+        if !closed {
+            return Ok((pos, false));
         }
     }
+    Ok((pos, true))
 }
 
-pub(super) fn may_start_raw_dimension(
+#[inline(never)]
+pub fn may_start_raw_dimension(
     tokens: &[Tok],
     mut pos: usize,
     input: &str,
@@ -581,62 +339,69 @@ pub(super) fn may_start_raw_dimension(
     }
 }
 
-fn is_raw_dimension_unit(unit: &str) -> bool {
-    weavon_ast::is_name!(
-        unit,
-        "pt" | "pc" | "in" | "bp" | "cm" | "mm" | "dd" | "cc" | "sp" | "em" | "ex" | "mu" | "px"
-    )
-}
-
-pub(super) struct OptionSource<'r> {
-    pub(super) input: &'r str,
-    pub(super) pool: &'r TextPool,
+pub struct OptionSource<'r> {
+    pub input: &'r str,
+    pub pool: &'r TextPool,
+    pub context: &'r Context,
     /// A command can be a macro that opens a conditional.
-    pub(super) macros_open: bool,
+    pub macros_open: bool,
 }
 
 /// Where the options of an unknown command end, from `scan` after the
 /// spaces of its name. As in Pandoc, an option in brackets holds the spaces,
 /// the line end and the comments after it. None when a star, an overlay, a
 /// space before the first option, an option with `\else`, `\fi` or a word that
-/// starts with `if`, an option that no `]` ends within `MAX_OPTION_TOKENS`
-/// tokens, or more than `MAX_FAST_SCAN_TOKENS` tokens need the full grammar.
+/// starts with `if`, or an option that no `]` ends within `MAX_OPTION_TOKENS`
+/// tokens needs the full grammar.
 /// `extra` gets the bumps of the text runs in the options.
-pub(super) fn raw_options_end(
+#[inline(never)]
+pub fn raw_options_end(
     tokens: &[Tok],
     mut scan: usize,
     source: OptionSource<'_>,
     extra: &mut usize,
-) -> Option<usize> {
-    let count = tokens.len();
-    let tokens = tokens.at(..count.min(scan + MAX_FAST_SCAN_TOKENS));
-    let is_cut = |at: usize| at == tokens.len() && at < count;
+) -> R<Option<usize>> {
+    let mut steps = 0usize;
     let mut gap = scan;
     while tokens
         .get(gap)
         .is_some_and(|tok| is_option_space(tok.tag()))
     {
         gap += 1;
+        steps += 1;
+        if steps & (DEADLINE_STEPS - 1) == 0 && source.context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
     }
-    if gap > scan && (is_cut(gap) || tokens.get(gap).is_some_and(|tok| is_other(tok, b'['))) {
-        return None;
+    if gap > scan && tokens.get(gap).is_some_and(|tok| is_other(tok, b'[')) {
+        return Ok(None);
     }
     while let Some(tok) = tokens.get(scan) {
         if is_other(tok, b'*') || is_other(tok, b'<') {
-            return None;
+            return Ok(None);
         }
         if !is_other(tok, b'[') {
             break;
         }
         scan += 1;
+        steps += 1;
+        if steps & (DEADLINE_STEPS - 1) == 0 && source.context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
         let option = scan;
         let mut nesting = 0usize;
         loop {
             if scan - option == MAX_OPTION_TOKENS {
-                return None;
+                return Ok(None);
             }
-            let inner = *tokens.get(scan)?;
+            let Some(&inner) = tokens.get(scan) else {
+                return Ok(None);
+            };
             scan += 1;
+            steps += 1;
+            if steps & (DEADLINE_STEPS - 1) == 0 && source.context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
             match inner.literal_tag() {
                 KindTag::Open => nesting += 1,
                 KindTag::Close => nesting = nesting.saturating_sub(1),
@@ -648,7 +413,7 @@ pub(super) fn raw_options_end(
                             .word(source.input, source.pool)
                             .is_some_and(is_conditional_word) =>
                 {
-                    return None;
+                    return Ok(None);
                 }
                 _ => {}
             }
@@ -658,9 +423,13 @@ pub(super) fn raw_options_end(
             .is_some_and(|inner| is_option_space(inner.tag()))
         {
             scan += 1;
+            steps += 1;
+            if steps & (DEADLINE_STEPS - 1) == 0 && source.context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
         }
     }
-    (!is_cut(scan)).then_some(scan)
+    Ok(Some(scan))
 }
 
 /// True for a token that Pandoc reads before and after an option: a space,

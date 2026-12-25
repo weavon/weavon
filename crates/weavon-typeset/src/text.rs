@@ -45,15 +45,6 @@ pub fn push_parts(out: &mut String, parts: &[&str]) {
     }
 }
 
-/// Concatenates string parts into a `String` without `core::fmt`.
-#[inline(never)]
-pub(crate) fn concat_parts(parts: &[&str]) -> String {
-    let cap: usize = parts.iter().map(|p| p.len()).sum();
-    let mut out = String::with_capacity(cap);
-    push_parts(&mut out, parts);
-    out
-}
-
 /// Concatenates two slices into a `String`.
 #[inline(never)]
 pub(crate) fn cat2(a: &str, b: &str) -> String {

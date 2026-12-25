@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::ops::Range;
 
 use weavon_core::byte_source::{ByteSource, SliceSource};
@@ -7,6 +7,7 @@ use crate::cursor::{Cursor, read_range};
 use crate::doc::{CosDoc, encrypts};
 use crate::error::{CosError, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
+use crate::map::CosMap;
 use crate::object::{Dict, Indirect, ObjRef, Object};
 use crate::parser::Parser;
 use crate::sort::sorted_by;
@@ -20,12 +21,12 @@ const MAX_TRAILERS: usize = 16;
 const TRAILER_LEN: usize = 16 * 1024;
 
 pub(crate) struct Scan {
-    pub(crate) index: HashMap<u32, XrefEntry>,
+    pub(crate) index: CosMap<u32, XrefEntry>,
     pub(crate) trailer: Option<Dict>,
 }
 
 pub(crate) fn scan(src: &dyn ByteSource, limits: &CosLimits) -> Result<Scan> {
-    let mut index = HashMap::new();
+    let mut index = CosMap::new();
     let trailer = headers_and_trailer(src, limits, |r, offset| {
         if index.len() >= limits.max_objects as usize && !index.contains_key(&r.num) {
             return Err(CosError::Limit(Limit::Objects));
@@ -166,7 +167,7 @@ fn parse_digits<T: std::str::FromStr>(digits: &[u8]) -> Option<T> {
 }
 
 pub(crate) struct Findings {
-    pub(crate) compressed: HashMap<u32, XrefEntry>,
+    pub(crate) compressed: CosMap<u32, XrefEntry>,
     catalog: Option<ObjRef>,
     xref_dict: Option<Dict>,
 }
@@ -181,7 +182,7 @@ pub(crate) fn inspect(doc: &CosDoc<'_>) -> Result<Findings> {
         })
         .collect();
     let mut findings = Findings {
-        compressed: HashMap::new(),
+        compressed: CosMap::new(),
         catalog: None,
         xref_dict: None,
     };

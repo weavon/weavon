@@ -48,13 +48,24 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         // A word such as `\bgroup ` that holds its spaces takes no more.
         if !holds_spaces {
             self.take_raw_while(consumed, |tok| tok.tag() == KindTag::Space);
+            if self.late.get() {
+                return Err(Stop::Late);
+            }
         }
         if self.peek_raw().is_some_and(|tok| tok.is_other('*')) {
             self.take_raw_star(consumed);
+            if self.late.get() {
+                return Err(Stop::Late);
+            }
         }
+        let mut opt_rounds = Rounds::default();
         loop {
+            self.round(&mut opt_rounds)?;
             if let Some(len) = self.overlay_len(0, false) {
-                for _ in 0..len {
+                for i in 0..len {
+                    if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                        return Err(Stop::Late);
+                    }
                     self.take_raw(consumed);
                 }
                 continue;
@@ -63,21 +74,35 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 break;
             };
             if self.option_end_ahead(gap).is_none() {
+                if self.late.get() {
+                    return Err(Stop::Late);
+                }
                 break;
             }
-            for _ in 0..gap {
+            for i in 0..gap {
+                if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                    return Err(Stop::Late);
+                }
                 self.take_raw(consumed);
             }
             self.take_option(&mut |tok| consumed.push(tok))?;
             self.take_raw_while(consumed, |tok| is_option_space(tok.tag()));
+            if self.late.get() {
+                return Err(Stop::Late);
+            }
         }
         self.consume_raw_dimension(Some(consumed));
+        let mut group_steps = 0usize;
         while self
             .peek_raw()
             .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
         {
             let mut nesting = 0usize;
             while let Some(tok) = self.peek_raw() {
+                group_steps += 1;
+                if group_steps & (DEADLINE_STEPS - 1) == 0 && self.is_late() {
+                    return Err(Stop::Late);
+                }
                 let tag = tok.literal_tag();
                 if let Some(tok) = self.bump() {
                     consumed.push(tok);
@@ -95,13 +120,23 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(())
     }
 
+    fn any_expands_raw(&self, tokens: &[Tok]) -> R<bool> {
+        for (i, tok) in tokens.iter().enumerate() {
+            if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                return Err(Stop::Late);
+            }
+            if self.expands_raw_token(tok) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn take_raw_flag(&mut self, consumed: &mut Vec<Tok>) -> Option<Text> {
         let (current, value) = self.flag_assignment(self.tok_word(self.peek_raw()?)?)?;
         self.take_raw(consumed);
         self.take_raw_while(consumed, |tok| tok.tag() == KindTag::Space);
-        Some(weavon_core::shared::text_owned(format!(
-            r"\def\if{current}{{\if{value}}}"
-        )))
+        Some(weavon_ast::join_text!(r"\def\if", current, r"{\if", value, "}").into())
     }
 
     /// A macro definition as raw TeX, when `latex_macros` is off.
@@ -120,7 +155,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 self.bump();
             }
             self.bump();
-            self.tokens_until_close();
+            self.tokens_until_close_or_end_checked()?;
         } else {
             self.unknown_command_tokens(&mut Vec::new())?;
         }
@@ -155,7 +190,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let Some((count, line, column, after)) = closing else {
             return Ok(false);
         };
-        for _ in 0..count {
+        for i in 0..count {
+            if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                return Err(Stop::Late);
+            }
             self.bump();
         }
         let lhs = self.extensions.contains(Extension::LiterateHaskell);
@@ -206,20 +244,20 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 self.bump();
                 if raw_tex {
                     let recorded = self.recorders.mark();
-                    let (body, closed) = self.tokens_until_close_or_end();
+                    let (body, closed) = self.tokens_until_close_or_end_checked()?;
                     if !closed {
                         self.ends_inside("unexpected end of input")?;
                     }
-                    if body.iter().any(|tok| self.expands_raw_token(tok)) {
+                    if self.any_expands_raw(&body)? {
                         let body = self.expand_tokens(body)?;
-                        let body = self.tokens_text(&body);
+                        let body = self.tokens_text_checked(&body)?;
                         self.recorders.truncate(recorded);
                         self.recorders.push_str(&body);
                         if closed {
                             self.recorders.push_str("}");
                         }
                     }
-                } else if !self.skip_until_close_or_end() {
+                } else if !self.skip_until_close_or_end_checked()? {
                     self.ends_inside("unexpected end of input")?;
                 }
             } else {
@@ -237,6 +275,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(super) fn unknown_block_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
         let raw_tex = self.raw_tex();
         let report = !raw_tex && self.field.is_none() && self.context.records_info();
+        let cacheable = self.pending.is_empty()
+            && self.skips.is_empty()
+            && self.flags.is_empty()
+            && self.toggles.is_empty()
+            && self.copies == 0;
+        if cacheable && self.position < self.failed_unknown_block_end {
+            return Ok(false);
+        }
         let mut consumed = Vec::new();
         let mut raw_blocks = Vec::new();
         // A rewind keeps the tokens in the input, where the caches of the
@@ -247,23 +293,88 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let conditional_state = self.conditional_state();
         let mut rounds = Rounds::default();
         let toggles = self.toggles.clone();
+        let start_pos = self.position;
+        let mut safe_end = start_pos;
+        let mut chain_safe = cacheable;
+        let mut chain_len = 0usize;
         loop {
             self.round(&mut rounds)?;
+            chain_len += 1;
+            let cmd_plain_unknown = chain_safe
+                && self.peek_raw().is_some_and(|tok| {
+                    tok.tag() == KindTag::Word
+                        && !tok.is_group_word()
+                        && self.tok_word(tok).is_some_and(|name| {
+                            !known_words::is_maybe_known_word_for(
+                                name.as_bytes(),
+                                self.native_features,
+                            )
+                        })
+                });
             let first = consumed.len();
             if raw_tex || report {
                 self.start_record();
             }
             self.unknown_command_tokens(&mut consumed)?;
+            if chain_safe {
+                let cmd_tokens = consumed.at(first..);
+                let mut has_inner_cmd = false;
+                let mut has_bracket = false;
+                let mut has_break = false;
+                let mut brace_depth = 0usize;
+                let mut unbalanced_brace = false;
+                let mut expanded_len = 0usize;
+                for tok in cmd_tokens.iter().skip(1) {
+                    if tok.tag() == KindTag::Word
+                        || tok.is_group_word()
+                        || (tok.tag() == KindTag::Symbol && self.can_expand(tok))
+                    {
+                        has_inner_cmd = true;
+                    }
+                    match tok.literal_tag() {
+                        KindTag::Open => brace_depth += 1,
+                        KindTag::Close => {
+                            if brace_depth == 0 {
+                                unbalanced_brace = true;
+                            } else {
+                                brace_depth -= 1;
+                            }
+                        }
+                        KindTag::Newline | KindTag::Par | KindTag::Comment => {
+                            has_break = true;
+                        }
+                        _ if brace_depth == 0 && tok.is_other('[') => {
+                            has_bracket = true;
+                        }
+                        _ => {}
+                    }
+                    expanded_len += tok.bump_count();
+                }
+                if has_inner_cmd
+                    && (!cmd_plain_unknown
+                        || brace_depth != 0
+                        || unbalanced_brace
+                        || (has_bracket && (has_break || expanded_len >= MAX_OPTION_TOKENS)))
+                {
+                    chain_safe = false;
+                }
+                if chain_safe
+                    && self.pending.is_empty()
+                    && self.skips.is_empty()
+                    && self.flags.is_empty()
+                    && self.toggles.is_empty()
+                {
+                    safe_end = self.position;
+                } else {
+                    chain_safe = false;
+                }
+            }
             if raw_tex {
                 let raw = self.stop_record();
                 let command = consumed.at(first..);
-                let raw = if command
-                    .iter()
-                    .skip(1)
-                    .any(|tok| self.expands_raw_token(tok))
-                {
+                let raw = if self.any_expands_raw(command.at(1..))? {
                     let expanded = self.expand_tokens(command.to_vec())?;
-                    self.tokens_text(&expanded)
+                    self.tokens_text_checked(&expanded)?
                 } else {
                     raw
                 };
@@ -275,6 +386,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             if !self.native_features && !self.flags.is_empty() {
                 while let Some(raw) = self.take_raw_flag(&mut consumed) {
+                    chain_safe = false;
                     if raw_tex {
                         raw_blocks.push(Block::raw_block(Format::new("latex"), raw));
                     } else if report {
@@ -292,6 +404,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if self.raw_blocks_end_ahead() {
             blocks.append(&mut raw_blocks);
             return Ok(true);
+        }
+        if cacheable
+            && (!report || chain_len > 16)
+            && self.pending.is_empty()
+            && self.skips.is_empty()
+            && safe_end > start_pos
+        {
+            self.failed_unknown_block_end = safe_end;
         }
         self.toggles = toggles;
         if let Some(snapshot) = snapshot {
@@ -328,6 +448,100 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         })
     }
 
+    fn raw_dimension_tokens(&self) -> Option<usize> {
+        let mut iter = self.ahead();
+        let mut count = 0usize;
+        while iter.next_if(|tok| tok.tag() == KindTag::Space).is_some() {
+            count += 1;
+        }
+        if iter.next_if(|tok| tok.tag() == KindTag::Newline).is_some() {
+            count += 1;
+            while iter.next_if(|tok| tok.tag() == KindTag::Space).is_some() {
+                count += 1;
+            }
+        }
+        let mut dim = 0usize;
+        if iter.next_if(|tok| tok.is_other('=')).is_some() {
+            dim += 1;
+        }
+        if iter.next_if(|tok| tok.is_other('-')).is_some() {
+            dim += 1;
+        }
+        let first = iter.next()?;
+        match first.kind() {
+            Kind::Other('.') => {
+                let frac = iter.next()?;
+                if frac.kind() != Kind::Letters {
+                    return None;
+                }
+                let text = self.tok_first_text(frac);
+                if !text.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+                    return None;
+                }
+                let unit = text.trim_start_matches(|c: char| c.is_ascii_digit());
+                if !unit.is_empty() && !is_raw_dimension_unit(unit) {
+                    return None;
+                }
+                dim += 2;
+            }
+            Kind::Letters => {
+                let text = self.tok_first_text(first);
+                if !text.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+                    return None;
+                }
+                let unit = text.trim_start_matches(|c: char| c.is_ascii_digit());
+                if !unit.is_empty() {
+                    if !is_raw_dimension_unit(unit) {
+                        return None;
+                    }
+                    dim += 1;
+                } else {
+                    dim += 1;
+                    if first.tag() != KindTag::TextRun
+                        && iter.peek().is_some_and(|tok| tok.is_other('.'))
+                    {
+                        iter.next();
+                        if let Some(after) = iter.peek()
+                            && after.kind() == Kind::Letters
+                        {
+                            let after_text = self.tok_first_text(after);
+                            if after_text
+                                .as_bytes()
+                                .first()
+                                .is_some_and(u8::is_ascii_digit)
+                            {
+                                let after_unit =
+                                    after_text.trim_start_matches(|c: char| c.is_ascii_digit());
+                                if !after_unit.is_empty() && !is_raw_dimension_unit(after_unit) {
+                                    return None;
+                                }
+                                dim += 2;
+                            } else if after_text.chars().next().is_some_and(char::is_alphabetic) {
+                                return None;
+                            }
+                        }
+                    }
+                }
+            }
+            _ => return None,
+        }
+        Some(count + dim)
+    }
+
+    fn consume_raw_dimension(&mut self, mut consumed: Option<&mut Vec<Tok>>) -> bool {
+        let Some(count) = self.raw_dimension_tokens() else {
+            return false;
+        };
+        for _ in 0..count {
+            if let Some(tok) = self.bump()
+                && let Some(out) = consumed.as_deref_mut()
+            {
+                out.push(tok);
+            }
+        }
+        true
+    }
+
     /// True when Pandoc's attempt to read raw blocks succeeds: a line end
     /// follows after spaces, or a command such as `\startdata`, or a block
     /// command.
@@ -342,6 +556,13 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             _ => false,
         })
     }
+}
+
+fn is_raw_dimension_unit(unit: &str) -> bool {
+    matches!(
+        unit,
+        "pt" | "pc" | "in" | "bp" | "cm" | "mm" | "dd" | "cc" | "sp" | "em" | "ex" | "mu" | "px"
+    )
 }
 
 /// The options of `lstlisting` (`[language=X]`) and of `minted` (`{X}`) at
@@ -376,7 +597,7 @@ pub(super) fn code_attributes<'a>(name: &str, body: &'a str) -> (Attr, &'a str) 
     let mut minted_number_lines = false;
     if let Some((options, rest)) = split_balanced_bracket(body) {
         body = rest;
-        for (key, value) in key_value_options(options) {
+        let _ = for_each_kv_option(options, None, &mut |key, value| {
             match (name, key, value) {
                 ("lstlisting", "language", _) => attr.classes.push(listings_language(value)),
                 ("Verbatim" | "lstlisting", "numbers", "left") => {
@@ -393,7 +614,7 @@ pub(super) fn code_attributes<'a>(name: &str, body: &'a str) -> (Attr, &'a str) 
             };
             attr.attributes
                 .push((text_from(attr_key), text_from(value)));
-        }
+        });
     }
     if name == "minted"
         && let Some((language, rest)) = body

@@ -4,58 +4,78 @@ use weavon_ast::{Attr, SortCold};
 use crate::Wiki;
 use crate::reader::is_code_block_tag;
 
-pub(crate) struct PosMap<V>(Vec<(usize, V)>);
+pub(crate) struct PosMap<V> {
+    keys: Vec<usize>,
+    values: Vec<V>,
+}
 
-impl<V> PosMap<V> {
+fn finish_order(keys: &mut Vec<usize>) -> Option<Vec<usize>> {
+    if keys.len() <= 1 || keys.windows(2).all(|pair| pair[0] < pair[1]) {
+        return None;
+    }
+    let mut order: Vec<usize> = (0..keys.len()).collect();
+    order.sort_cold_by(|&a, &b| keys[a].cmp(&keys[b]).then_with(|| a.cmp(&b)));
+    let mut write = 0;
+    let len = order.len();
+    for read in 0..len {
+        if read + 1 < len && keys[order[read]] == keys[order[read + 1]] {
+            continue;
+        }
+        order[write] = order[read];
+        write += 1;
+    }
+    order.truncate(write);
+    *keys = order.iter().map(|&index| keys[index]).collect();
+    Some(order)
+}
+
+impl<V: Copy> PosMap<V> {
     fn new() -> Self {
-        Self(Vec::new())
+        Self {
+            keys: Vec::new(),
+            values: Vec::new(),
+        }
     }
 
     fn push_raw(&mut self, key: usize, value: V) {
-        self.0.push((key, value));
+        self.keys.push(key);
+        self.values.push(value);
     }
 
     fn finish(&mut self) {
-        self.0.sort_cold_by(|a, b| a.0.cmp(&b.0));
-        // Keep the last value for duplicate keys, matching HashMap::insert.
-        let mut write = 0;
-        let len = self.0.len();
-        for read in 0..len {
-            if read + 1 < len && self.0[read].0 == self.0.at(read + 1).0 {
-                continue;
-            }
-            if write != read {
-                self.0.swap(write, read);
-            }
-            write += 1;
+        if let Some(order) = finish_order(&mut self.keys) {
+            self.values = order.iter().map(|&index| self.values[index]).collect();
         }
-        self.0.truncate(write);
     }
 
     fn insert(&mut self, key: usize, value: V) {
-        if self.0.last().is_none_or(|(k, _)| *k < key) {
-            self.0.push((key, value));
+        if self.keys.last().is_none_or(|&last| last < key) {
+            self.keys.push(key);
+            self.values.push(value);
         } else {
-            match self.0.binary_search_by_key(&key, |(k, _)| *k) {
-                Ok(idx) => self.0[idx].1 = value,
-                Err(idx) => self.0.insert(idx, (key, value)),
+            match self.keys.binary_search(&key) {
+                Ok(idx) => self.values[idx] = value,
+                Err(idx) => {
+                    self.keys.insert(idx, key);
+                    self.values.insert(idx, value);
+                }
             }
         }
     }
 
     pub(crate) fn get(&self, key: &usize) -> Option<&V> {
-        let idx = self.0.binary_search_by_key(key, |(k, _)| *k).ok()?;
-        Some(&self.0[idx].1)
+        let idx = self.keys.binary_search(key).ok()?;
+        Some(&self.values[idx])
     }
 
     pub(crate) fn contains_key(&self, key: &usize) -> bool {
-        self.0.binary_search_by_key(key, |(k, _)| *k).is_ok()
+        self.keys.binary_search(key).is_ok()
     }
 
     fn next_key(&self, at: usize) -> Option<usize> {
-        self.0
-            .get(self.0.partition_point(|(k, _)| *k < at))
-            .map(|(k, _)| *k)
+        self.keys
+            .get(self.keys.partition_point(|&key| key < at))
+            .copied()
     }
 }
 
@@ -157,8 +177,9 @@ impl<'a> Scan<'a> {
             scan.table_pairs();
             scan.cell_breaks = scan
                 .tags
-                .0
+                .keys
                 .iter()
+                .zip(&scan.tags.values)
                 .filter(|(_, tag)| {
                     !tag.close
                         && (is_code_block_tag(tag.name)

@@ -46,6 +46,20 @@ pub(crate) struct RawEnds {
     tex_indexes: BTreeMap<usize, Rc<TexIndex>>,
 }
 
+impl RawEnds {
+    pub(crate) fn clear(&mut self) {
+        if !self.ends.is_empty() {
+            self.ends.clear();
+        }
+        if !self.kept.is_empty() {
+            self.kept.clear();
+        }
+        if !self.tex_indexes.is_empty() {
+            self.tex_indexes.clear();
+        }
+    }
+}
+
 /// Tells whether the element `name` holds verbatim text: its first closing
 /// tag ends it, and no other tag nests in it.
 pub(super) fn is_verbatim(name: &str) -> bool {
@@ -210,16 +224,15 @@ fn read_last(lines: &[Ln]) {
 }
 
 impl RawEnds {
-    /// Returns the end of the raw element `name` whose opening tag starts
-    /// at `open` in `lines` and ends at `body`: the position after its
-    /// closing tag. The search reads only `lines`, so a slice that ends
-    /// early gives no end past it.
-    pub(super) fn end(&mut self, lines: &[Ln], open: Pos, body: Pos, name: &str) -> Option<Pos> {
-        let line = lines.get(open.0)?;
-        let key = (line.src_id(), line.off.get() + open.1, text_from(name));
-        let known = match self.ends.get(&key) {
+    fn lookup(
+        &self,
+        lines: &[Ln],
+        open_line: usize,
+        key: &(usize, usize, Text),
+    ) -> Option<Option<Pos>> {
+        match self.ends.get(key) {
             Some(RawEnd::At(distance, src, position)) => {
-                let index = open.0 + distance;
+                let index = open_line + distance;
                 match lines.get(index) {
                     None => Some(None),
                     Some(l) if l.src_id() == *src => position
@@ -228,9 +241,19 @@ impl RawEnds {
                     Some(_) => None,
                 }
             }
-            Some(RawEnd::Missing(n)) => (lines.len() - open.0 <= *n).then_some(None),
+            Some(RawEnd::Missing(n)) => (lines.len() - open_line <= *n).then_some(None),
             None => None,
-        };
+        }
+    }
+
+    /// Returns the end of the raw element `name` whose opening tag starts
+    /// at `open` in `lines` and ends at `body`: the position after its
+    /// closing tag. The search reads only `lines`, so a slice that ends
+    /// early gives no end past it.
+    pub(super) fn end(&mut self, lines: &[Ln], open: Pos, body: Pos, name: &str) -> Option<Pos> {
+        let line = lines.get(open.0)?;
+        let key = (line.src_id(), line.off.get() + open.1, text_from(name));
+        let known = self.lookup(lines, open.0, &key);
         #[cfg(test)]
         if let Some(known) = known {
             crate::check_cache(&known, || {
@@ -360,20 +383,7 @@ impl RawEnds {
             tag.push('\\');
         }
         let key = (line.src_id(), line.off.get() + open.1, tag.clone());
-        let known = match self.ends.get(&key) {
-            Some(RawEnd::At(distance, src, position)) => {
-                let index = open.0 + distance;
-                match scoped.get(index) {
-                    None => Some(None),
-                    Some(l) if l.src_id() == *src => position
-                        .checked_sub(l.off.get())
-                        .map(|byte| Some((index, byte))),
-                    Some(_) => None,
-                }
-            }
-            Some(RawEnd::Missing(n)) => (scoped.len() - open.0 <= *n).then_some(None),
-            None => None,
-        };
+        let known = self.lookup(scoped, open.0, &key);
         #[cfg(test)]
         if let Some(known) = known {
             crate::check_cache(&known, || {

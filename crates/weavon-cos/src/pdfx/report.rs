@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use crate::map::CosSet;
 use std::hash::Hash;
 
 use crate::object::ObjRef;
@@ -56,14 +56,14 @@ impl Place {
 
 pub(super) struct Findings<R> {
     list: Vec<CheckFinding<R>>,
-    seen: HashSet<CheckFinding<R>>,
+    seen: CosSet<CheckFinding<R>>,
 }
 
 impl<R> Default for Findings<R> {
     fn default() -> Self {
         Findings {
             list: Vec::new(),
-            seen: HashSet::new(),
+            seen: CosSet::new(),
         }
     }
 }
@@ -76,12 +76,17 @@ impl<R: Copy + Eq + Hash> Findings<R> {
         place: Place,
         message: impl Into<String>,
     ) {
+        self.add_inner(rule, severity, place, message.into());
+    }
+
+    #[inline(never)]
+    fn add_inner(&mut self, rule: R, severity: CheckSeverity, place: Place, message: String) {
         let finding = CheckFinding {
             rule,
             severity,
             page: place.page,
             object: place.object,
-            message: message.into(),
+            message,
         };
         if self.seen.insert(finding.clone()) {
             self.list.push(finding);

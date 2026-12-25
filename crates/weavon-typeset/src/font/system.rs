@@ -79,12 +79,16 @@ pub(super) fn add_css_family_faces(
         context.emit_diagnostic(
             Diagnostic::warning(
                 "W_PDF_FONT_UNAVAILABLE",
-                format!(
-                    "The embedded PDF engine loads at most {MAX_CSS_FAMILIES} font-family names in {budget} bytes. It does not load {}.",
-                    skipped.join(", ")
+                message(
+                    cold_tables::FONT_FAMILY_LIMIT,
+                    &[
+                        &MAX_CSS_FAMILIES.to_string(),
+                        &budget.to_string(),
+                        &skipped.join(", "),
+                    ],
                 ),
             )
-            .with_help("Name fewer installed families in the font-family lists of the style sheet."),
+            .with_help(cold_tables::text(cold_tables::FONT_FAMILY_HELP)),
         );
     }
 }
@@ -188,10 +192,14 @@ pub fn is_bundled_core_family(role: Role, family: &str) -> bool {
     }
 }
 
-pub(super) fn style_distance_regular(style: FaceStyle) -> u32 {
+fn style_distance(style: FaceStyle, want: FaceStyle) -> u32 {
     let slope = if style.italic { 100_000 } else { 0 };
-    let width = u32::from(style.width.abs_diff(FaceStyle::REGULAR.width)) * 1000;
-    slope + width + u32::from(style.weight.abs_diff(FaceStyle::REGULAR.weight))
+    let width = u32::from(style.width.abs_diff(want.width)) * 1000;
+    slope + width + u32::from(style.weight.abs_diff(want.weight))
+}
+
+pub(super) fn style_distance_regular(style: FaceStyle) -> u32 {
+    style_distance(style, FaceStyle::REGULAR)
 }
 
 pub(super) fn match_name_rank(name: &str, nid: u16, target: &str) -> Option<u8> {
@@ -247,12 +255,14 @@ pub fn resolve_system_font_family(context: &mut Context, family: &str) -> Option
                 "/Library/Fonts"
             ));
         }
-        dirs.push("/Library/Fonts".to_owned());
-        dirs.push("/System/Library/Fonts".to_owned());
-        dirs.push("/System/Library/Fonts/Supplemental".to_owned());
-        dirs.push(
-            "/System/Library/PrivateFrameworks/FontServices.framework/Resources/Reserved"
-                .to_owned(),
+        dirs.extend(
+            [
+                "/Library/Fonts",
+                "/System/Library/Fonts",
+                "/System/Library/Fonts/Supplemental",
+                "/System/Library/PrivateFrameworks/FontServices.framework/Resources/Reserved",
+            ]
+            .map(str::to_owned),
         );
     }
     #[cfg(target_os = "linux")]
@@ -428,37 +438,51 @@ pub(super) fn is_hidden_interface_face(face: &weavon_font::Face<'_>) -> bool {
 }
 
 pub(super) fn style_distance_bold(style: FaceStyle) -> u32 {
-    let slope = if style.italic { 100_000 } else { 0 };
-    let width = u32::from(style.width.abs_diff(FaceStyle::BOLD.width)) * 1000;
-    slope + width + u32::from(style.weight.abs_diff(FaceStyle::BOLD.weight))
+    style_distance(style, FaceStyle::BOLD)
 }
 
 /// Returns the regular face of a collection, preferring the face whose
 /// name marks `lang`, for example `SC` in `Noto Sans CJK SC`. A single
 /// font gives its face.
 pub(super) fn regular_face(collection: &Collection<'_>, lang: Option<CjkLang>) -> Option<usize> {
-    if let Some(lang) = lang
-        && collection.is_collection()
-        && let Some((_, _, _, index)) = (0..collection.len())
-            .filter_map(|index| {
-                let face = collection.face(index).ok()?;
-                let score = [face.postscript_name(), face.family_name()]
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|name| language_score(&name, lang))
-                    .min()?;
-                Some((
-                    is_hidden_interface_face(&face),
-                    score,
-                    style_distance_regular(face.style()),
-                    index,
-                ))
-            })
-            .min()
-    {
-        return Some(index);
+    lang.and_then(|lang| {
+        best_face(collection, lang, usize::MAX, &|_, style| {
+            Some(style_distance_regular(style))
+        })
+    })
+    .or_else(|| collection.best_match(FaceStyle::REGULAR))
+}
+
+fn face_language_score(face: &weavon_font::Face<'_>, lang: CjkLang) -> Option<usize> {
+    [face.postscript_name(), face.family_name()]
+        .into_iter()
+        .flatten()
+        .filter_map(|name| language_score(&name, lang))
+        .min()
+}
+
+/// The face of a font collection that fits `lang` best, with a language score of
+/// at most `max_score`. `distance` returns `None` for a face that does not count.
+fn best_face(
+    collection: &Collection<'_>,
+    lang: CjkLang,
+    max_score: usize,
+    distance: &dyn Fn(usize, FaceStyle) -> Option<u32>,
+) -> Option<usize> {
+    if !collection.is_collection() {
+        return None;
     }
-    collection.best_match(FaceStyle::REGULAR)
+    (0..collection.len())
+        .filter_map(|index| {
+            let face = collection.face(index).ok()?;
+            let distance = distance(index, face.style())?;
+            let score = face_language_score(&face, lang).filter(|score| *score <= max_score)?;
+            let is_hidden = u64::from(is_hidden_interface_face(&face));
+            let rank = is_hidden << 63 | (score as u64) << 32 | u64::from(distance);
+            Some((rank, index))
+        })
+        .min()
+        .map(|(_, index)| index)
 }
 
 /// Returns an upright bold face (`weight >= 600`) from `collection` matching
@@ -471,48 +495,17 @@ pub(super) fn bold_face(
     lang: Option<CjkLang>,
     regular: Option<usize>,
 ) -> Option<usize> {
-    if let Some(lang) = lang
-        && collection.is_collection()
-    {
-        let regular_score = regular.and_then(|idx| {
-            let face = collection.face(idx).ok()?;
-            [face.postscript_name(), face.family_name()]
-                .into_iter()
-                .flatten()
-                .filter_map(|name| language_score(&name, lang))
-                .min()
-        });
-        if let Some((_, _, _, index)) = (0..collection.len())
-            .filter_map(|index| {
-                if Some(index) == regular {
-                    return None;
-                }
-                let face = collection.face(index).ok()?;
-                let style = face.style();
-                if style.italic || !style.is_bold() {
-                    return None;
-                }
-                let score = [face.postscript_name(), face.family_name()]
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|name| language_score(&name, lang))
-                    .min()?;
-                if let Some(reg_score) = regular_score
-                    && score > reg_score
-                {
-                    return None;
-                }
-                Some((
-                    is_hidden_interface_face(&face),
-                    score,
-                    style_distance_bold(style),
-                    index,
-                ))
-            })
-            .min()
-        {
-            return Some(index);
-        }
+    let of_language = lang.and_then(|lang| {
+        let max_score = regular
+            .and_then(|index| face_language_score(&collection.face(index).ok()?, lang))
+            .unwrap_or(usize::MAX);
+        best_face(collection, lang, max_score, &|index, style| {
+            (Some(index) != regular && !style.italic && style.is_bold())
+                .then(|| style_distance_bold(style))
+        })
+    });
+    if of_language.is_some() {
+        return of_language;
     }
     collection
         .best_match(FaceStyle::BOLD)
@@ -628,11 +621,7 @@ pub(super) fn read_faces(
             file.path.clone()
         };
         if face.is_bitmap_only() && !face.face().has_pictures() {
-            let reason = weavon_ast::join_text!(
-                "The font file ",
-                name,
-                " is a bitmap-only color/bitmap font (sbix/CBDT/CBLC) without embeddable vector outlines (glyf/CFF) and cannot be embedded in PDF."
-            );
+            let reason = message(cold_tables::FONT_FILE_BITMAP_ONLY, &[&name]);
             if explicit {
                 return Err(FontLoadError {
                     reason,
@@ -642,9 +631,8 @@ pub(super) fn read_faces(
             }
             if !quiet {
                 context.emit_diagnostic(
-                    Diagnostic::warning("W_PDF_FONT_BITMAP_ONLY", reason).with_help(
-                        "Use a TrueType (`glyf`) or OpenType (`CFF`) vector font for PDF embedding.",
-                    ),
+                    Diagnostic::warning("W_PDF_FONT_BITMAP_ONLY", reason)
+                        .with_help(cold_tables::text(cold_tables::FONT_FILE_BITMAP_HELP)),
                 );
             }
             if role == Role::Main {

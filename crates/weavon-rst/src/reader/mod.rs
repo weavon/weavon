@@ -133,31 +133,54 @@ struct IncludeFrame {
     pos: SourcePos,
 }
 
+struct NameIndex(HashMap<weavon_ast::Text, usize>);
+
+impl NameIndex {
+    fn new() -> Self {
+        Self(HashMap::new())
+    }
+
+    #[inline(never)]
+    fn slot(&mut self, key: String, next: usize) -> Option<usize> {
+        if let Some(&existing) = self.0.get(key.as_str()) {
+            Some(existing)
+        } else {
+            self.0.insert(key.into(), next);
+            None
+        }
+    }
+
+    #[inline(never)]
+    fn get(&self, key: &str) -> Option<usize> {
+        self.0.get(key).copied()
+    }
+}
+
 struct NameMap<V> {
-    index: HashMap<weavon_ast::Text, usize>,
+    index: NameIndex,
     values: Vec<V>,
 }
 
 impl<V> NameMap<V> {
     fn new() -> Self {
         Self {
-            index: HashMap::new(),
+            index: NameIndex::new(),
             values: Vec::new(),
         }
     }
 
     fn insert(&mut self, key: String, value: V) {
-        let known = self.index.get(key.as_str());
-        if let Some(existing) = known.and_then(|at| self.values.get_mut(*at)) {
-            *existing = value;
+        if let Some(existing) = self.index.slot(key, self.values.len())
+            && let Some(slot) = self.values.get_mut(existing)
+        {
+            *slot = value;
         } else {
-            self.index.insert(key.into(), self.values.len());
             self.values.push(value);
         }
     }
 
     fn get(&self, key: &str) -> Option<&V> {
-        self.values.get(*self.index.get(key)?)
+        self.values.get(self.index.get(key)?)
     }
 }
 
@@ -245,7 +268,10 @@ impl Parser<'_> {
         let index = self.references.len();
         self.references
             .push((Some(reference), self.end_pos.clone()));
-        Inline::span(attr(index.to_string(), &["\0rst-reference"]), Vec::new())
+        Inline::span(
+            attr(crate::u64_str(index as u64), &["\0rst-reference"]),
+            Vec::new(),
+        )
     }
 }
 

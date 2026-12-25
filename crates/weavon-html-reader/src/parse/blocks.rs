@@ -1,5 +1,4 @@
 use super::*;
-use std::fmt::Write as _;
 use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::{IntoText, ascii_auto_identifier_into, auto_identifier, text_from};
 
@@ -56,20 +55,25 @@ impl<'a> Parser<'a> {
 
     fn block_untracked(&mut self, out: &mut Vec<Block>) -> Parse<()> {
         self.step()?;
-        let Some(node) = self.peek() else {
+        let Some(&mark) = self.marks.get(self.pos) else {
             return Ok(());
         };
-        match node {
-            Node::Text(text)
-                if is_blank(text)
-                    && self.mode == TextMode::Normal
-                    && !matches!(self.node(self.pos + 1), Some(Node::Open(Tag::Style, _))) =>
-            {
-                self.pos += 1;
-                Ok(())
+        match mark.kind {
+            CompactKind::Text => {
+                if self.mode == TextMode::Normal
+                    && is_blank(self.token_text(self.pos))
+                    && !self.at_open_at(self.pos + 1, Tag::Style)
+                {
+                    self.pos += 1;
+                    return Ok(());
+                }
+                self.plain_or_raw(out)
             }
-            Node::Open(tag, attr_range) => self.block_element(tag, attr_range, out),
-            Node::Close(Tag::Html | Tag::Body | Tag::Head) => {
+            CompactKind::Open => {
+                let attr_range = self.open_attr_range_at(self.pos);
+                self.block_element(mark.tag, attr_range, out)
+            }
+            CompactKind::Close if matches!(mark.tag, Tag::Html | Tag::Body | Tag::Head) => {
                 self.pos += 1;
                 Ok(())
             }
@@ -223,7 +227,7 @@ impl<'a> Parser<'a> {
             // Insert the child after this document has resolved its headings
             // and notes. The child has its own identifiers and note references.
             let mut idx = Text::default();
-            let _ = write!(idx, "{start}");
+            let _ = std::fmt::Write::write_fmt(&mut idx, format_args!("{start}"));
             out.push(Block::raw_block(Format::new(IFRAME_FORMAT), idx));
         } else {
             self.skip_iframe(start, end);
@@ -376,7 +380,7 @@ impl<'a> Parser<'a> {
         } else {
             HeadingId::None
         };
-        let _ = write!(attr.id, "{}", self.headings.len());
+        let _ = std::fmt::Write::write_fmt(&mut attr.id, format_args!("{}", self.headings.len()));
         self.headings.push(Heading {
             id,
             end_token: self.pos.saturating_sub(1),

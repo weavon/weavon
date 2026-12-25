@@ -284,9 +284,10 @@ impl Parser<'_, '_> {
             }
             b'|' | b'>' => self.block_scalar(parent),
             b'[' | b'{' | b'"' | b'\'' | b'*' => {
+                let tag_added = self.tag_added;
                 let first = self.first_node(parent, context, depth)?;
                 if self.is_first_key(start, own_line)? {
-                    self.rewind(start, first);
+                    self.rewind(start, first, tag_added);
                     return self.block_mapping(col, depth);
                 }
                 if self.finish_line().is_err() {
@@ -580,9 +581,10 @@ impl Parser<'_, '_> {
 
     fn explicit_key(&mut self, col: usize, depth: usize) -> Result<NodeId> {
         self.bump();
+        let after_indicator = self.pos;
         self.skip_indicator_space()?;
         let end = if self.at_comment_or_eol() {
-            self.pos
+            after_indicator
         } else {
             0
         };

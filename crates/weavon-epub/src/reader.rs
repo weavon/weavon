@@ -4,6 +4,7 @@ use weavon_core::shared::IntoText;
 use weavon_ast::SortCold as _;
 
 use crate::CrateResult as Result;
+use crate::gather::{Gather as _, Keep as _};
 use weavon_archive::media::{image_size_and_mime, mime_from_extension};
 use weavon_archive::xml::{self, XmlElement, XmlError, XmlOptions, XmlParseError};
 use weavon_archive::zip::{Archive, ArchiveLimits};
@@ -133,7 +134,7 @@ pub(crate) fn manifest(package: &XmlElement) -> Vec<Item<'_>> {
             mime: item.attr_unqualified("media-type").unwrap_or_default(),
             properties: item.attr_unqualified("properties").unwrap_or_default(),
         })
-        .collect()
+        .gather()
 }
 
 fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
@@ -146,7 +147,7 @@ fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<
     let dir = path::parent(&opf);
     let metadata = package.child_local("metadata");
     let items = manifest(&package);
-    let mut by_id: Vec<(&str, &Item)> = items.iter().map(|item| (item.id, item)).collect();
+    let mut by_id: Vec<(&str, &Item)> = items.iter().map(|item| (item.id, item)).gather();
     by_id.sort_cold_by_key(|&(id, _)| id);
     let spine: Vec<_> = package
         .child_local("spine")
@@ -157,14 +158,14 @@ fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<
             let idx = by_id.binary_search_by_key(&idref, |&(id, _)| id).ok()?;
             Some((by_id[idx].1, item))
         })
-        .collect();
+        .gather();
     let native = context.compat_mode().is_native();
     let chapter_ids = native.then(|| native_chapter_ids(dir, &spine));
     let basenames: Vec<_> = spine
         .iter()
         .filter(|(_, itemref)| is_linear(itemref))
         .map(|(item, _)| path::basename(item.href).replace(' ', "%20"))
-        .collect();
+        .gather();
     let mut media = Media {
         archive: &mut archive,
         dir,
@@ -172,7 +173,7 @@ fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<
             .iter()
             .filter(|item| !item.mime.is_empty())
             .map(|item| (path::decode(item.href), item.mime))
-            .collect(),
+            .gather(),
         loaded: Vec::new(),
     };
     let mut blocks = Vec::new();
@@ -289,7 +290,7 @@ impl ChapterVisitor<'_, '_, '_> {
 }
 
 fn remove_type(attr: &mut Attr) {
-    attr.attributes.retain(|(key, _)| key != "epub:type");
+    attr.attributes.keep(|(key, _)| key != "epub:type");
 }
 
 impl VisitorMut for ChapterVisitor<'_, '_, '_> {
@@ -383,7 +384,7 @@ fn remove_title_pages(blocks: &mut Vec<Block>) {
     struct TitlePages;
     impl VisitorMut for TitlePages {
         fn blocks(&mut self, blocks: &mut Vec<Block>) {
-            blocks.retain(|block| !matches!(block, Block::Div(b) if matches!(b.0.get("epub:type"), Some("titlepage" | "halftitlepage"))));
+            blocks.keep(|block| !matches!(block, Block::Div(b) if matches!(b.0.get("epub:type"), Some("titlepage" | "halftitlepage"))));
         }
     }
     walk_mut(blocks, &mut TitlePages);

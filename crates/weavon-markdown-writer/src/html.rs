@@ -34,7 +34,7 @@ impl W<'_> {
             if crate::deeper_than(blocks, remaining) {
                 return Err(crate::depth_error().into());
             }
-            stripped = strip_breaks_blocks(blocks, remaining);
+            stripped = strip_breaks_blocks(blocks);
             stripped.as_slice()
         } else {
             blocks
@@ -77,115 +77,16 @@ impl W<'_> {
     }
 }
 
-/// Replaces `LineBreak` and `SoftBreak` with `Space` inside a cloned block
-/// tree (bounded by `remaining` depth) when rendering HTML inside a heading's
-/// footnote.
-fn strip_breaks_blocks(blocks: &[Block], remaining: usize) -> Vec<Block> {
+/// A copy of `blocks` with a space in place of each line break, for the HTML
+/// of a note in a heading.
+fn strip_breaks_blocks(blocks: &[Block]) -> Vec<Block> {
     let mut cloned = blocks.to_vec();
-    replace_breaks_in_blocks(&mut cloned, remaining);
+    weavon_ast::walk::walk_inlines_mut(&mut cloned, |inline| {
+        if matches!(inline, Inline::LineBreak | Inline::SoftBreak) {
+            *inline = Inline::Space;
+        }
+    });
     cloned
-}
-
-fn replace_breaks_in_blocks(blocks: &mut [Block], remaining: usize) {
-    if remaining == 0 {
-        return;
-    }
-    let next = remaining - 1;
-    for block in blocks {
-        match block {
-            Block::Plain(inlines) | Block::Para(inlines) => {
-                replace_breaks_in_inlines(inlines, next);
-            }
-            Block::LineBlock(lines) => {
-                for line in lines {
-                    replace_breaks_in_inlines(line, next);
-                }
-            }
-            Block::Header(b) => replace_breaks_in_inlines(&mut b.2, next),
-            Block::BlockQuote(inner) => replace_breaks_in_blocks(inner, next),
-            Block::BulletList(items) => {
-                for item in items {
-                    replace_breaks_in_blocks(item, next);
-                }
-            }
-            Block::OrderedList(b) => {
-                for item in &mut b.1 {
-                    replace_breaks_in_blocks(item, next);
-                }
-            }
-            Block::DefinitionList(items) => {
-                for (term, defs) in items {
-                    replace_breaks_in_inlines(term, next);
-                    for def in defs {
-                        replace_breaks_in_blocks(def, next);
-                    }
-                }
-            }
-            Block::Div(b) => replace_breaks_in_blocks(&mut b.1, next),
-            Block::Figure(b) => {
-                if let Some(short) = &mut b.1.short {
-                    replace_breaks_in_inlines(short, next);
-                }
-                replace_breaks_in_blocks(&mut b.1.long, next);
-                replace_breaks_in_blocks(&mut b.2, next);
-            }
-            Block::Table(table) => {
-                if let Some(short) = &mut table.caption.short {
-                    replace_breaks_in_inlines(short, next);
-                }
-                replace_breaks_in_blocks(&mut table.caption.long, next);
-                for row in &mut table.head.rows {
-                    for cell in &mut row.cells {
-                        replace_breaks_in_blocks(&mut cell.content, next);
-                    }
-                }
-                for body in &mut table.bodies {
-                    for row in body.head.iter_mut().chain(&mut body.body) {
-                        for cell in &mut row.cells {
-                            replace_breaks_in_blocks(&mut cell.content, next);
-                        }
-                    }
-                }
-                for row in &mut table.foot.rows {
-                    for cell in &mut row.cells {
-                        replace_breaks_in_blocks(&mut cell.content, next);
-                    }
-                }
-            }
-            Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => {}
-        }
-    }
-}
-
-fn replace_breaks_in_inlines(inlines: &mut [Inline], remaining: usize) {
-    if remaining == 0 {
-        return;
-    }
-    let next = remaining - 1;
-    for inline in inlines {
-        match inline {
-            Inline::LineBreak | Inline::SoftBreak => *inline = Inline::Space,
-            Inline::Emph(c)
-            | Inline::Underline(c)
-            | Inline::Strong(c)
-            | Inline::Strikeout(c)
-            | Inline::Superscript(c)
-            | Inline::Subscript(c)
-            | Inline::SmallCaps(c)
-            | Inline::Quoted(_, c) => replace_breaks_in_inlines(c, next),
-            Inline::Link(b) | Inline::Image(b) => replace_breaks_in_inlines(&mut b.1, next),
-            Inline::Span(b) => replace_breaks_in_inlines(&mut b.1, next),
-            Inline::Cite(b) => {
-                for cit in &mut b.0 {
-                    replace_breaks_in_inlines(&mut cit.prefix, next);
-                    replace_breaks_in_inlines(&mut cit.suffix, next);
-                }
-                replace_breaks_in_inlines(&mut b.1, next);
-            }
-            Inline::Note(blocks) => replace_breaks_in_blocks(blocks, next),
-            _ => {}
-        }
-    }
 }
 
 /// Returns each HTML attribute as `name="value"`, using `className` in JSX (`x_mdx_safe`).

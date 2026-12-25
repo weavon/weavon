@@ -36,29 +36,32 @@ impl<'a> Parser<'a> {
 
     pub(super) fn inline(&mut self, out: &mut Inlines) -> Parse<()> {
         self.step()?;
-        let Some(node) = self.peek() else {
+        let Some(&mark) = self.marks.get(self.pos) else {
             return Err(Stop::Fail);
         };
         self.furthest_failure = self.furthest_failure.max(self.pos);
-        match node {
-            Node::Text(text) => {
+        match mark.kind {
+            CompactKind::Text => {
+                let text = self.token_text(self.pos);
                 self.pos += 1;
                 self.text(text, out);
             }
-            Node::Comment => self.raw_inline(out),
-            Node::Close(tag) => {
-                if !self.raw_inline_allowed(tag) {
+            CompactKind::Comment => self.raw_inline(out),
+            CompactKind::Close => {
+                if !self.raw_inline_allowed(mark.tag) {
                     return Err(Stop::Fail);
                 }
                 self.raw_inline(out);
             }
-            Node::Open(tag, attr_range) => {
+            CompactKind::Open => {
+                let tag = mark.tag;
                 let (start, before) = (self.pos, out.0.len());
                 if let Some(wrap) = wrapper(tag)
                     && let Some(text) = self.only_text()
                 {
                     self.wrapped_text(text, wrap, out)?;
                 } else {
+                    let attr_range = self.open_attr_range_at(self.pos);
                     let flag = if self.in_plain {
                         FAILED_IN_PLAIN
                     } else {
@@ -243,15 +246,33 @@ impl<'a> Parser<'a> {
     /// `application/x-tex` in the `math` element from the current token to
     /// `end`.
     fn tex_annotation(&self, end: usize) -> Option<Text> {
-        let start = (self.pos + 1..end).find(|&index| {
-            matches!(self.node(index), Some(Node::Open(Tag::Annotation, attr_range))
-                if self.raw_attr(attr_range, "encoding") == Some("application/x-tex"))
-        })?;
+        let marks = self.marks.get(..end)?;
+        let search_start = self.pos + 1;
+        let mut start = None;
+        for (rel, &mark) in marks.get(search_start..)?.iter().enumerate() {
+            if mark.kind == CompactKind::Open && mark.tag == Tag::Annotation {
+                let index = search_start + rel;
+                if let Some(token) = self.tokens.tokens.get(index)
+                    && self.raw_attr(token.attr_range(), "encoding") == Some("application/x-tex")
+                {
+                    start = Some(index);
+                    break;
+                }
+            }
+        }
+        let start = start?;
+        if let (Some(first), Some(second)) = (marks.get(start + 1), marks.get(start + 2))
+            && first.kind == CompactKind::Text
+            && second.kind == CompactKind::Close
+            && second.tag == Tag::Annotation
+        {
+            return Some(text_from(self.token_text(start + 1)));
+        }
         let mut tex = Text::default();
-        for index in start + 1..end {
-            match self.node(index) {
-                Some(Node::Close(Tag::Annotation)) => break,
-                Some(Node::Text(text)) => tex.push_str(text),
+        for (rel, &mark) in marks.get(start + 1..)?.iter().enumerate() {
+            match mark.kind {
+                CompactKind::Close if mark.tag == Tag::Annotation => break,
+                CompactKind::Text => tex.push_str(self.token_text(start + 1 + rel)),
                 _ => {}
             }
         }
@@ -477,7 +498,7 @@ impl<'a> Parser<'a> {
             }
             self.recycle_inlines(content);
         } else {
-            codify_into(&attr, content.0.drain(..), false, out);
+            codify_into(&attr, &mut content.0, false, out);
             self.recycle_inlines(content);
         }
         Ok(())
@@ -664,20 +685,15 @@ fn push_between(left: Option<Inline>, inline: Inline, right: Option<Inline>, out
 /// is one `Code`, and an element with formatting keeps its place around it.
 /// A `Cite` without citations holds a nested code element (see `code`); the
 /// reader makes no other `Cite`.
-fn codify(attr: &Attr, inlines: Vec<Inline>) -> Vec<Inline> {
+fn codify(attr: &Attr, mut inlines: Vec<Inline>) -> Vec<Inline> {
     let mut out = Inlines::new();
-    codify_into(attr, inlines.into_iter(), false, &mut out);
+    codify_into(attr, &mut inlines, false, &mut out);
     out.into_exact()
 }
 
 /// Pandoc removes a space next to a line break of a nested code element.
 /// `after_space` tells that `out` ends with such a space.
-fn codify_into(
-    attr: &Attr,
-    inlines: impl ExactSizeIterator<Item = Inline>,
-    after_space: bool,
-    out: &mut Inlines,
-) {
+fn codify_into(attr: &Attr, inlines: &mut Vec<Inline>, after_space: bool, out: &mut Inlines) {
     #[cfg(test)]
     CODIFY_VISITS.with(|visits| visits.set(visits.get() + inlines.len() as u64));
     let start = out.0.len();
@@ -689,7 +705,7 @@ fn codify_into(
             out.push(Inline::code(attr.clone(), std::mem::take(run)));
         }
     };
-    for inline in inlines {
+    for inline in inlines.drain(..) {
         let inner = match inline {
             Inline::Str(text) => {
                 run.push_str_cold(&text);
@@ -730,9 +746,9 @@ fn codify_into(
             Inline::Cite(b) if b.0.is_empty() => {
                 let (_citations, mut nested) = *b;
                 if let Some(Inline::Span(b)) = nested.pop() {
-                    let (inner, content) = *b;
+                    let (inner, mut content) = *b;
                     flush(&mut run, out);
-                    codify_into(&inner, content.into_iter(), ends_in_space, out);
+                    codify_into(&inner, &mut content, ends_in_space, out);
                     after_nested_break = out.0.last() == Some(&Inline::LineBreak);
                     ends_in_space = false;
                 }

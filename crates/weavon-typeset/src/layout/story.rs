@@ -542,7 +542,7 @@ impl Layout<'_, '_> {
             let laid = self.lay_story(&cell.story, inner, page)?;
             cells.push((cell, left + start, laid));
         }
-        cells.sort_by_key(|(cell, ..)| cell.row + cell.rows);
+        cells.sort_cold_by_key(|(cell, ..)| cell.row + cell.rows);
         for (cell, _, laid) in &cells {
             let last = cell.row + cell.rows.max(1) - 1;
             let above: f64 = rows_height(&heights, cell.row, last);

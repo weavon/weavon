@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{Attr, Block, Cell, ColSpec, Inline, Row, Table, TableBody, TableHead};
 use weavon_core::shared::{text_from, words_to_inlines};
@@ -36,7 +37,7 @@ impl Converter<'_, '_> {
         let sheets: Vec<(String, &XmlElement)> = (1..)
             .zip(spreadsheet.children_ns(TABLE, "table"))
             .map(|(number, sheet)| (weavon_data::prefix_u64("sheet-", number), sheet))
-            .collect();
+            .gather();
         for (id, sheet) in &sheets {
             if let Some(name) = sheet.attr(TABLE, "name") {
                 self.bookmark_ids
@@ -99,7 +100,7 @@ impl Converter<'_, '_> {
 
         let columns: Vec<(Range<u32>, &str)> = placed(sheet, &COLUMNS)
             .filter_map(|(cols, column)| Some((cols, default_style(column)?)))
-            .collect();
+            .gather();
         let mut styles = HashMap::new();
         let mut covered_until = vec![0u32; area.cols.len()];
         let mut out = Vec::with_capacity(area.rows.len());
@@ -278,7 +279,7 @@ pub(super) fn use_first_row_as_header(table: &mut Table) {
 
 fn has_frame_in_text(cell: &XmlElement) -> bool {
     let is_text = |element: &&XmlElement| element.name.ns.as_deref() == Some(TEXT);
-    let mut open: Vec<&XmlElement> = cell.elements().filter(is_text).collect();
+    let mut open: Vec<&XmlElement> = cell.elements().filter(is_text).gather();
     while let Some(element) = open.pop() {
         if is_el(element, DRAW, "frame") {
             return true;
@@ -294,7 +295,7 @@ fn clip(places: &Range<u32>, area: &Range<u32>) -> Range<u32> {
 
 fn span(cell: &XmlElement, name: &str) -> i64 {
     cell.attr(TABLE, name)
-        .and_then(|count| count.trim().parse::<u32>().ok())
+        .and_then(|count| weavon_data::parse_u32(count.trim()))
         .map_or(1, |count| i64::from(count.max(1)))
 }
 

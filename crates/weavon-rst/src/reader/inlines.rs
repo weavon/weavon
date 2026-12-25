@@ -830,11 +830,17 @@ impl Parser<'_> {
             "mark" => Inline::span(attr("", &["mark"]), text()),
             "RFC" | "PEP" | "rfc-reference" | "pep-reference" => {
                 let rfc = matches!(base, "RFC" | "rfc-reference");
-                let name = format!("{} {value}", if rfc { "RFC" } else { "PEP" });
+                let name = crate::concat_slices(&[if rfc { "RFC " } else { "PEP " }, value]);
                 let url = if rfc {
-                    format!("http://www.faqs.org/rfcs/rfc{value}.html")
+                    crate::concat_slices(&["http://www.faqs.org/rfcs/rfc", value, ".html"])
                 } else {
-                    format!("http://www.python.org/dev/peps/pep-{value:0>4}/")
+                    let zeros = "0".repeat(4usize.saturating_sub(value.chars().count()));
+                    crate::concat_slices(&[
+                        "http://www.python.org/dev/peps/pep-",
+                        &zeros,
+                        value,
+                        "/",
+                    ])
                 };
                 Inline::link(
                     Attr::default(),

@@ -22,22 +22,39 @@ impl<'d> Layout<'d, '_> {
         depth: usize,
         out: &mut Vec<Piece>,
         measure: bool,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         if depth > self.max_depth {
-            return self.words(out, &stringify_blocks(blocks), style);
+            let start = out.len();
+            self.words(out, &stringify_blocks(blocks), style)?;
+            return Ok(out.len() > start);
         }
         let mut emitted = false;
         for block in blocks {
             if self.is_hidden_block(block) {
                 continue;
             }
+            let before = out.len();
             if emitted {
                 out.push(Piece::Break);
             }
-            match block {
+            let content_start = out.len();
+            if !measure {
+                let id = match block {
+                    Block::CodeBlock(b) => b.0.id.as_str(),
+                    Block::Header(b) => b.1.id.as_str(),
+                    Block::Div(b) => b.0.id.as_str(),
+                    Block::Figure(b) => b.0.id.as_str(),
+                    Block::Table(table) => table.attr.id.as_str(),
+                    _ => "",
+                };
+                if !id.is_empty() {
+                    out.push(Piece::Anchor(id.to_owned()));
+                }
+            }
+            let block_emitted = match block {
                 Block::Plain(inlines) | Block::Para(inlines) => {
                     self.inline_pieces(inlines, style, depth + 1, out, measure)?;
-                    emitted = true;
+                    true
                 }
                 Block::LineBlock(lines) => {
                     for (number, line) in lines.iter().enumerate() {
@@ -46,16 +63,16 @@ impl<'d> Layout<'d, '_> {
                         }
                         self.inline_pieces(line, style, depth + 1, out, measure)?;
                     }
-                    emitted = true;
+                    true
                 }
                 Block::CodeBlock(b) => {
                     let (attr, text) = &**b;
                     self.flow_code_block(attr, text, style, out)?;
-                    emitted = true;
+                    true
                 }
                 Block::BulletList(items) => {
                     self.flow_bullet_list(items, style, depth, out, measure)?;
-                    emitted = !items.is_empty();
+                    !items.is_empty()
                 }
                 Block::OrderedList(b) => {
                     let (attributes, items) = &**b;
@@ -68,7 +85,7 @@ impl<'d> Layout<'d, '_> {
                         out.push(Piece::Space(self.ts.intern(style)?));
                         self.flow_into(item, style, depth + 1, out, measure)?;
                     }
-                    emitted = !items.is_empty();
+                    !items.is_empty()
                 }
                 Block::BlockQuote(children) => {
                     let mut qstyle = style.clone();
@@ -77,7 +94,7 @@ impl<'d> Layout<'d, '_> {
                     self.words(out, "\u{2502}", &qstyle)?;
                     out.push(Piece::Space(self.ts.intern(&qstyle)?));
                     self.flow_into(children, &qstyle, depth + 1, out, measure)?;
-                    emitted = true;
+                    true
                 }
                 Block::DefinitionList(items) => {
                     let mut term_style = style.clone();
@@ -92,19 +109,18 @@ impl<'d> Layout<'d, '_> {
                             self.flow_into(def, style, depth + 1, out, measure)?;
                         }
                     }
-                    emitted = !items.is_empty();
+                    !items.is_empty()
                 }
                 Block::Header(b) => {
                     let (_, _, inlines) = &**b;
                     let mut hstyle = style.clone();
                     hstyle.bold = true;
                     self.inline_pieces(inlines, &hstyle, depth + 1, out, measure)?;
-                    emitted = true;
+                    true
                 }
                 Block::Div(b) => {
                     let (attr, children) = &**b;
-                    self.flow_div(attr, children, style, depth, out, measure)?;
-                    emitted = !children.is_empty();
+                    self.flow_div(attr, children, style, depth, out, measure)?
                 }
                 Block::Figure(b) => {
                     let (_, caption, children) = &**b;
@@ -113,11 +129,11 @@ impl<'d> Layout<'d, '_> {
                         out.push(Piece::Break);
                         self.flow_into(&caption.long, style, depth + 1, out, measure)?;
                     }
-                    emitted = true;
+                    true
                 }
                 Block::HorizontalRule => {
                     self.words(out, "---", style)?;
-                    emitted = true;
+                    true
                 }
                 Block::RawBlock(b) => {
                     let (format, text) = &**b;
@@ -129,17 +145,25 @@ impl<'d> Layout<'d, '_> {
                             self.html_ignored.extend(inline_html::tag_names(text));
                         }
                     }
+                    false
                 }
                 other => {
                     let text = stringify_blocks(slice::from_ref(other));
                     if !text.trim().is_empty() {
                         self.words(out, &text, style)?;
-                        emitted = true;
+                        true
+                    } else {
+                        false
                     }
                 }
+            };
+            if block_emitted {
+                emitted = true;
+            } else if content_start > before {
+                out.remove(before);
             }
         }
-        Ok(())
+        Ok(emitted)
     }
 
     fn flow_code_block(
@@ -149,11 +173,20 @@ impl<'d> Layout<'d, '_> {
         style: &RunStyle,
         out: &mut Vec<Piece>,
     ) -> Result<()> {
+        let rule = self.resolve_element_box_rule("pre", attr);
         let highlighted = self.highlight_code_lines(attr, text)?;
         let mut code_style = style.clone();
         code_style.mono = true;
-        code_style.scale *= 0.92;
-        let (hl_style_opt, dark_cell_bg) = match (&highlighted, &self.s.highlight_style) {
+        if let Some(font_size) = rule.font_size {
+            let parent = code_style.size * code_style.scale;
+            let resolved = font_size.resolve(parent).clamp(1.0, 144.0);
+            if code_style.size > 0.0 {
+                code_style.scale = (resolved / code_style.size).max(0.01);
+            }
+        } else {
+            code_style.scale *= 0.92;
+        }
+        let (hl_style_opt, mut cell_bg) = match (&highlighted, &self.s.highlight_style) {
             (Some(_), Some(hl)) if self.mods.is_empty() => {
                 let bg = hl.background_color.map(hl_color_to_rgb);
                 let dark_bg = bg.filter(|&c| is_dark_rgb(c));
@@ -168,6 +201,14 @@ impl<'d> Layout<'d, '_> {
                 (None, None)
             }
         };
+        if let Some(color) = rule.color {
+            code_style.color = color;
+        }
+        if let Some(fill) = rule.fill {
+            code_style.bg = fill;
+            cell_bg = fill;
+        }
+        self.apply_code_rule_text(&rule, &mut code_style);
         let base_id = self.ts.intern(&code_style)?;
         if let (Some(lines), Some(hl_style)) = (highlighted, hl_style_opt) {
             let mut token_styles = [None; TokenType::ALL.len()];
@@ -186,7 +227,7 @@ impl<'d> Layout<'d, '_> {
                     if expanded.is_empty() {
                         continue;
                     }
-                    let tok_style = token_run_style(&code_style, hl_style, *tt, dark_cell_bg);
+                    let tok_style = token_run_style(&code_style, hl_style, *tt, cell_bg);
                     let slot = &mut token_styles[*tt as usize];
                     let tok_id = match *slot {
                         Some(id) => id,
@@ -287,13 +328,12 @@ impl<'d> Layout<'d, '_> {
         depth: usize,
         out: &mut Vec<Piece>,
         measure: bool,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let mut child_style = style.clone();
         self.apply_classes(attr, &mut child_style);
         let div_style = self.resolve_div_style(attr);
         self.apply_text_style(&div_style.text, &mut child_style);
-        self.flow_into(children, &child_style, depth + 1, out, measure)?;
-        Ok(())
+        self.flow_into(children, &child_style, depth + 1, out, measure)
     }
 
     /// Applies the CSS text declarations `text` to `style`.

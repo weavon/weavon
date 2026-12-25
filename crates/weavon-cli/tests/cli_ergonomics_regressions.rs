@@ -658,13 +658,13 @@ fn preview_serves_local_images_blocks_traversal_and_escapes_and_injects_css() {
         "source-line attributes missing: {ctext}"
     );
 
-    // 4. Shell HTML uses WebSocket with EventSource fallback only (no duplicate subscriptions).
+    // 4. The page asks for patches on the WebSocket and on its EventSource fallback.
     let (sst, _, sbody) = http_get("/");
     assert_eq!(sst, 200);
     let stext = String::from_utf8_lossy(&sbody);
     assert!(
-        stext.contains("const startSse=") && stext.contains("ws.onerror=()=>{if(!opened)"),
-        "preview shell should isolate EventSource as WebSocket fallback: {stext}"
+        stext.contains("/ws?patch") && stext.contains("EventSource('/events?patch')"),
+        "{stext}"
     );
 
     let _ = child.kill();

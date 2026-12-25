@@ -142,11 +142,11 @@ impl XmlWriter {
             &mut |blocks| {
                 Ok(state
                     .write_ref()
-                    .recorded(|writer| writer.blocks(blocks, 0))?)
+                    .recorded(&mut |writer| writer.blocks(blocks, 0))?)
             },
             &mut |inlines| {
                 let mut writer = state.write_ref();
-                Ok(writer.recorded(|writer| writer.inlines_with_breaks(inlines, true))?)
+                Ok(writer.recorded(&mut |writer| writer.inlines_with_breaks(inlines, true))?)
             },
         )?;
         if self.0.docbook() {
@@ -159,7 +159,7 @@ impl XmlWriter {
                 for value in meta_items(author_meta) {
                     let text = stringify_meta(value);
                     let (first, last) = text.rsplit_once(' ').unwrap_or(("", &text));
-                    let name = writer.recorded(|writer| {
+                    let name = writer.recorded(&mut |writer| {
                         writer.open_container("personname", "");
                         writer.element("firstname", "", first);
                         writer.out.cr();
@@ -191,11 +191,11 @@ impl XmlWriter {
                 ("fn-group", std::mem::take(&mut writer.notes)),
                 ("ref-list", std::mem::take(&mut writer.refs)),
             ];
-            let back = writer.recorded(|writer| {
+            let back = writer.recorded(&mut |writer| {
                 let start = writer.out.mark();
                 for (tag, items) in &groups {
                     if !items.is_empty() {
-                        writer.line(start, |writer| {
+                        writer.line(start, &mut |writer| {
                             writer.tapes(tag, items);
                             Ok(())
                         })?;
@@ -350,7 +350,7 @@ fn escape(value: &str, fb2: bool) -> String {
 }
 
 impl<'a> Write<'a> {
-    fn recorded(&mut self, write: impl FnOnce(&mut Self) -> Result<()>) -> Result<Doc> {
+    fn recorded(&mut self, write: &mut dyn FnMut(&mut Self) -> Result<()>) -> Result<Doc> {
         self.out.begin();
         write(self)?;
         let tape = self.out.end();
@@ -359,7 +359,7 @@ impl<'a> Write<'a> {
         Ok(doc)
     }
 
-    fn line(&mut self, start: Mark, write: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+    fn line(&mut self, start: Mark, write: &mut dyn FnMut(&mut Self) -> Result<()>) -> Result<()> {
         let cr = (!self.fb() && self.out.wrote_since(start)).then(|| self.out.defer_cr());
         write(self)?;
         if let Some(cr) = cr {
@@ -403,7 +403,7 @@ impl<'a> Write<'a> {
         &mut self,
         tag: &str,
         attrs: &str,
-        write: impl FnOnce(&mut Self) -> Result<()>,
+        write: &mut dyn FnMut(&mut Self) -> Result<()>,
     ) -> Result<()> {
         self.open_container(tag, attrs);
         write(self)?;
@@ -424,7 +424,7 @@ impl<'a> Write<'a> {
         &mut self,
         tag: &str,
         attrs: &str,
-        write: impl FnOnce(&mut Self) -> Result<()>,
+        write: &mut dyn FnMut(&mut Self) -> Result<()>,
     ) -> Result<()> {
         self.out.begin();
         write(self)?;
@@ -451,7 +451,7 @@ impl<'a> Write<'a> {
             self.close(tag);
             return Ok(());
         }
-        self.compact(tag, attrs, |writer| writer.inlines(inlines))
+        self.compact(tag, attrs, &mut |writer| writer.inlines(inlines))
     }
 
     fn finish(&self, mut text: String) -> Result<weavon_ast::Text> {
@@ -559,7 +559,7 @@ impl<'a> Write<'a> {
                     self.raw_table = false;
                 }
             }
-            self.line(start, |writer| writer.block(block, level))?;
+            self.line(start, &mut |writer| writer.block(block, level))?;
         }
         self.raw_table = previous;
         Ok(())
@@ -626,11 +626,11 @@ impl<'a> Write<'a> {
                 } else if jats {
                     "disp-quote"
                 } else if self.fb() {
-                    return self.compact("cite", "", |writer| writer.blocks(blocks, level));
+                    return self.compact("cite", "", &mut |writer| writer.blocks(blocks, level));
                 } else {
                     "quote"
                 };
-                self.container(tag, "", |writer| {
+                self.container(tag, "", &mut |writer| {
                     if writer.dialect == Dialect::ArticleAuthoring {
                         writer.jats_blocks(blocks, level, jats::is_paragraph)
                     } else if jats {
@@ -668,7 +668,7 @@ impl<'a> Write<'a> {
                 self.open("literallayout", "");
                 let start = self.out.mark();
                 for line in lines {
-                    self.line(start, |writer| writer.inlines(line))?;
+                    self.line(start, &mut |writer| writer.inlines(line))?;
                 }
                 self.close("literallayout");
                 Ok(())
@@ -735,7 +735,9 @@ impl<'a> Write<'a> {
                 self.close("title");
                 rest = others;
             }
-            self.line(start, |writer| writer.docbook_child_blocks(rest, level + 1))?;
+            self.line(start, &mut |writer| {
+                writer.docbook_child_blocks(rest, level + 1)
+            })?;
             self.close_container(kind);
             return Ok(());
         }
@@ -750,7 +752,9 @@ impl<'a> Write<'a> {
             if !a.id.is_empty() {
                 self.empty("anchor", &self.id(&a.id));
             }
-            self.line(start, |writer| writer.docbook_child_blocks(children, level))
+            self.line(start, &mut |writer| {
+                writer.docbook_child_blocks(children, level)
+            })
         } else if jats && a.id == "refs" {
             self.jats_references(children, level)
         } else if jats && (!a.id.is_empty() || a.get("lang").is_some()) {
@@ -793,7 +797,7 @@ impl<'a> Write<'a> {
         }
         let tag = match self.dialect {
             Dialect::Fb2 => {
-                return self.compact("section", &attrs, |writer| {
+                return self.compact("section", &attrs, &mut |writer| {
                     if !title.is_empty() {
                         writer.fb2_title(title)?;
                     }
@@ -820,7 +824,7 @@ impl<'a> Write<'a> {
         if self.dialect == Dialect::DocBook5 && self.opts.template.is_none() && level == 1 {
             attrs = " xmlns=\"http://docbook.org/ns/docbook\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"".to_owned() + &attrs;
         }
-        self.container(&tag, &attrs, |writer| {
+        self.container(&tag, &attrs, &mut |writer| {
             let tei = writer.dialect == Dialect::Tei;
             writer.title(if tei { "head" } else { "title" }, title)?;
             writer.out.cr();
@@ -894,7 +898,7 @@ impl<'a> Write<'a> {
             }
             self.out.recycle(contents);
         } else if self.dialect.docbook() {
-            self.container("para", &attrs, |writer| writer.inlines(inlines))?;
+            self.container("para", &attrs, &mut |writer| writer.inlines(inlines))?;
         } else {
             self.open("p", &attrs);
             self.inlines(inlines)?;

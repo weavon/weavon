@@ -153,7 +153,7 @@ impl Writer<'_> {
                     out.text(&target.url);
                     out.close(nest);
                     self.figure_options(out, image, attr, (label, target), depth)?;
-                    let caption = out.record(|out| self.blocks(out, &caption.long, depth))?;
+                    let caption = out.record(&mut |out| self.blocks(out, &caption.long, depth))?;
                     let caption = split_edges(tape_to_doc(&caption.tape)).1;
                     let below = out.position();
                     out.lead(Lead::Blank);
@@ -192,7 +192,7 @@ impl Writer<'_> {
         depth: usize,
     ) -> Result<()> {
         let start = out.position();
-        self.unbroken(out, |out, writer| writer.inlines(out, term, depth))?;
+        self.unbroken(out, &mut |out, writer| writer.inlines(out, term, depth))?;
         let above = out.line_below(start);
         let nest = out.open_nest(3);
         let body = out.position();
@@ -221,7 +221,7 @@ impl Writer<'_> {
     pub(super) fn unbroken(
         &mut self,
         out: &mut Page,
-        write: impl FnOnce(&mut Page, &mut Self) -> Result<()>,
+        write: &mut dyn FnMut(&mut Page, &mut Self) -> Result<()>,
     ) -> Result<()> {
         let outer = std::mem::replace(&mut out.nowrap, true);
         write(out, self)?;
@@ -258,7 +258,7 @@ impl Writer<'_> {
             out.ascii(".. ");
             let nest = out.open_nest(3);
             out.ascii("rubric:: ");
-            self.unbroken(out, |out, writer| writer.inlines(out, text, depth))?;
+            self.unbroken(out, &mut |out, writer| writer.inlines(out, text, depth))?;
             for (name, value) in [
                 (":name: ", &*attr.id),
                 (":class: ", &attr.classes.join(" ")),
@@ -272,8 +272,9 @@ impl Writer<'_> {
             out.blankline();
             return Ok(());
         }
-        let title =
-            out.record(|out| self.unbroken(out, |out, writer| writer.inlines(out, text, depth)))?;
+        let title = out.record(&mut |out| {
+            self.unbroken(out, &mut |out, writer| writer.inlines(out, text, depth))
+        })?;
         let mark = match compact_level.unwrap_or(*level) {
             1 => "=",
             2 => "-",
@@ -401,11 +402,16 @@ fn name_field(out: &mut Page, id: &str) {
 }
 
 fn classes(attr: &Attr) -> String {
-    let classes = attr.classes.iter().map(weavon_ast::Text::as_str);
-    classes
-        .filter(|class| *class != "container")
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut out = String::new();
+    for class in &attr.classes {
+        if class != "container" {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(class);
+        }
+    }
+    out
 }
 
 fn code_language(attr: &Attr) -> Option<&str> {
@@ -482,26 +488,14 @@ fn number_marker(
     let mut text = match style {
         LowerAlpha | UpperAlpha => {
             let letter = (start.saturating_sub(1).max(0) % 26 + index % 26) % 26;
-            char::from(b'a' + letter as u8).to_string()
+            String::from(char::from(b'a' + letter as u8))
         }
         LowerRoman | UpperRoman if (0..4000).contains(&number) => {
+            const VALS: [i64; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
+            const DIGITS: &str = "m\0cm\0d\0cd\0c\0xc\0l\0xl\0x\0ix\0v\0iv\0i";
             let mut n = number;
             let mut roman = String::new();
-            for (value, digit) in [
-                (1000, "m"),
-                (900, "cm"),
-                (500, "d"),
-                (400, "cd"),
-                (100, "c"),
-                (90, "xc"),
-                (50, "l"),
-                (40, "xl"),
-                (10, "x"),
-                (9, "ix"),
-                (5, "v"),
-                (4, "iv"),
-                (1, "i"),
-            ] {
+            for (&value, digit) in VALS.iter().zip(DIGITS.split('\0')) {
                 while n >= value {
                     roman.push_str(digit);
                     n -= value;
@@ -510,7 +504,7 @@ fn number_marker(
             roman
         }
         LowerRoman | UpperRoman => "?".to_owned(),
-        _ => number.to_string(),
+        _ => crate::i64_str(number),
     };
     if matches!(style, UpperAlpha | UpperRoman) {
         text.make_ascii_uppercase();

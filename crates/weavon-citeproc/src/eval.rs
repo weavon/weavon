@@ -541,12 +541,13 @@ impl<'a> Eval<'a, '_> {
                     && let Some(suffix) = self.year_suffix()
                 {
                     output = if term.form == TermForm::Long {
-                        output::formatted(
-                            Formatting::default(),
-                            vec![output, Output::Literal(output::from_text(" ")), suffix],
-                        )
+                        output::plain(vec![
+                            output,
+                            Output::Literal(output::from_text(" ")),
+                            suffix,
+                        ])
                     } else {
-                        output::formatted(Formatting::default(), vec![output, suffix])
+                        output::plain(vec![output, suffix])
                     };
                 }
                 Output::Tagged(Tag::Term(Box::new(term.clone())), Box::new(output))

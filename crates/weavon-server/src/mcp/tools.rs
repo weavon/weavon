@@ -353,7 +353,7 @@ pub(super) fn find(name: &str) -> Option<&'static Tool> {
 
 pub(super) fn list(version: ProtocolVersion) -> String {
     let tools: Vec<String> = TOOLS.iter().map(|tool| tool.json(version)).collect();
-    format!(r#"{{"tools":[{}]}}"#, tools.join(","))
+    weavon_data::concat3(r#"{"tools":["#, &tools.join(","), "]}")
 }
 
 impl Kind {
@@ -384,22 +384,25 @@ impl Listed {
             .params
             .iter()
             .map(|param| match param.name {
-                "checks" => r#""checks":{"type":"string","enum":["lint","injection","all"],"default":"all"}"#.to_owned(),
-                _ => format!(r#""{}":{}"#, param.name, param.kind.schema()),
+                "checks" => cold!(
+                    r#""checks":{"type":"string","enum":["lint","injection","all"],"default":"all"}"#
+                )
+                .to_owned(),
+                _ => weavon_data::concat4("\"", param.name, "\":", param.kind.schema()),
             })
             .collect();
         let required: Vec<String> = tool
             .params
             .iter()
             .filter(|param| param.required)
-            .map(|param| format!(r#""{}""#, param.name))
+            .map(|param| weavon_data::concat3("\"", param.name, "\""))
             .collect();
-        let mut json = format!(
-            r#"{{"name":"{}","description":{},"inputSchema":{{"type":"object","properties":{{{}}},"required":[{}],"additionalProperties":false}}"#,
+        let mut json = say!(
+            r#"{"name":"{}","description":{},"inputSchema":{"type":"object","properties":{{}},"required":[{}],"additionalProperties":false}"#,
             tool.name,
-            q(tool.description()),
-            properties.join(","),
-            required.join(",")
+            &q(tool.description()),
+            &properties.join(","),
+            &required.join(",")
         );
         if version >= ProtocolVersion::V2025_06_18 {
             json.push_str(r#","outputSchema":"#);
@@ -437,16 +440,17 @@ impl Tool {
         let hints = match self.effect {
             Effect::ReadOnly => r#""readOnlyHint":true"#,
             Effect::AdditiveIdempotent => {
-                r#""readOnlyHint":false,"destructiveHint":false,"idempotentHint":true"#
+                cold!(r#""readOnlyHint":false,"destructiveHint":false,"idempotentHint":true"#)
             }
             Effect::Destructive => {
-                r#""readOnlyHint":false,"destructiveHint":true,"idempotentHint":false"#
+                cold!(r#""readOnlyHint":false,"destructiveHint":true,"idempotentHint":false"#)
             }
         };
-        format!(
-            r#"{{"title":{},{hints},"openWorldHint":{}}}"#,
-            q(title),
-            self.open_world
+        say!(
+            r#"{"title":{},{},"openWorldHint":{}}"#,
+            &q(title),
+            hints,
+            if self.open_world { "true" } else { "false" }
         )
     }
 
@@ -558,16 +562,21 @@ impl Tool {
 fn success(schema: &str, out: Out, links: &[String], version: ProtocolVersion) -> String {
     if version < ProtocolVersion::V2025_06_18 {
         let content = match out {
-            Out::Blob { bytes, mime_type } => format!(
-                r#"{{"type":"resource","resource":{{"uri":"weavon:output","mimeType":"{mime_type}","blob":"{}"}}}}"#,
-                base64_encode(&bytes)
+            Out::Blob { bytes, mime_type } => say!(
+                r#"{"type":"resource","resource":{"uri":"weavon:output","mimeType":"{}","blob":"{}"}}"#,
+                mime_type,
+                &base64_encode(&bytes)
             ),
             Out::Text(text) | Out::Array { json: text, .. } | Out::Lines { jsonl: text, .. } => {
                 text_content(&text)
             }
-            Out::Members(members) => text_content(&format!("{{{members}}}")),
+            Out::Members(members) => text_content(&weavon_data::concat3("{", &members, "}")),
         };
-        return format!(r#"{{"content":[{content}],"isError":false{}}}"#, meta(true));
+        return say!(
+            r#"{"content":[{}],"isError":false{}}"#,
+            &content,
+            meta(true)
+        );
     }
     let structured = |members: &[Part<'_>]| structured(schema, true, members, links, false);
     match out {
@@ -597,8 +606,9 @@ fn success(schema: &str, out: Out, links: &[String], version: ProtocolVersion) -
 pub(super) fn failure(error: ToolError, version: ProtocolVersion) -> String {
     if version < ProtocolVersion::V2025_06_18 {
         let content = text_content(&error.message);
-        return format!(
-            r#"{{"content":[{content}],"isError":true{}}}"#,
+        return say!(
+            r#"{"content":[{}],"isError":true{}}"#,
+            &content,
             meta(error.untrusted)
         );
     }
@@ -730,7 +740,7 @@ fn structured(
 }
 
 fn text_content(text: &str) -> String {
-    format!(r#"{{"type":"text","text":{}}}"#, q(text))
+    weavon_data::concat3(r#"{"type":"text","text":"#, &q(text), "}")
 }
 
 struct Escape([u8; 6], usize);

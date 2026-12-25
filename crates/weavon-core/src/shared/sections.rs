@@ -9,8 +9,14 @@ use crate::{Error, Result};
 /// in the same block list. The search skips that content block, including
 /// a div. It searches other divs and caps the result at level 6.
 pub fn slide_level<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> i64 {
+    let mut iter = blocks.into_iter();
+    slide_level_dyn(&mut iter)
+}
+
+#[inline(never)]
+fn slide_level_dyn(blocks: &mut dyn Iterator<Item = &Block>) -> i64 {
     fn scan<'a>(
-        blocks: impl Iterator<Item = &'a Block>,
+        blocks: &mut dyn Iterator<Item = &'a Block>,
         mut least: i64,
         work: &mut Vec<(i64, &'a [Block])>,
     ) -> i64 {
@@ -38,9 +44,9 @@ pub fn slide_level<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> i64 {
     }
 
     let mut work = Vec::new();
-    let mut lowest = scan(blocks.into_iter(), 6, &mut work);
+    let mut lowest = scan(blocks, 6, &mut work);
     while let Some((least, blocks)) = work.pop() {
-        lowest = lowest.min(scan(blocks.iter(), least, &mut work));
+        lowest = lowest.min(scan(&mut blocks.iter(), least, &mut work));
     }
     lowest
 }
@@ -51,8 +57,9 @@ pub fn slide_level<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> i64 {
 /// A heading with a single NUL character marks an untitled slide.
 pub fn prepare_slides(mut blocks: Vec<Block>, level: i64, depth: usize) -> Result<Vec<Block>> {
     if depth == 0 {
-        return Err(Error::App(super::text_from(
-            "the value is nested deeper than the limit of 0 levels",
+        return Err(Error::App(say_text!(
+            "the value is nested deeper than the limit of {} levels",
+            display: 0usize
         )));
     }
     let untitled = || {
@@ -295,11 +302,10 @@ impl Sections {
             // The level of the list in a `Div` at this position.
             let inner = level + open.len() + 1;
             if inner > self.max_depth && matches!(block, Block::Header(..) | Block::Div(..)) {
-                return Err(Error::App(super::text_owned(weavon_ast::join_text!(
-                    "the value is nested deeper than the limit of ",
-                    self.max_depth,
-                    " levels"
-                ))));
+                return Err(Error::App(say_text!(
+                    "the value is nested deeper than the limit of {} levels",
+                    display: self.max_depth
+                )));
             }
             let block = match (starts, block) {
                 (Some(_), Block::Header(b)) => {

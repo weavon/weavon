@@ -29,22 +29,19 @@ impl Document<'_> {
     #[cold]
     #[inline(never)]
     pub(super) fn decode_limit(&mut self) -> BoxError {
-        self.limit(weavon_ast::join_text!(
-            "a stream decodes to more than ",
+        self.limit(say!(
+            "a stream decodes to more than {} bytes, or all streams to more than {} bytes",
             MAX_STREAM,
-            " bytes, or all streams to more than ",
-            MAX_DECODED,
-            " bytes"
+            MAX_DECODED
         ))
     }
 
     #[cold]
     #[inline(never)]
     pub(super) fn object_limit(&mut self) -> BoxError {
-        self.limit(weavon_ast::join_text!(
-            "the file has more than ",
-            MAX_OBJECTS,
-            " indirect objects"
+        self.limit(say!(
+            "the file has more than {} indirect objects",
+            MAX_OBJECTS
         ))
     }
 
@@ -57,10 +54,9 @@ impl Document<'_> {
     /// Returns an error when the object parser has used its work.
     pub(super) fn check_lexed(&mut self) -> Result<()> {
         if self.lexed > self.lex_limit() {
-            return Err(self.limit(weavon_ast::join_text!(
-                "the objects need more parse work than ",
-                LEX_FACTOR,
-                " times the file size"
+            return Err(self.limit(say!(
+                "the objects need more parse work than {} times the file size",
+                LEX_FACTOR
             )));
         }
         Ok(())
@@ -110,7 +106,7 @@ impl Document<'_> {
         self.cached_tokens = self.cached_tokens.saturating_add(tokens);
         self.tokens_left = self.tokens_left.saturating_sub(tokens);
         if at_limit {
-            return Err(self.limit("the objects have too many tokens".to_owned()));
+            return Err(self.limit(say!("the objects have too many tokens")));
         }
         Ok(())
     }

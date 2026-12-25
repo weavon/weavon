@@ -942,10 +942,7 @@ impl<'d> Layout<'d, '_> {
         let mut align = None;
         for (key, value) in &attr.attributes {
             if key.eq_ignore_ascii_case("style") {
-                let decls = css::declarations(value);
-                let mut rule = BoxRule::default();
-                css::parse_box_declarations(&decls, &mut rule);
-                align = rule.vertical_align.or(align);
+                align = BoxRule::of_style(value).vertical_align.or(align);
             }
         }
         align.or_else(|| self.resolve_element_box_rule("img", attr).vertical_align)

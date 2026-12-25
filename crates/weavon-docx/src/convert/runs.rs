@@ -109,10 +109,10 @@ impl<'a, 'b> Converter<'a, 'b> {
                     }
                 }
                 KnownTag::Ins | KnownTag::MoveTo => {
-                    self.parse_inserted(el, scope, mode, out, extra)?;
+                    self.parse_tracked_change(el, scope, mode, false, out, extra)?;
                 }
                 KnownTag::Del | KnownTag::MoveFrom => {
-                    self.parse_deleted(el, scope, mode, out, extra)?;
+                    self.parse_tracked_change(el, scope, mode, true, out, extra)?;
                 }
                 KnownTag::CommentRangeStart => {
                     if let Some(start) = self.comment_start(el, ns)? {
@@ -241,39 +241,40 @@ impl<'a, 'b> Converter<'a, 'b> {
         Ok(())
     }
 
-    fn parse_inserted(
+    fn parse_tracked_change(
         &mut self,
         el: ElemRef<'_>,
         scope: PartScope<'_>,
         mode: RunMode,
+        deleted: bool,
         out: &mut Vec<RawInline>,
         extra: &mut ParaExtra,
     ) -> Result<()> {
-        let mode = RunMode {
-            deleted: false,
-            ..mode
+        let mode = RunMode { deleted, ..mode };
+        let drop_when = if deleted {
+            TrackChanges::AcceptChanges
+        } else {
+            TrackChanges::RejectChanges
         };
-        match self.options.track_changes {
-            TrackChanges::RejectChanges => self.push_removed(out),
-            TrackChanges::AcceptChanges => {
-                let mut inner = Vec::new();
-                self.parse_inline_children(el, scope, mode, &mut inner, extra)?;
-                if !inner.iter().any(|r| matches!(r, RawInline::FldBegin)) {
-                    inner.retain(|r| !matches!(r, RawInline::FldInstr(_)));
-                }
-                self.push_kept(inner, out);
+        if self.options.track_changes == drop_when {
+            self.push_removed(out);
+            return Ok(());
+        }
+        let mut inner = Vec::new();
+        self.parse_inline_children(el, scope, mode, &mut inner, extra)?;
+        if self.options.track_changes == TrackChanges::AllChanges {
+            let info = parse_change_info(el, scope.ns);
+            self.has_tracked_changes = true;
+            out.push(RawInline::Tracked {
+                class: if deleted { "deletion" } else { "insertion" },
+                info,
+                items: inner,
+            });
+        } else {
+            if !deleted && !inner.iter().any(|r| matches!(r, RawInline::FldBegin)) {
+                inner.retain(|r| !matches!(r, RawInline::FldInstr(_)));
             }
-            TrackChanges::AllChanges => {
-                let info = parse_change_info(el, scope.ns);
-                let mut inner = Vec::new();
-                self.parse_inline_children(el, scope, mode, &mut inner, extra)?;
-                self.has_tracked_changes = true;
-                out.push(RawInline::Tracked {
-                    class: "insertion",
-                    info,
-                    items: inner,
-                });
-            }
+            self.push_kept(inner, out);
         }
         Ok(())
     }
@@ -292,40 +293,6 @@ impl<'a, 'b> Converter<'a, 'b> {
         if !self.context.compat_mode().is_native() {
             out.push(RawInline::Group(Vec::new()));
         }
-    }
-
-    fn parse_deleted(
-        &mut self,
-        el: ElemRef<'_>,
-        scope: PartScope<'_>,
-        mode: RunMode,
-        out: &mut Vec<RawInline>,
-        extra: &mut ParaExtra,
-    ) -> Result<()> {
-        let mode = RunMode {
-            deleted: true,
-            ..mode
-        };
-        match self.options.track_changes {
-            TrackChanges::AcceptChanges => self.push_removed(out),
-            TrackChanges::RejectChanges => {
-                let mut inner = Vec::new();
-                self.parse_inline_children(el, scope, mode, &mut inner, extra)?;
-                self.push_kept(inner, out);
-            }
-            TrackChanges::AllChanges => {
-                let info = parse_change_info(el, scope.ns);
-                let mut inner = Vec::new();
-                self.parse_inline_children(el, scope, mode, &mut inner, extra)?;
-                self.has_tracked_changes = true;
-                out.push(RawInline::Tracked {
-                    class: "deletion",
-                    info,
-                    items: inner,
-                });
-            }
-        }
-        Ok(())
     }
 
     fn parse_sdt_inline(

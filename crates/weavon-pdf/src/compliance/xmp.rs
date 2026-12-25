@@ -13,7 +13,7 @@ const PACKET_KEYS: [(&str, &str); 2] = [("Type", "Metadata"), ("Subtype", "XML")
 /// The keys of the stream must say that it is a packet (ISO 32000-1, 14.3.2).
 pub(super) fn extract_xmp(doc: &mut Document<'_>, catalog: &Dict) -> Packet {
     let Ok(Object::Stream(stream)) = doc.lookup(catalog, "Metadata") else {
-        return Err("Catalog is missing readable /Metadata XMP stream.".to_owned());
+        return Err(say!("Catalog is missing readable /Metadata XMP stream."));
     };
     for (key, name) in PACKET_KEYS {
         let value = doc.lookup(&stream.dict, key);
@@ -22,13 +22,7 @@ pub(super) fn extract_xmp(doc: &mut Document<'_>, catalog: &Dict) -> Packet {
             .and_then(|value| value.as_name().map(|it| it == name))
             != Some(true)
         {
-            return Err(weavon_ast::join_text!(
-                "The /Metadata stream has no /",
-                key,
-                " /",
-                name,
-                "."
-            ));
+            return Err(say!("The /Metadata stream has no /{} /{}.", key, name));
         }
     }
     let data = doc.decode_stream(&stream);
@@ -36,14 +30,14 @@ pub(super) fn extract_xmp(doc: &mut Document<'_>, catalog: &Dict) -> Packet {
         .ok()
         .and_then(|data| String::from_utf8(data.ok()?).ok())
     else {
-        return Err("Catalog is missing readable /Metadata XMP stream.".to_owned());
+        return Err(say!("Catalog is missing readable /Metadata XMP stream."));
     };
     parse_xmp(&text)
 }
 
 pub(super) fn parse_xmp(packet: &str) -> Packet {
     Xmp::parse(packet, &CosLimits::default())
-        .map_err(|error| weavon_ast::join_text!("The XMP metadata cannot be read: ", error))
+        .map_err(|error| say!("The XMP metadata cannot be read: {}", error))
 }
 
 /// Returns the first reason why PDF/A-2 does not permit the metadata of an
@@ -54,7 +48,7 @@ pub(super) fn metadata_defect(doc: &mut Document<'_>, dict: &Dict) -> Option<Str
     };
     let data = doc.decode_stream(&stream).ok().and_then(|data| data.ok());
     let Some(text) = data.and_then(|data| String::from_utf8(data).ok()) else {
-        return Some("the packet is not UTF-8 text".to_owned());
+        return Some(say!("the packet is not UTF-8 text"));
     };
     match parse_xmp(&text) {
         Ok(xmp) => xmp.archive_defect(),
@@ -62,71 +56,68 @@ pub(super) fn metadata_defect(doc: &mut Document<'_>, dict: &Dict) -> Option<Str
     }
 }
 
-pub(super) fn check_pdfa_xmp(xmp: &Packet, level: ArchiveLevel) -> (bool, String) {
+pub(super) fn check_pdfa_xmp(xmp: &Packet, level: ArchiveLevel) -> Verdict {
     let xmp = match xmp {
         Ok(xmp) => xmp,
         Err(reason) => return (false, reason.clone()),
     };
     let claims = |local, value: &str| xmp.is_exact(PDFA_ID, "pdfaid", local, value);
     if !claims("part", "2") {
-        return (false, "XMP metadata is missing pdfaid:part=2.".to_owned());
+        return (false, say!("XMP metadata is missing pdfaid:part=2."));
     }
     let conformances = level.conformances();
     if !conformances
         .iter()
         .any(|value| claims("conformance", value))
     {
-        let message = weavon_ast::join_text!(
-            "XMP metadata is missing pdfaid:conformance=",
-            conformances[0],
-            "."
+        let message = say!(
+            "XMP metadata is missing pdfaid:conformance={}.",
+            conformances[0]
         );
         return (false, message);
     }
     if let Some(defect) = xmp.archive_defect() {
         return (
             false,
-            weavon_ast::join_text!("PDF/A does not permit the XMP metadata: ", defect, "."),
+            say!("PDF/A does not permit the XMP metadata: {}.", defect),
         );
     }
-    let message = weavon_ast::join_text!(
-        "XMP metadata declares pdfaid:part=2 and pdfaid:conformance satisfying ",
-        conformances[0],
-        "."
+    let message = say!(
+        "XMP metadata declares pdfaid:part=2 and pdfaid:conformance satisfying {}.",
+        conformances[0]
     );
     (true, message)
 }
 
-pub(super) fn check_pdfua_xmp(xmp: &Packet) -> (bool, String) {
+pub(super) fn check_pdfua_xmp(xmp: &Packet) -> Verdict {
     let xmp = match xmp {
         Ok(xmp) => xmp,
         Err(reason) => return (false, reason.clone()),
     };
     if let Some(defect) = xmp.defect() {
-        let message = weavon_ast::join_text!("The XMP metadata is not valid: ", defect, ".");
+        let message = say!("The XMP metadata is not valid: {}.", defect);
         return (false, message);
     }
     if !xmp.is_exact(PDFUA_ID, "pdfuaid", "part", "1") {
-        return (false, "XMP metadata is missing pdfuaid:part=1.".to_owned());
+        return (false, say!("XMP metadata is missing pdfuaid:part=1."));
     }
-    (true, "XMP metadata declares pdfuaid:part=1.".to_owned())
+    (true, say!("XMP metadata declares pdfuaid:part=1."))
 }
 
-pub(super) fn check_xmp_title(xmp: &Packet) -> (bool, String) {
+pub(super) fn check_xmp_title(xmp: &Packet) -> Verdict {
     let xmp = match xmp {
         Ok(xmp) => xmp,
         Err(reason) => return (false, reason.clone()),
     };
     match xmp.get(DC, "title") {
-        None => (false, "XMP metadata is missing <dc:title>.".to_owned()),
-        Some("") => (false, "XMP <dc:title> is empty.".to_owned()),
-        Some(_) if !xmp.has_language_title() => (
-            false,
-            "XMP <dc:title> is not a text in a language.".to_owned(),
-        ),
+        None => (false, say!("XMP metadata is missing <dc:title>.")),
+        Some("") => (false, say!("XMP <dc:title> is empty.")),
+        Some(_) if !xmp.has_language_title() => {
+            (false, say!("XMP <dc:title> is not a text in a language."))
+        }
         Some(title) => (
             true,
-            weavon_ast::join_text!("XMP metadata contains non-empty dc:title (", title, ")."),
+            say!("XMP metadata contains non-empty dc:title ({}).", title),
         ),
     }
 }
@@ -141,42 +132,28 @@ pub(super) fn extract_stream_xmp(
         Ok(Object::Null) => return,
         Ok(obj) => obj,
         Err(err) => {
-            surface.incomplete_reasons.push(weavon_ast::join_text!(
-                loc,
-                ": could not resolve /Metadata: ",
-                err
-            ));
+            surface
+                .incomplete_reasons
+                .push(say!("{}: could not resolve /Metadata: {}", loc, err));
             return;
         }
     };
     let Object::Stream(stream) = meta_obj else {
         return;
     };
-    let decoded = match doc.decode_stream(&stream) {
-        Ok(Ok(bytes)) => bytes,
-        Ok(Err(msg)) => {
-            surface.incomplete_reasons.push(weavon_ast::join_text!(
-                loc,
-                ": /Metadata stream decode failed: ",
-                msg
-            ));
-            return;
-        }
-        Err(err) => {
-            surface.incomplete_reasons.push(weavon_ast::join_text!(
-                loc,
-                ": /Metadata stream budget error: ",
-                err
-            ));
+    let decoded = match doc.data(&stream, ": /Metadata stream ") {
+        Ok(decoded) => decoded,
+        Err(reason) => {
+            surface.incomplete_reasons.push([loc, &reason].concat());
             return;
         }
     };
     match decode_xmp_text(&decoded) {
         Some(xml) if !xml.is_empty() => surface.extra_xmp.push((loc.to_owned(), xml)),
         Some(_) => {}
-        None => surface.incomplete_reasons.push(weavon_ast::join_text!(
-            loc,
-            ": /Metadata stream is not valid UTF-8 or UTF-16"
+        None => surface.incomplete_reasons.push(say!(
+            "{}: /Metadata stream is not valid UTF-8 or UTF-16",
+            loc
         )),
     }
 }

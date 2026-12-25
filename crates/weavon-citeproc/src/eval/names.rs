@@ -214,7 +214,7 @@ impl<'a> Eval<'a, '_> {
                     }),
                     names: names.clone(),
                 },
-                Box::new(output::formatted(Formatting::default(), parts)),
+                Box::new(output::plain(parts)),
             ),
             shown,
         ))
@@ -577,10 +577,10 @@ impl<'a> Eval<'a, '_> {
             }
         } else {
             match form {
-                NameForm::Long => output::formatted(
-                    Formatting::default(),
-                    vec![family_affixes(vec![family()]), given_affixes(vec![given()])],
-                ),
+                NameForm::Long => output::plain(vec![
+                    family_affixes(vec![family()]),
+                    given_affixes(vec![given()]),
+                ]),
                 NameForm::Short => family_affixes(vec![family()]),
                 NameForm::Count => Output::Null,
             }
@@ -596,13 +596,7 @@ fn join_space(byzantine: bool, mut x: Output, y: Output) -> Output {
         return x;
     }
     if matches!(x, Output::Linked(..)) {
-        return output::formatted(
-            Formatting {
-                delimiter: Some(" ".into()),
-                ..Formatting::default()
-            },
-            vec![x, y],
-        );
+        return output::delimited(" ", vec![x, y]);
     }
     match &mut x {
         Output::Null => y,
@@ -612,27 +606,23 @@ fn join_space(byzantine: bool, mut x: Output, y: Output) -> Output {
                 .chars()
                 .last()
                 .is_some_and(|c| matches!(c, '\u{2019}' | '\'' | '-' | '\u{2013}' | '\u{a0}'));
-            let delimiter = (byzantine && !joined).then(|| " ".to_owned());
-            output::formatted(
-                Formatting {
-                    delimiter,
-                    ..Formatting::default()
-                },
-                vec![Output::Literal(x), y],
-            )
+            let parts = vec![Output::Literal(x), y];
+            if byzantine && !joined {
+                output::delimited(" ", parts)
+            } else {
+                output::plain(parts)
+            }
         }
         Output::Formatted(f, x) => {
             let f = std::mem::take(&mut **f);
             let x = std::mem::take(x);
-            let delimiter =
-                (!f.suffix.as_deref().is_some_and(ends_with_space)).then(|| " ".to_owned());
-            output::formatted(
-                Formatting {
-                    delimiter,
-                    ..Formatting::default()
-                },
-                vec![output::formatted(f, x), y],
-            )
+            let has_space = f.suffix.as_deref().is_some_and(ends_with_space);
+            let parts = vec![output::formatted(f, x), y];
+            if has_space {
+                output::plain(parts)
+            } else {
+                output::delimited(" ", parts)
+            }
         }
         Output::Linked(..) => Output::Null,
         Output::Tagged(_, x) | Output::InNote(x) => {
@@ -649,13 +639,7 @@ fn join_separator(separator: &str, mut x: Output, y: Output) -> Output {
         (Output::Tagged(_, inner) | Output::InNote(inner), y) => {
             join_separator(separator, std::mem::replace(&mut **inner, Output::Null), y)
         }
-        (_, y) => output::formatted(
-            Formatting {
-                delimiter: Some(separator.to_owned()),
-                ..Formatting::default()
-            },
-            vec![x, y],
-        ),
+        (_, y) => output::delimited(separator, vec![x, y]),
     }
 }
 

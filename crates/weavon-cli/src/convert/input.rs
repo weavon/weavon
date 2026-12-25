@@ -664,6 +664,15 @@ pub(super) enum ReaderSource<R: ?Sized> {
     Script(crate::lua::CustomScript, Vec<Text>),
 }
 
+pub(super) fn warn_deprecated_reader(from: &Text, to: &str, context: &mut Context) {
+    if from == FormatId::MarkdownGithub && to != FormatId::MarkdownGithub {
+        context.report(LogMessage::Deprecated(
+            from.clone(),
+            "Use gfm instead.".into_text(),
+        ));
+    }
+}
+
 impl ReaderSource<dyn weavon::TextReader> {
     fn read_text(
         &mut self,
@@ -675,6 +684,34 @@ impl ReaderSource<dyn weavon::TextReader> {
             Self::Builtin(reader) => Ok(reader.read(sources, options, context)?),
             Self::Script(script, names) => script.read_text(sources, options, names, context),
         }
+    }
+
+    fn read_text_dedup_deprecated(
+        &mut self,
+        format: &str,
+        sources: &Sources,
+        options: &ReaderOptions,
+        context: &mut Context,
+    ) -> Result<Pandoc> {
+        if format != FormatId::MarkdownGithub {
+            return self.read_text(sources, options, context);
+        }
+        context.hold_messages();
+        let result = self.read_text(sources, options, context);
+        let mut skipped = false;
+        for message in context.release_messages() {
+            if !skipped
+                && matches!(
+                    &message,
+                    LogMessage::Deprecated(name, _) if name == FormatId::MarkdownGithub
+                )
+            {
+                skipped = true;
+                continue;
+            }
+            context.report(message);
+        }
+        result
     }
 }
 
@@ -839,8 +876,12 @@ impl InputReader {
                     let paths = file_scope_paths(sources.iter().map(|source| source.name.as_str()));
                     let mut combined = Pandoc::default();
                     for (source, (_, prefix)) in sources.into_iter().zip(&paths) {
-                        let mut part =
-                            reader.read_text(&Sources(vec![source]), reader_options, context)?;
+                        let mut part = reader.read_text_dedup_deprecated(
+                            format,
+                            &Sources(vec![source]),
+                            reader_options,
+                            context,
+                        )?;
                         scope_file(&mut part, format, prefix, &paths);
                         for (key, value) in part.meta.0 {
                             combined.meta.0.entry(key).or_insert(value);
@@ -853,7 +894,12 @@ impl InputReader {
                     *context.span_table_mut() = weavon::SpanTable::default();
                     combined
                 } else {
-                    reader.read_text(&Sources(sources), reader_options, context)?
+                    reader.read_text_dedup_deprecated(
+                        format,
+                        &Sources(sources),
+                        reader_options,
+                        context,
+                    )?
                 }
             }
             InputReader::Binary(reader) => {

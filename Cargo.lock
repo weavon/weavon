@@ -933,6 +933,7 @@ dependencies = [
  "nix",
  "rustix",
  "serde_json",
+ "weavon-alloc",
  "weavon-ast",
  "weavon-buildutil",
  "weavon-data",

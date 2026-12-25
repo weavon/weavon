@@ -51,6 +51,7 @@ pub(super) struct TableProps {
 type Margins = [Option<Length>; 4];
 
 impl TableProps {
+    #[inline(never)]
     pub(super) fn read(ns: &DocxNs, tbl_pr: ElemRef<'_>) -> Self {
         let mut props = Self::default();
         if let Some(borders) = ns.w_child(tbl_pr, "tblBorders") {
@@ -119,6 +120,7 @@ pub(super) struct SourceTable {
 /// Reads a `w:tbl` over its table style. A cell side comes from `w:tcBorders`,
 /// then from `w:tblPr`, then from the style. Returns `None` for a table with
 /// no columns.
+#[inline(never)]
 pub(super) fn read(
     ns: &DocxNs,
     tbl: ElemRef<'_>,
@@ -133,16 +135,18 @@ pub(super) fn read(
     let mut props = style.table;
     props.over(&own);
     let trs = collect_table_children(tbl, ns, "tr");
-    let mut grid: Vec<Length> = ns
-        .w_child(tbl, "tblGrid")
-        .into_iter()
-        .flat_map(|grid| ns.w_children(grid, "gridCol"))
-        .map(|col| {
-            ns.w_attr(col, "w")
-                .and_then(twips)
-                .map_or(Length::ZERO, length)
-        })
-        .collect();
+    let mut grid: Vec<Length> = Vec::new();
+    if let Some(tbl_grid) = ns.w_child(tbl, "tblGrid") {
+        for col in tbl_grid.elements() {
+            if ns.is_w(col, "gridCol") {
+                grid.push(
+                    ns.w_attr(col, "w")
+                        .and_then(twips)
+                        .map_or(Length::ZERO, length),
+                );
+            }
+        }
+    }
     if grid.is_empty() {
         let widest = trs.iter().map(|tr| row_columns(ns, *tr)).max();
         grid = vec![Length::ZERO; widest.unwrap_or(0)];

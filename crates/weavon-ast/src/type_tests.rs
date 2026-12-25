@@ -2,8 +2,8 @@
 
 use crate::walk::{Visitor, query};
 use crate::{
-    Alignment, Attr, Block, Cell, Format, Inline, Meta, MetaValue, Pandoc, Row, Table, TableBody,
-    Text,
+    Alignment, Attr, Block, Caption, Cell, Format, Inline, ListAttributes, MathType, Meta,
+    MetaValue, Pandoc, QuoteType, Row, Table, TableBody, Target, Text,
 };
 
 #[test]
@@ -121,6 +121,82 @@ fn metadata_fields_can_be_set_read_and_replaced() {
         Some(MetaValue::MetaBool(true))
     );
     assert_eq!(meta.get("title"), Some(&MetaValue::MetaString("x".into())));
+}
+
+#[test]
+fn a_constant_block_can_be_a_pattern() {
+    const RULE: Block = Block::HorizontalRule;
+    assert!(matches!(Block::HorizontalRule, RULE));
+    assert!(!matches!(Block::Para(vec![]), RULE));
+}
+
+fn assert_all_different<T: Clone + PartialEq + std::fmt::Debug>(nodes: &[T]) {
+    for (i, a) in nodes.iter().enumerate() {
+        for (j, b) in nodes.iter().enumerate() {
+            assert_eq!(a.clone() == *b, i == j, "{a:?} and {b:?}");
+        }
+    }
+}
+
+#[test]
+fn each_node_equals_its_copy_and_no_other_node() {
+    let attr = || Attr::new("id", vec!["c".into()], vec![("k".into(), "v".into())]);
+    let text = || Text::new("a text that is longer than 24 bytes");
+    let target = || Target::new("a", "b");
+    let words = || vec![Inline::Str("x".into())];
+    let inlines = [
+        Inline::Str("x".into()),
+        Inline::Str(text()),
+        Inline::Emph(words()),
+        Inline::Emph(vec![]),
+        Inline::Underline(words()),
+        Inline::Strong(words()),
+        Inline::Strikeout(words()),
+        Inline::Superscript(words()),
+        Inline::Subscript(words()),
+        Inline::SmallCaps(words()),
+        Inline::Quoted(QuoteType::SingleQuote, words()),
+        Inline::Quoted(QuoteType::DoubleQuote, words()),
+        Inline::cite(vec![], words()),
+        Inline::code(attr(), text()),
+        Inline::code(Attr::default(), text()),
+        Inline::code(attr(), Text::default()),
+        Inline::Space,
+        Inline::SoftBreak,
+        Inline::LineBreak,
+        Inline::Math(MathType::InlineMath, text()),
+        Inline::Math(MathType::DisplayMath, text()),
+        Inline::raw_inline(Format::new("html"), text()),
+        Inline::raw_inline(Format::new("tex"), text()),
+        Inline::link(attr(), words(), target()),
+        Inline::link(attr(), words(), Target::new("a", "")),
+        Inline::image(attr(), words(), target()),
+        Inline::Note(vec![]),
+        Inline::span(attr(), words()),
+    ];
+    assert_all_different(&inlines);
+    let quote = || vec![Block::Para(words())];
+    let blocks = [
+        Block::Plain(words()),
+        Block::Para(words()),
+        Block::Para(vec![]),
+        Block::LineBlock(vec![words()]),
+        Block::code_block(attr(), text()),
+        Block::code_block(Attr::default(), text()),
+        Block::raw_block(Format::new("html"), text()),
+        Block::raw_block(Format::new("tex"), text()),
+        Block::BlockQuote(quote()),
+        Block::ordered_list(ListAttributes::default(), vec![quote()]),
+        Block::BulletList(vec![quote()]),
+        Block::DefinitionList(vec![(words(), vec![quote()])]),
+        Block::header(1, attr(), words()),
+        Block::header(2, attr(), words()),
+        Block::HorizontalRule,
+        Block::Table(Box::default()),
+        Block::figure(attr(), Caption::default(), quote()),
+        Block::div(attr(), quote()),
+    ];
+    assert_all_different(&blocks);
 }
 
 /// The depths that the crate documentation gives as safe on a 2 MB stack.

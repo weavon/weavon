@@ -49,13 +49,22 @@ pub fn omml_element_to_tex(math: &XmlElement, max_depth: usize) -> Option<Text> 
         m_uri: root_binding(math, "m"),
         w_uri: root_binding(math, "w"),
     };
-    is_m(root, "oMath").then(|| omml_to_tex(root, max_depth))
+    (root.namespace() == OmmlNamespace::Math && root.local() == "oMath")
+        .then(|| omml_to_tex(root, max_depth))
 }
 
 /// Converts an `m:oMath` element into a TeX string.
 pub fn omml_to_tex<'a>(el: impl OmmlNode<'a>, max_depth: usize) -> Text {
-    let reader = Reader { max_depth };
-    Text::new(tex::write(&joined(reader.list(el, 0))))
+    let mut reader = Reader {
+        max_depth,
+        text: String::new(),
+    };
+    // A cell of a matrix is one level deeper than the depth that `Reader`
+    // counts for it, and a property is two levels below its element.
+    let levels = max_depth.saturating_mul(2).saturating_add(3);
+    let mut root = Vec::new();
+    reader.copy(el, levels, false, &mut root);
+    Text::new(tex::write(&joined(reader.list(&root, 0))))
 }
 
 /// Converts plain OMML runs into a TeX string. Each run is its `m:sty`
@@ -69,7 +78,7 @@ pub fn omml_runs_to_tex<'s>(runs: impl IntoIterator<Item = (Option<&'s str>, &'s
 }
 
 /// One item of an equation, in the shape that decides its TeX.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, PartialEq)]
 enum Exp {
     /// One character of a run.
     Char(char),
@@ -272,28 +281,103 @@ fn run_items(text: &str) -> Vec<Exp> {
     items
 }
 
-fn is_m<'a>(el: impl OmmlNode<'a>, local: &str) -> bool {
-    el.namespace() == OmmlNamespace::Math && el.local() == local
+/// An element of an equation, so that [`Reader`] has one copy for each kind
+/// of [`OmmlNode`].
+#[derive(Clone, Copy)]
+struct Node<'a> {
+    namespace: OmmlNamespace,
+    local: &'a str,
+    /// The `m:val` of a child of a property element.
+    val: Option<&'a str>,
+    /// The place of the text of `t` in [`Reader::text`].
+    text: (usize, usize),
+    /// The number of nodes of the element, with the element itself.
+    len: usize,
 }
 
-fn is_w<'a>(el: impl OmmlNode<'a>, local: &str) -> bool {
-    el.namespace() == OmmlNamespace::Word && el.local() == local
+/// Returns `true` for a Word element that holds parts of an equation.
+fn is_wrapper(local: &str) -> bool {
+    weavon_ast::is_name!(local, "ins" | "sdt" | "sdtContent" | "smartTag")
 }
 
-fn m_child<'a, N: OmmlNode<'a>>(el: N, local: &str) -> Option<N> {
-    el.children().find(|&child| is_m(child, local))
+/// An element: its node, and then the nodes of its descendants.
+type Element<'n, 'a> = &'n [Node<'a>];
+
+fn children<'n, 'a>(el: Element<'n, 'a>) -> impl Iterator<Item = Element<'n, 'a>> {
+    let mut rest = el.get(1..).unwrap_or_default();
+    std::iter::from_fn(move || {
+        let (child, after) = rest.split_at_checked(rest.first()?.len)?;
+        rest = after;
+        Some(child)
+    })
+}
+
+fn is_m(el: Element<'_, '_>, local: &str) -> bool {
+    el.first()
+        .is_some_and(|node| node.namespace == OmmlNamespace::Math && node.local == local)
+}
+
+fn m_child<'n, 'a>(el: Element<'n, 'a>, local: &str) -> Option<Element<'n, 'a>> {
+    children(el).find(|child| is_m(child, local))
 }
 
 struct Reader {
     max_depth: usize,
+    /// The text of each `t` of the equation.
+    text: String,
 }
 
 impl Reader {
+    /// Copies the parts of an element that the other methods read. In a
+    /// property element, which has a name that ends in `Pr`, they read only
+    /// the values of the children.
+    fn copy<'a>(
+        &mut self,
+        el: impl OmmlNode<'a>,
+        levels: usize,
+        in_property: bool,
+        nodes: &mut Vec<Node<'a>>,
+    ) {
+        let at = nodes.len();
+        let mut node = Node {
+            namespace: el.namespace(),
+            local: el.local(),
+            val: None,
+            text: (0, 0),
+            len: 1,
+        };
+        if in_property {
+            node.val = el.math_attr("val");
+        } else if node.local == "t" {
+            let start = self.text.len();
+            el.push_text(&mut self.text);
+            node.text = (start, self.text.len());
+        }
+        nodes.push(node);
+        if !in_property
+            && levels > 0
+            && match node.namespace {
+                OmmlNamespace::Math => node.local != "t",
+                OmmlNamespace::Word => is_wrapper(node.local),
+                OmmlNamespace::Other => false,
+            }
+        {
+            let is_property = node.local.ends_with("Pr");
+            for child in el.children() {
+                self.copy(child, levels - 1, is_property, nodes);
+            }
+            let len = nodes.len() - at;
+            if let Some(node) = nodes.get_mut(at) {
+                node.len = len;
+            }
+        }
+    }
+
     /// The items of the children of `parent`.
-    fn list<'a>(&self, parent: impl OmmlNode<'a>, depth: usize) -> Vec<Exp> {
+    fn list(&self, parent: Element<'_, '_>, depth: usize) -> Vec<Exp> {
         let mut out = Vec::new();
         if depth <= self.max_depth {
-            for child in parent.children() {
+            for child in children(parent) {
                 self.node(child, depth + 1, &mut out);
             }
         }
@@ -302,7 +386,7 @@ impl Reader {
 
     /// The items of the `m:{local}` child of `el`, or `None` when it is
     /// missing.
-    fn part<'a>(&self, el: impl OmmlNode<'a>, local: &str, depth: usize) -> Option<Vec<Exp>> {
+    fn part(&self, el: Element<'_, '_>, local: &str, depth: usize) -> Option<Vec<Exp>> {
         let items = self.list(m_child(el, local)?, depth + 1);
         Some(if matches!(local, "e" | "fName") {
             items
@@ -312,36 +396,40 @@ impl Reader {
     }
 
     /// The `m:val` of the `m:{local}` child of the property element of `el`.
-    fn property<'a>(&self, el: impl OmmlNode<'a>, pr: &str, local: &str) -> Option<&'a str> {
-        m_child(m_child(el, pr)?, local)?.math_attr("val")
+    fn property<'a>(&self, el: Element<'_, 'a>, pr: &str, local: &str) -> Option<&'a str> {
+        m_child(m_child(el, pr)?, local)?.first()?.val
     }
 
-    fn on<'a>(&self, el: impl OmmlNode<'a>, pr: &str, local: &str) -> bool {
+    fn on(&self, el: Element<'_, '_>, pr: &str, local: &str) -> bool {
         m_child(el, pr)
-            .and_then(|pr| m_child(pr, local))
-            .is_some_and(|flag| !matches!(flag.math_attr("val"), Some("0" | "off" | "false")))
+            .and_then(|pr| m_child(pr, local)?.first())
+            .is_some_and(|flag| !matches!(flag.val, Some("0" | "off" | "false")))
     }
 
-    fn node<'a>(&self, el: impl OmmlNode<'a>, depth: usize, out: &mut Vec<Exp>) {
-        if depth > self.max_depth {
+    fn node(&self, el: Element<'_, '_>, depth: usize, out: &mut Vec<Exp>) {
+        let Some(node) = el.first().filter(|_| depth <= self.max_depth) else {
             return;
-        }
-        if el.namespace() != OmmlNamespace::Math {
-            if is_w(el, "ins") || is_w(el, "sdt") || is_w(el, "sdtContent") || is_w(el, "smartTag")
-            {
-                for child in el.children() {
-                    self.node(child, depth + 1, out);
-                }
+        };
+        if node.namespace == OmmlNamespace::Math {
+            // An element without a part that it needs gives nothing.
+            let _ = self.element(node.local, el, depth, out);
+        } else {
+            // Only a wrapper of Word has children here.
+            for child in children(el) {
+                self.node(child, depth + 1, out);
             }
-            return;
         }
-        // An element without a part that it needs gives nothing.
-        let _ = self.element(el, depth, out);
     }
 
-    fn element<'a>(&self, el: impl OmmlNode<'a>, depth: usize, out: &mut Vec<Exp>) -> Option<()> {
+    fn element(
+        &self,
+        local: &str,
+        el: Element<'_, '_>,
+        depth: usize,
+        out: &mut Vec<Exp>,
+    ) -> Option<()> {
         let part = |local| self.part(el, local, depth);
-        match el.local() {
+        match local {
             "r" => self.run(el, out),
             "f" => out.push(Exp::Frac {
                 num: part("num")?,
@@ -414,7 +502,7 @@ impl Reader {
                     Exp::Under { mark, body }
                 });
             }
-            local @ ("limLow" | "limUpp") => out.push(Exp::Limit {
+            "limLow" | "limUpp" => out.push(Exp::Limit {
                 base: part("e")?,
                 limit: part("lim")?,
                 upper: local == "limUpp",
@@ -440,8 +528,8 @@ impl Reader {
             }
             "phant" => out.push(Exp::Command("\\phantom", part("e")?)),
             "m" => out.push(Exp::Matrix(
-                el.children()
-                    .filter(|&row| is_m(row, "mr"))
+                children(el)
+                    .filter(|row| is_m(row, "mr"))
                     .map(|row| self.cells(row, depth))
                     .collect(),
             )),
@@ -453,14 +541,14 @@ impl Reader {
     }
 
     /// The items of each `m:e` child of `el`.
-    fn cells<'a>(&self, el: impl OmmlNode<'a>, depth: usize) -> Vec<Vec<Exp>> {
-        el.children()
-            .filter(|&cell| is_m(cell, "e"))
+    fn cells(&self, el: Element<'_, '_>, depth: usize) -> Vec<Vec<Exp>> {
+        children(el)
+            .filter(|cell| is_m(cell, "e"))
             .map(|cell| self.list(cell, depth + 1))
             .collect()
     }
 
-    fn delimiter<'a>(&self, el: impl OmmlNode<'a>, depth: usize) -> Exp {
+    fn delimiter(&self, el: Element<'_, '_>, depth: usize) -> Exp {
         let chr = |local, default: &str| {
             self.property(el, "dPr", local)
                 .unwrap_or(default)
@@ -474,16 +562,17 @@ impl Reader {
         }
     }
 
-    fn run<'a>(&self, el: impl OmmlNode<'a>, out: &mut Vec<Exp>) {
+    fn run(&self, el: Element<'_, '_>, out: &mut Vec<Exp>) {
         let mut text = String::new();
-        for child in el.children() {
-            if is_m(child, "t") || is_w(child, "t") {
-                child.push_text(&mut text);
+        for child in children(el).filter_map(<[_]>::first) {
+            if child.namespace != OmmlNamespace::Other {
+                let (start, end) = child.text;
+                text.push_str(self.text.get(start..end).unwrap_or_default());
             }
         }
         let rpr = m_child(el, "rPr");
-        let flag = |local| rpr.and_then(|pr| m_child(pr, local));
-        let value = |local| flag(local).and_then(|child| child.math_attr("val"));
+        let flag = |local| m_child(rpr?, local)?.first();
+        let value = |local| flag(local).and_then(|child| child.val);
         let style = if flag("nor").is_some() || flag("lit").is_some() {
             RunStyle::Text
         } else {

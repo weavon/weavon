@@ -29,7 +29,7 @@ const MAGIC: [u8; 8] = *b"WVTEXFMT";
 
 /// A change of the contents that the names of the primitives do not show
 /// needs a new number.
-const REVISION: u8 = 1;
+const REVISION: u8 = 3;
 
 const DIGEST: usize = 32;
 const HEADER: usize = MAGIC.len() + 2 * DIGEST;
@@ -37,7 +37,8 @@ const HEADER: usize = MAGIC.len() + 2 * DIGEST;
 /// The reason why the engine cannot save or load a format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FormatError {
-    /// The run did not end, or it ended in a group.
+    /// The run did not end, it ended in a group, or it made a part of a PDF file,
+    /// for example a page, an object, a color stack or an entry of `\pdfinfo`.
     NotComplete,
     /// The data are not a format of this version of the engine.
     WrongVersion,
@@ -56,7 +57,9 @@ impl From<Halt> for FormatError {
 impl std::fmt::Display for FormatError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            FormatError::NotComplete => f.write_str("the TeX run did not end outside each group"),
+            FormatError::NotComplete => f.write_str(
+                "the TeX run did not end outside each group, or it made a part of a PDF file",
+            ),
             FormatError::WrongVersion => {
                 f.write_str("the data are not a TeX format of this version")
             }
@@ -208,8 +211,8 @@ impl<'a> Reader<'a> {
 const BYTES_PER_STEP: usize = size_of::<u32>();
 
 impl<'h> Engine<'h> {
-    /// Saves the macros, the registers, the parameters, the fonts and the
-    /// hyphenation of an engine after a run.
+    /// Saves the macros, the registers, the parameters, the fonts, the
+    /// hyphenation and the random numbers of an engine after a run.
     /// [`load_format`](Engine::load_format) continues from this state.
     ///
     /// The result depends only on the input of the run and on this version of
@@ -218,9 +221,9 @@ impl<'h> Engine<'h> {
     ///
     /// # Errors
     ///
-    /// Returns [`FormatError::NotComplete`] when the run did not end or when
-    /// a group is open, and [`FormatError::Halt`] when the format does not fit
-    /// in the limits.
+    /// Returns [`FormatError::NotComplete`] when the run did not end, when a
+    /// group is open or when the run made a part of a PDF file, and
+    /// [`FormatError::Halt`] when the format does not fit in the limits.
     ///
     /// # Example
     ///
@@ -241,10 +244,12 @@ impl<'h> Engine<'h> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn save_format(&mut self) -> Result<Vec<u8>, FormatError> {
-        if !self.ended || !self.groups.is_empty() || !self.nest.is_empty() {
+        let is_complete = self.ended && self.groups.is_empty() && self.nest.is_empty();
+        if !is_complete {
             return Err(FormatError::NotComplete);
         }
         let mut out = Writer::new(&self.meter)?;
+        self.pdf.save(&mut out)?;
         self.config.encoding.save(&mut out)?;
         self.names.save(&mut out)?;
         out.count(self.fonts.len())?;
@@ -279,6 +284,7 @@ impl<'h> Engine<'h> {
         engine.charge(contents.len() / BYTES_PER_STEP)?;
         let levels = engine.config.limits.box_nesting;
         let mut input = Reader::new(contents, &engine.meter, levels);
+        engine.pdf.load(&mut input)?;
         engine.config.encoding = Encoding::load(&mut input)?;
         input.names = engine.names.load(&mut input)?;
         input.fonts = input.count()?;
@@ -290,7 +296,7 @@ impl<'h> Engine<'h> {
             let name = font.identifier;
             require(
                 name == Name::INACCESSIBLE
-                    || engine.names.is_font(name) && identifiers.insert(name),
+                    || engine.names.is_hidden(name) && identifiers.insert(name),
             )?;
             engine.fonts.push(font)?;
         }

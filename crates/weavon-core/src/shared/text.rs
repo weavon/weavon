@@ -30,31 +30,44 @@ use weavon_ast::{Attr, Block, Caption, Format, Inline, MetaValue, QuoteType, Row
 /// `IIIII`, `IVI`, `XCXX` and `LXL` are numerals, `ID`, `IC`, `VV` and `IIV`
 /// are not).
 pub fn parse_roman_numeral(s: &str) -> Option<u64> {
-    const PARTS: [(&[u8], u64, bool); 13] = [
-        (b"M", 1000, true),
-        (b"CM", 900, false),
-        (b"D", 500, false),
-        (b"CD", 400, false),
-        (b"C", 100, true),
-        (b"XC", 90, false),
-        (b"L", 50, false),
-        (b"XL", 40, false),
-        (b"X", 10, true),
-        (b"IX", 9, false),
-        (b"V", 5, false),
-        (b"IV", 4, false),
-        (b"I", 1, true),
+    const PARTS: [(u8, u8, u16, bool); 13] = [
+        (b'M', 0, 1000, true),
+        (b'C', b'M', 900, false),
+        (b'D', 0, 500, false),
+        (b'C', b'D', 400, false),
+        (b'C', 0, 100, true),
+        (b'X', b'C', 90, false),
+        (b'L', 0, 50, false),
+        (b'X', b'L', 40, false),
+        (b'X', 0, 10, true),
+        (b'I', b'X', 9, false),
+        (b'V', 0, 5, false),
+        (b'I', b'V', 4, false),
+        (b'I', 0, 1, true),
     ];
-    let upper = s.to_ascii_uppercase();
-    if s.is_empty() || (s != upper && s != s.to_ascii_lowercase()) {
+    let bytes = s.as_bytes();
+    if bytes.is_empty()
+        || !(bytes.iter().all(u8::is_ascii_uppercase) || bytes.iter().all(u8::is_ascii_lowercase))
+    {
         return None;
     }
-    let mut rest = upper.as_bytes();
+    let mut rest = bytes;
     let mut total: u64 = 0;
-    for (part, value, repeats) in PARTS {
-        while let Some(after) = rest.strip_prefix(part) {
-            rest = after;
-            total = total.saturating_add(value);
+    for (first, second, value, repeats) in PARTS {
+        loop {
+            let matched = if second == 0 {
+                rest.first()
+                    .is_some_and(|b| b.to_ascii_uppercase() == first)
+            } else {
+                rest.len() >= 2
+                    && rest[0].to_ascii_uppercase() == first
+                    && rest[1].to_ascii_uppercase() == second
+            };
+            if !matched {
+                break;
+            }
+            rest = &rest[if second == 0 { 1 } else { 2 }..];
+            total = total.saturating_add(u64::from(value));
             if !repeats {
                 break;
             }

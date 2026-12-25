@@ -2,12 +2,12 @@
 
 use weavon_ast::walk::{VisitorMut, Walkable as _, walk_inlines_mut};
 use weavon_ast::{Alignment, Attr, Block, Cell, ColWidth, Inline, Row, Table};
-use weavon_core::{CaptionPosition, Result};
+use weavon_core::CaptionPosition;
 
-use crate::LatexWriter;
 use crate::blocks::is_pause;
 use crate::inlines::SplitEmphasis;
-use crate::shared::{blocks_any, blocks_deeper};
+use crate::shared::{blocks_any, blocks_deeper, inlines_any};
+use crate::{LatexWriter, Result};
 
 /// The nesting levels that one table counts.
 const TABLE_LEVELS: usize = 3;
@@ -356,7 +356,7 @@ impl LatexWriter<'_> {
         }
         self.box_lines = true;
         // `write_blocks` returns the error for a cell that is too deep.
-        let result = if blocks_have_line_break(&cell.content, MAX_SCAN_DEPTH)
+        let result = if blocks_have_line_break(&cell.content)
             && !blocks_deeper(&cell.content, self.max_depth)
         {
             let mut content = cell.content.clone();
@@ -390,7 +390,7 @@ impl LatexWriter<'_> {
             .content
             .iter()
             .all(|block| matches!(block, Block::Plain(_) | Block::Para(_)));
-        let has_line_break = blocks_have_line_break(&cell.content, MAX_SCAN_DEPTH);
+        let has_line_break = blocks_have_line_break(&cell.content);
         let minipage = !header && sized && (!simple || has_line_break) && span == 1;
         let header_minipage = header && sized && span == 1;
         let in_minipage_env = minipage || header_minipage;
@@ -512,16 +512,15 @@ struct BoxLines;
 
 impl VisitorMut for BoxLines {
     fn inlines(&mut self, inlines: &mut Vec<Inline>) {
-        let is_break = |inline: &Inline| matches!(inline, Inline::LineBreak);
-        while inlines.last().is_some_and(is_break) {
+        while inlines.last().is_some_and(is_line_break) {
             inlines.pop();
         }
-        if !inlines.iter().any(is_break) {
+        if !inlines.iter().any(is_line_break) {
             return;
         }
         let tex = |text: &str| Inline::raw_inline(weavon_ast::Format::new("latex"), text.into());
         let mut boxed = vec![tex("\\vtop{")];
-        for (index, line) in inlines.split(is_break).enumerate() {
+        for (index, line) in inlines.split(is_line_break).enumerate() {
             if index == 0 || !line.is_empty() {
                 boxed.push(tex("\\hbox{\\strut "));
                 boxed.extend_from_slice(line);
@@ -537,173 +536,23 @@ impl VisitorMut for BoxLines {
 const MAX_SCAN_DEPTH: usize = 64;
 
 /// Returns `true` when inlines hold a line break, also in notes.
-fn inlines_have_line_break(inlines: &[Inline], depth: usize) -> bool {
-    let Some(next) = depth.checked_sub(1) else {
-        return false;
-    };
-    for inline in inlines {
-        match inline {
-            Inline::LineBreak => return true,
-            Inline::Str(_)
-            | Inline::Space
-            | Inline::SoftBreak
-            | Inline::Code(_)
-            | Inline::Math(..)
-            | Inline::RawInline(_) => {}
-            Inline::Emph(inner)
-            | Inline::Underline(inner)
-            | Inline::Strong(inner)
-            | Inline::Strikeout(inner)
-            | Inline::Superscript(inner)
-            | Inline::Subscript(inner)
-            | Inline::SmallCaps(inner)
-            | Inline::Quoted(_, inner) => {
-                if inlines_have_line_break(inner, next) {
-                    return true;
-                }
-            }
-            Inline::Cite(b) => {
-                if b.0.iter().any(|c| {
-                    inlines_have_line_break(&c.prefix, next)
-                        || inlines_have_line_break(&c.suffix, next)
-                }) || inlines_have_line_break(&b.1, next)
-                {
-                    return true;
-                }
-            }
-            Inline::Link(b) | Inline::Image(b) => {
-                if inlines_have_line_break(&b.1, next) {
-                    return true;
-                }
-            }
-            Inline::Span(b) => {
-                if inlines_have_line_break(&b.1, next) {
-                    return true;
-                }
-            }
-            Inline::Note(blocks) => {
-                if blocks_have_line_break(blocks, next) {
-                    return true;
-                }
-            }
-        }
-    }
-    false
+fn inlines_have_line_break(inlines: &[Inline]) -> bool {
+    inlines_any(inlines, MAX_SCAN_DEPTH, &is_line_break, &|_| false)
 }
 
 /// Returns `true` when blocks hold a line break, also in notes.
-fn blocks_have_line_break(blocks: &[Block], depth: usize) -> bool {
-    let Some(next) = depth.checked_sub(1) else {
-        return false;
-    };
-    for block in blocks {
-        match block {
-            Block::Plain(inlines) | Block::Para(inlines) => {
-                if inlines_have_line_break(inlines, next) {
-                    return true;
-                }
-            }
-            Block::LineBlock(lines) => {
-                if lines.iter().any(|l| inlines_have_line_break(l, next)) {
-                    return true;
-                }
-            }
-            Block::Header(b) => {
-                if inlines_have_line_break(&b.2, next) {
-                    return true;
-                }
-            }
-            Block::BlockQuote(inner) => {
-                if blocks_have_line_break(inner, next) {
-                    return true;
-                }
-            }
-            Block::Div(b) => {
-                if blocks_have_line_break(&b.1, next) {
-                    return true;
-                }
-            }
-            Block::Figure(b) => {
-                if blocks_have_line_break(&b.2, next)
-                    || blocks_have_line_break(&b.1.long, next)
-                    || b.1
-                        .short
-                        .as_deref()
-                        .is_some_and(|s| inlines_have_line_break(s, next))
-                {
-                    return true;
-                }
-            }
-            Block::BulletList(items) => {
-                if items.iter().any(|item| blocks_have_line_break(item, next)) {
-                    return true;
-                }
-            }
-            Block::OrderedList(b) => {
-                if b.1.iter().any(|item| blocks_have_line_break(item, next)) {
-                    return true;
-                }
-            }
-            Block::DefinitionList(items) => {
-                if items.iter().any(|(term, defs)| {
-                    inlines_have_line_break(term, next)
-                        || defs.iter().any(|d| blocks_have_line_break(d, next))
-                }) {
-                    return true;
-                }
-            }
-            Block::Table(table) => {
-                let row_has = |rows: &[Row]| {
-                    rows.iter().any(|r| {
-                        r.cells
-                            .iter()
-                            .any(|c| blocks_have_line_break(&c.content, next))
-                    })
-                };
-                if blocks_have_line_break(&table.caption.long, next)
-                    || table
-                        .caption
-                        .short
-                        .as_deref()
-                        .is_some_and(|s| inlines_have_line_break(s, next))
-                    || row_has(&table.head.rows)
-                    || row_has(&table.foot.rows)
-                    || table
-                        .bodies
-                        .iter()
-                        .any(|b| row_has(&b.head) || row_has(&b.body))
-                {
-                    return true;
-                }
-            }
-            Block::CodeBlock(_) | Block::RawBlock(_) | Block::HorizontalRule => {}
-        }
-    }
-    false
+fn blocks_have_line_break(blocks: &[Block]) -> bool {
+    blocks_any(blocks, MAX_SCAN_DEPTH, &is_line_break, &|_| false)
+}
+
+fn is_line_break(inline: &Inline) -> bool {
+    matches!(inline, Inline::LineBreak)
 }
 
 fn all_cells_simple(table: &Table) -> bool {
     let simple = |cell: &Cell| match cell.content.as_slice() {
         [] => true,
-        [Block::Plain(inlines) | Block::Para(inlines)] => {
-            for inline in inlines {
-                match inline {
-                    Inline::Str(_)
-                    | Inline::Space
-                    | Inline::SoftBreak
-                    | Inline::Code(_)
-                    | Inline::Math(..)
-                    | Inline::RawInline(_) => {}
-                    Inline::LineBreak => return false,
-                    _ => {
-                        if inlines_have_line_break(std::slice::from_ref(inline), MAX_SCAN_DEPTH) {
-                            return false;
-                        }
-                    }
-                }
-            }
-            true
-        }
+        [Block::Plain(inlines) | Block::Para(inlines)] => !inlines_have_line_break(inlines),
         _ => false,
     };
     let count = table.col_specs.len();

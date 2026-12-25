@@ -23,6 +23,14 @@ pub fn locale_path(data_dir: &str, code: &str) -> String {
     weavon_data::concat_slices(&[data_dir, "/", LOCALES_FOLDER, "/locales-", code, ".xml"])
 }
 
+/// The first file with this path in the data directories.
+fn data_file(context: &mut Context, path: &str) -> Option<String> {
+    let dirs = context.state.all_data_dirs();
+    let paths: Vec<String> = dirs.map(|dir| weavon_data::concat2(dir, path)).collect();
+    let host = context.host();
+    paths.into_iter().find(|path| host.file_exists(path))
+}
+
 /// Reads at most `max_bytes` bytes of a file through the host. The read
 /// stops after the limit, so a large file does not fill the memory.
 pub(crate) fn read_limited(
@@ -235,18 +243,10 @@ pub fn read_style(context: &mut Context, path: &str) -> Result<Style, Error> {
 
 /// Reads `DATADIR/default.csl` across data directories or the built-in style if absent.
 pub fn read_default_style(context: &mut Context) -> Result<Style, Error> {
-    let dirs: Vec<String> = context
-        .state
-        .all_data_dirs()
-        .map(ToOwned::to_owned)
-        .collect();
-    for dir in dirs {
-        let path = weavon_data::concat3(&dir, "/", DEFAULT_STYLE_FILE);
-        if context.host().file_exists(&path) {
-            return read_style(context, &path);
-        }
+    match data_file(context, &weavon_data::concat2("/", DEFAULT_STYLE_FILE)) {
+        Some(path) => read_style(context, &path),
+        None => parse_style(context, weavon_data::csl::default_style()),
     }
-    parse_style(context, weavon_data::csl::default_style())
 }
 
 /// Returns the parsed built-in locale for an exact tag.
@@ -262,19 +262,11 @@ pub(crate) fn builtin_locale(code: &str) -> Option<&'static Locale> {
 }
 
 fn read_locale_file(context: &mut Context, code: &str) -> Result<FoundLocale, Error> {
-    let dirs: Vec<String> = context
-        .state
-        .all_data_dirs()
-        .map(ToOwned::to_owned)
-        .collect();
-    for data_dir in dirs {
-        let path = locale_path(&data_dir, code);
-        if context.host().file_exists(&path) {
-            let text = read_text(context, &path)?;
-            return Ok(Some(parse_locale(&text, context.limits.max_nesting_depth)));
-        }
-    }
-    Ok(None)
+    let Some(path) = data_file(context, &locale_path("", code)) else {
+        return Ok(None);
+    };
+    let text = read_text(context, &path)?;
+    Ok(Some(parse_locale(&text, context.limits.max_nesting_depth)))
 }
 
 /// Reads the locale for an exact tag. A data-directory file overrides
@@ -404,18 +396,8 @@ pub(crate) mod bibliography {
         if let Some(found) = find(context, &name) {
             return Ok(found);
         }
-        let dirs: Vec<String> = context
-            .state
-            .all_data_dirs()
-            .map(ToOwned::to_owned)
-            .collect();
-        for dir in dirs {
-            let path = weavon_data::concat3(&dir, "/csl/", &name);
-            if context.host().file_exists(&path) {
-                return Ok(path);
-            }
-        }
-        Err(Error::ResourceNotFound(weavon_core::shared::text_owned(name)).into())
+        super::data_file(context, &weavon_data::concat2("/csl/", &name))
+            .ok_or_else(|| Error::ResourceNotFound(weavon_core::shared::text_owned(name)).into())
     }
 
     pub(crate) fn bibliography_files(doc: &Pandoc) -> Vec<String> {

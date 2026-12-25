@@ -5,6 +5,8 @@ use weavon_archive::xml::first_invalid_xml_char;
 use weavon_core::Limits;
 use weavon_core::diagnostics::{Diagnostic, DiagnosticEntry};
 
+use crate::texts;
+
 /// The most series that one spreadsheet chart holds.
 pub(crate) const MAX_SERIES: usize = 255;
 pub(crate) const MAX_TEXT_CHARS: usize = 256;
@@ -156,13 +158,15 @@ impl ChartSpec {
     /// than `limits.max_table_cells`.
     pub fn validate(&self, limits: &Limits) -> Result<(), ChartError> {
         if self.series.is_empty() {
-            return Err(ChartError::invalid("The chart has no series"));
+            return Err(chart_err!(InvalidValue, "The chart has no series"));
         }
         if self.series.len() > MAX_SERIES {
-            return Err(ChartError::limit(format!(
-                "The chart has {} series, more than the limit of {MAX_SERIES}",
-                self.series.len()
-            )));
+            return Err(chart_err!(
+                Limit,
+                "The chart has {} series, more than the limit of {}",
+                self.series.len(),
+                MAX_SERIES
+            ));
         }
         for (what, text) in [
             ("title", &self.title),
@@ -178,33 +182,40 @@ impl ChartSpec {
         }
         let stacks = self.grouping.is_stacked();
         if stacks && matches!(self.kind, ChartKind::Pie | ChartKind::Scatter) {
-            return Err(ChartError::invalid(weavon_ast::join_text!(
-                "A ",
-                kind_name(self.kind),
-                " chart cannot stack its series"
-            )));
+            return Err(chart_err!(
+                InvalidValue,
+                "A {} chart cannot stack its series",
+                kind_name(self.kind)
+            ));
         }
         if self.kind == ChartKind::Pie && self.series.len() > 1 {
-            return Err(ChartError::invalid(weavon_ast::join_text!(
-                "A pie chart takes one series, not ",
+            return Err(chart_err!(
+                InvalidValue,
+                "A pie chart takes one series, not {}",
                 self.series.len()
-            )));
+            ));
         }
         if self.kind.is_categorical() && self.categories.is_empty() {
-            return Err(ChartError::invalid("The chart has no categories"));
+            return Err(chart_err!(InvalidValue, "The chart has no categories"));
         }
         if !self.kind.is_categorical() && !self.categories.is_empty() {
-            return Err(ChartError::invalid("A scatter chart takes no categories"));
+            return Err(chart_err!(
+                InvalidValue,
+                "A scatter chart takes no categories"
+            ));
         }
         for series in &self.series {
             self.check_series(series)?;
         }
         let (rows, cols) = self.table_size();
         if rows.saturating_mul(cols) > limits.max_table_cells {
-            return Err(ChartError::limit(format!(
-                "The data table has {rows} rows of {cols} cells, more than the limit of {} cells",
+            return Err(chart_err!(
+                Limit,
+                "The data table has {} rows of {} cells, more than the limit of {} cells",
+                rows,
+                cols,
                 limits.max_table_cells
-            )));
+            ));
         }
         Ok(())
     }
@@ -213,41 +224,45 @@ impl ChartSpec {
         let name = &series.name;
         check_text("A series name", name)?;
         if series.values.is_empty() {
-            return Err(ChartError::invalid(weavon_ast::join_text!(
-                "The series ",
-                name,
-                " has no values"
-            )));
+            return Err(chart_err!(
+                InvalidValue,
+                "The series {} has no values",
+                name
+            ));
         }
         if self.kind.is_categorical() {
             if series.x_values.is_some() {
-                return Err(ChartError::invalid(weavon_ast::join_text!(
-                    "The series ",
-                    name,
-                    " has x values, which only a scatter chart takes"
-                )));
+                return Err(chart_err!(
+                    InvalidValue,
+                    "The series {} has x values, which only a scatter chart takes",
+                    name
+                ));
             }
             if series.values.len() != self.categories.len() {
-                return Err(ChartError::invalid(format!(
-                    "The series {name} has {} values, but the chart has {} categories",
+                return Err(chart_err!(
+                    InvalidValue,
+                    "The series {} has {} values, but the chart has {} categories",
+                    name,
                     series.values.len(),
                     self.categories.len()
-                )));
+                ));
             }
         } else {
             let Some(xs) = &series.x_values else {
-                return Err(ChartError::invalid(weavon_ast::join_text!(
-                    "The scatter series ",
-                    name,
-                    " has no x values"
-                )));
+                return Err(chart_err!(
+                    InvalidValue,
+                    "The scatter series {} has no x values",
+                    name
+                ));
             };
             if xs.len() != series.values.len() {
-                return Err(ChartError::invalid(format!(
-                    "The scatter series {name} has {} x values and {} y values",
+                return Err(chart_err!(
+                    InvalidValue,
+                    "The scatter series {} has {} x values and {} y values",
+                    name,
                     xs.len(),
                     series.values.len()
-                )));
+                ));
             }
             check_finite(name, "x value", xs)?;
         }
@@ -255,10 +270,12 @@ impl ChartSpec {
         if self.kind == ChartKind::Pie
             && let Some(at) = series.values.iter().position(|value| *value < 0.0)
         {
-            return Err(ChartError::invalid(format!(
-                "The pie series {name} has a negative value at point {}",
+            return Err(chart_err!(
+                InvalidValue,
+                "The pie series {} has a negative value at point {}",
+                name,
                 at + 1
-            )));
+            ));
         }
         Ok(())
     }
@@ -291,29 +308,34 @@ fn kind_name(kind: ChartKind) -> &'static str {
 
 fn check_text(what: &str, text: &str) -> Result<(), ChartError> {
     if let Some((_, ch)) = first_invalid_xml_char(text) {
-        return Err(ChartError::invalid(format!(
-            "{what} has the character U+{:04X}, which XML does not allow",
-            u32::from(ch)
-        )));
+        return Err(chart_err!(
+            InvalidValue,
+            "{} has the character U+{}, which XML does not allow",
+            what,
+            format_args!("{:04X}", u32::from(ch))
+        ));
     }
     if text.chars().count() > MAX_TEXT_CHARS {
-        return Err(ChartError::limit(weavon_ast::join_text!(
+        return Err(chart_err!(
+            Limit,
+            "{} has more than {} characters",
             what,
-            " has more than ",
-            MAX_TEXT_CHARS,
-            " characters"
-        )));
+            MAX_TEXT_CHARS
+        ));
     }
     Ok(())
 }
 
 fn check_finite(name: &str, what: &str, values: &[f64]) -> Result<(), ChartError> {
     match values.iter().position(|value| !value.is_finite()) {
-        Some(at) => Err(ChartError::invalid(format!(
-            "The series {name} has the {what} {} at point {}, which is not a finite number",
+        Some(at) => Err(chart_err!(
+            InvalidValue,
+            "The series {} has the {} {} at point {}, which is not a finite number",
+            name,
+            what,
             values.get(at).copied().unwrap_or(f64::NAN),
             at + 1
-        ))),
+        )),
         None => Ok(()),
     }
 }
@@ -381,20 +403,13 @@ struct ErrorParts {
 }
 
 impl ChartError {
-    fn new(kind: ChartErrorKind, message: String) -> Self {
-        ChartError(Box::new(ErrorParts { kind, message }))
-    }
-
-    pub(crate) fn parse(message: impl Into<String>) -> Self {
-        ChartError::new(ChartErrorKind::Parse, message.into())
-    }
-
-    pub(crate) fn invalid(message: impl Into<String>) -> Self {
-        ChartError::new(ChartErrorKind::InvalidValue, message.into())
-    }
-
-    pub(crate) fn limit(message: impl Into<String>) -> Self {
-        ChartError::new(ChartErrorKind::Limit, message.into())
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn said(kind: ChartErrorKind, id: u16, values: &[&dyn fmt::Display]) -> Self {
+        ChartError(Box::new(ErrorParts {
+            kind,
+            message: texts::said(id, values),
+        }))
     }
 
     /// Returns the kind.

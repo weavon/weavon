@@ -8,11 +8,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use weavon::memory::MemoryLimit;
 use worker::Isolation;
 
+#[macro_use]
+mod cold_text;
 mod cgi;
 mod channel;
 mod citations;
 mod cli;
-mod cold_text;
 mod convert;
 mod http;
 pub mod lsp;
@@ -164,7 +165,7 @@ impl Default for ServerLimits {
     }
 }
 
-pub(crate) use weavon_core::error::{app_err, app_err_fmt};
+pub(crate) use weavon_core::error::app_err;
 
 /// Spawns a thread with an erased closure so `std::thread::Builder::spawn` and
 /// `___rust_begin_short_backtrace` are monomorphized once across the crate.

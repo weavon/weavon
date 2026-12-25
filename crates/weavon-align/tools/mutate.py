@@ -236,10 +236,8 @@ MUTANTS = [
         "X14",
         "equal counts pair by position only when the roles match",
         f"{ALIGN}/similar.rs",
-        "            if src.roles.copy_at(s as usize) == tree.roles.copy_at(t as usize) {\n"
-        "                out.push((s, t, How::Edited));",
-        "            if true {\n"
-        "                out.push((s, t, How::Edited));",
+        "    src.roles.copy_at(s as usize) == tree.roles.copy_at(t as usize)",
+        "    true",
         "weavon-align",
     ),
     (
@@ -248,6 +246,73 @@ MUTANTS = [
         f"{ALIGN}/linker.rs",
         "if node.end > t + 1 || matches!(node.node, NodeRef::Block(Block::Table(_))) {",
         "if node.end > t + 1 {",
+        "weavon-align",
+    ),
+    (
+        "X16",
+        "unrelated blocks in an equal-count gap stay new below the positional floor",
+        f"{ALIGN}/similar.rs",
+        "POSITIONAL_FLOOR_PERCENT: u32 = 25;",
+        "POSITIONAL_FLOOR_PERCENT: u32 = 0;",
+        "weavon-align",
+    ),
+    (
+        "X17",
+        "a short single-token edit pairs by position",
+        f"{ALIGN}/similar.rs",
+        "    src_tokens <= SHORT_BLOCK_TOKENS || tree_tokens <= SHORT_BLOCK_TOKENS",
+        "    false",
+        "weavon-align",
+    ),
+    (
+        "X18",
+        "a mostly rewritten sequence pairs remaining equal-count blocks by position",
+        f"{ALIGN}/seq.rs",
+        "    let whole_rewrite = is_whole_rewrite(src, &chained);",
+        "    let whole_rewrite = false;",
+        "weavon-align",
+    ),
+    (
+        "X19",
+        "a paired table relaxes the positional floor for its cells and columns",
+        f"{ALIGN}/seq.rs",
+        "    let positional = if in_cell || whole_rewrite {",
+        "    let positional = if whole_rewrite {",
+        "weavon-align",
+    ),
+    (
+        "X20",
+        "a join in an equal-count gap stops leftover positional pairing",
+        f"{ALIGN}/similar.rs",
+        "    if equal_count && !had_join {",
+        "    if equal_count {",
+        "weavon-align",
+    ),
+    (
+        "X21",
+        "equal-count structural containers pair by position below the floor",
+        f"{ALIGN}/similar.rs",
+        "fn is_container(role: Role) -> bool {\n"
+        "    matches!(\n"
+        "        role,\n"
+        "        Role::Table | Role::BulletList | Role::OrderedList | Role::DefinitionList\n"
+        "    )\n"
+        "}",
+        "fn is_container(_role: Role) -> bool {\n"
+        "    false\n"
+        "}",
+        "weavon-align",
+    ),
+    (
+        "X22",
+        "whole-rewrite detection ignores non-translatable blocks",
+        f"{ALIGN}/seq.rs",
+        "fn is_translatable(role: Role) -> bool {\n"
+        "    !matches!(role, Role::Code | Role::Rule | Role::Raw)\n"
+        "}",
+        "fn is_translatable(_role: Role) -> bool {\n"
+        "    true\n"
+        "}",
         "weavon-align",
     ),
 ]

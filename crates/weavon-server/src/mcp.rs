@@ -133,9 +133,11 @@ impl McpConfig {
 /// server with the input limit `max_input`.
 fn too_large(what: &str, limit: u64, max_input: u64) -> String {
     if max_input.is_multiple_of(MIB) {
-        format!(
-            "the {what} is larger than {limit} bytes, the limit that --max-input {} sets",
-            max_input / MIB
+        say!(
+            "the {} is larger than {} bytes, the limit that --max-input {} sets",
+            what,
+            &limit.to_string(),
+            &(max_input / MIB).to_string()
         )
     } else {
         weavon_ast::join_text!("the ", what, " is larger than ", limit, " bytes")
@@ -236,11 +238,11 @@ impl ProtocolVersion {
             return None;
         }
         if self >= Self::V2025_06_18 {
-            return Some("protocol version 2025-06-18 has no batches");
+            return Some(cold!("protocol version 2025-06-18 has no batches"));
         }
         root.items()
             .any(|message| message.lookup("method").and_then(|m| m.as_str()) == Some("initialize"))
-            .then_some("an initialize request cannot be in a batch")
+            .then_some(cold!("an initialize request cannot be in a batch"))
     }
 }
 
@@ -391,14 +393,15 @@ impl McpServer {
 
     fn initialize(&self, version: ProtocolVersion) -> String {
         let resources = match self.root {
-            Some(_) => r#","resources":{"subscribe":false,"listChanged":false}"#,
+            Some(_) => cold!(r#","resources":{"subscribe":false,"listChanged":false}"#),
             None => "",
         };
-        format!(
-            r#"{{"protocolVersion":"{}","capabilities":{{"tools":{{"listChanged":false}}{resources}}},"serverInfo":{{"name":"weavon","version":"{}"}},"instructions":{}}}"#,
+        say!(
+            r#"{"protocolVersion":"{}","capabilities":{"tools":{"listChanged":false}{}},"serverInfo":{"name":"weavon","version":"{}"},"instructions":{}}"#,
             version.as_str(),
+            resources,
             weavon::WEAVON_VERSION,
-            q(crate::cold_text::get(crate::cold_text::MCP_INSTRUCTIONS)),
+            &q(crate::cold_text::get(crate::cold_text::MCP_INSTRUCTIONS)),
         )
     }
 

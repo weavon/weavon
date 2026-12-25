@@ -313,9 +313,38 @@ fn is_anchor_span(inl: &Inline) -> Option<&str> {
     }
 }
 
-fn strip_anchors_recursive(inlines: &mut Vec<Inline>, out: &mut Vec<Text>) {
+#[derive(Default)]
+struct RetargetMap {
+    index: HashMap<Text, usize>,
+    values: Vec<Text>,
+}
+
+impl RetargetMap {
+    fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    fn insert(&mut self, key: Text, val: Text) {
+        if let Some(&idx) = self.index.get(&key) {
+            self.values[idx] = val;
+        } else {
+            let idx = self.values.len();
+            self.values.push(val);
+            self.index.insert(key, idx);
+        }
+    }
+
+    fn get(&self, key: &str) -> Option<&str> {
+        self.index.get(key).map(|&idx| self.values[idx].as_str())
+    }
+}
+
+fn strip_anchors(inlines: &mut Vec<Inline>, keep: Option<&HashSet<Text>>, out: &mut Vec<Text>) {
     inlines.retain_mut(|inl| {
         if let Some(id) = is_anchor_span(inl) {
+            if keep.is_some_and(|set| set.contains(id)) {
+                return true;
+            }
             out.push(text_from(id));
             return false;
         }
@@ -327,22 +356,12 @@ fn strip_anchors_recursive(inlines: &mut Vec<Inline>, out: &mut Vec<Text>) {
             | Inline::Superscript(v)
             | Inline::Subscript(v)
             | Inline::SmallCaps(v)
-            | Inline::Quoted(_, v) => {
-                strip_anchors_recursive(v, out);
-                true
-            }
-            Inline::Link(b) => {
-                let (_, v, _) = &mut **b;
-                strip_anchors_recursive(v, out);
-                true
-            }
-            Inline::Span(b) => {
-                let (_, v) = &mut **b;
-                strip_anchors_recursive(v, out);
-                true
-            }
-            _ => true,
+            | Inline::Quoted(_, v) => strip_anchors(v, keep, out),
+            Inline::Link(b) => strip_anchors(&mut b.1, keep, out),
+            Inline::Span(b) => strip_anchors(&mut b.1, keep, out),
+            _ => {}
         }
+        true
     });
 }
 
@@ -351,7 +370,7 @@ fn strip_anchors_recursive(inlines: &mut Vec<Inline>, out: &mut Vec<Text>) {
 /// hyperlink to a removed bookmark goes to the heading identifier. An anchor
 /// that a `REF` or `PAGEREF` field (a `word-field` span) uses stays, because
 /// the field instruction names the bookmark.
-fn drop_heading_anchors(blocks: &mut [Block], retarget: &mut HashMap<Text, Text>) {
+fn drop_heading_anchors(blocks: &mut [Block], retarget: &mut RetargetMap) {
     struct Links<'a>(&'a mut HashSet<Text>);
     impl weavon_ast::walk::Visitor for Links<'_> {
         fn inline(&mut self, inline: &Inline) {
@@ -374,14 +393,14 @@ fn drop_heading_anchors(blocks: &mut [Block], retarget: &mut HashMap<Text, Text>
     }
     struct Headings<'a> {
         fields: &'a HashSet<Text>,
-        retarget: &'a mut HashMap<Text, Text>,
+        retarget: &'a mut RetargetMap,
     }
     impl weavon_ast::walk::VisitorMut for Headings<'_> {
         fn block(&mut self, block: &mut Block) {
             let Block::Header(b) = block else { return };
             let (_, attr, inlines) = &mut **b;
             let mut found = Vec::new();
-            strip_unused_anchors(inlines, self.fields, &mut found);
+            strip_anchors(inlines, Some(self.fields), &mut found);
             for name in found {
                 if !attr.id.is_empty() && name != attr.id && !name.eq_ignore_ascii_case("_GoBack") {
                     self.retarget.insert(name, attr.id.clone());
@@ -405,42 +424,14 @@ fn drop_heading_anchors(blocks: &mut [Block], retarget: &mut HashMap<Text, Text>
     }
 }
 
-/// Removes each anchor span of `inlines` (also inside formatting) whose
-/// name is not in `keep`, and adds its name to `out`.
-fn strip_unused_anchors(inlines: &mut Vec<Inline>, keep: &HashSet<Text>, out: &mut Vec<Text>) {
-    inlines.retain_mut(|inl| {
-        if let Some(id) = is_anchor_span(inl) {
-            if keep.contains(id) {
-                return true;
-            }
-            out.push(text_from(id));
-            return false;
-        }
-        match inl {
-            Inline::Emph(v)
-            | Inline::Strong(v)
-            | Inline::Underline(v)
-            | Inline::Strikeout(v)
-            | Inline::Superscript(v)
-            | Inline::Subscript(v)
-            | Inline::SmallCaps(v)
-            | Inline::Quoted(_, v) => strip_unused_anchors(v, keep, out),
-            Inline::Link(b) => strip_unused_anchors(&mut b.1, keep, out),
-            Inline::Span(b) => strip_unused_anchors(&mut b.1, keep, out),
-            _ => {}
-        }
-        true
-    });
-}
-
 /// Removes `_GoBack` anchors and each anchor right after another anchor.
 fn collapse_adjacent_anchors(
     blocks: &mut [Block],
-    retarget: &mut HashMap<Text, Text>,
+    retarget: &mut RetargetMap,
     record_retarget: bool,
 ) -> (HashSet<Text>, usize) {
     struct Collapser<'a> {
-        retarget: &'a mut HashMap<Text, Text>,
+        retarget: &'a mut RetargetMap,
         fragments: HashSet<Text>,
         record_retarget: bool,
         remaining_anchors: usize,
@@ -491,11 +482,11 @@ fn collapse_adjacent_anchors(
 }
 
 /// Follows the retarget chain of `frag`, at most 17 steps.
-fn retarget_chain_end<'a>(retarget: &'a HashMap<Text, Text>, frag: &'a str) -> &'a str {
+fn retarget_chain_end<'a>(retarget: &'a RetargetMap, frag: &'a str) -> &'a str {
     let mut cur = frag;
     let mut steps = 0usize;
     while let Some(next) = retarget.get(cur) {
-        cur = next.as_str();
+        cur = next;
         steps += 1;
         if steps > 16 {
             break;
@@ -504,8 +495,8 @@ fn retarget_chain_end<'a>(retarget: &'a HashMap<Text, Text>, frag: &'a str) -> &
     cur
 }
 
-fn retarget_links(blocks: &mut [Block], retarget: &HashMap<Text, Text>) {
-    struct Retargeter<'a>(&'a HashMap<Text, Text>);
+fn retarget_links(blocks: &mut [Block], retarget: &RetargetMap) {
+    struct Retargeter<'a>(&'a RetargetMap);
     impl weavon_ast::walk::VisitorMut for Retargeter<'_> {
         fn inline(&mut self, inline: &mut Inline) {
             if let Inline::Link(b) = inline

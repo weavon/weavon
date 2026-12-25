@@ -1,6 +1,5 @@
-use std::collections::BTreeMap;
-use std::fmt::Write;
 use std::path::Path;
+use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
@@ -19,7 +18,7 @@ use weavon_vector::SvgLimits;
 
 use super::Renderer;
 use super::inlines::Run;
-use super::xml::{Xml, bookmark_end};
+use super::xml::{Arg, Xml, bookmark_end};
 
 /// HiDPI scale factor used when rasterizing SVG images to PNG in native mode.
 const SVG_RASTER_SCALE: f64 = 2.0;
@@ -112,41 +111,31 @@ impl Renderer<'_> {
                 }
             };
             let alt = stringify(alt);
-            let _ = write!(
-                out,
-                "<w:r><w:drawing><wp:inline><wp:extent cx=\"{cx}\" cy=\"{cy}\" /><wp:effectExtent b=\"0\" l=\"0\" r=\"0\" t=\"0\" /><wp:docPr descr=\""
-            );
-            out.escaped(&alt);
-            out.raw("\" title=\"");
-            out.escaped(&target.title);
-            let _ = write!(
-                out,
-                "\" id=\"{first}\" name=\"Picture\" /><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr descr=\""
-            );
-            out.escaped(&target.url);
-            let _ = write!(
-                out,
-                r#"" id="{second}" name="Picture" /><pic:cNvPicPr><a:picLocks noChangeArrowheads="1" noChangeAspect="1" /></pic:cNvPicPr></pic:nvPicPr><pic:blipFill>"#
+            out.fill_cold(
+                crate::cold::IMG_OPEN,
+                &[
+                    Arg::I64(cx),
+                    Arg::I64(cy),
+                    Arg::Esc(&alt),
+                    Arg::Esc(&target.title),
+                    Arg::U64(first),
+                    Arg::Esc(&target.url),
+                    Arg::U64(second),
+                ],
             );
             match copy {
                 None => {
-                    let _ = write!(out, r#"<a:blip r:embed="rId{id}" />"#);
+                    out.fill("<a:blip r:embed=\"rId\0\" />", &[Arg::U64(id)]);
                 }
                 Some(png) => {
                     out.raw("<a:blip");
                     if let Some(png) = png {
-                        let _ = write!(out, r#" r:embed="rId{png}""#);
+                        out.fill(" r:embed=\"rId\0\"", &[Arg::U64(png)]);
                     }
-                    let _ = write!(
-                        out,
-                        r#"><a:extLst><a:ext uri="{{28A0092B-C50C-407E-A947-70E740481C1C}}"><a14:useLocalDpi xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" val="0" /></a:ext><a:ext uri="{{96DAC541-7B7A-43D3-8B79-37D633B846F1}}"><asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="rId{id}" /></a:ext></a:extLst></a:blip>"#
-                    );
+                    out.fill_cold(crate::cold::IMG_SVG_EXT, &[Arg::U64(id)]);
                 }
             }
-            let _ = write!(
-                out,
-                r#"<a:stretch><a:fillRect /></a:stretch></pic:blipFill><pic:spPr bwMode="auto"><a:xfrm><a:off x="0" y="0" /><a:ext cx="{cx}" cy="{cy}" /></a:xfrm><a:prstGeom prst="rect"><a:avLst /></a:prstGeom><a:noFill /><a:ln w="9525"><a:noFill /><a:headEnd /><a:tailEnd /></a:ln></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#
-            );
+            out.fill_cold(crate::cold::IMG_CLOSE, &[Arg::I64(cx), Arg::I64(cy)]);
         }
         bookmark_end(out, bookmark);
         Ok(())
@@ -161,7 +150,10 @@ impl Renderer<'_> {
         depth: usize,
     ) -> Result<()> {
         // Compat mode reports a failed fetch in `prepare_media`, before the render.
-        let cached = self.fetched.get(target.url.as_str());
+        let cached = self
+            .fetched_index
+            .get(target.url.as_str())
+            .map(|&idx| &self.fetched[idx]);
         if self.native || !matches!(cached, Some(Fetched::Failed(_))) {
             let message = match cached {
                 Some(Fetched::Failed(FetchFail::InvalidScheme)) => {
@@ -199,21 +191,27 @@ impl Renderer<'_> {
             .limits
             .max_resource_size
             .min(self.budget.remaining() as u64);
-        let mut svgs = BTreeMap::new();
+        let mut svgs: Vec<(String, Vec<u8>)> = Vec::new();
         for source in sources {
-            if !self.fetched.contains_key(source.as_str()) {
+            if !self.fetched_index.contains_key(source.as_str()) {
                 let fetched = match fetch(self.context, &source, limit) {
                     Ok((bytes, declared)) => {
                         if compat_type(&source, declared.as_deref()) == SVG {
-                            svgs.insert(source.to_string(), bytes.clone());
+                            svgs.push((source.to_string(), bytes.clone()));
                         }
                         Fetched::Image(bytes, declared)
                     }
                     Err(fail) => Fetched::Failed(fail),
                 };
-                self.fetched.insert(source.to_string(), fetched);
+                let idx = self.fetched.len();
+                self.fetched.push(fetched);
+                self.fetched_index.insert(source.to_string(), idx);
             }
-            if let Some(Fetched::Failed(fail)) = self.fetched.get(source.as_str()) {
+            if let Some(Fetched::Failed(fail)) = self
+                .fetched_index
+                .get(source.as_str())
+                .map(|&idx| &self.fetched[idx])
+            {
                 let message = if self.context.host().is_sandboxed() {
                     let name = if is_web_url(&source) {
                         source.to_string()
@@ -243,9 +241,14 @@ impl Renderer<'_> {
                 self.context.report(message);
             }
         }
+        svgs.sort_cold_by(|a, b| a.0.cmp(&b.0));
         for (source, svg) in svgs {
             let png = self.rsvg(&source, &svg);
-            self.svg_copies.insert(source, png);
+            if let Some((_, existing)) = self.svg_copies.iter_mut().find(|(k, _)| k == &source) {
+                *existing = png;
+            } else {
+                self.svg_copies.push((source, png));
+            }
         }
     }
 
@@ -355,17 +358,20 @@ impl Renderer<'_> {
             .limits
             .max_resource_size
             .min(self.budget.remaining() as u64);
-        let fetched = match self.fetched.get_mut(source) {
-            Some(Fetched::Failed(_) | Fetched::Used) => None,
-            Some(cached) => match std::mem::replace(cached, Fetched::Used) {
-                Fetched::Image(bytes, declared) => Some((bytes, declared)),
+        let fetched = match self.fetched_index.get(source).copied() {
+            Some(idx) => match &mut self.fetched[idx] {
                 Fetched::Failed(_) | Fetched::Used => None,
+                cached => match std::mem::replace(cached, Fetched::Used) {
+                    Fetched::Image(bytes, declared) => Some((bytes, declared)),
+                    Fetched::Failed(_) | Fetched::Used => None,
+                },
             },
             None => match fetch(self.context, source, limit) {
                 Ok(pair) => Some(pair),
                 Err(fail) => {
-                    self.fetched
-                        .insert(source.to_owned(), Fetched::Failed(fail));
+                    let idx = self.fetched.len();
+                    self.fetched.push(Fetched::Failed(fail));
+                    self.fetched_index.insert(source.to_owned(), idx);
                     None
                 }
             },
@@ -407,12 +413,14 @@ impl Renderer<'_> {
                             }
                         }
                         self.context.emit_diagnostic(Diagnostic::warning(
-                        "W_SVG_FEATURE_UNSUPPORTED",
-                        format!(
-                            "SVG '{source}' uses unsupported feature(s) skipped during rasterization: {}",
-                            features.join(", ")
-                        ),
-                    ));
+                            "W_SVG_FEATURE_UNSUPPORTED",
+                            weavon_data::concat4(
+                                "SVG '",
+                                source,
+                                "' uses unsupported feature(s) skipped during rasterization: ",
+                                &features.join(", "),
+                            ),
+                        ));
                     }
                     pixels = Some((width, height));
                     raster_scale = Some(SVG_RASTER_SCALE);
@@ -420,7 +428,12 @@ impl Renderer<'_> {
                 }
             }
         } else if mime == SVG {
-            copy = match self.svg_copies.remove(source).flatten() {
+            let png = self
+                .svg_copies
+                .iter()
+                .position(|(k, _)| k == source)
+                .and_then(|pos| self.svg_copies.swap_remove(pos).1);
+            copy = match png {
                 Some(png) => SvgCopy::Png(png),
                 None => SvgCopy::Missing,
             };
@@ -927,7 +940,7 @@ fn find_on_resource_path(name: &str, context: &mut Context) -> Option<String> {
             } else {
                 "/"
             };
-            format!("{}{sep}{name}", dir.trim_end_matches(['/', '\\']))
+            weavon_data::concat3(dir.trim_end_matches(['/', '\\']), sep, name)
         };
         if is_file(context, &path) {
             return Some(path);

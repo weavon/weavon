@@ -186,45 +186,24 @@ impl EmbeddedPdfOptions {
     /// not the default on top.
     pub(super) fn over_preset(&self, preset: PdfPreset) -> Self {
         let base = EmbeddedPdfOptions::default();
-        let mut out = preset.options();
-        macro_rules! keep {
+        let of_preset = preset.options();
+        let mut out = self.clone();
+        out.preset = of_preset.preset;
+        macro_rules! take {
             ($($field:ident),*) => {
-                $(if self.$field != base.$field {
-                    out.$field = self.$field.clone();
+                $(if out.$field == base.$field {
+                    out.$field = of_preset.$field;
                 })*
             };
         }
-        keep!(
+        take!(
             page_size,
             margin_pt,
             font_size_pt,
             line_height,
             page_numbers,
-            max_pages,
-            standards,
-            fallback,
-            columns,
             header_left,
-            header_right,
-            footer_left,
-            footer_right,
-            css,
-            prepend_pdfs,
-            append_pdfs,
-            watermark,
-            bates,
-            table_of_contents,
-            toc_depth,
-            number_sections,
-            number_offset,
-            table_caption_position,
-            figure_caption_position,
-            list_of_figures,
-            list_of_tables,
-            highlight_style,
-            highlight_theme,
-            syntax_definitions,
-            threads
+            header_right
         );
         out
     }
@@ -456,10 +435,9 @@ pub(super) fn warn_help_str(context: &mut Context, code: &str, message: &str, he
 #[cold]
 #[inline(never)]
 pub(super) fn invalid_max_pages_err() -> crate::BoxError {
-    pdf_err(weavon_ast::join_text!(
-        "Invalid pdf-max-pages value: expected an integer from 1 to ",
-        MAX_EMBEDDED_MAX_PAGES,
-        "."
+    pdf_err(say!(
+        "Invalid pdf-max-pages value: expected an integer from 1 to {}.",
+        MAX_EMBEDDED_MAX_PAGES
     ))
 }
 
@@ -467,12 +445,10 @@ pub(super) fn invalid_max_pages_err() -> crate::BoxError {
 pub(super) fn parse_pdf_max_pages(raw: &str) -> PdfResult<usize> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(pdf_err(weavon_ast::join_text!(
-            "Invalid pdf-max-pages value '",
+        return Err(pdf_err(say!(
+            "Invalid pdf-max-pages value '{}': expected an integer from 1 to {}.",
             trimmed,
-            "': expected an integer from 1 to ",
-            MAX_EMBEDDED_MAX_PAGES,
-            "."
+            MAX_EMBEDDED_MAX_PAGES
         )));
     }
     trimmed
@@ -480,12 +456,10 @@ pub(super) fn parse_pdf_max_pages(raw: &str) -> PdfResult<usize> {
         .ok()
         .filter(|pages| (1..=MAX_EMBEDDED_MAX_PAGES).contains(pages))
         .ok_or_else(|| {
-            pdf_err(weavon_ast::join_text!(
-                "Invalid pdf-max-pages value '",
+            pdf_err(say!(
+                "Invalid pdf-max-pages value '{}': must be from 1 to {}.",
                 trimmed,
-                "': must be from 1 to ",
-                MAX_EMBEDDED_MAX_PAGES,
-                "."
+                MAX_EMBEDDED_MAX_PAGES
             ))
         })
 }
@@ -509,13 +483,7 @@ pub(super) fn parse_pdf_max_image_mib_val(value: &Val) -> PdfResult<u64> {
         .and_then(|text| text.parse::<u64>().ok())
         .filter(|mib| (1..=MAX_IMAGE_MIB).contains(mib))
         .ok_or_else(|| {
-            pdf_err(weavon_ast::join_text!(
-                "Invalid pdf-max-image-mib value '",
-                trimmed,
-                "': expected a whole number of MiB from 1 to ",
-                MAX_IMAGE_MIB,
-                "."
-            ))
+            pdf_err(say!("Invalid pdf-max-image-mib value '{}': expected a whole number of MiB from 1 to {}.", trimmed, MAX_IMAGE_MIB))
         })
 }
 

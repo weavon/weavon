@@ -2,14 +2,11 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 use weavon_core::locator::{Cell, FormatFamily, Locator, Part, RowNo};
-use weavon_core::revision::EditChange;
 
 use super::fill::Tally;
-use super::session::{Parts, Session, text_digest};
-use super::types::{
-    CellValue, EditError, EditErrorKind, EditOptions, EditOutcome, EditResult, FillMode,
-    invalid_value, parse_error, verify_failed,
-};
+use super::session::{Parts, Session};
+use super::types::{CellValue, EditError, EditOptions, EditOutcome, EditResult, FillMode};
+use crate::gather::Gather as _;
 use crate::xlsx::read_without_tables;
 
 mod book;
@@ -155,7 +152,7 @@ fn apply(bytes: &[u8], edit: &XlsxEdit, options: &EditOptions) -> EditResult<Edi
             let (sheet, area) =
                 resolve(&session, &book, target).map_err(|error| at(error, &located))?;
             let sheet = sheet.clone();
-            let located = located.or_else(|| session.locator(area.part(&sheet.name).ok()?).ok());
+            let located = located.or_else(|| session.locate(area.part(&sheet.name)).ok());
             let written = set_cells(&mut session, &book, &sheet, area, values)
                 .map_err(|error| at(error, &located))?;
             return session.finish(read_without_tables, bytes, &|output, limits| {
@@ -170,7 +167,7 @@ fn apply(bytes: &[u8], edit: &XlsxEdit, options: &EditOptions) -> EditResult<Edi
         } => {
             let (sheet, area) = resolve(&session, &book, target)?;
             let sheet = sheet.clone();
-            let located = session.locator(area.part(&sheet.name)?)?;
+            let located = session.locate(area.part(&sheet.name))?;
             let written = cell_text::apply(&mut session, &book, &sheet, area, find, replace, *all)
                 .map_err(|error| error.at(located))?;
             book::values_changed(&mut session, &book, false)?;
@@ -214,15 +211,11 @@ fn fill(
     let mut written = Vec::new();
     for (sheet, writes) in plans {
         let refs: Vec<(Cell, &CellValue)> =
-            writes.iter().map(|(cell, value)| (*cell, value)).collect();
+            writes.iter().map(|(cell, value)| (*cell, value)).gather();
         let cells = write_cells(&mut session, &book, &sheet, &refs)?;
         for change in &cells.cells {
-            let locator = session.locator(Area::cell(change.cell).part(&sheet.name)?)?;
-            session.changes.push(EditChange::Replaced {
-                locator,
-                before: text_digest(&change.before.text()),
-                after: text_digest(&change.after.text()),
-            });
+            let locator = session.locate(Area::cell(change.cell).part(&sheet.name))?;
+            session.replaced(locator, &change.before.text(), &change.after.text());
         }
         written.push(cells);
     }
@@ -243,13 +236,12 @@ fn resolve<'b>(
     match target {
         CellTarget::Part(part) => {
             part.check_family(FormatFamily::Spreadsheet)
-                .map_err(|error| {
-                    EditError::new(EditErrorKind::InvalidLocator, error.to_string())
-                })?;
+                .map_err(|error| edit_err!(InvalidLocator, "{}", error))?;
             let Part::Range { range } = part else {
-                return Err(EditError::new(
-                    EditErrorKind::InvalidLocator,
-                    format!("A cell edit takes a range `SHEET/CELL:CELL`, not `{part}`"),
+                return Err(edit_err!(
+                    InvalidLocator,
+                    "A cell edit takes a range `SHEET/CELL:CELL`, not `{}`",
+                    part
                 ));
             };
             let area = Area::of(range);
@@ -273,22 +265,27 @@ fn set_cells(
     if values.len() != usize::try_from(rows).unwrap_or(usize::MAX)
         || values.iter().any(|row| row.len() != cols)
     {
-        return Err(invalid_value(format!(
-            "The range {area} has {rows} rows of {cols} cells, and the values do not have that shape"
-        )));
+        return Err(edit_err!(
+            InvalidValue,
+            "The range {} has {} rows of {} cells, and the values do not have that shape",
+            area,
+            rows,
+            cols
+        ));
     }
     let limit = session.options.limits().max_table_cells;
     if values.len().saturating_mul(cols) > limit {
-        return Err(EditError::new(
-            EditErrorKind::Limit,
-            format!("The edit writes more than {limit} cells"),
+        return Err(edit_err!(
+            Limit,
+            "The edit writes more than {} cells",
+            limit
         ));
     }
     let mut writes = Vec::new();
     for (row, number) in values.iter().zip(area.from().row.get()..) {
         for (value, col) in row.iter().zip(area.from().col.get()..) {
             let cell =
-                cell_at(col, number).ok_or_else(|| parse_error("A cell is off the sheet"))?;
+                cell_at(col, number).ok_or_else(|| edit_err!(Parse, "A cell is off the sheet"))?;
             writes.push((cell, value));
         }
     }
@@ -301,18 +298,18 @@ fn set_cells(
             .map(|line| {
                 line.iter()
                     .map(|change| pick(change).text())
-                    .collect::<Vec<_>>()
+                    .gather()
                     .join("\t")
             })
-            .collect();
+            .gather();
         lines.join("\n")
     };
-    let locator = session.locator(area.part(&sheet.name)?)?;
-    session.changes.push(EditChange::Replaced {
+    let locator = session.locate(area.part(&sheet.name))?;
+    session.replaced(
         locator,
-        before: text_digest(&grid_text(|change| &change.before)),
-        after: text_digest(&grid_text(|change| &change.after)),
-    });
+        &grid_text(|change| &change.before),
+        &grid_text(|change| &change.after),
+    );
     Ok(written)
 }
 
@@ -335,13 +332,9 @@ fn write_cells(
     writes: &[(Cell, &CellValue)],
 ) -> EditResult<Written> {
     let part = session.parts.xml(&sheet.path)?;
-    let tree = part.tree();
-    let grid = Grid::read(&tree)?;
-    let locks = Locks::read(
-        &tree,
-        &grid,
-        table_headers(&mut session.parts, &sheet.path)?,
-    );
+    let tree = &part.tree;
+    let grid = Grid::read(tree)?;
+    let locks = Locks::read(tree, &grid, table_headers(&mut session.parts, &sheet.path)?);
     let shared = writes.iter().any(|(cell, _)| {
         grid.cell(*cell)
             .is_some_and(|node| tree.attr(node, "t") == Some("s"))
@@ -356,7 +349,7 @@ fn write_cells(
     for &(cell, value) in writes {
         locks.check(cell)?;
         let node = grid.cell(cell);
-        let before = show(&tree, node, &strings)?;
+        let before = show(tree, node, &strings)?;
         formulas |= matches!(before, Shown::Formula(_)) || matches!(value, CellValue::Formula(_));
         cells.push(CellChange {
             cell,
@@ -364,8 +357,9 @@ fn write_cells(
             after: Shown::of(value)?,
         });
     }
-    let bytes = super::markup::apply(&part.bytes, sheet::plan(&tree, &grid, writes)?)?;
-    session.parts.replace(&part, bytes)?;
+    session
+        .parts
+        .splice(&part, sheet::plan(tree, &grid, writes)?)?;
     Ok(Written {
         path: sheet.path.clone(),
         cells,
@@ -381,10 +375,10 @@ fn table_headers(parts: &mut Parts<'_>, path: &str) -> EditResult<Vec<Area>> {
             continue;
         };
         let table = parts.xml(&target)?;
-        let tree = table.tree();
+        let tree = &table.tree;
         let header_rows = tree
             .attr(0, "headerRowCount")
-            .map_or(Some(1), |count| count.trim().parse::<u32>().ok());
+            .map_or(Some(1), |count| weavon_data::parse_u32(count.trim()));
         if let (Some(area), Some(1..)) = (tree.attr(0, "ref").and_then(Area::parse), header_rows) {
             let top_right = Cell {
                 col: area.to().col,
@@ -401,19 +395,21 @@ fn check_cells(output: &[u8], limits: &weavon_core::Limits, written: &[Written])
     let mut strings = None;
     for sheet in written {
         let part = parts.xml(&sheet.path)?;
-        let tree = part.tree();
-        let grid = Grid::read(&tree)?;
+        let tree = &part.tree;
+        let grid = Grid::read(tree)?;
         for change in &sheet.cells {
             let node = grid.cell(change.cell);
             if strings.is_none() && node.is_some_and(|node| tree.attr(node, "t") == Some("s")) {
                 let book = Book::open(&mut parts)?;
                 strings = Some(book.strings(&mut parts)?);
             }
-            if show(&tree, node, strings.as_deref().unwrap_or_default())? != change.after {
-                return Err(verify_failed(format!(
+            if show(tree, node, strings.as_deref().unwrap_or_default())? != change.after {
+                return Err(edit_err!(
+                    VerifyFailed,
                     "The cell {} of {} does not show the written value",
-                    change.cell, sheet.path
-                )));
+                    change.cell,
+                    sheet.path
+                ));
             }
         }
     }

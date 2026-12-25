@@ -97,7 +97,7 @@ mod cleanup {
 use POSIX ();
 my @files = 3 .. 255;
 if (opendir my $open, "/dev/fd") {
-    push @files, grep { /^[0-9]+$/ && $_ > 2 } readdir $open;
+    push @files, grep { /^[0-9]+\z/ && $_ > 2 } readdir $open;
     closedir $open;
 }
 POSIX::close($_) for @files;
@@ -107,7 +107,7 @@ my (%folders, %groups);
 while (my $message = <STDIN>) {
     last unless chomp $message;
     my ($change, $kind, $name) = $message =~ /^([+-])([fg])(.+)$/s or next;
-    next if $kind eq "g" && ($name !~ /^[0-9]+$/ || $name < 2);
+    next if $kind eq "g" && ($name !~ /^[0-9]+\z/ || $name < 2);
     my $list = $kind eq "f" ? \%folders : \%groups;
     if ($change eq "+") { $list->{$name} = 1 } else { delete $list->{$name} }
 }
@@ -222,6 +222,29 @@ BEGIN {
             };
             assert_eq!(count(ended.id()), 1, "{signals}");
             assert!(count(running.id()) > 1, "{signals}");
+        }
+
+        #[test]
+        fn a_group_number_with_a_line_end_gets_no_signal() {
+            let mut running = Command::new("sleep")
+                .arg("600")
+                .process_group(0)
+                .spawn()
+                .unwrap();
+            let mut cleanup = start().unwrap();
+            let mut messages = cleanup.stdin.take().unwrap();
+            messages
+                .write_all(format!("+g{}\n\0", running.id()).as_bytes())
+                .unwrap();
+            drop(messages);
+            let status = cleanup.wait().unwrap();
+            let ended = running.try_wait().unwrap();
+            if ended.is_none() {
+                running.kill().unwrap();
+            }
+            running.wait().unwrap();
+            assert!(status.success(), "{status}");
+            assert_eq!(ended, None);
         }
     }
 }

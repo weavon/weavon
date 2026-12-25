@@ -13,7 +13,7 @@ mod tests;
 mod track;
 mod work;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::ops::Range;
 
 use weavon_ast::{Block, Inline, Pandoc, SortCold as _};
@@ -158,7 +158,7 @@ pub(crate) fn plan<'a>(
     let rows = rows.reduce(|a, b| Span::new(a.first().min(b.first()), a.last().max(b.last())));
     let text_heights = match rows {
         Some(rows) => cells::row_heights(stage, sheet, &styles, rows)?,
-        None => BTreeMap::new(),
+        None => Vec::new(),
     };
     let mut planner = Planner {
         contents: &contents,
@@ -226,8 +226,8 @@ fn page_places(
     (rows, row_bands): (&Track, &Bands),
     (cols, col_bands): (&Track, &Bands),
     shown: &[CellRange],
-) -> Result<BTreeMap<(u64, u64), CellRange>> {
-    let mut out: BTreeMap<_, CellRange> = BTreeMap::new();
+) -> Result<Vec<((u64, u64), CellRange)>> {
+    let mut out: HashMap<_, CellRange> = HashMap::new();
     for range in shown {
         stage.context.check_deadline()?;
         let row_bands = rows.bands_of(row_bands, range.rows);
@@ -241,13 +241,15 @@ fn page_places(
         }
         stage.check_pages(out.len())?;
     }
+    let mut out: Vec<_> = out.into_iter().collect();
+    out.sort_cold_by_key(|(place, _)| *place);
     Ok(out)
 }
 
 struct Planner<'a> {
     contents: &'a Contents<'a>,
     styles: &'a Styles,
-    text_heights: BTreeMap<u32, f64>,
+    text_heights: Vec<(u32, f64)>,
     body: Area,
     work: Work<'a>,
 }
@@ -255,14 +257,17 @@ struct Planner<'a> {
 impl Planner<'_> {
     fn row_track(&self, span: Span<RowIx>) -> Track {
         let sheet = self.contents.sheet;
-        let grown = self.text_heights.range(indexes_of(span));
+        let rows = indexes_of(span);
+        let from = |row: u32| self.text_heights.partition_point(|(known, _)| *known < row);
+        let grown = self.text_heights.get(from(rows.start)..from(rows.end));
+        let grown = grown.unwrap_or_default().iter();
         let cuts = grown.flat_map(|(row, _)| [*row, *row + 1]);
         let cuts = cuts.chain(size_cuts(&sheet.rows, span));
         Track::new(span, cuts, |row| {
             let own = row_height(sheet, self.styles, row);
-            match self.text_heights.get(&row) {
-                Some(height) => own.max(*height),
-                None => own,
+            match self.text_heights.get(from(row)) {
+                Some((known, height)) if *known == row => own.max(*height),
+                _ => own,
             }
         })
     }
@@ -346,7 +351,7 @@ impl Planner<'_> {
             self.contents,
             &mut self.work,
         )?;
-        let mut places: Vec<(u64, u64)> = places.into_keys().collect();
+        let mut places: Vec<(u64, u64)> = places.into_iter().map(|(place, _)| place).collect();
         if sheet.page.order != PageOrder::OverThenDown {
             places.sort_cold_by_key(|(row, col)| (*col, *row));
         }

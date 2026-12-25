@@ -637,6 +637,50 @@ fn read_syntax_definition_files(
     Ok(files)
 }
 
+pub(crate) fn doc_has_classified_code(doc: &Pandoc) -> bool {
+    struct HasCode(bool);
+    impl weavon::ast::walk::Visitor for HasCode {
+        fn block(&mut self, block: &weavon::ast::Block) {
+            if let weavon::ast::Block::CodeBlock(b) = block
+                && !b.0.classes.is_empty()
+            {
+                self.0 = true;
+            }
+        }
+
+        fn inline(&mut self, inline: &Inline) {
+            if let Inline::Code(b) = inline
+                && !b.0.classes.is_empty()
+            {
+                self.0 = true;
+            }
+        }
+    }
+    let mut visitor = HasCode(false);
+    weavon::ast::walk::query(doc, &mut visitor);
+    visitor.0
+}
+
+pub(super) fn drop_unused_syntax_definitions(
+    doc: &Pandoc,
+    writer: &super::OutputWriter,
+    embedded_pdf: bool,
+    writer_options: &mut weavon::WriterOptions,
+) {
+    let highlights = writer_options.highlight_style.is_some()
+        || (embedded_pdf
+            && !matches!(
+                writer_options.highlight_method,
+                weavon::HighlightMethod::None
+            ));
+    if !writer_options.syntax_definitions.is_empty()
+        && matches!(writer, super::OutputWriter::Builtin(_))
+        && (!highlights || !doc_has_classified_code(doc))
+    {
+        writer_options.syntax_definitions.clear();
+    }
+}
+
 /// The JSON form of a built-in highlighting style or of a theme file, as
 /// `--print-highlight-style` prints it.
 pub fn print_highlight_style(

@@ -5,6 +5,7 @@ use weavon_html::{EpubVersion, write_epub_chapter};
 use weavon_templates::{Context as TemplateContext, Val};
 
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use crate::path;
 
 pub(super) struct Values<'a> {
@@ -85,7 +86,7 @@ impl<'a> Values<'a> {
         if self.notes.is_empty() {
             return Ok(String::new());
         }
-        let markers = Block::Para(self.notes.into_iter().map(Inline::Note).collect());
+        let markers = Block::Para(self.notes.into_iter().map(Inline::Note).gather());
         let html = write_epub_chapter(&[markers], self.options, context, self.version)?.body;
         let (_, notes) = html.split_once("</p>").unwrap_or_default();
         Ok(notes.trim_start().to_owned())

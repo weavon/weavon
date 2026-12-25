@@ -1,7 +1,7 @@
 //! The texts of an ICC profile (ISO 15076-1, clauses 7.3 and 10).
 
+use crate::map::CosSet;
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
 use std::ops::Range;
 
 use super::image::Reader;
@@ -77,8 +77,8 @@ pub(super) struct Names {
 /// A name can start directly after a different name, so the profile as one text can hide a
 /// match. Returns `None` when the names and their records have too many bytes.
 pub(super) fn names(profile: &[u8]) -> Option<Names> {
-    let mut found = BTreeSet::new();
-    let mut ends = BTreeSet::new();
+    let mut found = CosSet::new();
+    let mut ends = CosSet::new();
     let mut max_len = MAX_NAMES_LEN;
     let mut table = Reader {
         data: profile,
@@ -121,7 +121,7 @@ pub(super) fn names(profile: &[u8]) -> Option<Names> {
     }
     let mut texts = Vec::new();
     let mut places: Vec<Range<usize>> = Vec::new();
-    for (start, Reverse(end)) in found {
+    for (start, Reverse(end)) in found.into_sorted_vec() {
         let name = Encoding::Utf16Be.decode(profile.get(start..end)?);
         let parts = name.split(|c| is_control(c) || c == char::REPLACEMENT_CHARACTER);
         let parts = parts.filter(|part| !part.is_empty());
@@ -130,7 +130,7 @@ pub(super) fn names(profile: &[u8]) -> Option<Names> {
             places.push(start..end);
         }
     }
-    let starts: BTreeSet<usize> = places.iter().map(|place| place.start).collect();
+    let starts: CosSet<usize> = places.iter().map(|place| place.start).collect();
     ends.extend(places.iter().map(|place| place.end));
     let has_text = |at: usize| {
         let unit = profile.get(at..).and_then(|rest| rest.first_chunk());

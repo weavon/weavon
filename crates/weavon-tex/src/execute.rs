@@ -5,6 +5,7 @@ use crate::error::{Halt, Problem};
 use crate::expand::Place;
 use crate::list::{GroupData, GroupKind, Mode, Part};
 use crate::node::{Atom, Noad};
+use crate::pdf::Random;
 use crate::primitives::{Action, CodeTable, Expand, IntParam, Primitive};
 use crate::ship::Page;
 use crate::store::Scalars;
@@ -96,10 +97,7 @@ impl Engine<'_> {
             Cmd::EndCell => self.end_cell(token),
             Cmd::Primitive(Primitive::Action(action)) => self.run_action(token, action),
             Cmd::Primitive(Primitive::Command(command)) => self.run_command(token, command),
-            Cmd::Primitive(Primitive::PdfMode(_)) => {
-                self.report_token(Problem::NeedsPdfMode, Some(token))?;
-                Err(Halt::PdfMode)
-            }
+            Cmd::Primitive(Primitive::PdfMode(command)) => self.run_pdf_command(token, command),
             cmd if Self::starts_assignment(cmd) => self.run_assignment(token),
             _ => self.report_token(Problem::NotAllowed, Some(token)),
         }
@@ -265,9 +263,11 @@ impl Engine<'_> {
                 self.read_streams.remove(&stream);
             }
             Action::Immediate => self.run_immediate()?,
+            Action::SetRandomSeed => self.pdf.random = Random::new(self.scan_int()?),
+            Action::ResetTimer => {}
             Action::ParTokenName => {
                 if let Some(name) = self.fetch()?.and_then(Token::as_name)
-                    && !self.names.is_font(name)
+                    && !self.names.is_hidden(name)
                 {
                     self.names.par = name;
                 }
@@ -349,7 +349,7 @@ impl Engine<'_> {
             let active = match token.as_name() {
                 Some(name) => match self.spelling(name) {
                     Spelling::Active(ch) => Some(*ch),
-                    Spelling::Control(_) | Spelling::Font(_) => continue,
+                    Spelling::Control(_) | Spelling::Hidden(_) => continue,
                 },
                 None => None,
             };

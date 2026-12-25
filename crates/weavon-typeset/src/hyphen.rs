@@ -1,18 +1,31 @@
 //! Language-aware Liang/Knuth pattern hyphenation.
 //!
-//! The pattern table (`PATTERNS`) stores 11 audited, strictly permissive
+//! The pattern table (`LANGUAGES`) holds 11 audited, strictly permissive
 //! languages from `hyphenation/tex-hyphen` (MIT, BSD-3-Clause, or Kuiken/Knuth
-//! all-permissive notice).
-//! The layout builds each language trie on first use.
+//! all-permissive notice). `build.rs` packs it.
+//! The layout unpacks the trie of a language on first use.
 
 use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::OnceLock;
 
-const PATTERNS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/patterns.bin"));
+use trie::{BORDER, LETTERS, MIN_BEFORE_BREAK, NO_LETTER, Trie, Unpacker};
 
-/// The magic prefix of [`PATTERNS`].
-const MAGIC: &[u8; 4] = b"WVHY";
+pub(crate) mod trie;
+
+/// One language, in the order of [`HyphenLang`].
+struct Language {
+    right_min: u8,
+    /// The letters with the numbers from 27. The numbers 1 to 26 are `a` to `z`.
+    others: &'static str,
+    /// The number of bits in a slot number of the model of the packed trie.
+    size: u32,
+    data: Range<usize>,
+}
+
+include!(concat!(env!("OUT_DIR"), "/patterns.rs"));
+
+const PATTERNS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/patterns.bin"));
 
 /// Minimum core alphabetic character count before automatic hyphenation runs.
 const MIN_WORD_CHARS: usize = 5;
@@ -74,25 +87,6 @@ pub enum HyphenLang {
 }
 
 impl HyphenLang {
-    const COUNT: usize = 11;
-
-    /// Returns the archive key of this language in [`PATTERNS`].
-    const fn code(self) -> &'static str {
-        match self {
-            Self::EnUs => "en-us",
-            Self::EnGb => "en-gb",
-            Self::De => "de",
-            Self::Fr => "fr",
-            Self::Es => "es",
-            Self::It => "it",
-            Self::Pt => "pt",
-            Self::Nl => "nl",
-            Self::Pl => "pl",
-            Self::Da => "da",
-            Self::La => "la",
-        }
-    }
-
     /// Maps a BCP-47 language tag (such as `en`, `en-US`, `en_GB`, `de-DE`,
     /// `fr-CA`) to a supported hyphenation table, or `None` if unsupported.
     pub fn from_bcp47(tag: &str) -> Option<Self> {
@@ -125,34 +119,28 @@ impl HyphenLang {
     }
 }
 
-/// One node in the compact flat Liang pattern trie.
-#[derive(Clone, Copy, Debug, Default)]
-struct TrieNode {
-    edges_start: u32,
-    edges_len: u16,
-    values_start: u32,
-    values_len: u16,
-}
-
-/// Decompressed Liang/Knuth hyphenation automaton for one language.
+/// The unpacked hyphenation patterns of one language.
 pub(crate) struct HyphenTable {
-    nodes: Vec<TrieNode>,
-    edges: Vec<(char, u32)>,
-    values: Vec<(u8, u8)>,
-    exceptions: Vec<(String, Vec<u8>)>,
-    left_min: usize,
+    trie: Trie,
+    others: &'static str,
     right_min: usize,
 }
 
-/// Per-language lazy cache of decompressed tables.
-static TABLES: [OnceLock<Option<Box<HyphenTable>>>; HyphenLang::COUNT] =
-    [const { OnceLock::new() }; HyphenLang::COUNT];
-
-/// Returns the cached hyphenation table for `lang`, decompressing it on first use.
+/// Returns the hyphenation table for `lang` and unpacks it on first use.
 pub(crate) fn table(lang: HyphenLang) -> Option<&'static HyphenTable> {
-    TABLES[lang as usize]
-        .get_or_init(|| load_table(lang.code()).map(Box::new))
-        .as_deref()
+    static TABLES: [OnceLock<Option<HyphenTable>>; LANGUAGES.len()] =
+        [const { OnceLock::new() }; LANGUAGES.len()];
+    let load = || {
+        let language = LANGUAGES.into_iter().nth(lang as usize)?;
+        let data = Unpacker::new(PATTERNS.get(language.data)?);
+        let letters = LETTERS + language.others.chars().count() as u8;
+        Some(HyphenTable {
+            trie: trie::code(data, letters, language.size).0,
+            others: language.others,
+            right_min: language.right_min.into(),
+        })
+    };
+    TABLES.get(lang as usize)?.get_or_init(load).as_ref()
 }
 
 /// Strips soft hyphens (`U+00AD`) from `text` and returns the clean string
@@ -328,310 +316,219 @@ impl HyphenTable {
     fn hyphenate_word(&self, core: &str) -> Vec<usize> {
         // Core must be strictly alphabetic (no internal hyphens, apostrophes,
         // dots, or symbols; compound hyphenated words already break at `-`).
-        let mut char_starts: Vec<usize> = Vec::with_capacity(core.len() + 1);
-        let mut lowered: Vec<char> = Vec::with_capacity(core.len() + 2);
+        let mut char_starts: Vec<usize> = Vec::with_capacity(core.len());
+        let mut letters: Vec<u8> = Vec::with_capacity(core.len() + 2);
         let mut has_lowercase = false;
-        lowered.push('.');
+        letters.push(BORDER);
         for (offset, ch) in core.char_indices() {
             if !ch.is_alphabetic() {
                 return Vec::new();
             }
-            if ch.is_lowercase() {
-                has_lowercase = true;
-            }
+            has_lowercase |= ch.is_lowercase();
             let mut lc = ch.to_lowercase();
-            let Some(first) = lc.next() else {
+            // Skip words whose case folding changes character count (e.g. U+0130).
+            let (Some(first), None) = (lc.next(), lc.next()) else {
                 return Vec::new();
             };
-            // Skip words whose case folding changes character count (e.g. U+0130).
-            if lc.next().is_some() {
-                return Vec::new();
-            }
             char_starts.push(offset);
-            lowered.push(first);
+            letters.push(self.number(first));
         }
+        letters.push(BORDER);
         let word_len = char_starts.len();
-        let left_min = self.left_min.max(2);
-        let right_min = self.right_min.max(2);
-        if !has_lowercase
-            || word_len < MIN_WORD_CHARS.max(left_min + right_min)
-            || word_len > MAX_WORD_CHARS
-        {
+        if !has_lowercase || !(MIN_WORD_CHARS..=MAX_WORD_CHARS).contains(&word_len) {
             return Vec::new();
         }
-        lowered.push('.');
 
-        // Check explicit hyphenation exception dictionary first.
-        let lower_word: String = lowered
-            .get(1..=word_len)
-            .unwrap_or_default()
-            .iter()
-            .collect();
-        if let Ok(idx) = self
-            .exceptions
-            .binary_search_by(|(k, _)| k.as_str().cmp(lower_word.as_str()))
-            && let Some((_, positions)) = self.exceptions.get(idx)
-        {
-            return positions
-                .iter()
-                .filter_map(|&pos| {
-                    let k = usize::from(pos);
-                    (k >= left_min && word_len.saturating_sub(k) >= right_min)
-                        .then(|| char_starts.get(k).copied())
-                        .flatten()
-                })
-                .collect();
-        }
+        // Standard Liang algorithm over `.word.`. The border before the word
+        // moves each place by one.
+        let mut levels = vec![0u8; letters.len()];
+        self.trie.raise_levels(&letters, &mut levels);
+        let places = char_starts.iter().zip(levels.iter().skip(1)).enumerate();
+        places
+            .filter(|&(at, (_, level))| {
+                at >= MIN_BEFORE_BREAK && word_len - at >= self.right_min && level % 2 == 1
+            })
+            .map(|(_, (&start, _))| start)
+            .collect()
+    }
 
-        // Standard Liang algorithm over `.word.`.
-        let mut levels = vec![0u8; lowered.len() + 1];
-        for start in 0..lowered.len() {
-            let mut node_idx = 0usize;
-            for &ch in lowered.get(start..).unwrap_or_default() {
-                let Some(node) = self.nodes.get(node_idx) else {
-                    break;
-                };
-                let e_start = node.edges_start as usize;
-                let e_end = e_start + usize::from(node.edges_len);
-                let Some(slice) = self.edges.get(e_start..e_end) else {
-                    break;
-                };
-                let Ok(found) = slice.binary_search_by_key(&ch, |&(edge_ch, _)| edge_ch) else {
-                    break;
-                };
-                node_idx = slice.get(found).map_or(0, |e| e.1 as usize);
-                let Some(next_node) = self.nodes.get(node_idx) else {
-                    break;
-                };
-                let v_start = next_node.values_start as usize;
-                let v_end = v_start + usize::from(next_node.values_len);
-                for &(rel_pos, level) in self.values.get(v_start..v_end).unwrap_or_default() {
-                    let target = start + usize::from(rel_pos);
-                    if let Some(slot) = levels.get_mut(target)
-                        && level > *slot
-                    {
-                        *slot = level;
-                    }
-                }
+    /// The number of a letter in the patterns. A letter that no pattern has
+    /// gets a number that is in no node.
+    fn number(&self, letter: char) -> u8 {
+        match letter {
+            'a'..='z' => letter as u8 - b'a' + 1,
+            _ => {
+                let mut others = self.others.chars();
+                let at = others.position(|other| other == letter);
+                at.map_or(NO_LETTER, |at| LETTERS + at as u8)
             }
         }
-
-        let mut breaks = Vec::new();
-        let max_k = word_len.saturating_sub(right_min);
-        for k in left_min..=max_k {
-            // `lowered` has a leading '.', so break before char `k` is index `k + 1`.
-            if levels.get(k + 1).is_some_and(|&lvl| lvl % 2 == 1)
-                && let Some(&byte_offset) = char_starts.get(k)
-            {
-                breaks.push(byte_offset);
-            }
-        }
-        breaks
-    }
-}
-
-/// Builder node used transiently while constructing the flat trie.
-#[derive(Default)]
-struct BuildNode {
-    children: Vec<(char, usize)>,
-    values: Vec<(u8, u8)>,
-}
-
-fn language_data(code: &str) -> Option<(usize, usize, Vec<u8>)> {
-    if PATTERNS.get(..4)? != MAGIC || *PATTERNS.get(4)? != 5 {
-        return None;
-    }
-    let header_end = 8 + usize::from(*PATTERNS.get(5)?) * 20;
-    let entry = PATTERNS
-        .get(8..header_end)?
-        .as_chunks::<20>()
-        .0
-        .iter()
-        .find(|entry| {
-            let id = &entry[..8];
-            &id[..id.iter().position(|&b| b == 0).unwrap_or(8)] == code.as_bytes()
-        })?;
-    let offset = u32::from_le_bytes(entry[12..16].try_into().ok()?) as usize;
-    let len = u32::from_le_bytes(entry[16..20].try_into().ok()?) as usize;
-    let stream = PATTERNS.get(offset..offset.checked_add(len)?)?;
-    let data = weavon_core::decompress_bwt(stream)?;
-    Some((usize::from(entry[8]), usize::from(entry[9]), data))
-}
-
-/// Decodes one language entry from [`PATTERNS`] and compiles its trie.
-fn load_table(code: &str) -> Option<HyphenTable> {
-    let (left_min, right_min, raw) = language_data(code)?;
-    let mut builder: Vec<BuildNode> = vec![BuildNode::default()];
-    let mut prev: Vec<u8> = Vec::new();
-    let mut pos = 0usize;
-
-    while let Some(&remove) = raw.get(pos) {
-        pos += 1;
-        if remove == 255 {
-            break;
-        }
-        let rest = raw.get(pos..)?;
-        let len = rest.iter().position(|&b| !(32..255).contains(&b))?;
-        prev.truncate(prev.len().checked_sub(usize::from(remove))?);
-        prev.extend_from_slice(rest.get(..len)?);
-        pos += len;
-        let pat = std::str::from_utf8(&prev).ok()?;
-        insert_pattern(&mut builder, pat);
-    }
-
-    // Decode null-terminated hyphenation exceptions.
-    let mut exceptions: Vec<(String, Vec<u8>)> = Vec::new();
-    while let Some(rest) = raw.get(pos..).filter(|r| !r.is_empty()) {
-        let nul = rest.iter().position(|&b| b == 0)?;
-        let exc = std::str::from_utf8(rest.get(..nul)?).ok()?;
-        pos += nul + 1;
-        let mut word = String::with_capacity(exc.len());
-        let mut breaks = Vec::new();
-        let mut char_idx = 0usize;
-        for ch in exc.chars() {
-            if ch == '-' {
-                if let Ok(idx) = u8::try_from(char_idx) {
-                    breaks.push(idx);
-                }
-            } else {
-                for lc in ch.to_lowercase() {
-                    word.push(lc);
-                    char_idx += 1;
-                }
-            }
-        }
-        if !word.is_empty() {
-            exceptions.push((word, breaks));
-        }
-    }
-    weavon_ast::sort::SortCold::sort_cold_by(exceptions.as_mut_slice(), |a, b| a.0.cmp(&b.0));
-    exceptions.dedup_by(|later, earlier| {
-        if later.0 == earlier.0 {
-            earlier.1 = std::mem::take(&mut later.1);
-            true
-        } else {
-            false
-        }
-    });
-
-    // Flatten the builder trie into contiguous sorted arrays.
-    let mut nodes = Vec::with_capacity(builder.len());
-    let mut edges = Vec::new();
-    let mut values = Vec::new();
-    for mut node in builder {
-        weavon_ast::sort::SortCold::sort_cold_by_key(node.children.as_mut_slice(), |&(ch, _)| ch);
-        let edges_start = u32::try_from(edges.len()).ok()?;
-        let edges_len = u16::try_from(node.children.len()).ok()?;
-        for (ch, target) in node.children {
-            edges.push((ch, u32::try_from(target).ok()?));
-        }
-        let values_start = u32::try_from(values.len()).ok()?;
-        let values_len = u16::try_from(node.values.len()).ok()?;
-        values.extend(node.values);
-        nodes.push(TrieNode {
-            edges_start,
-            edges_len,
-            values_start,
-            values_len,
-        });
-    }
-
-    Some(HyphenTable {
-        nodes,
-        edges,
-        values,
-        exceptions,
-        left_min,
-        right_min,
-    })
-}
-
-/// Inserts a single TeX Liang pattern (e.g. `4m1p`, `.hy3ph`) into `nodes`.
-fn insert_pattern(nodes: &mut Vec<BuildNode>, pat: &str) {
-    let mut node_idx = 0usize;
-    let mut char_pos = 0usize;
-    let mut pending: Vec<(u8, u8)> = Vec::new();
-
-    for ch in pat.chars() {
-        if let Some(digit) = ch.to_digit(10) {
-            if let (Ok(pos), Ok(val)) = (u8::try_from(char_pos), u8::try_from(digit))
-                && val > 0
-            {
-                pending.push((pos, val));
-            }
-            continue;
-        }
-        let next = if let Some(&(_, child)) = nodes
-            .get(node_idx)
-            .and_then(|n| n.children.iter().find(|&&(edge_ch, _)| edge_ch == ch))
-        {
-            child
-        } else {
-            let child = nodes.len();
-            nodes.push(BuildNode::default());
-            if let Some(node) = nodes.get_mut(node_idx) {
-                node.children.push((ch, child));
-            }
-            child
-        };
-        node_idx = next;
-        char_pos += 1;
-    }
-
-    if !pending.is_empty()
-        && let Some(node) = nodes.get_mut(node_idx)
-    {
-        node.values.extend(pending);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+    use std::io::Read as _;
+
     use super::*;
 
-    #[test]
-    fn packed_languages_match_every_source_pattern_and_exception() -> std::io::Result<()> {
-        use std::io::Read as _;
-        let original = include_bytes!("hyphen_data/patterns.bin");
-        assert_eq!(original[5], PATTERNS[5]);
-        for entry in original[8..]
-            .as_chunks::<20>()
-            .0
-            .iter()
-            .take(usize::from(original[5]))
-        {
-            let code = std::str::from_utf8(&entry[..8])
-                .unwrap()
-                .trim_end_matches('\0');
-            let (left, right, data) = language_data(code).unwrap();
-            let mut packed = data.as_slice();
-            assert_eq!(
-                (left, right),
-                (usize::from(entry[8]), usize::from(entry[9]))
-            );
-            let start = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize;
-            let len = u32::from_le_bytes(entry[16..20].try_into().unwrap()) as usize;
-            let mut source = Vec::new();
-            flate2::read::ZlibDecoder::new(&original[start..start + len])
-                .read_to_end(&mut source)?;
-            let mut previous = 0;
-            let mut decoded = Vec::new();
-            while packed[0] != 255 {
-                let prefix = previous - usize::from(packed[0]);
-                decoded.push(u8::try_from(prefix).unwrap());
-                let end = packed[1..]
-                    .iter()
-                    .position(|&b| !(32..255).contains(&b))
-                    .unwrap();
-                decoded.extend_from_slice(&packed[1..1 + end]);
-                decoded.push(0);
-                previous = prefix + end;
-                packed = &packed[1 + end..];
-            }
-            decoded.extend_from_slice(packed);
-            assert_eq!(decoded, source, "{code}");
+    const ALL: [HyphenLang; LANGUAGES.len()] = [
+        HyphenLang::EnUs,
+        HyphenLang::EnGb,
+        HyphenLang::De,
+        HyphenLang::Fr,
+        HyphenLang::Es,
+        HyphenLang::It,
+        HyphenLang::Pt,
+        HyphenLang::Nl,
+        HyphenLang::Pl,
+        HyphenLang::Da,
+        HyphenLang::La,
+    ];
+
+    /// A search in the source patterns, without a trie.
+    struct Source {
+        code: String,
+        right_min: usize,
+        patterns: HashMap<String, Vec<u8>>,
+        exceptions: HashMap<String, Vec<usize>>,
+    }
+
+    impl Source {
+        fn all() -> Vec<Self> {
+            let file = include_bytes!("hyphen_data/patterns.bin");
+            let entries = file[8..].as_chunks::<20>().0.iter();
+            entries
+                .take(file[5].into())
+                .map(|entry| {
+                    let number =
+                        |at: usize| u32::from_le_bytes(entry[at..at + 4].try_into().unwrap());
+                    let (start, len) = (number(12) as usize, number(16) as usize);
+                    let mut raw = Vec::new();
+                    flate2::read::ZlibDecoder::new(&file[start..start + len])
+                        .read_to_end(&mut raw)
+                        .unwrap();
+                    let code = String::from_utf8(entry[..8].to_vec()).unwrap();
+                    assert_eq!(entry[8], 2);
+                    Self::new(code, entry[9].into(), &raw)
+                })
+                .collect()
         }
-        Ok(())
+
+        fn new(code: String, right_min: usize, raw: &[u8]) -> Self {
+            let mut source = Self {
+                code,
+                right_min,
+                patterns: HashMap::new(),
+                exceptions: HashMap::new(),
+            };
+            let mut rest = raw;
+            let mut pattern = Vec::new();
+            while rest[0] != 255 {
+                let end = rest[1..].iter().position(|&byte| byte == 0).unwrap() + 1;
+                pattern.truncate(rest[0].into());
+                pattern.extend_from_slice(&rest[1..end]);
+                rest = &rest[end + 1..];
+                let mut letters = String::new();
+                let mut levels = vec![0];
+                for c in std::str::from_utf8(&pattern).unwrap().chars() {
+                    if let Some(digit) = c.to_digit(10) {
+                        *levels.last_mut().unwrap() = digit as u8;
+                    } else {
+                        letters.push(c);
+                        levels.push(0);
+                    }
+                }
+                source.patterns.insert(letters, levels);
+            }
+            let exceptions = std::str::from_utf8(&rest[1..]).unwrap();
+            for exception in exceptions.split_terminator('\0') {
+                let mut breaks = Vec::new();
+                let mut word = String::new();
+                for part in exception.split_inclusive('-') {
+                    word.push_str(part.trim_end_matches('-'));
+                    if part.ends_with('-') {
+                        breaks.push(word.chars().count());
+                    }
+                }
+                source.exceptions.insert(word, breaks);
+            }
+            source
+        }
+
+        /// The letters before each break of a word in lowercase.
+        fn breaks(&self, word: &str) -> Vec<usize> {
+            let text = format!(".{word}.");
+            let places: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+            let count = places.len() - 2;
+            if !(MIN_WORD_CHARS..=MAX_WORD_CHARS).contains(&count) {
+                return Vec::new();
+            }
+            let mut levels = vec![0; places.len() + 1];
+            for (start, &from) in places.iter().enumerate() {
+                for &to in places[start + 1..].iter().chain([&text.len()]) {
+                    let part = self.patterns.get(&text[from..to]);
+                    for (slot, &level) in levels[start..].iter_mut().zip(part.into_iter().flatten())
+                    {
+                        *slot = level.max(*slot);
+                    }
+                }
+            }
+            let exception = self.exceptions.get(word);
+            (2..=count.saturating_sub(self.right_min))
+                .filter(|&at| match exception {
+                    Some(breaks) => breaks.contains(&at),
+                    None => levels[at + 1] % 2 == 1,
+                })
+                .collect()
+        }
+    }
+
+    #[test]
+    fn packed_patterns_break_words_like_the_source_patterns() {
+        for (lang, source) in ALL.into_iter().zip(Source::all()) {
+            assert_eq!(source.code.trim_end_matches('\0'), lang_code(lang));
+            let mut parts: Vec<&str> = source
+                .patterns
+                .keys()
+                .map(|pattern| pattern.trim_matches('.'))
+                .filter(|part| part.chars().all(char::is_alphabetic))
+                .collect();
+            parts.sort_unstable();
+            let pairs = parts.iter().enumerate().map(|(at, part)| {
+                let other = parts[at * 7919 % parts.len()];
+                format!("{part}{other}")
+            });
+            let words = parts.iter().map(|&part| part.to_owned()).chain(pairs);
+            let words = words.chain(source.exceptions.keys().cloned());
+            let mut with_breaks = 0;
+            for word in words {
+                let starts: Vec<usize> = word.char_indices().map(|(at, _)| at).collect();
+                let expected = source.breaks(&word);
+                let expected: Vec<usize> = expected.into_iter().map(|at| starts[at]).collect();
+                let found = table(lang).unwrap().hyphenate_word(&word);
+                assert_eq!(found, expected, "{word} {lang:?}");
+                with_breaks += usize::from(!found.is_empty());
+            }
+            assert_ne!(with_breaks, 0, "{lang:?}");
+        }
+    }
+
+    fn lang_code(lang: HyphenLang) -> &'static str {
+        match lang {
+            HyphenLang::EnUs => "en-us",
+            HyphenLang::EnGb => "en-gb",
+            HyphenLang::De => "de",
+            HyphenLang::Fr => "fr",
+            HyphenLang::Es => "es",
+            HyphenLang::It => "it",
+            HyphenLang::Pt => "pt",
+            HyphenLang::Nl => "nl",
+            HyphenLang::Pl => "pl",
+            HyphenLang::Da => "da",
+            HyphenLang::La => "la",
+        }
     }
 
     fn hyphenated(word: &str, lang: HyphenLang) -> String {
@@ -727,26 +624,6 @@ mod tests {
         assert!(
             opportunities("typography", &[], Some(HyphenLang::EnUs), Hyphens::Manual).is_empty()
         );
-    }
-
-    #[test]
-    fn all_eleven_language_tables_load_cleanly() {
-        for lang in [
-            HyphenLang::EnUs,
-            HyphenLang::EnGb,
-            HyphenLang::De,
-            HyphenLang::Fr,
-            HyphenLang::Es,
-            HyphenLang::It,
-            HyphenLang::Pt,
-            HyphenLang::Nl,
-            HyphenLang::Pl,
-            HyphenLang::Da,
-            HyphenLang::La,
-        ] {
-            let tbl = table(lang);
-            assert!(tbl.is_some(), "failed to load {lang:?}");
-        }
     }
 
     #[test]

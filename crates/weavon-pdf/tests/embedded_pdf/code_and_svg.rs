@@ -936,3 +936,491 @@ fn hebrew_ltr_paragraph_with_number_and_english_round_trips_in_logical_order() {
         );
     }
 }
+
+#[test]
+fn code_block_id_produces_clickable_pdf_link_destination_and_honors_pre_css() {
+    let mut blocks = vec![
+        Block::Para(vec![link("#code-top", "Jump top")]),
+        Block::Para(vec![link("#code-p2", "Jump page2")]),
+        Block::Para(vec![link("#cell-code", "Jump cell")]),
+        Block::code_block(
+            Attr::new("code-top", vec!["c".into()], vec![]),
+            "int top_val = 42;".into(),
+        ),
+        table_of(
+            vec![vec![para("Col A")], vec![para("Col B")]],
+            vec![vec![
+                vec![Block::code_block(
+                    Attr::new("cell-code", vec![], vec![]),
+                    "cell_call();".into(),
+                )],
+                vec![para("info")],
+            ]],
+        ),
+    ];
+    for i in 0..25 {
+        blocks.push(para(&format!("Filler paragraph {i}")));
+    }
+    let p2_src: String = (0..12)
+        .map(|i| format!("int p2_{i} = {i};"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    blocks.push(Block::code_block(
+        Attr::new("code-p2", vec!["c".into()], vec![]),
+        p2_src.into(),
+    ));
+
+    let document = doc(
+        &[(
+            "pdf-css",
+            meta_text(
+                "body { font-size: 10pt; }\n\
+                 pre, pre code { font-size: 8pt; line-height: 1.2; break-inside: avoid; }",
+            ),
+        )],
+        blocks,
+    );
+    let mut ctx = Context::pure();
+    let pdf = write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
+    check_structure(&pdf);
+    assert!(ctx.diagnostics().is_empty(), "{:?}", codes(&ctx));
+
+    let streams = content_streams(&pdf);
+    assert!(streams.len() >= 2, "expected at least 2 pages");
+    assert!(
+        streams[0].contains("/F5 8 Tf ")
+            && !streams[0].contains("/F5 8.6 Tf ")
+            && !streams[0].contains("/F5 8.28 Tf "),
+        "expected /F5 8 Tf for CSS pre code blocks, got stream 0:\n{}",
+        streams[0]
+    );
+    assert!(
+        streams[1].contains("/F5 8 Tf ") && !streams[1].contains("/F5 8.6 Tf "),
+        "expected /F5 8 Tf on page 2 code block, got stream 1:\n{}",
+        streams[1]
+    );
+
+    let raw = String::from_utf8_lossy(&inflate_streams(&pdf)).into_owned();
+    let objects = parse_pdf_objects(&raw);
+    let catalog = parse_pdf_values(&objects[&1].0);
+    let pages_id = catalog[0].dict_get("Pages").and_then(pdf_ref_id).unwrap();
+    let pages_vals = parse_pdf_values(&objects[&pages_id].0);
+    let PdfVal::Arr(kids) = pages_vals[0].dict_get("Kids").unwrap() else {
+        panic!("Pages /Kids");
+    };
+    let page_objs = parse_indirect_ref_list(kids);
+
+    let mut found_top = false;
+    let mut found_p2 = false;
+    let mut found_cell = false;
+    for (body, _) in objects.values() {
+        if !body.contains("/Subtype /Link") {
+            continue;
+        }
+        let vals = parse_pdf_values(body);
+        let Some(PdfVal::Arr(dest)) = vals[0].dict_get("Dest") else {
+            continue;
+        };
+        let dest_page_obj = dest[0].as_u32().unwrap();
+        assert_eq!(dest[3].as_name(), Some("XYZ"));
+        let dest_x = dest[4].as_f64().unwrap();
+        let dest_y = dest[5].as_f64().unwrap();
+        if body.contains(&utf16_hex("Jump top")) {
+            found_top = true;
+            assert_eq!(dest_page_obj, page_objs[0]);
+            assert!((dest_x - 72.0).abs() < 0.5, "top dest_x={dest_x}");
+        }
+        if body.contains(&utf16_hex("Jump page2")) {
+            found_p2 = true;
+            assert_eq!(
+                dest_page_obj, page_objs[1],
+                "page-2 code block link must point to page 2 ({}), got {dest_page_obj}",
+                page_objs[1]
+            );
+            assert!((dest_x - 72.0).abs() < 0.5, "p2 dest_x={dest_x}");
+            assert!((dest_y - 720.0).abs() < 1.5, "p2 dest_y={dest_y}");
+        }
+        if body.contains(&utf16_hex("Jump cell")) {
+            found_cell = true;
+            assert_eq!(dest_page_obj, page_objs[0]);
+        }
+    }
+    assert!(
+        found_top && found_p2 && found_cell,
+        "expected all 3 link destinations: top={found_top}, p2={found_p2}, cell={found_cell}"
+    );
+}
+
+#[test]
+fn unstyled_code_blocks_produce_deterministic_default_pdf() {
+    let document = doc(
+        &[("title", meta_text("Default Code Blocks"))],
+        vec![
+            header(1, "sec", "Examples"),
+            para("Intro paragraph before code."),
+            Block::code_block(
+                Attr::default(),
+                "plain code line 1\nplain code line 2".into(),
+            ),
+            Block::code_block(
+                Attr::new("", vec!["c".into(), "numberLines".into()], vec![]),
+                "int main(void) {\n    return 0;\n}".into(),
+            ),
+            table_of(
+                vec![vec![para("Snippet")], vec![para("Notes")]],
+                vec![vec![
+                    vec![Block::code_block(Attr::default(), "x += 1;".into())],
+                    vec![para("Unstyled cell code.")],
+                ]],
+            ),
+        ],
+    );
+    let pdf = render(&document);
+    assert!(pdf.starts_with(HEADER));
+    assert_eq!(pdf.len(), 20_122);
+    assert_eq!(
+        weavon_archive::media::sha1_hex(&pdf),
+        "68f24ac1ebbb9c857c3897ad507f2cef1ffc0b05"
+    );
+}
+
+#[test]
+fn pre_per_side_border_and_empty_cell_anchor_emit_expected_pdf_ops() {
+    let border_doc = doc(
+        &[(
+            "pdf-css",
+            meta_text("pre { border-left: 3pt solid #ff0000; }"),
+        )],
+        vec![Block::code_block(Attr::default(), "plain code".into())],
+    );
+    let mut ctx = Context::pure();
+    let border_pdf =
+        write_embedded_pdf(&border_doc, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
+    check_structure(&border_pdf);
+    let border_streams = content_streams(&border_pdf);
+    assert_eq!(border_streams.len(), 1);
+    assert!(
+        border_streams[0].contains("1 0 0 RG 3 w ") && border_streams[0].contains(" l S"),
+        "expected red 3pt left bar stroke in PDF stream:\n{}",
+        border_streams[0]
+    );
+
+    let make_table_doc = |with_ids: bool| {
+        let mut blocks = vec![
+            para("R1"),
+            para("R2"),
+            para("R3"),
+            if with_ids {
+                Block::Para(vec![link("#a0", "R4")])
+            } else {
+                para("R4")
+            },
+        ];
+        let rows: Vec<Vec<Vec<Block>>> = (0..6)
+            .map(|i| {
+                let attr = if with_ids {
+                    Attr::new(format!("a{i}"), vec![], vec![])
+                } else {
+                    Attr::default()
+                };
+                vec![vec![para("x"), Block::div(attr, vec![])], vec![para("y")]]
+            })
+            .collect();
+        blocks.push(table_of(vec![], rows));
+        doc(
+            &[(
+                "pdf-css",
+                meta_text(
+                    "@page { size: 400pt 320pt; margin: 40pt; } table { break-inside: avoid; }",
+                ),
+            )],
+            blocks,
+        )
+    };
+    let pdf_with = render(&make_table_doc(true));
+    let pdf_without = render(&make_table_doc(false));
+    check_structure(&pdf_with);
+    let streams_with = content_streams(&pdf_with);
+    let streams_without = content_streams(&pdf_without);
+    assert_eq!(streams_without.len(), 1);
+    assert_eq!(
+        streams_with.len(),
+        1,
+        "table with empty anchored divs must stay on one page"
+    );
+    let rect_heights = |stream: &str| -> Vec<String> {
+        stream
+            .lines()
+            .filter(|line| line.ends_with(" re S"))
+            .filter_map(|line| line.split_whitespace().nth(9).map(str::to_owned))
+            .collect()
+    };
+    assert_eq!(
+        rect_heights(&streams_with[0]),
+        rect_heights(&streams_without[0]),
+        "cell heights with anchored empty divs must match cell heights without ids"
+    );
+    let raw = String::from_utf8_lossy(&inflate_streams(&pdf_with)).into_owned();
+    assert!(
+        raw.contains("/Subtype /Link") && raw.contains("/XYZ"),
+        "expected resolved link annotation for #a0"
+    );
+}
+
+#[test]
+fn table_cell_empty_para_and_inline_anchor_keep_line_positions() {
+    let render_cell = |blocks: Vec<Block>| {
+        let tbl = table_of(vec![], vec![vec![blocks], vec![vec![para("next")]]]);
+        let document = doc(&[], vec![tbl, Block::Para(vec![link("#k", "Jump")])]);
+        render(&document)
+    };
+    let y_of = |stream: &str, needle: &str| {
+        text_xy(stream, &format!("({needle}) Tj"))
+            .unwrap_or_else(|| panic!("{needle} not found in stream:\n{stream}"))
+            .1
+    };
+
+    let two_lines = content_streams(&render_cell(vec![para("x"), para("z")]));
+    let single_step = y_of(&two_lines[0], "x") - y_of(&two_lines[0], "z");
+
+    let empty_para_pdf = render_cell(vec![para("x"), Block::Para(Vec::new()), para("z")]);
+    let empty_streams = content_streams(&empty_para_pdf);
+    let empty_drop = y_of(&empty_streams[0], "x") - y_of(&empty_streams[0], "z");
+    assert!(
+        (empty_drop - 2.0 * single_step).abs() < 0.05,
+        "empty Para must advance z by two lines (expected ~{}, got {empty_drop})",
+        2.0 * single_step
+    );
+
+    let anchor_para_pdf = render_cell(vec![
+        para("x"),
+        Block::Para(vec![Inline::span(
+            Attr::new("k", vec![], vec![]),
+            Vec::new(),
+        )]),
+        para("z"),
+    ]);
+    let anchor_streams = content_streams(&anchor_para_pdf);
+    let anchor_drop = y_of(&anchor_streams[0], "x") - y_of(&anchor_streams[0], "z");
+    assert!(
+        (anchor_drop - 2.0 * single_step).abs() < 0.05,
+        "inline-anchor-only Para must advance z by two lines (expected ~{}, got {anchor_drop})",
+        2.0 * single_step
+    );
+    let raw = String::from_utf8_lossy(&inflate_streams(&anchor_para_pdf)).into_owned();
+    assert!(
+        raw.contains("/Subtype /Link") && raw.contains("/XYZ"),
+        "expected resolved link annotation for #k"
+    );
+}
+
+#[test]
+fn word_cell_bookmark_only_para_keeps_line_and_leading_blank() {
+    use std::sync::Arc;
+    use weavon_scene::tree::{PandocCell, Slot, TreePath};
+    use weavon_scene::{
+        self as scene, Attach, DocSettings, Family, Length, LineSpacing, NonEmpty, ParaFormat,
+        ParaPiece, Paragraph, PositiveLength, Run, RunFormat, RunKind, SceneBuilder, Section,
+        SectionKind, WordSection,
+    };
+
+    enum CellItem<'a> {
+        Text(&'a str),
+        Empty,
+        Bookmark(&'a str),
+        EmptyDiv(&'a str),
+        NestedEmptyDiv(&'a str, &'a str),
+    }
+
+    let render_word_cell = |items: &[CellItem<'_>]| {
+        let mut b = SceneBuilder::new(Family::Docx, DocSettings::default(), 1 << 24);
+        let mut pf = ParaFormat::default();
+        pf.line = LineSpacing::Exact {
+            length: PositiveLength::new(Length::points(20)).unwrap(),
+        };
+        let mut rf = RunFormat::default();
+        rf.size = PositiveLength::new(Length::points(10)).unwrap();
+        let rf_id = b.run_format(rf).unwrap();
+        let pf_id = b.para_format(pf).unwrap();
+
+        let table_path = TreePath::top(0);
+        let cells = vec![scene::Cell::new(0, 0), scene::Cell::new(1, 0)];
+        let rows = vec![scene::Row::default(), scene::Row::default()];
+        let table = scene::Table::new(
+            vec![Length::points(300)],
+            rows,
+            cells,
+            scene::TableFormat::default(),
+        )
+        .unwrap();
+        let body = b.body();
+        let (table_id, stories) = b.table(body, table).unwrap();
+        b.attach(table_path.clone(), Attach::Table { table: table_id })
+            .unwrap();
+        b.attach_cell(table_path.clone(), PandocCell::new(0, 0), 0)
+            .unwrap();
+        b.attach_cell(table_path.clone(), PandocCell::new(1, 0), 1)
+            .unwrap();
+
+        let mut content = Vec::new();
+        for item in items {
+            match item {
+                CellItem::Empty => {
+                    let p = Paragraph::new(pf_id, rf_id);
+                    b.para(stories[0], p).unwrap();
+                }
+                CellItem::Text(text) => {
+                    let mut p = Paragraph::new(pf_id, rf_id);
+                    p.runs = vec![Run::new(
+                        RunKind::Text {
+                            text: (*text).into(),
+                        },
+                        rf_id,
+                    )];
+                    let id = b.para(stories[0], p).unwrap();
+                    let slot = Slot::Cell { row: 0, col: 0 };
+                    let path = table_path.clone().child(slot, content.len() as u32);
+                    let pieces = NonEmpty::one(ParaPiece::new(id, 0..1));
+                    b.attach(path, Attach::Paras { pieces }).unwrap();
+                    content.push(para(text));
+                }
+                CellItem::Bookmark(name) => {
+                    let p = Paragraph::new(pf_id, rf_id);
+                    let id = b.para(stories[0], p).unwrap();
+                    let slot = Slot::Cell { row: 0, col: 0 };
+                    let path = table_path.clone().child(slot, content.len() as u32);
+                    let pieces = NonEmpty::one(ParaPiece::new(id, 0..0));
+                    b.attach(path, Attach::Paras { pieces }).unwrap();
+                    content.push(Block::Para(vec![Inline::span(
+                        Attr::new(*name, vec![], vec![]),
+                        Vec::new(),
+                    )]));
+                }
+                CellItem::EmptyDiv(id) => {
+                    content.push(Block::div(Attr::new(*id, vec![], vec![]), Vec::new()));
+                }
+                CellItem::NestedEmptyDiv(outer, inner) => {
+                    content.push(Block::div(
+                        Attr::new(*outer, vec![], vec![]),
+                        vec![Block::div(Attr::new(*inner, vec![], vec![]), Vec::new())],
+                    ));
+                }
+            }
+        }
+
+        let mut next_p = Paragraph::new(pf_id, rf_id);
+        next_p.runs = vec![Run::new(
+            RunKind::Text {
+                text: "next".into(),
+            },
+            rf_id,
+        )];
+        let next_id = b.para(stories[1], next_p).unwrap();
+        let next_slot = Slot::Cell { row: 1, col: 0 };
+        let next_path = table_path.clone().child(next_slot, 0);
+        b.attach(
+            next_path,
+            Attach::Paras {
+                pieces: NonEmpty::one(ParaPiece::new(next_id, 0..1)),
+            },
+        )
+        .unwrap();
+
+        let tbl = table_of(vec![content], vec![vec![vec![para("next")]]]);
+        let mut link_p = Paragraph::new(pf_id, rf_id);
+        link_p.runs = vec![Run::new(RunKind::Text { text: "L".into() }, rf_id)];
+        let link_id = b.para(body, link_p).unwrap();
+        b.attach(
+            TreePath::top(1),
+            Attach::Paras {
+                pieces: NonEmpty::one(ParaPiece::new(link_id, 0..1)),
+            },
+        )
+        .unwrap();
+        let section = Section::new(SectionKind::Word {
+            section: Box::new(WordSection::default()),
+        });
+        b.end_section(section).unwrap();
+
+        let document = doc(&[], vec![tbl, Block::Para(vec![link("#bma", "L")])]);
+        let mut ctx = Context::pure();
+        ctx.set_compat_mode(CompatMode::Native);
+        ctx.scene = Some(Arc::new(b.finish(&document).scene));
+        write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut ctx).unwrap()
+    };
+
+    let y_of = |stream: &str, needle: &str| {
+        text_xy(stream, &format!("({needle}) Tj"))
+            .unwrap_or_else(|| panic!("{needle} not found in stream:\n{stream}"))
+            .1
+    };
+
+    let bm_mid_pdf = render_word_cell(&[
+        CellItem::Text("x"),
+        CellItem::Bookmark("bma"),
+        CellItem::Text("z"),
+    ]);
+    let bm_mid = content_streams(&bm_mid_pdf);
+    let drop_xz = y_of(&bm_mid[0], "x") - y_of(&bm_mid[0], "z");
+    assert!(
+        (drop_xz - 40.0).abs() < 0.05,
+        "bookmark-only Para between x and z must keep its 20pt line (got drop {drop_xz})"
+    );
+    let drop_z_next = y_of(&bm_mid[0], "z") - y_of(&bm_mid[0], "next");
+    assert!(
+        (drop_z_next - 20.0).abs() < 0.05,
+        "next row after z must sit 20pt below z (got {drop_z_next})"
+    );
+
+    let bm_lead_pdf = render_word_cell(&[CellItem::Bookmark("bma"), CellItem::Text("x")]);
+    let plain_pdf = render_word_cell(&[CellItem::Text("x")]);
+    let bm_lead = content_streams(&bm_lead_pdf);
+    let plain = content_streams(&plain_pdf);
+    let lead_shift = y_of(&plain[0], "x") - y_of(&bm_lead[0], "x");
+    assert!(
+        (lead_shift - 20.0).abs() < 0.05,
+        "leading bookmark-only Para must push x down by 20pt (got {lead_shift})"
+    );
+
+    let empty_before_bm_pdf = render_word_cell(&[
+        CellItem::Text("x"),
+        CellItem::Empty,
+        CellItem::Bookmark("bma"),
+        CellItem::Text("z"),
+    ]);
+    let empty_before_bm = content_streams(&empty_before_bm_pdf);
+    let drop_empty_bm = y_of(&empty_before_bm[0], "x") - y_of(&empty_before_bm[0], "z");
+    assert!(
+        (drop_empty_bm - 60.0).abs() < 0.05,
+        "empty Para before bookmark-only Para must keep both blank lines (got {drop_empty_bm})"
+    );
+
+    let div_mid_pdf = render_word_cell(&[
+        CellItem::Text("x"),
+        CellItem::EmptyDiv("bma"),
+        CellItem::Text("z"),
+    ]);
+    let div_mid = content_streams(&div_mid_pdf);
+    let div_drop = y_of(&div_mid[0], "x") - y_of(&div_mid[0], "z");
+    assert!(
+        (div_drop - 20.0).abs() < 0.05,
+        "empty anchored Div in Word cell must not add a blank line (got {div_drop})"
+    );
+    let div_raw = String::from_utf8_lossy(&inflate_streams(&div_mid_pdf)).into_owned();
+    assert!(
+        div_raw.contains("/Subtype /Link") && div_raw.contains("/XYZ"),
+        "expected resolved link annotation for empty Div anchor in Word cell"
+    );
+
+    let nested_div_pdf = render_word_cell(&[
+        CellItem::Text("x"),
+        CellItem::NestedEmptyDiv("bma", "bmb"),
+        CellItem::Text("z"),
+    ]);
+    let nested_div = content_streams(&nested_div_pdf);
+    let nested_drop = y_of(&nested_div[0], "x") - y_of(&nested_div[0], "z");
+    assert!(
+        (nested_drop - 20.0).abs() < 0.05,
+        "nested empty anchored Divs in Word cell must not add a blank line (got {nested_drop})"
+    );
+}

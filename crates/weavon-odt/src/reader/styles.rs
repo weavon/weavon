@@ -1,9 +1,9 @@
 //! ODF style table: paragraph styles, text styles, and list styles.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use weavon_archive::xml::XmlElement;
-use weavon_ast::{ListNumberDelim, ListNumberStyle};
+use weavon_ast::{ListNumberDelim, ListNumberStyle, SortCold as _};
 use weavon_core::Context;
 
 use crate::CrateResult as Result;
@@ -92,8 +92,9 @@ pub(super) enum ListLevelKind {
     },
 }
 
-/// The levels of a `<text:list-style>`, by their 1-based `text:level`.
-type ListStyle = BTreeMap<usize, ListLevelKind>;
+/// The levels of a `<text:list-style>`, in the order of their 1-based
+/// `text:level`.
+type ListStyle = Vec<(usize, ListLevelKind)>;
 
 /// Collected named and automatic styles for an ODF document.
 #[derive(Debug, Clone, Default)]
@@ -262,10 +263,8 @@ impl StyleTable {
         level: usize,
     ) -> Option<ListLevelKind> {
         let levels = self.list_styles.get(list_style_name)?;
-        let nearest = levels.range(..=level).next_back();
-        nearest
-            .or_else(|| levels.first_key_value())
-            .map(|(_, kind)| *kind)
+        let above = levels.partition_point(|(known, _)| *known <= level);
+        levels.get(above.saturating_sub(1)).map(|(_, kind)| *kind)
     }
 }
 
@@ -290,7 +289,7 @@ fn parse_style_def(el: &XmlElement) -> StyleDef {
         } else if is_el(child, STYLE, "paragraph-properties") {
             if let Some(margin) = child.attr(FO, "margin-left") {
                 if let Some(percent) = margin.trim().strip_suffix('%') {
-                    let percent = percent.trim().parse::<f64>().ok();
+                    let percent = weavon_data::parse_f64(percent.trim());
                     margin_percent = percent.filter(|p| p.is_finite()).or(margin_percent);
                 } else {
                     margin_mm = parse_length_mm(margin).or(margin_mm);
@@ -347,7 +346,7 @@ fn parse_text_props(el: &XmlElement, props: &mut TextProps) {
         let w = weight.trim();
         if w.eq_ignore_ascii_case("bold") {
             props.bold = true;
-        } else if let Ok(num) = w.parse::<u32>()
+        } else if let Some(num) = weavon_data::parse_u32(w)
             && num >= 600
         {
             props.bold = true;
@@ -378,7 +377,7 @@ fn parse_text_props(el: &XmlElement, props: &mut TextProps) {
         } else if first.eq_ignore_ascii_case("sub") {
             props.vertical = Some(VerticalPos::Sub);
         } else if let Some(num_str) = first.strip_suffix('%')
-            && let Ok(v) = num_str.parse::<f64>()
+            && let Some(v) = weavon_data::parse_f64(num_str)
             && v.is_finite()
         {
             if v > 0.0 {
@@ -401,10 +400,10 @@ fn parse_list_style(el: &XmlElement) -> ListStyle {
         else {
             continue;
         };
-        if is_el(child, TEXT, "list-level-style-bullet")
+        let kind = if is_el(child, TEXT, "list-level-style-bullet")
             || is_el(child, TEXT, "list-level-style-image")
         {
-            levels.insert(level, ListLevelKind::Bullet);
+            ListLevelKind::Bullet
         } else if is_el(child, TEXT, "list-level-style-number") {
             let start = child
                 .attr(TEXT, "start-value")
@@ -426,16 +425,24 @@ fn parse_list_style(el: &XmlElement) -> ListStyle {
                 ("(", ")") => ListNumberDelim::TwoParens,
                 _ => ListNumberDelim::DefaultDelim,
             };
-            levels.insert(
-                level,
-                ListLevelKind::Number {
-                    start,
-                    style,
-                    delim,
-                },
-            );
-        }
+            ListLevelKind::Number {
+                start,
+                style,
+                delim,
+            }
+        } else {
+            continue;
+        };
+        levels.push((level, kind));
     }
+    levels.sort_cold_by_key(|(level, _)| *level);
+    levels.dedup_by(|later, earlier| {
+        let same = later.0 == earlier.0;
+        if same {
+            *earlier = *later;
+        }
+        same
+    });
     levels
 }
 

@@ -114,9 +114,9 @@ pub(super) fn scan_audit_content_stream(
             Ok(Some(tok)) => tok,
             Ok(None) => break,
             Err(err) => {
-                surface.incomplete_reasons.push(join_text!(
+                surface.incomplete_reasons.push(say!(
+                    "{}: content stream tokenization failed or exceeded limit: {}",
                     loc_prefix,
-                    ": content stream tokenization failed or exceeded limit: ",
                     err
                 ));
                 break;
@@ -137,9 +137,9 @@ pub(super) fn scan_audit_content_stream(
                     }
                 }
                 Err(err) => {
-                    surface.incomplete_reasons.push(join_text!(
+                    surface.incomplete_reasons.push(say!(
+                        "{}: content stream operand parse failed: {}",
                         loc_prefix,
-                        ": content stream operand parse failed: ",
                         err
                     ));
                     break;
@@ -216,20 +216,18 @@ pub(super) fn audit_resources_recursive(
 ) {
     *nodes_seen += 1;
     if *nodes_seen > MAX_RESOURCE_NODES {
-        surface.incomplete_reasons.push(join_text!(
+        surface.incomplete_reasons.push(say!(
+            "{}: resource audit exceeded {}-node limit",
             loc_prefix,
-            ": resource audit exceeded ",
-            MAX_RESOURCE_NODES,
-            "-node limit"
+            MAX_RESOURCE_NODES
         ));
         return;
     }
     if depth > MAX_XOBJECT_DEPTH {
-        surface.incomplete_reasons.push(join_text!(
+        surface.incomplete_reasons.push(say!(
+            "{}: Form XObject recursion exceeded {}-level limit",
             loc_prefix,
-            ": Form XObject recursion exceeded ",
-            MAX_XOBJECT_DEPTH,
-            "-level limit"
+            MAX_XOBJECT_DEPTH
         ));
         return;
     }
@@ -249,16 +247,19 @@ pub(super) fn audit_resources_recursive(
                         collect_marked_dict_strings(doc, &prop_dict, &prop_loc, surface);
                     }
                     Ok(_) => {}
-                    Err(err) => surface.incomplete_reasons.push(format!(
-                        "{loc_prefix}:prop-{prop_name}: could not resolve property dict: {err}"
+                    Err(err) => surface.incomplete_reasons.push(say!(
+                        "{}:prop-{}: could not resolve property dict: {}",
+                        loc_prefix,
+                        prop_name,
+                        err
                     )),
                 }
             }
         }
         Ok(_) => {}
-        Err(err) => surface.incomplete_reasons.push(join_text!(
+        Err(err) => surface.incomplete_reasons.push(say!(
+            "{}: could not resolve /Properties: {}",
             loc_prefix,
-            ": could not resolve /Properties: ",
             err
         )),
     }
@@ -276,9 +277,9 @@ pub(super) fn audit_resources_recursive(
                 let resolved = match doc.resolve(val) {
                     Ok(obj) => obj,
                     Err(err) => {
-                        surface.incomplete_reasons.push(join_text!(
+                        surface.incomplete_reasons.push(say!(
+                            "{}: could not resolve XObject: {}",
                             xobj_loc,
-                            ": could not resolve XObject: ",
                             err
                         ));
                         continue;
@@ -297,9 +298,9 @@ pub(super) fn audit_resources_recursive(
                             Some(Ok(jpeg)) => surface
                                 .embedded_jpegs
                                 .push((join_text!(loc_prefix, ":image-", name), jpeg)),
-                            Some(Err(reason)) => surface.incomplete_reasons.push(join_text!(
+                            Some(Err(reason)) => surface.incomplete_reasons.push(say!(
+                                "{}: the JPEG data does not decode: {}",
                                 xobj_loc,
-                                ": the JPEG data does not decode: ",
                                 reason
                             )),
                             None => {}
@@ -318,28 +319,17 @@ pub(super) fn audit_resources_recursive(
                             &join_text!(xobj_loc, ":xmp"),
                             surface,
                         );
-                        match doc.decode_stream(&stream) {
-                            Ok(Ok(form_bytes)) => {
+                        match doc.data(&stream, ": Form XObject stream ") {
+                            Ok(form_bytes) => {
                                 let form_text =
                                     scan_audit_content_stream(doc, &form_bytes, &xobj_loc, surface);
                                 if !form_text.trim().is_empty() {
                                     surface.raw_stream_texts.push((page_num, form_text));
                                 }
                             }
-                            Ok(Err(msg)) => {
-                                surface.incomplete_reasons.push(join_text!(
-                                    xobj_loc,
-                                    ": Form XObject stream decode failed: ",
-                                    msg
-                                ));
-                            }
-                            Err(err) => {
-                                surface.incomplete_reasons.push(join_text!(
-                                    xobj_loc,
-                                    ": Form XObject stream budget error: ",
-                                    err
-                                ));
-                            }
+                            Err(reason) => surface
+                                .incomplete_reasons
+                                .push([xobj_loc.as_str(), &reason].concat()),
                         }
                         match doc.lookup(&stream.dict, "Resources") {
                             Ok(Object::Dict(sub_res)) => {
@@ -356,9 +346,9 @@ pub(super) fn audit_resources_recursive(
                                 );
                             }
                             Ok(_) => {}
-                            Err(err) => surface.incomplete_reasons.push(join_text!(
+                            Err(err) => surface.incomplete_reasons.push(say!(
+                                "{}: could not resolve Form /Resources: {}",
                                 xobj_loc,
-                                ": could not resolve Form /Resources: ",
                                 err
                             )),
                         }
@@ -368,9 +358,9 @@ pub(super) fn audit_resources_recursive(
             }
         }
         Ok(_) => {}
-        Err(err) => surface.incomplete_reasons.push(join_text!(
+        Err(err) => surface.incomplete_reasons.push(say!(
+            "{}: could not resolve /XObject: {}",
             loc_prefix,
-            ": could not resolve /XObject: ",
             err
         )),
     }
@@ -399,24 +389,18 @@ pub fn extract_pdf_audit_surface(bytes: &[u8]) -> Result<PdfAuditSurface> {
     // Inspect Catalog `/Metadata` XMP stream and fail closed if present but undecodable.
     match doc.lookup(&catalog, "Metadata") {
         Ok(Object::Null) => {}
-        Ok(Object::Stream(stream)) => match doc.decode_stream(&stream) {
-            Ok(Ok(decoded)) => match decode_xmp_text(&decoded) {
+        Ok(Object::Stream(stream)) => match doc.data(&stream, "pdf:xmp: catalog /Metadata ") {
+            Ok(decoded) => match decode_xmp_text(&decoded) {
                 Some(xml) => surface.xmp_metadata = Some(xml),
-                None => surface.incomplete_reasons.push(
-                    "pdf:xmp: catalog /Metadata stream is not valid UTF-8 or UTF-16".to_owned(),
-                ),
+                None => surface.incomplete_reasons.push(say!(
+                    "pdf:xmp: catalog /Metadata stream is not valid UTF-8 or UTF-16"
+                )),
             },
-            Ok(Err(msg)) => surface.incomplete_reasons.push(join_text!(
-                "pdf:xmp: catalog /Metadata decode failed: ",
-                msg
-            )),
-            Err(err) => surface
-                .incomplete_reasons
-                .push(join_text!("pdf:xmp: catalog /Metadata budget error: ", err)),
+            Err(reason) => surface.incomplete_reasons.push(reason),
         },
         Ok(_) => {}
-        Err(err) => surface.incomplete_reasons.push(join_text!(
-            "pdf:xmp: could not resolve catalog /Metadata: ",
+        Err(err) => surface.incomplete_reasons.push(say!(
+            "pdf:xmp: could not resolve catalog /Metadata: {}",
             err
         )),
     }
@@ -443,21 +427,22 @@ pub fn extract_pdf_audit_surface(bytes: &[u8]) -> Result<PdfAuditSurface> {
         let page_prefix = join_text!("pdf:page-", page_num);
         let interpreted = content::interpret(&mut doc, &mut cache, &mut budget, page)?;
         if interpreted.skipped_streams > 0 {
-            surface.incomplete_reasons.push(format!(
-                "{page_prefix}: content interpreter skipped {} undecodable stream(s)",
+            surface.incomplete_reasons.push(say!(
+                "{}: content interpreter skipped {} undecodable stream(s)",
+                page_prefix,
                 interpreted.skipped_streams
             ));
         }
         if interpreted.truncated {
-            surface.incomplete_reasons.push(join_text!(
-                page_prefix,
-                ": content interpreter was truncated by page work limit"
+            surface.incomplete_reasons.push(say!(
+                "{}: content interpreter was truncated by page work limit",
+                page_prefix
             ));
         }
         if budget.exhausted {
-            surface.incomplete_reasons.push(join_text!(
-                page_prefix,
-                ": document content audit budget was exhausted"
+            surface.incomplete_reasons.push(say!(
+                "{}: document content audit budget was exhausted",
+                page_prefix
             ));
         }
         let page_text = join_interpreted_runs(&interpreted.runs);
@@ -483,8 +468,9 @@ pub fn extract_pdf_audit_surface(bytes: &[u8]) -> Result<PdfAuditSurface> {
         {
             for (aidx, annot) in annots.iter().enumerate() {
                 let Ok(resolved) = doc.resolve(annot) else {
-                    surface.incomplete_reasons.push(format!(
-                        "{page_prefix}:annot-{}: could not resolve annotation",
+                    surface.incomplete_reasons.push(say!(
+                        "{}:annot-{}: could not resolve annotation",
+                        page_prefix,
                         aidx + 1
                     ));
                     continue;
@@ -537,8 +523,9 @@ pub fn extract_pdf_audit_surface(bytes: &[u8]) -> Result<PdfAuditSurface> {
         while let Some(item) = stack.pop() {
             nodes += 1;
             if nodes > MAX_STRUCT_NODES {
-                surface.incomplete_reasons.push(format!(
-                    "pdf:struct: structure tree traversal exceeded {MAX_STRUCT_NODES}-node limit"
+                surface.incomplete_reasons.push(say!(
+                    "pdf:struct: structure tree traversal exceeded {}-node limit",
+                    MAX_STRUCT_NODES
                 ));
                 break;
             }
@@ -550,8 +537,8 @@ pub fn extract_pdf_audit_surface(bytes: &[u8]) -> Result<PdfAuditSurface> {
             let resolved = match doc.resolve(&item) {
                 Ok(obj) => obj,
                 Err(err) => {
-                    surface.incomplete_reasons.push(join_text!(
-                        "pdf:struct: could not resolve structure tree node: ",
+                    surface.incomplete_reasons.push(say!(
+                        "pdf:struct: could not resolve structure tree node: {}",
                         err
                     ));
                     continue;
@@ -596,8 +583,8 @@ fn add_hidden(surface: &mut PdfAuditSurface, bytes: &[u8]) {
     let audit = match hidden_audit(bytes) {
         Ok(audit) => audit,
         Err(error) => {
-            return surface.incomplete_reasons.push(join_text!(
-                "pdf:hidden: the objects of the file could not be read: ",
+            return surface.incomplete_reasons.push(say!(
+                "pdf:hidden: the objects of the file could not be read: {}",
                 error
             ));
         }
@@ -619,7 +606,7 @@ fn add_hidden(surface: &mut PdfAuditSurface, bytes: &[u8]) {
     for (r, packet) in audit.packets {
         let location = join_text!("pdf:object-", r.num, ":xmp");
         let Some(xml) = decode_xmp_text(&packet) else {
-            let reason = join_text!(location, ": the metadata is not valid UTF-8 or UTF-16");
+            let reason = say!("{}: the metadata is not valid UTF-8 or UTF-16", location);
             surface.incomplete_reasons.push(reason);
             continue;
         };
@@ -630,14 +617,14 @@ fn add_hidden(surface: &mut PdfAuditSurface, bytes: &[u8]) {
     let text = audit.text;
     surface.hidden_texts = text.texts;
     for (objects, reason) in [
-        (text.unchecked, "does not decode or parse"),
+        (text.unchecked, cold!("does not decode or parse")),
         (
             text.binary_files,
-            "is an attached file that is not text, so its content is not checked",
+            cold!("is an attached file that is not text, so its content is not checked"),
         ),
     ] {
         for r in objects {
-            let reason = join_text!("pdf:hidden: object ", r.num, " ", reason);
+            let reason = say!("pdf:hidden: object {} {}", r.num, reason);
             surface.incomplete_reasons.push(reason);
         }
     }

@@ -6,7 +6,6 @@ use crate::encoding::{BaseEncoding, glyph_text};
 use crate::error::{Result, skip_damage};
 use crate::object::{Dict, Object};
 use crate::overlay::Overlay;
-use crate::sort::insert_all;
 
 /// A font of the standard 14 fonts that a viewer has without a font file
 /// (ISO 32000-1, 9.6.2.2).
@@ -102,7 +101,7 @@ enum Codes {
     Unicode(Unicode),
     /// Two-byte glyph IDs of the `Identity-H` encoding, with the glyph of
     /// each character.
-    Glyphs(BTreeMap<char, u16>),
+    Glyphs(Vec<(char, u16)>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -176,9 +175,7 @@ impl Font {
         descent: f64,
     ) -> Font {
         Font {
-            codes: Codes::Glyphs(insert_all(
-                glyphs.iter().map(|(&c, &(glyph, _))| (c, glyph)),
-            )),
+            codes: Codes::Glyphs(glyphs.iter().map(|(&c, &(glyph, _))| (c, glyph)).collect()),
             to_unicode: None,
             widths: Widths::Cid {
                 ranges: glyphs
@@ -279,7 +276,10 @@ impl Font {
         let mut out = Vec::with_capacity(text.len());
         for c in text.chars() {
             match &self.codes {
-                Codes::Glyphs(glyphs) => out.extend(glyphs.get(&c)?.to_be_bytes()),
+                Codes::Glyphs(glyphs) => {
+                    let index = glyphs.binary_search_by_key(&c, |&(ch, _)| ch).ok()?;
+                    out.extend(glyphs[index].1.to_be_bytes());
+                }
                 _ => out.push(self.code(c)?),
             }
         }

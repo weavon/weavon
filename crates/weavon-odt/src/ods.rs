@@ -6,6 +6,7 @@ use weavon_core::Context;
 use weavon_core::locator::{Cell, ColNo, RowNo};
 
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use crate::ns::{OFFICE, TABLE, TEXT};
 
 type Cells = Vec<(Cell, String)>;
@@ -182,7 +183,7 @@ pub(crate) fn placed<'a>(
             } else if axis.items.contains(&name) {
                 let count = element
                     .attr(TABLE, axis.repeat)
-                    .and_then(|count| count.trim().parse().ok())
+                    .and_then(|count| weavon_data::parse_u32(count.trim()))
                     .unwrap_or(1)
                     .clamp(1, axis.last);
                 let places = next..next.saturating_add(count).min(axis.last + 1);
@@ -232,5 +233,5 @@ pub(crate) fn cell_text(cell: &XmlElement) -> String {
 }
 
 fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    text.split_whitespace().gather().join(" ")
 }

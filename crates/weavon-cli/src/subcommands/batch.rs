@@ -844,7 +844,10 @@ fn emit_book_target(
         })?;
     }
 
-    let syntax_definitions = load_book_syntax_definitions(target, config, &mut ctx)?;
+    let mut syntax_definitions = load_book_syntax_definitions(target, config, &mut ctx)?;
+    if !syntax_definitions.is_empty() && !crate::convert::doc_has_classified_code(&doc) {
+        syntax_definitions.clear();
+    }
 
     let bytes = match FormatId::from_name(format) {
         Some(FormatId::Pdf) => {

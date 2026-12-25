@@ -61,7 +61,7 @@ impl Eqn {
             }
             Exp::Frac { num, den, line } => {
                 let operator = if *line { "over" } else { "/" };
-                format!("{} {operator} {}", self.argument(num), self.argument(den))
+                [&*self.argument(num), operator, &*self.argument(den)].join(" ")
             }
             Exp::Sqrt(body) => weavon_ast::join_text!("sqrt ", self.argument(body)),
             Exp::Root(body, index) => weavon_ast::join_text!(
@@ -73,16 +73,17 @@ impl Eqn {
             Exp::Fenced { open, body, close } => {
                 let open = open.as_deref().unwrap_or("\"\"");
                 let close = close.as_deref().unwrap_or("\"\"");
-                format!("left {open} {} right {close}", self.list(body))
+                ["left", open, &*self.list(body), "right", close].join(" ")
             }
             Exp::Middle(text) => quote(text),
             Exp::Accent { body, mark } => {
                 let operator = if mark.under { "from" } else { "to" };
-                format!(
-                    "{} {operator} {}",
-                    self.argument(body),
-                    symbol(accent_char(mark.mathml))
-                )
+                [
+                    &*self.argument(body),
+                    operator,
+                    &*symbol(accent_char(mark.mathml)),
+                ]
+                .join(" ")
             }
             Exp::Space(space) => weavon_ast::match_name! { space.width.as_str(),
                 "0.167em" => "^".into(),
@@ -118,7 +119,7 @@ impl Eqn {
                         _ => return body,
                     }
                 };
-                format!("{open}{body}{close}")
+                [open, &body, close].concat()
             }
             Exp::Limits(body)
             | Exp::Sized(_, body)
@@ -172,13 +173,14 @@ impl Eqn {
             sup = None;
         }
         let (lower, upper) = if stacked {
-            ("from", "to")
+            (" from ", " to ")
         } else {
-            ("sub", "sup")
+            (" sub ", " sup ")
         };
         for (operator, value) in [(lower, sub), (upper, sup)] {
             if let Some(exp) = value {
-                let _ = write!(output, " {operator} {}", self.argument(exp));
+                output.push_str(operator);
+                output.push_str(&self.argument(exp));
             }
         }
         output.push_str(&"'".repeat(primes));
@@ -196,11 +198,11 @@ impl Eqn {
         let mut output = String::from("matrix{\n");
         for column in 0..count {
             let align = match super::render::column_alignment(aligns, column, rows) {
-                "left" => 'l',
-                "right" => 'r',
-                _ => 'c',
+                "left" => "lcol{ ",
+                "right" => "rcol{ ",
+                _ => "ccol{ ",
             };
-            let _ = write!(output, "{align}col{{ ");
+            output.push_str(align);
             for (index, cell) in rows.iter().filter_map(|row| row.get(column)).enumerate() {
                 if index > 0 {
                     output.push_str(" above ");
@@ -229,7 +231,7 @@ fn group(text: &str) -> String {
     if text.is_empty() {
         "{\"\"}".into()
     } else {
-        format!("{{{text}}}")
+        weavon_ast::join_text!("{", text, "}")
     }
 }
 

@@ -17,6 +17,32 @@ use crate::regex::{self, AddressMap, DEADLINE_STEPS};
 pub trait SyntaxLookup {
     /// Looks up a syntax definition by full name.
     fn get(&self, name: &str) -> Option<&Syntax>;
+
+    /// Looks up a context in `syntax` by name (empty name selects the starting
+    /// context), decoding lazily when `syntax` is a lazy built-in definition.
+    fn context<'a>(&'a self, syntax: &'a Syntax, name: &str) -> Option<&'a Context> {
+        lookup_context(syntax, name)
+    }
+
+    /// True when `syntax` is the registry's own resolved definition for
+    /// `syntax.name`, allowing same-syntax targets to resolve directly from
+    /// `syntax` without another registry lookup.
+    fn is_own(&self, syntax: &Syntax) -> bool {
+        self.get(&syntax.name)
+            .is_some_and(|own| std::ptr::eq(own, syntax))
+    }
+
+    /// True when this registry has no overlays and embedded cross-syntax start
+    /// masks apply.
+    fn uses_embedded_cross_masks(&self) -> bool {
+        false
+    }
+
+    /// Conservative `(ascii_mask, allow_non_ascii)` start bytes for a cross-syntax
+    /// `IncludeRules` target when [`Self::uses_embedded_cross_masks`] is true.
+    fn cross_include_mask(&self, _syntax: &str, _context: &str) -> Option<(u128, bool)> {
+        None
+    }
 }
 pub use crate::regex::RegexHooks;
 use crate::syntax::{Context, ContextName, ContextSwitch, Syntax};
@@ -25,12 +51,9 @@ use crate::token::{SourceLine, Token, TokenType};
 mod fast_tokens;
 mod frames;
 mod matchers;
-mod rule_index;
 mod rules;
-mod static_prefix;
 
 use frames::{Captures, Frame, FrameStack};
-pub use static_prefix::Prefix2;
 
 /// The limit of steps without progress (skylighting `loopLimit`). After it,
 /// the rest of the line gets the attribute of the current context.
@@ -234,13 +257,13 @@ impl<'s> SliceSessionCore<'s> {
         let (start, own) = match self.last_syntax {
             Some((ptr, start, own)) if ptr == syntax_ptr => (start, own),
             _ => {
-                let start = lookup_context(syntax, &syntax.starting_context).ok_or_else(|| {
-                    HighlightError::Failed("No starting context specified".into())
-                })?;
-                let own = self
+                let start = self
                     .registry
-                    .get(&syntax.name)
-                    .filter(|own| std::ptr::eq(*own, syntax));
+                    .context(syntax, &syntax.starting_context)
+                    .ok_or_else(|| {
+                        HighlightError::Failed("No starting context specified".into())
+                    })?;
+                let own = self.registry.is_own(syntax).then_some(syntax);
                 self.last_syntax = Some((syntax_ptr, start, own));
                 (start, own)
             }
@@ -463,6 +486,7 @@ pub struct EngineCheck {
 
 pub struct Tokenizer<'s, 'l> {
     registry: &'s dyn SyntaxLookup,
+    uses_embedded_cross_masks: bool,
     hooks: RegexHooks,
     /// The syntax of the call when the registry holds it under its name:
     /// most targets are in it, and it needs no registry lookup.
@@ -521,11 +545,10 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         text: &'l str,
         max_depth: usize,
     ) -> Result<Self, String> {
-        let start = lookup_context(syntax, &syntax.starting_context)
+        let start = registry
+            .context(syntax, &syntax.starting_context)
             .ok_or_else(|| "No starting context specified".to_string())?;
-        let own = registry
-            .get(&syntax.name)
-            .filter(|own| std::ptr::eq(*own, syntax));
+        let own = registry.is_own(syntax).then_some(syntax);
         Ok(Self::new_resolved(
             registry, hooks, start, own, text, max_depth,
         ))
@@ -541,6 +564,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
     ) -> Self {
         Tokenizer {
             registry,
+            uses_embedded_cross_masks: registry.uses_embedded_cross_masks(),
             hooks,
             own,
             stack: FrameStack::with_root(Frame::new(start)),
@@ -608,13 +632,12 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
 
     fn run_lines(&mut self, text: &'l str) -> Result<Vec<SourceLine>, HighlightError> {
         let mut pieces = Vec::new();
-        lines(text)
-            .enumerate()
-            .map(|(i, line)| {
-                self.scan_line(line, i + 1, &mut pieces)?;
-                Ok(normalize_inner(line, &pieces))
-            })
-            .collect()
+        let mut out = Vec::new();
+        for (i, line) in lines(text).enumerate() {
+            self.scan_line(line, i + 1, &mut pieces)?;
+            out.push(normalize_inner(line, &pieces));
+        }
+        Ok(out)
     }
 
     #[inline(always)]
@@ -706,6 +729,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
     /// `handleEmptyLine` and `checkLineEnd`: applies the switches of each
     /// new top context until the stack stays the same or a context has no
     /// switches, at most `LOOP_LIMIT` times.
+    #[inline(never)]
     fn switch_until_stable(
         &mut self,
         pick: fn(&Context) -> &Vec<ContextSwitch>,
@@ -769,6 +793,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
 
     /// The context of a target name. The cache key is the address of the
     /// name, which lives as long as the registry.
+    #[inline]
     fn target(&mut self, target: &'s ContextName) -> Option<&'s Context> {
         let key = std::ptr::from_ref(target);
         if let Some(&(k, context)) = self.targets.first()
@@ -776,18 +801,32 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         {
             return Some(context);
         }
-        if let Some(&(_, context)) = self.targets.iter().find(|(k, _)| *k == key) {
+        for &(k, context) in &self.targets {
+            if k == key {
+                return Some(context);
+            }
+        }
+        if !self.more_targets.is_empty()
+            && let Some(&context) = self.more_targets.get(&key)
+        {
             return Some(context);
         }
-        if let Some(&context) = self.more_targets.get(&key) {
-            return Some(context);
-        }
+        self.resolve_target_cold(target, key)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn resolve_target_cold(
+        &mut self,
+        target: &'s ContextName,
+        key: *const ContextName,
+    ) -> Option<&'s Context> {
         let (syn, name) = target;
         let syntax = match self.own {
             Some(own) if own.name == *syn => Some(own),
             _ => self.registry.get(syn),
         };
-        let context = syntax.and_then(|s| lookup_context(s, name))?;
+        let context = syntax.and_then(|s| self.registry.context(s, name))?;
         if self.targets.len() < LISTED_TARGETS {
             self.targets.push((key, context));
         } else {

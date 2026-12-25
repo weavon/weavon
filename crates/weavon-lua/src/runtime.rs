@@ -7,7 +7,7 @@ use weavon_ast::slicing::CellExt as _;
 
 use crate::peek::{Peek, PeekError};
 use crate::push;
-use mlua::{HookTriggers, Lua, LuaOptions, StdLib, VmState};
+use mlua::{Lua, LuaOptions, StdLib};
 use weavon_core::{CancelToken, Error};
 
 /// How much of the Lua standard library a script gets.
@@ -89,7 +89,7 @@ impl RuntimeLimits {
 }
 
 /// The number of VM instructions between two checks of the budget.
-const HOOK_INTERVAL: u32 = 1000;
+const HOOK_INTERVAL: std::ffi::c_int = 1000;
 
 /// The message of the error that stops a script at the instruction limit.
 pub const INSTRUCTION_LIMIT_MESSAGE: &str = "the script reached the Lua instruction limit";
@@ -106,10 +106,11 @@ pub const CANCELLED_MESSAGE: &str = "The conversion was cancelled.";
 /// Shared preemption, instruction-budget, and fatal-error control block for
 /// one Lua state.
 ///
-/// Stored both in `lua.app_data` (for Rust hooks, `LuaRuntime::set_interrupt`,
-/// and fatal OS errors) and in Lua's registry via `crate::bridge::install_control`
-/// so instrumented C loops in Lua (`lstrlib.c`, `ltablib.c`) and LPeg (`lpvm.c`,
-/// `lpcap.c`) poll the exact same state across the main thread and coroutines.
+/// Stored both in `lua.app_data` (for `LuaRuntime::set_interrupt` and fatal OS
+/// errors) and in the C state of Lua via `crate::bridge::install_control` so the
+/// instruction hook and instrumented C loops in Lua (`lstrlib.c`, `ltablib.c`) and
+/// LPeg (`lpvm.c`, `lpcap.c`) poll the exact same state across the main thread and
+/// coroutines.
 pub(crate) struct VmControl {
     deadline: Cell<Option<Instant>>,
     cancel: RefCell<Option<CancelToken>>,
@@ -384,7 +385,7 @@ impl LuaRuntime {
         }
         control.set_max_instructions(limits.max_instructions);
         if limits.max_instructions.is_some() {
-            set_instruction_hook(&lua, Rc::clone(&control))?;
+            set_instruction_hook(&lua)?;
         }
         let host_hook = Cell::new(crate::bridge::hook_state(&lua));
         Ok(LuaRuntime {
@@ -429,8 +430,7 @@ impl LuaRuntime {
             return Ok(());
         }
         if !self.hooked.get() {
-            set_instruction_hook(&self.lua, Rc::clone(&self.control))
-                .map_err(|error| script_error(&error))?;
+            set_instruction_hook(&self.lua).map_err(|error| script_error(&error))?;
             self.hooked.set(true);
             self.host_hook.set(crate::bridge::hook_state(&self.lua));
         }
@@ -445,6 +445,11 @@ impl LuaRuntime {
     /// Returns the `mlua` handle of the state.
     pub fn lua(&self) -> &Lua {
         &self.lua
+    }
+
+    /// Returns the message of the limit, deadline, or cancellation that stopped this state.
+    pub(crate) fn stop(&self) -> Option<&'static str> {
+        self.control.stopped.get()
     }
 
     /// Returns `true` when this state stopped on a limit, deadline, cancel, or fatal error.
@@ -536,24 +541,16 @@ fn full_state() -> Lua {
     unsafe { Lua::unsafe_new_with(StdLib::ALL, LuaOptions::default()) }
 }
 
-/// Stops the state when `control` reports an exhausted instruction budget,
+/// Stops the state when its `VmControl` reports an exhausted instruction budget,
 /// passed deadline, cancellation, or fatal error.
 ///
-/// Once `control` records a stop, `weavon_is_stopped(L)` causes `luaG_errormsg`,
+/// Once it records a stop, `weavon_is_stopped(L)` causes `luaG_errormsg`,
 /// `luaF_close`, `finishpcall`, and `lcorolib.c` to unwind directly to the host
 /// without invoking `xpcall` message handlers, `__close` metamethods, or letting
 /// `pcall`/`coroutine.resume` swallow the stop. Neither this hook nor
 /// `weavon_poll_interrupt` ever calls `lua_sethook` on the running thread.
-fn set_instruction_hook(lua: &Lua, control: Rc<VmControl>) -> Peek<()> {
-    Ok(lua.set_global_hook(
-        HookTriggers::new().every_nth_instruction(HOOK_INTERVAL),
-        move |_lua, _debug| {
-            if let Some(message) = control.tick(u64::from(HOOK_INTERVAL)) {
-                return Err(mlua::Error::runtime(message));
-            }
-            Ok(VmState::Continue)
-        },
-    )?)
+fn set_instruction_hook(lua: &Lua) -> Peek<()> {
+    crate::bridge::set_host_hook(lua, HOOK_INTERVAL)
 }
 
 /// Checks whether `lua` has already recorded a terminal stop or fatal error.

@@ -17,33 +17,92 @@ pub(crate) fn is_google_docs_page(input: &str, tokens: &CompactTokens) -> bool {
     has_marker_element(input, tokens) && is_google_docs_html(input)
 }
 
+const WIDE_SPAN_LEN: usize = u32::MAX as usize;
+
+fn contains_lst_kix(bytes: &[u8]) -> bool {
+    let mut i = 0;
+    while i + 8 <= bytes.len() {
+        if bytes[i] == b'l' && bytes[i + 7] == b'_' && &bytes[i..i + 8] == b"lst-kix_" {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 fn has_marker_element(input: &str, tokens: &CompactTokens) -> bool {
-    let mut opens = tokens
-        .tokens
-        .iter()
-        .filter(|token| token.kind() == CompactKind::Open);
-    opens.any(|token| {
-        let name = tokens.resolve(input, token.text);
-        name.eq_ignore_ascii_case("style")
-            || tokens.raw_attrs(token.attr_range()).iter().any(|attr| {
-                let value = tokens.resolve(input, attr.value);
-                match tokens.resolve(input, attr.key).len() {
-                    2 => value.starts_with("docs-internal-guid-"),
-                    5 => {
-                        value.as_bytes().contains(&b'_') && value.contains("lst-kix_")
-                            || name.eq_ignore_ascii_case("body") && value.contains("doc-content")
+    for token in &tokens.tokens {
+        if token.kind() != CompactKind::Open {
+            continue;
+        }
+        let tlen = token.text.len();
+        if (tlen == 5 || tlen == WIDE_SPAN_LEN)
+            && tokens
+                .resolve(input, token.text)
+                .eq_ignore_ascii_case("style")
+        {
+            return true;
+        }
+        let raw = tokens.raw_attrs(token.attr_range());
+        if raw.is_empty() {
+            continue;
+        }
+        let is_four = tlen == 4 || tlen == WIDE_SPAN_LEN;
+        for attr in raw {
+            let klen = attr.key.len();
+            if klen != 2 && klen != 5 && klen != 7 && klen != WIDE_SPAN_LEN {
+                continue;
+            }
+            let vlen = attr.value.len();
+            if vlen < 8 {
+                continue;
+            }
+            let key = tokens.resolve(input, attr.key);
+            match key.len() {
+                2 if vlen >= 19 && key.eq_ignore_ascii_case("id") => {
+                    if tokens
+                        .resolve(input, attr.value)
+                        .starts_with("docs-internal-guid-")
+                    {
+                        return true;
                     }
-                    7 if name.eq_ignore_ascii_case("meta") => {
-                        value.trim().eq_ignore_ascii_case(UTF8_CONTENT)
-                    }
-                    _ => false,
                 }
-            })
-    })
+                5 if key.eq_ignore_ascii_case("class") => {
+                    let val = tokens.resolve(input, attr.value);
+                    if contains_lst_kix(val.as_bytes())
+                        || (is_four
+                            && val.contains("doc-content")
+                            && tokens
+                                .resolve(input, token.text)
+                                .eq_ignore_ascii_case("body"))
+                    {
+                        return true;
+                    }
+                }
+                7 if is_four
+                    && vlen >= UTF8_CONTENT.len()
+                    && key.eq_ignore_ascii_case("content")
+                    && tokens
+                        .resolve(input, token.text)
+                        .eq_ignore_ascii_case("meta")
+                    && tokens
+                        .resolve(input, attr.value)
+                        .trim()
+                        .eq_ignore_ascii_case(UTF8_CONTENT) =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 const UTF8_CONTENT: &str = "text/html; charset=utf-8";
 
+#[cold]
+#[inline(never)]
 fn has_marker_text(input: &str) -> bool {
     let bytes = input.as_bytes();
     let around = |index: usize, before: &[u8], after: &[u8]| {

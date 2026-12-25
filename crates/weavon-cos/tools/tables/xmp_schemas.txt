@@ -1,0 +1,33 @@
+# One line for each XMP schema that a packet can use, with the usual prefix,
+# the namespace, and the property names. A type with `=` applies to its name
+# and to each name after it. A name with no type is not a predefined property.
+#
+# Type codes: `B` unordered array, `S` ordered array, `A` alternative array
+# of the next type, `L` language alternative array, `t` free text, `o` text
+# that redaction must not change in part, `i` integer, `r` real number,
+# `b` Boolean, `d` date, `m` MIME type, `x` path, `g` coordinate,
+# `l` conformance level, digit/`C`/`D` structure from xmp_structures.txt,
+# and `!` has no value.
+x adobe:ns:meta/ xmpmeta xapmeta xmptk
+xml http://www.w3.org/XML/1998/namespace lang space
+rdf http://www.w3.org/1999/02/22-rdf-syntax-ns# RDF Description Alt Seq Bag li about parseType resource
+pdfaExtension http://www.aiim.org/pdfa/ns/extension/ schemas
+pdfaSchema http://www.aiim.org/pdfa/ns/schema# schema namespaceURI prefix property valueType
+pdfaProperty http://www.aiim.org/pdfa/ns/property# name valueType category description
+pdfaType http://www.aiim.org/pdfa/ns/type# type namespaceURI prefix description field
+pdfaField http://www.aiim.org/pdfa/ns/field# name valueType description
+pdfuaid http://www.aiim.org/pdfua/ns/id/ part
+pdfaid http://www.aiim.org/pdfa/ns/id/ i=part l=conformance o=amd corr
+dc http://purl.org/dc/elements/1.1/ Bt=contributor publisher relation subject type Bo=language St=creator Sd=date L=description rights title m=format t=coverage identifier source
+pdf http://ns.adobe.com/pdf/1.3/ t=Keywords Producer o=PDFVersion
+xmp http://ns.adobe.com/xap/1.0/ Bo=Advisory Bt=Identifier o=BaseURL t=CreatorTool Label Nickname d=CreateDate MetadataDate ModifyDate r=Rating A7=Thumbnails
+xmpRights http://ns.adobe.com/xap/1.0/rights/ o=Certificate WebStatement b=Marked Bt=Owner L=UsageTerms
+xmpMM http://ns.adobe.com/xap/1.0/mm/ 4=DerivedFrom ManagedFrom RenditionOf o=DocumentID InstanceID LastURL ManageTo ManageUI Manager ManagerVariant RenditionClass RenditionParams VersionID i=SaveID S6=History S5=Versions
+xmpBJ http://ns.adobe.com/xap/1.0/bj/ B1=JobRef
+xmpTPg http://ns.adobe.com/xap/1.0/t/pg/ 2=MaxPageSize i=NPages B3=Fonts S0=Colorants St=PlateNames
+xmpDM http://ns.adobe.com/xmp/1.0/DynamicMedia/ t=absPeakAudioFilePath album altTapeName artist composer copyright engineer genre instrument logComment relativePeakAudioFilePath scene shotLocation shotName tapeName o=audioChannelType audioCompressor audioSampleType fileDataRate key pullDown scaleType speakerPlacement stretchMode timeSignature videoAlphaMode videoColorSpace videoCompressor videoFieldOrder videoFrameRate videoPixelAspectRatio videoPixelDepth d=audioModDate metadataModDate releaseDate shotDate videoModDate i=audioSampleRate trackNumber r=numberOfBeats tempo b=loop videoAlphaUnityIsTransparent B!=contributedMedia S!=markers
+photoshop http://ns.adobe.com/photoshop/1.0/ t=AuthorsPosition CaptionWriter Category City Country Credit Headline Instructions Source State TransmissionReference Bt=SupplementalCategories d=DateCreated i=Urgency
+crs http://ns.adobe.com/camera-raw-settings/1.0/ t=CameraProfile RawFileName ToneCurveName o=Version WhiteBalance So=ToneCurve r=CropTop CropLeft CropBottom CropRight CropAngle CropWidth CropHeight Exposure i=BlueHue BlueSaturation Brightness ChromaticAberrationB ChromaticAberrationR ColorNoiseReduction Contrast CropUnits GreenHue GreenSaturation LuminanceSmoothing RedHue RedSaturation Saturation Shadows ShadowTint Sharpness Temperature Tint VignetteAmount VignetteMidpoint b=AutoBrightness AutoContrast AutoExposure AutoShadows HasCrop HasSettings
+tiff http://ns.adobe.com/tiff/1.0/ t=Make Model Software Artist L=Copyright ImageDescription d=DateTime o=XResolution YResolution i=ImageWidth ImageLength Compression PhotometricInterpretation Orientation SamplesPerPixel PlanarConfiguration YCbCrPositioning ResolutionUnit Si=BitsPerSample YCbCrSubSampling TransferFunction So=WhitePoint PrimaryChromaticities YCbCrCoefficients ReferenceBlackWhite
+exif http://ns.adobe.com/exif/1.0/ L=UserComment t=RelatedSoundFile SpectralSensitivity GPSSatellites GPSProcessingMethod GPSAreaInformation o=ExifVersion FlashpixVersion CompressedBitsPerPixel ExposureTime FNumber ShutterSpeedValue ApertureValue BrightnessValue ExposureBiasValue MaxApertureValue SubjectDistance FocalLength FlashEnergy FocalPlaneXResolution FocalPlaneYResolution ExposureIndex DigitalZoomRatio ImageUniqueID GPSVersionID GPSAltitude GPSStatus GPSMeasureMode GPSDOP GPSSpeedRef GPSSpeed GPSTrackRef GPSTrack GPSImgDirectionRef GPSImgDirection GPSMapDatum GPSDestBearingRef GPSDestBearing GPSDestDistanceRef GPSDestDistance d=DateTimeOriginal DateTimeDigitized GPSTimeStamp g=GPSLatitude GPSLongitude GPSDestLatitude GPSDestLongitude i=ColorSpace PixelXDimension PixelYDimension ExposureProgram MeteringMode LightSource FocalPlaneResolutionUnit SensingMethod FileSource SceneType CustomRendered ExposureMode WhiteBalance FocalLengthIn35mmFilm SceneCaptureType GainControl Contrast Saturation Sharpness SubjectDistanceRange GPSAltitudeRef GPSDifferential Si=ComponentsConfiguration ISOSpeedRatings SubjectArea SubjectLocation 8=OECF SpatialFrequencyResponse 9=Flash C=CFAPattern D=DeviceSettingDescription
+aux http://ns.adobe.com/exif/1.0/aux/ t=Lens o=SerialNumber

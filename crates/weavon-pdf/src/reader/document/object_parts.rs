@@ -69,7 +69,7 @@ impl ObjectParts {
         match parser.lexer.next()? {
             Some(Token::DictOpen) => scan.dictionary(parser),
             Some(token) => scan.value(parser, token, 0).map(|_| Object::Null),
-            None => Err(parse_error("unexpected end of data")),
+            None => Err(parse_error(note!("unexpected end of data"))),
         }
     }
 }

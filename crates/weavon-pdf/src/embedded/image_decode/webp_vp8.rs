@@ -24,7 +24,7 @@ struct BoolDec<'a> {
 impl<'a> BoolDec<'a> {
     fn new(data: &'a [u8]) -> Result<Self, Failure> {
         if data.len() < 2 {
-            return skip("truncated VP8 bool stream");
+            return skip(note!("truncated VP8 bool stream"));
         }
         let value = (u32::from(data[0]) << 8) | u32::from(data[1]);
         Ok(BoolDec {
@@ -99,15 +99,15 @@ pub(super) fn decode_vp8_lossy(
     has_alpha: bool,
 ) -> Result<(u32, u32, Vec<u8>), Failure> {
     if bytes.len() < 10 {
-        return skip("truncated VP8 frame header");
+        return skip(note!("truncated VP8 frame header"));
     }
     let tag = u32::from(bytes[0]) | (u32::from(bytes[1]) << 8) | (u32::from(bytes[2]) << 16);
     if (tag & 1) != 0 {
-        return skip("VP8 inter-frame is not supported in still WebP");
+        return skip(note!("VP8 inter-frame is not supported in still WebP"));
     }
     let part0_len = (tag >> 5) as usize;
     if bytes[3] != 0x9D || bytes[4] != 0x01 || bytes[5] != 0x2A {
-        return skip("invalid VP8 keyframe start code");
+        return skip(note!("invalid VP8 keyframe start code"));
     }
     let width = u32::from(u16::from_le_bytes([bytes[6], bytes[7]]) & 0x3FFF);
     let height = u32::from(u16::from_le_bytes([bytes[8], bytes[9]]) & 0x3FFF);
@@ -137,7 +137,7 @@ pub(super) fn decode_vp8_lossy(
     let part0_end = 10usize
         .checked_add(part0_len)
         .filter(|&e| e <= bytes.len())
-        .ok_or_else(|| skip_str("truncated VP8 partition 0".to_owned()))?;
+        .ok_or_else(|| skip_str(say!("truncated VP8 partition 0")))?;
 
     let mut hdr = BoolDec::new(&bytes[10..part0_end])?;
     let header = read_vp8_frame_header(&mut hdr);
@@ -146,7 +146,7 @@ pub(super) fn decode_vp8_lossy(
     // Token partitions.
     let mut part_start = part0_end + (num_parts - 1) * 3;
     if part_start > bytes.len() {
-        return skip("truncated VP8 token partition table");
+        return skip(note!("truncated VP8 token partition table"));
     }
     let mut parts = Vec::with_capacity(num_parts);
     for i in 0..num_parts {
@@ -824,6 +824,20 @@ fn vp8_predict_8x8(plane: &mut [u8], stride: usize, x0: usize, y0: usize, mode: 
     vp8_predict_block(plane, stride, x0, y0, 8, mode);
 }
 
+/// The pixels of a block in each mode from `B_VE_PRED` to `B_HU_PRED` (RFC 6386,
+/// 12.3). A positive number is the place of the middle one of three pixels of
+/// the edge. Another number is the negative place of the first one of two pixels.
+const VP8_DIRECTIONS: [[i8; 16]; 8] = [
+    [6, 7, 8, 9, 6, 7, 8, 9, 6, 7, 8, 9, 6, 7, 8, 9],
+    [4, 4, 4, 4, 3, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1],
+    [7, 8, 9, 10, 8, 9, 10, 11, 9, 10, 11, 12, 10, 11, 12, 13],
+    [5, 6, 7, 8, 4, 5, 6, 7, 3, 4, 5, 6, 2, 3, 4, 5],
+    [-5, -6, -7, -8, 5, 6, 7, 8, 3, -5, -6, -7, 2, 5, 6, 7],
+    [-6, -7, -8, -9, 7, 8, 9, 10, -7, -8, -9, 11, 8, 9, 10, 12],
+    [-4, 5, 6, 7, -3, 4, -4, 5, -2, 3, -3, 4, -1, 2, -2, 3],
+    [-3, 3, -2, 2, -2, 2, -1, 1, -1, 1, 0, 0, 0, 0, 0, 0],
+];
+
 fn vp8_predict_4x4(
     plane: &mut [u8],
     stride: usize,
@@ -860,137 +874,30 @@ fn vp8_predict_4x4(
     } else {
         127
     };
-    let avg2_u8 = |x: u8, y: u8| ((u16::from(x) + u16::from(y) + 1) >> 1) as u8;
-    let avg3_u8 =
-        |x: u8, y: u8, z: u8| ((u16::from(x) + 2 * u16::from(y) + u16::from(z) + 2) >> 2) as u8;
-
     let mut blk = [[0u8; 4]; 4];
-    match mode {
-        0 => {
-            let sum: u16 = a[..4].iter().chain(&l).map(|&v| u16::from(v)).sum();
-            let dc = ((sum + 4) >> 3) as u8;
-            blk = [[dc; 4]; 4];
-        }
-        1 => {
-            for r in 0..4 {
-                for c in 0..4 {
-                    blk[r][c] =
-                        (i32::from(l[r]) + i32::from(a[c]) - i32::from(p)).clamp(0, 255) as u8;
-                }
+    if mode == 0 {
+        let sum: u16 = a[..4].iter().chain(&l).map(|&v| u16::from(v)).sum();
+        blk = [[((sum + 4) >> 3) as u8; 4]; 4];
+    } else if mode == 1 {
+        for (row, left) in blk.iter_mut().zip(l) {
+            for (cell, above) in row.iter_mut().zip(a) {
+                *cell = (i32::from(left) + i32::from(above) - i32::from(p)).clamp(0, 255) as u8;
             }
         }
-        2 => {
-            let v = [
-                avg3_u8(p, a[0], a[1]),
-                avg3_u8(a[0], a[1], a[2]),
-                avg3_u8(a[1], a[2], a[3]),
-                avg3_u8(a[2], a[3], a[4]),
-            ];
-            blk = [v; 4];
-        }
-        3 => {
-            let h = [
-                avg3_u8(p, l[0], l[1]),
-                avg3_u8(l[0], l[1], l[2]),
-                avg3_u8(l[1], l[2], l[3]),
-                avg3_u8(l[2], l[3], l[3]),
-            ];
-            for r in 0..4 {
-                blk[r] = [h[r]; 4];
-            }
-        }
-        4 => {
-            let d = [
-                avg3_u8(a[0], a[1], a[2]),
-                avg3_u8(a[1], a[2], a[3]),
-                avg3_u8(a[2], a[3], a[4]),
-                avg3_u8(a[3], a[4], a[5]),
-                avg3_u8(a[4], a[5], a[6]),
-                avg3_u8(a[5], a[6], a[7]),
-                avg3_u8(a[6], a[7], a[7]),
-            ];
-            for (r, row) in blk.iter_mut().enumerate() {
-                row.copy_from_slice(&d[r..r + 4]);
-            }
-        }
-        5 => {
-            let e = [l[3], l[2], l[1], l[0], p, a[0], a[1], a[2], a[3]];
-            for (r, row) in blk.iter_mut().enumerate() {
-                for (c, cell) in row.iter_mut().enumerate() {
-                    let k = 3 + c - r;
-                    *cell = avg3_u8(e.copy_at(k), e[k + 1], e.copy_at(k + 2));
-                }
-            }
-        }
-        6 => {
-            let e = [l[3], l[2], l[1], l[0], p, a[0], a[1], a[2], a[3]];
-            blk[0][0] = avg2_u8(p, a[0]);
-            blk[0][1] = avg2_u8(a[0], a[1]);
-            blk[0][2] = avg2_u8(a[1], a[2]);
-            blk[0][3] = avg2_u8(a[2], a[3]);
-            blk[1][0] = avg3_u8(l[0], p, a[0]);
-            blk[1][1] = avg3_u8(p, a[0], a[1]);
-            blk[1][2] = avg3_u8(a[0], a[1], a[2]);
-            blk[1][3] = avg3_u8(a[1], a[2], a[3]);
-            blk[2][0] = avg3_u8(e[1], e[2], e[3]);
-            blk[2][1] = blk[0][0];
-            blk[2][2] = blk[0][1];
-            blk[2][3] = blk[0][2];
-            blk[3][0] = avg3_u8(e[0], e[1], e[2]);
-            blk[3][1] = blk[1][0];
-            blk[3][2] = blk[1][1];
-            blk[3][3] = blk[1][2];
-        }
-        7 => {
-            blk[0][0] = avg2_u8(a[0], a[1]);
-            blk[0][1] = avg2_u8(a[1], a[2]);
-            blk[0][2] = avg2_u8(a[2], a[3]);
-            blk[0][3] = avg2_u8(a[3], a[4]);
-            blk[1][0] = avg3_u8(a[0], a[1], a[2]);
-            blk[1][1] = avg3_u8(a[1], a[2], a[3]);
-            blk[1][2] = avg3_u8(a[2], a[3], a[4]);
-            blk[1][3] = avg3_u8(a[3], a[4], a[5]);
-            blk[2][0] = blk[0][1];
-            blk[2][1] = blk[0][2];
-            blk[2][2] = blk[0][3];
-            blk[2][3] = avg3_u8(a[4], a[5], a[6]);
-            blk[3][0] = blk[1][1];
-            blk[3][1] = blk[1][2];
-            blk[3][2] = blk[1][3];
-            blk[3][3] = avg3_u8(a[5], a[6], a[7]);
-        }
-        8 => {
-            blk[0][0] = avg2_u8(l[0], p);
-            blk[0][1] = avg3_u8(l[0], p, a[0]);
-            blk[0][2] = avg3_u8(p, a[0], a[1]);
-            blk[0][3] = avg3_u8(a[0], a[1], a[2]);
-            blk[1][0] = avg2_u8(l[1], l[0]);
-            blk[1][1] = avg3_u8(l[1], l[0], p);
-            blk[1][2] = blk[0][0];
-            blk[1][3] = blk[0][1];
-            blk[2][0] = avg2_u8(l[2], l[1]);
-            blk[2][1] = avg3_u8(l[2], l[1], l[0]);
-            blk[2][2] = blk[1][0];
-            blk[2][3] = blk[1][1];
-            blk[3][0] = avg2_u8(l[3], l[2]);
-            blk[3][1] = avg3_u8(l[3], l[2], l[1]);
-            blk[3][2] = blk[2][0];
-            blk[3][3] = blk[2][1];
-        }
-        _ => {
-            blk[0][0] = avg2_u8(l[0], l[1]);
-            blk[0][1] = avg3_u8(l[0], l[1], l[2]);
-            blk[0][2] = avg2_u8(l[1], l[2]);
-            blk[0][3] = avg3_u8(l[1], l[2], l[3]);
-            blk[1][0] = blk[0][2];
-            blk[1][1] = blk[0][3];
-            blk[1][2] = avg2_u8(l[2], l[3]);
-            blk[1][3] = avg3_u8(l[2], l[3], l[3]);
-            blk[2][0] = blk[1][2];
-            blk[2][1] = blk[1][3];
-            blk[2][2] = l[3];
-            blk[2][3] = l[3];
-            blk[3] = [l[3]; 4];
+    } else {
+        // The pixels around the block, from the bottom left to the top right.
+        let edge = [
+            l[3], l[3], l[2], l[1], l[0], p, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[7],
+        ];
+        let edge = edge.map(u16::from);
+        let steps = VP8_DIRECTIONS.copy_at(usize::from(mode - 2).min(7));
+        for (cell, step) in blk.as_flattened_mut().iter_mut().zip(steps) {
+            let at = usize::from(step.unsigned_abs());
+            *cell = if step > 0 {
+                (edge.copy_at(at - 1) + 2 * edge.copy_at(at) + edge.copy_at(at + 1) + 2) >> 2
+            } else {
+                (edge.copy_at(at) + edge.copy_at(at + 1) + 1) >> 1
+            } as u8;
         }
     }
     for (r, blk_row) in blk.iter().enumerate() {

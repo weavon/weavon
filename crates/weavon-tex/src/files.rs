@@ -76,12 +76,13 @@ impl Engine<'_> {
             let full_name = format!("{name}{extension}");
             let short = full_name.strip_prefix("./").unwrap_or(&full_name);
             let written = self.written.get(short).map(|bytes| Rc::from(&bytes[..]));
-            let bytes = match written {
-                Some(bytes) => Some(bytes),
-                None => self.read_host_file(name, extension)?,
+            let bytes = if let Some(bytes) = written {
+                self.pay_for_file(bytes)?
+            } else if let Some((_, bytes)) = self.read_host_file(name, extension)? {
+                bytes
+            } else {
+                continue;
             };
-            let Some(bytes) = bytes else { continue };
-            self.charge(bytes.len() / BYTES_PER_STEP)?;
             return self
                 .source(&full_name, Origin::File, bytes, self.config.encoding)
                 .map(Some);
@@ -89,28 +90,41 @@ impl Engine<'_> {
         Ok(None)
     }
 
-    pub(crate) fn read_host_file(&mut self, name: &str, extension: &str) -> Run<Option<Rc<[u8]>>> {
+    pub(crate) fn read_host_file(
+        &mut self,
+        name: &str,
+        extension: &str,
+    ) -> Run<Option<(String, Rc<[u8]>)>> {
         let has_file = !matches!(name.rsplit('/').next(), None | Some("" | "."));
         if !has_file || !is_relative_entry_name(name.as_bytes()) {
             return Ok(None);
         }
         let name = format!("{name}{extension}");
-        let mut found = self.ask_host(&name)?;
+        let mut path = name.clone();
+        let mut found = self.ask_host(&path)?;
         for folder in 0..self.config.search_path.len() {
             if found.is_some() {
                 break;
             }
-            let path = format!("{}/{name}", self.config.search_path[folder]);
+            path = format!("{}/{name}", self.config.search_path[folder]);
             found = self.ask_host(&path)?;
         }
-        Ok(found)
+        Ok(found.map(|bytes| (path, bytes)))
     }
 
     fn ask_host(&mut self, path: &str) -> Run<Option<Rc<[u8]>>> {
         self.charge(1 + path.len() / BYTES_PER_STEP)?;
         let limit = Some(self.config.limits.file_bytes);
         let bytes = self.host.read_regular_file(path, limit);
-        Ok(bytes.ok().map(Rc::from))
+        bytes
+            .ok()
+            .map(|bytes| self.pay_for_file(bytes.into()))
+            .transpose()
+    }
+
+    fn pay_for_file(&mut self, bytes: Rc<[u8]>) -> Run<Rc<[u8]>> {
+        self.charge(bytes.len() / BYTES_PER_STEP)?;
+        Ok(bytes)
     }
 
     pub(crate) fn run_input(&mut self) -> Run<()> {
@@ -201,7 +215,7 @@ impl Engine<'_> {
 
     pub(crate) fn run_whatsit(&mut self, whatsit: &Whatsit) -> Run<()> {
         match whatsit {
-            Whatsit::Write(stream, text) => self.write_text(*stream, text.clone()),
+            Whatsit::Write(stream, text) => self.write_to_stream(*stream, text.clone()),
             Whatsit::OpenOut(stream, name) => {
                 let mut name = String::from_utf8_lossy(name.items()).into_owned();
                 if !name
@@ -221,13 +235,14 @@ impl Engine<'_> {
                 self.write_streams.remove(stream);
                 Ok(())
             }
-            Whatsit::Special(_) | Whatsit::Language(_) | Whatsit::SavePosition => Ok(()),
+            Whatsit::Special(_)
+            | Whatsit::Language(_)
+            | Whatsit::SavePosition
+            | Whatsit::Pdf(_) => Ok(()),
         }
     }
 
-    /// Expands the text of a `\write` and adds it to the file of the stream,
-    /// or to the messages when the stream has no file.
-    fn write_text(&mut self, stream: i32, text: TokenList) -> Run<()> {
+    pub(crate) fn expand_at_ship_out(&mut self, text: TokenList) -> Run<TokenList> {
         self.push_pending(Token::name(Name::END_WRITE))?;
         self.push_pending(Token::RIGHT_BRACE)?;
         self.push_list(text)?;
@@ -244,6 +259,11 @@ impl Engine<'_> {
         if !balanced {
             self.report(Problem::BadWrite, "")?;
         }
+        Ok(list)
+    }
+
+    fn write_to_stream(&mut self, stream: i32, text: TokenList) -> Run<()> {
+        let list = self.expand_at_ship_out(text)?;
         if stream == SHELL_STREAM {
             return self.report(Problem::NotAllowed, "write18");
         }

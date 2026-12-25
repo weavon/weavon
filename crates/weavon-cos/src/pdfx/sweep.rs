@@ -1,9 +1,8 @@
 //! A rule here applies to an object even when no page shows it.
 
-use std::collections::HashSet;
-
 use super::{Check, Generation, PdfXRuleId, Place, follow, list_of, show, value_of};
 use crate::error::{Result, skip_damage};
+use crate::map::CosSet;
 use crate::object::{Dict, Indirect, ObjRef, Object, StreamRef};
 use crate::syntax::is_one_of;
 
@@ -20,7 +19,7 @@ const ACTIONS_THAT_CHANGE_A_PAGE: &str = "\
     RichMediaExecute";
 
 pub(super) fn check(check: &mut Check<'_, '_>) -> Result<()> {
-    let mut seen = HashSet::new();
+    let mut seen = CosSet::new();
     let trailer = check.doc.trailer();
     let mut next: Vec<ObjRef> = [b"Root".as_slice(), b"Info"]
         .iter()

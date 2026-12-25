@@ -88,22 +88,23 @@ pub(super) fn date_parts(value: &MetaValue) -> Option<Vec<String>> {
     }
     let month = rest
         .first()
-        .map(|month| month.parse::<u8>().ok().filter(|n| (1..=12).contains(n)));
+        .map(|month| weavon_data::parse_usize(month).filter(|n| (1..=12).contains(n)));
     let day = rest
         .get(1)
-        .map(|day| day.parse::<u8>().ok().filter(|n| (1..=31).contains(n)));
+        .map(|day| weavon_data::parse_usize(day).filter(|n| (1..=31).contains(n)));
     if matches!(month, Some(None)) || matches!(day, Some(None)) {
         return None;
     }
     Some(
         std::iter::once(year.clone())
-            .chain(
-                month
-                    .into_iter()
-                    .chain(day)
-                    .flatten()
-                    .map(|n| format!("{n:02}")),
-            )
+            .chain(month.into_iter().chain(day).flatten().map(|n| {
+                let mut buf = String::with_capacity(2);
+                if n < 10 {
+                    buf.push('0');
+                }
+                weavon_data::push_u64(&mut buf, n as u64);
+                buf
+            }))
             .collect(),
     )
 }
@@ -118,11 +119,11 @@ impl Write<'_> {
         let start = self.out.mark();
         for block in blocks {
             let bare = bare(block) || self.demote_headers && matches!(block, Block::Header(_));
-            self.line(start, |writer| {
+            self.line(start, &mut |writer| {
                 if bare {
                     writer.block(block, level)
                 } else {
-                    writer.container("p", " specific-use=\"wrapper\"", |writer| {
+                    writer.container("p", " specific-use=\"wrapper\"", &mut |writer| {
                         writer.block(block, level)
                     })
                 }
@@ -255,7 +256,7 @@ impl Write<'_> {
             "boxed-text"
         };
         let attrs = self.id(&a.id) + &self.language(a);
-        self.container(tag, &attrs, |writer| writer.blocks(children, level))
+        self.container(tag, &attrs, &mut |writer| writer.blocks(children, level))
     }
 
     fn citation_field(&mut self, reference: &Fields, key: &str, tag: &str) {

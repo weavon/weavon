@@ -132,7 +132,10 @@ pub(super) fn run_filters(
     // Pandoc gives a format without default extensions (`json`, `native`,
     // `docbook`) and `gfm` (I-CLI-54) the extension `auto_identifiers` in
     // Lua-visible reader options. The filters see it; the reader has run.
-    if weavon::default_extensions(&from_spec.name).is_empty() || from_spec.name == FormatId::Gfm {
+    if !formats::is_lua_script(&from_spec.name)
+        && (weavon::default_extensions(&from_spec.name).is_empty()
+            || from_spec.name == FormatId::Gfm)
+    {
         reader_options.extensions.enable(Extension::AutoIdentifiers);
     }
     let reader_options: &ReaderOptions = reader_options;
@@ -142,7 +145,10 @@ pub(super) fn run_filters(
     // `tests/data/lua-options.json`). Allocated only when a Lua filter runs.
     let lua_writer_options = has_lua_filter.then(|| {
         let mut options = writer_options.clone();
-        if weavon::default_extensions(&to_spec.name).is_empty() || to_spec.name == FormatId::Gfm {
+        if !formats::is_lua_script(&to_spec.name)
+            && (weavon::default_extensions(&to_spec.name).is_empty()
+                || to_spec.name == FormatId::Gfm)
+        {
             options.extensions.enable(Extension::AutoIdentifiers);
         }
         if settings.number_offset == [0, 0, 0, 0, 0, 0] {

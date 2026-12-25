@@ -161,7 +161,7 @@ impl<'a> PdfPages<'a> {
         let count = self.page_count();
         if let Some(number) = numbers.iter().find(|number| number.get() as usize > count) {
             return Err(Error::Option(
-                format!("page {} is above the page count {count}", number.get()).into(),
+                say!("page {} is above the page count {}", number.get(), count).into(),
             ));
         }
         self.order = numbers.to_vec();
@@ -327,13 +327,7 @@ impl<'a> PdfPages<'a> {
         let index = number.get() as usize - 1;
         let (page, unit, boxes) = self.open_page(index)?;
         let (width, height) = boxes.display_size();
-        let no_size = || {
-            pdf_err(weavon_ast::join_text!(
-                "page ",
-                number.get(),
-                ": the page has no size"
-            ))
-        };
+        let no_size = || pdf_err(say!("page {}: the page has no size", number.get()));
         let visible = Rect::new(0.0, 0.0, width, height).ok_or_else(no_size)?;
         let page_to_display = Transform2D::new([unit as f32, 0.0, 0.0, unit as f32, 0.0, 0.0])
             .and_then(|scale| scale.multiply(boxes.pdf_to_display_transform()))
@@ -413,7 +407,8 @@ fn page_boxes(
     unit: f64,
 ) -> PdfResult<PageBoxes> {
     let rect = |rectangle| rect(rectangle, unit);
-    let media = rect(page.media_box).ok_or_else(|| pdf_err("the media box is not a rectangle"))?;
+    let media =
+        rect(page.media_box).ok_or_else(|| pdf_err(cold!("the media box is not a rectangle")))?;
     let mut boxes = PageBoxes::new(media);
     if let Some(crop) = page.crop_box.and_then(rect) {
         boxes = boxes.with_crop(crop);

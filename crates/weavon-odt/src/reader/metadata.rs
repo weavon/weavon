@@ -4,6 +4,7 @@ use weavon_archive::xml::XmlElement;
 use weavon_ast::{Meta, MetaValue};
 use weavon_core::shared::words_to_inlines;
 
+use crate::gather::Gather as _;
 use crate::ns::{DC, META, OFFICE};
 
 const FIELDS: [(&str, &str, &str); 6] = [
@@ -39,7 +40,7 @@ pub(super) fn read(root: &XmlElement) -> Meta {
     let keywords: Vec<MetaValue> = meta
         .children_ns(META, "keyword")
         .map(|keyword| MetaValue::MetaInlines(words_to_inlines(&keyword.all_text())))
-        .collect();
+        .gather();
     if !keywords.is_empty() {
         out.insert("keywords", MetaValue::MetaList(keywords));
     }

@@ -111,7 +111,7 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
     }
 
     pub(super) fn check_argument_slow(&self, name: &str, skip: usize) -> R<()> {
-        let raw_without_argument = matches!(
+        let raw_without_argument = weavon_ast::is_name!(
             name,
             "expandableinput" | "include" | "input" | "label" | "subfile" | "usepackage" | "vref"
         );
@@ -260,8 +260,12 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
         if self.expands(tok) || (matches!(tok.tag(), KindTag::Par) && !grammar.spaces_only) {
             return Ok(());
         }
+        Err(self.unexpected_arg_token(tok, tokens.next(), grammar.braced))
+    }
+
+    fn unexpected_arg_token(&self, tok: &Tok, next: Option<&Tok>, literal: bool) -> Stop {
         if let Some((call, origin, with_note)) = &self.expansion_call {
-            return Err(self.macro_not_found(call, *origin, false, *with_note));
+            return self.macro_not_found(call, *origin, false, *with_note);
         }
         let tok_text = self.tok_first_text(tok);
         let mut shown = match tok.kind() {
@@ -269,12 +273,15 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
             Kind::Comment => tok_text.trim_end_matches('\n').into_text(),
             _ => text_from(tok_text),
         };
-        if kind(tok) == Kind::Word
-            && let Some(space) = tokens.next().filter(|next| next.tag() == KindTag::Space)
-        {
+        let is_word = if literal {
+            tok.literal_kind() == Kind::Word
+        } else {
+            tok.tag() == KindTag::Word
+        };
+        if is_word && let Some(space) = next.filter(|next| next.tag() == KindTag::Space) {
             shown.push_str(self.tok_text(space));
         }
-        Err(self.error_at(tok, &weavon_ast::join_text!("unexpected ", shown)))
+        self.error_at(tok, &weavon_ast::join_text!("unexpected ", shown))
     }
 
     /// Checks that a subsequent required `{...}` group argument follows.
@@ -309,21 +316,7 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
             let (line, _) = self.tok_position(tok);
             return self.stop_at(line + 2, 1, "unexpected ()");
         }
-        if let Some((call, origin, with_note)) = &self.expansion_call {
-            return Err(self.macro_not_found(call, *origin, false, *with_note));
-        }
-        let tok_text = self.tok_first_text(tok);
-        let mut shown = match tok.kind() {
-            Kind::Newline | Kind::Par => text_from("\n"),
-            Kind::Comment => tok_text.trim_end_matches('\n').into_text(),
-            _ => text_from(tok_text),
-        };
-        if tok.tag() == KindTag::Word
-            && let Some(space) = tokens.next().filter(|next| next.tag() == KindTag::Space)
-        {
-            shown.push_str(self.tok_text(space));
-        }
-        Err(self.error_at(tok, &weavon_ast::join_text!("unexpected ", shown)))
+        Err(self.unexpected_arg_token(tok, tokens.next(), false))
     }
 
     /// True when `tok` is a macro or a conditional that the parser expands.
@@ -396,11 +389,13 @@ struct ArgumentGrammar {
     braced: bool,
 }
 
-#[inline]
+#[inline(never)]
 fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
     let bytes = name.as_bytes();
     let &b0 = bytes.first()?;
-    if b0.is_ascii_uppercase() && !matches!(b0, b'A' | b'C' | b'D' | b'G' | b'P' | b'S' | b'T') {
+    if (b0.is_ascii_uppercase() && !matches!(b0, b'A' | b'C' | b'D' | b'G' | b'P' | b'S' | b'T'))
+        || is_unknown_to_pandoc(name)
+    {
         return None;
     }
     use ArgumentOptions as Options;
@@ -428,8 +423,7 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
         at_end: "unexpected end of input",
         ..no_options
     };
-    Some(match name {
-        _ if is_unknown_to_pandoc(name) => return None,
+    Some(weavon_ast::match_name! { name,
         "def" | "gdef" | "edef" | "xdef" | "let" => ArgumentGrammar {
             required: ArgumentRule::Name,
             star: false,
@@ -530,12 +524,18 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
         "nocite" | "footnote" | "footnotetext" | "title" | "author" | "thanks" | "footcite"
         | "minisec" | "part" | "chapter" | "section" | "subsection" | "subsubsection"
         | "paragraph" | "subparagraph" => group,
-        _ if multi_citation_mode(name).is_some() => ArgumentGrammar {
-            options: Options::MultiCitation,
-            ..group
-        },
-        _ if citation_mode(name).is_some() => group,
-        _ => return None,
+        _ => {
+            if multi_citation_mode(name).is_some() {
+                ArgumentGrammar {
+                    options: Options::MultiCitation,
+                    ..group
+                }
+            } else if citation_mode(name).is_some() {
+                group
+            } else {
+                return None;
+            }
+        }
     })
 }
 

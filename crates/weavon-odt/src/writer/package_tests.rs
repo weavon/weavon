@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use weavon_archive::media::{base64_decode, base64_encode};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 use weavon_ast::{Attr, Block, Inline, MathType, MetaValue, Pandoc, Target};
@@ -5,6 +7,7 @@ use weavon_core::{
     CancelToken, Context, Error, LogMessage, MediaItem, PureHost, ReaderOptions, Result, Sources,
     WriterOptions,
 };
+use weavon_templates::Template;
 
 use super::package::{
     MANIFEST_FILE, MIME, Resources, write_fodt, write_odt, write_package, zip_error,
@@ -486,6 +489,73 @@ fn flat_document_sorts_root_attributes_and_merges_font_faces() -> Result<()> {
         fodt.contains("</office:meta><office:font-face-decls>"),
         "{fodt}"
     );
+    Ok(())
+}
+
+fn font_faces(names: impl IntoIterator<Item = String>) -> String {
+    let faces: String = names
+        .into_iter()
+        .map(|name| format!(r#"<style:font-face style:name="{name}"/>"#))
+        .collect();
+    format!("<office:font-face-decls>{faces}</office:font-face-decls>")
+}
+
+fn flat_document_with_sections(generated: &str, inherited: &str) -> Result<String> {
+    let mut options = WriterOptions::default();
+    let template = format!(
+        r#"<office:document-content xmlns:office="{OFFICE}" xmlns:style="{STYLE}">{generated}</office:document-content>"#
+    );
+    options.template = Some(
+        Template::compile("unit", &template, 128, &mut |path| {
+            Err(Error::App(
+                format!("Missing test template partial {path}.").into(),
+            ))
+        })
+        .map_err(|error| Error::App(error.to_string().into()))?,
+    );
+    options.reference_doc = Some("reference.odt".into());
+    let mut context = context_with_reference_styles(inherited)?;
+    Ok(write_fodt(&Pandoc::default(), &options, &mut context)?.to_string())
+}
+
+#[test]
+fn flat_document_keeps_only_the_new_font_faces_of_the_reference() -> Result<()> {
+    let names = |list: &[&str]| font_faces(list.iter().map(|name| (*name).to_owned()));
+    let unnamed = r#"<style:font-face style:font-pitch="fixed"/>"#;
+    let end = "</office:font-face-decls>";
+    let generated = names(&["Zeta", "Alpha", "Mid", "Alpha"]);
+    let inherited = names(&["New", "Alpha", "Zeta", "alpha", "Mid", "New"])
+        .replace(end, &[unnamed, end].concat());
+    let fodt = flat_document_with_sections(&generated, &inherited)?;
+    let merged = names(&["Zeta", "Alpha", "Mid", "Alpha", "New", "alpha", "New"])
+        .replace(end, &[unnamed, end].concat());
+    let spaceless = fodt.replace(" />", "/>");
+    assert!(spaceless.contains(&merged), "{fodt}");
+
+    let styles = r#"<office:styles><style:style style:name="Same"/></office:styles>"#;
+    let fodt = flat_document_with_sections(styles, styles)?;
+    assert_eq!(fodt.matches(r#"style:name="Same""#).count(), 2, "{fodt}");
+    Ok(())
+}
+
+#[test]
+fn many_font_faces_take_linear_time() -> Result<()> {
+    let faces = |count: usize| font_faces((0..count).map(|index| format!("Font {index}")));
+    let count = |fodt: &str| fodt.matches("<style:font-face ").count();
+    let (small, large) = (faces(2_000), faces(8_000));
+    let started = Instant::now();
+    let few = flat_document_with_sections(&small, &small)?;
+    let small_time = started.elapsed();
+    let started = Instant::now();
+    let many = flat_document_with_sections(&large, &large)?;
+    let large_time = started.elapsed();
+    assert_eq!((count(&few), count(&many)), (2_000, 8_000));
+    if std::env::var_os("WEAVON_TIMING").is_some() {
+        assert!(
+            large_time < small_time * 8 + Duration::from_millis(20),
+            "2,000 font faces took {small_time:?} and 8,000 took {large_time:?}"
+        );
+    }
     Ok(())
 }
 

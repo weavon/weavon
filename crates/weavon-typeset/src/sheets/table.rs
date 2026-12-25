@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::ops::Range;
 
 use weavon_ast::SortCold as _;
@@ -157,7 +157,7 @@ impl Table {
                 changes.extend([(first + 1, columns), (last + 1, -columns)]);
             }
         }
-        changes.sort_unstable();
+        changes.sort_cold();
         let all = i64::from(self.cols.len());
         let mut holes: Vec<Range<u32>> = Vec::new();
         let (mut covered, mut start) = (0, 0);
@@ -222,14 +222,14 @@ struct PageRow {
 
 pub(super) fn tables_of_equal_columns(
     context: &Context,
-    places: &BTreeMap<(u64, u64), CellRange>,
+    places: &[((u64, u64), CellRange)],
     rows: &Axis,
     cols: &Axis,
     contents: &Contents,
     work: &mut Work,
 ) -> Result<(Vec<Table>, HashMap<u64, usize>)> {
     let mut pages: Vec<PageRow> = Vec::new();
-    for (&(row, col), &used) in places {
+    for &((row, col), used) in places {
         match pages.last_mut() {
             Some(page) if page.row == row => {
                 page.cols.push(col);

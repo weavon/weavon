@@ -63,11 +63,11 @@ pub fn write_response(
     headers: &[(&str, &str)],
     body: &[u8],
 ) -> io::Result<()> {
-    let mut head = format!(
+    let mut head = say!(
         "HTTP/1.1 {} {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n",
-        status,
+        &status.to_string(),
         reason(status),
-        body.len()
+        &body.len().to_string()
     );
     for (name, value) in headers {
         if !value.contains(['\r', '\n']) {

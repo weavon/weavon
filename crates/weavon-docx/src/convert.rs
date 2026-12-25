@@ -15,9 +15,10 @@ mod runs;
 mod scene;
 mod tables;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
+use weavon_ast::SortCold as _;
 
 use crate::Result;
 use weavon_archive::opc::resolve_target;
@@ -61,7 +62,10 @@ use crate::xml::{
     stream_docx_body,
 };
 
-const DOC_ERROR: &str = "couldn't parse docx file: DocxError";
+fn doc_error() -> &'static str {
+    crate::cold::get(crate::cold::ERR_DOCX_PARSE)
+}
+
 const DEFAULT_PAGE_WIDTH: f64 = 9360.0;
 
 fn relationship_base(main_part: &str, native: bool) -> String {
@@ -116,7 +120,7 @@ pub(crate) fn read_docx(
     let main_bytes = archive
         .read(&main_part)
         .map_err(map_read_error)?
-        .ok_or_else(|| Error::Some(DOC_ERROR.into_text()))?;
+        .ok_or_else(|| Error::Some(doc_error().into_text()))?;
 
     let native_features = native || options.native_features;
     // Accept and reject modes must regenerate revision-bearing documents.
@@ -185,7 +189,7 @@ pub(crate) fn read_docx(
         ..
     } = stream;
     if !found_body {
-        return Err(Error::Some(DOC_ERROR.into_text()));
+        return Err(Error::Some(doc_error().into_text()));
     }
     drop(doc_rels);
     let mut provenance = collect.then(Vec::new);
@@ -215,7 +219,9 @@ pub(crate) fn read_docx(
     let facts = conv.take_facts();
     let needs_post_trim =
         facts.needs_post_trim || facts.has_meta_divs || facts.has_tracked_changes || loose_added;
-    let references: Vec<MetaValue> = conv.references.into_values().collect();
+    let mut ref_pairs = conv.references;
+    ref_pairs.sort_cold_by(|a, b| a.0.cmp(&b.0));
+    let references: Vec<MetaValue> = ref_pairs.into_iter().map(|(_, v)| v).collect();
     let shadow = conv.shadow.take();
 
     let pre_metadata_len = blocks.len();
@@ -436,35 +442,7 @@ enum BodyItem {
 /// `w:tc` in the table.
 type CellSources = Vec<(PandocCell, u32)>;
 
-/// Only active levels need storage. A nested list can finish before its parent.
-#[derive(Default)]
-struct ListCounters {
-    levels: Vec<(i64, HashMap<Text, i64>)>,
-}
-
-impl ListCounters {
-    fn reset_deeper(&mut self, level: i64) {
-        while self.levels.last().is_some_and(|(n, _)| *n > level) {
-            self.levels.pop();
-        }
-    }
-
-    fn previous(&self, level: i64, id: &str) -> Option<i64> {
-        let index = self.levels.binary_search_by_key(&level, |&(n, _)| n).ok()?;
-        self.levels.at(index).1.get(id).copied()
-    }
-
-    fn record(&mut self, level: i64, id: Text, value: i64) {
-        let index = match self.levels.binary_search_by_key(&level, |&(n, _)| n) {
-            Ok(index) => index,
-            Err(index) => {
-                self.levels.insert_at(index, (level, HashMap::new()));
-                index
-            }
-        };
-        self.levels.at_mut(index).1.insert(id, value);
-    }
-}
+use blocks::ListCounters;
 
 /// Returns true when `last` is an empty paragraph equal to `before`. The
 /// blocks skip each empty paragraph, so the second one changes no output.
@@ -515,8 +493,9 @@ struct Converter<'a, 'b> {
     max_expanded_nodes: usize,
     expanded_text_bytes_used: u64,
     max_expanded_text_bytes: u64,
-    media_cache: HashMap<String, Option<Text>>,
-    body_images: HashMap<String, Text>,
+    media_index: HashMap<String, usize>,
+    media_cache: Vec<Option<Text>>,
+    body_images: Vec<(String, Text)>,
     raw_scratch: Vec<RawInline>,
     // Runs hold indices into these buffers. A nested paragraph uses only their tails.
     run_atoms: Vec<RunAtom>,
@@ -525,7 +504,8 @@ struct Converter<'a, 'b> {
     table_cells_used: usize,
     depth: usize,
     page_width: f64,
-    references: BTreeMap<Text, MetaValue>,
+    reference_index: HashMap<Text, usize>,
+    references: Vec<(Text, MetaValue)>,
     /// Native mode only: the comment marks that are direct children of the
     /// body, a table cell or a content control, as Google Docs writes them.
     /// The next paragraph gets them at its start. Compat mode drops these
@@ -591,8 +571,9 @@ impl<'a, 'b> Converter<'a, 'b> {
             max_expanded_nodes,
             expanded_text_bytes_used: 0,
             max_expanded_text_bytes,
-            media_cache: HashMap::new(),
-            body_images: HashMap::new(),
+            media_index: HashMap::new(),
+            media_cache: Vec::new(),
+            body_images: Vec::new(),
             raw_scratch: Vec::new(),
             run_atoms: Vec::new(),
             run_text_buf: String::with_capacity(512),
@@ -600,7 +581,8 @@ impl<'a, 'b> Converter<'a, 'b> {
             table_cells_used: 0,
             depth: 0,
             page_width: DEFAULT_PAGE_WIDTH,
-            references: BTreeMap::new(),
+            reference_index: HashMap::new(),
+            references: Vec::new(),
             loose_comments: native_features.then(Vec::new),
             has_anchors: false,
             anchor_count: 0,
@@ -712,7 +694,9 @@ impl<'a, 'b> Converter<'a, 'b> {
                         .as_mut()
                         .filter(|loose| !loose.is_empty())
                     {
-                        p.inlines.splice(0..0, loose.drain(..));
+                        let mut combined = std::mem::take(loose);
+                        combined.append(&mut p.inlines);
+                        p.inlines = combined;
                     }
                     out.push(BodyItem::Para(p));
                 }
@@ -929,7 +913,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             self.layout_unsupported(
                 weavon_ast::join_text!(part_path, "#framePr-", el.id()),
                 &weavon_core::shared::stringify(&inlines),
-                "The PDF places the framed paragraph in the document flow.",
+                crate::cold::get(crate::cold::WARN_FRAMED_PARA),
             );
         }
         let vml_rule = p_pr_el.is_none() && is_vml_rule(el, ns);
@@ -982,25 +966,4 @@ fn has_edge_ws(text: &str) -> bool {
     let bytes = text.as_bytes();
     matches!(bytes.first(), Some(b' ' | b'\t' | b'\n' | b'\r'))
         || matches!(bytes.last(), Some(b' ' | b'\t' | b'\n' | b'\r'))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::ListCounters;
-
-    #[test]
-    fn a_parent_resets_only_deeper_list_counters() {
-        let mut counters = ListCounters::default();
-        counters.record(i64::MAX, "child".into(), 3);
-        counters.record(0, "first".into(), 4);
-        counters.record(0, "second".into(), 7);
-        counters.record(0, "first".into(), 5);
-        counters.reset_deeper(i64::MAX);
-        assert_eq!(counters.previous(i64::MAX, "child"), Some(3));
-
-        counters.reset_deeper(0);
-        assert_eq!(counters.previous(i64::MAX, "child"), None);
-        assert_eq!(counters.previous(0, "first"), Some(5));
-        assert_eq!(counters.previous(0, "second"), Some(7));
-    }
 }

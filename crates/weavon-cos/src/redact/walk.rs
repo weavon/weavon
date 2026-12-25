@@ -1,12 +1,14 @@
-use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::SQRT_2;
 use std::ops::Range;
 use std::rc::Rc;
+
+use weavon_core::SortCold as _;
 
 use crate::content::Item;
 use crate::error::Result;
 use crate::font::{Font, StandardFont};
 use crate::geometry::{Bounds, Matrix};
+use crate::map::CosMap;
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::Overlay;
 use crate::sort::sorted_by;
@@ -51,15 +53,15 @@ pub(crate) enum Mark {
 
 pub(crate) struct Walk {
     pub(crate) glyphs: Vec<Glyph>,
-    pub(crate) marks: BTreeMap<usize, Mark>,
+    pub(crate) marks: Vec<(usize, Mark)>,
 }
 
 /// The fonts and the XObjects that walks of one document read, by their
 /// objects. An XObject is a form with its matrix, or `None` for an image.
 #[derive(Default)]
 pub(crate) struct Fonts {
-    fonts: HashMap<ObjRef, Rc<Font>>,
-    xobjects: HashMap<ObjRef, Option<Matrix>>,
+    fonts: CosMap<ObjRef, Rc<Font>>,
+    xobjects: CosMap<ObjRef, Option<Matrix>>,
 }
 
 #[derive(Clone)]
@@ -147,7 +149,7 @@ pub(crate) fn walk(
         marked: Vec::new(),
         out: Walk {
             glyphs: Vec::new(),
-            marks: BTreeMap::new(),
+            marks: Vec::new(),
         },
     };
     for (index, item) in items.iter().enumerate() {
@@ -158,13 +160,14 @@ pub(crate) fn walk(
             Item::Op { operands, operator } => walker.op(index, operator, operands)?,
             Item::Image { .. } => {
                 let bounds = walker.state.ctm.bounds(Bounds::new(0.0, 0.0, 1.0, 1.0));
-                walker.out.marks.insert(index, Mark::Image(bounds));
+                walker.out.marks.push((index, Mark::Image(bounds)));
             }
         }
     }
     for open in std::mem::take(&mut walker.marked).into_iter().flatten() {
         walker.close_marked(&open, items.len());
     }
+    walker.out.marks.sort_cold_by_key(|(idx, _)| *idx);
     Ok(walker.out)
 }
 
@@ -348,14 +351,14 @@ impl Walker<'_, '_, '_, '_> {
                         bounds.x1 + pad_x,
                         bounds.y1 + pad_y,
                     );
-                    self.out.marks.insert(
+                    self.out.marks.push((
                         index,
                         Mark::Path {
                             first,
                             bounds,
                             clip,
                         },
-                    );
+                    ));
                 }
             }
             b"sh" => {
@@ -370,7 +373,7 @@ impl Walker<'_, '_, '_, '_> {
                     Clip::Nowhere => None,
                 };
                 if let Some(clip) = clip {
-                    self.out.marks.insert(index, Mark::Shading { clip });
+                    self.out.marks.push((index, Mark::Shading { clip }));
                 }
             }
             b"Do" => {
@@ -398,7 +401,7 @@ impl Walker<'_, '_, '_, '_> {
             glyphs: open.first_glyph..self.out.glyphs.len(),
             items: open.item + 1..end,
         };
-        self.out.marks.insert(open.item, mark);
+        self.out.marks.push((open.item, mark));
     }
 
     fn next_line(&mut self, x: f64, y: f64) {
@@ -535,7 +538,7 @@ impl Walker<'_, '_, '_, '_> {
             },
             None => Mark::Image(self.state.ctm.bounds(Bounds::new(0.0, 0.0, 1.0, 1.0))),
         };
-        self.out.marks.insert(index, mark);
+        self.out.marks.push((index, mark));
         Ok(())
     }
 

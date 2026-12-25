@@ -1,4 +1,4 @@
-use super::{Class, Exp, LIMIT_FUNCS, Text};
+use super::{Class, Exp, Text, takes_limits};
 use crate::render::{variant_char, variant_chars};
 
 /// The argument of a class command as one symbol of `class`: a symbol, or
@@ -27,7 +27,7 @@ pub(super) fn classed(class: Class, arg: &Exp) -> Option<Exp> {
 pub(super) fn compound_operator(arg: &Exp) -> Exp {
     let mut name = Text::default();
     push_operator_text(arg, &[], &mut name);
-    let class = if LIMIT_FUNCS.contains(&name.as_str()) {
+    let class = if takes_limits(&name) {
         Class::FuncLimits
     } else {
         Class::Func

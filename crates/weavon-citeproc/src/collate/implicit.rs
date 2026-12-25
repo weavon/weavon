@@ -1,9 +1,19 @@
 /// The lowest first weight of an ideograph.
 pub(crate) const FIRST_IDEOGRAPH: u32 = 0xFB40;
 
-/// The code points that most decomposed Latin text has.
-pub(crate) fn is_common(cp: u32) -> bool {
-    matches!(cp, 0x20..=0x17F | 0x300..=0x328 | 0x2010..=0x2019)
+/// The number of parts of the root table. A later part holds rarer scripts.
+pub(crate) const PARTS: usize = 4;
+
+/// The part of the root table that holds the entry of a code point. A longer
+/// sequence is in the last of the parts of its code points. Most ideographs
+/// have no entry.
+pub(crate) fn part(cp: u32) -> usize {
+    match cp {
+        0x20..0x180 | 0x300..0x329 | 0x2010..0x201A => 0,
+        0..0x600 | 0x1E00..0x2190 | 0x3400..0x4DC0 | 0x4E00..0xA000 => 1,
+        0x600..0x1200 | 0x3000..0x3100 | 0xFF00..0xFFF0 => 2,
+        _ => 3,
+    }
 }
 
 /// The two primary weights of `calculateImplicitWeight`.

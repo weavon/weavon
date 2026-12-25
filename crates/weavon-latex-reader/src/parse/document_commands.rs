@@ -2,106 +2,129 @@ use super::*;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
+pub(super) fn push_raw_latex(blocks: &mut Vec<Block>, raw: Text) {
+    blocks.push(Block::raw_block(Format::new("latex"), raw));
+}
+
+pub(super) fn class_div(class: &str, content: Vec<Block>) -> Block {
+    Block::div(Attr::new("", vec![text_from(class)], vec![]), content)
+}
+
 impl<'a, 'c> Cold<'_, 'a, 'c> {
+    fn start_command_options(&mut self) -> R<()> {
+        self.bump();
+        self.star();
+        self.skip_options()
+    }
+
     /// Handles a command that makes a block. Returns false for other commands.
     pub(super) fn block_command(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<bool> {
         if self.section_command(name, blocks)? {
             return Ok(true);
         }
-        match name {
-            "rule" => self.rule_command(blocks),
-            "hypertarget" => self.hypertarget_command(blocks),
-            name if is_meta_command(name) => self.meta_command(name),
-            "centerline" => self.centerline_command(blocks),
-            "caption" => self.caption_command(),
-            "label"
-                if self.floats.last().is_some_and(|float| float.is_figure)
-                    && !self.starred_label_at(1) =>
-            {
-                self.figure_label_command()
-            }
-            "item" | "raggedright" => self.item_command(name),
-            "bibliography" | "addbibresource" => self.bibliography_command(),
-            "epigraph" => self.epigraph_command(name, blocks),
-            "parbox" => self.parbox_command(blocks),
-            "write" if self.write_stream() => self.write_command(blocks),
-            "hskip" | "kern" if self.raw_tex() && self.field.is_none() => {
-                self.skip_command(name, blocks)
-            }
-            "endinput" if !self.raw_tex() => {
+        let handled = weavon_ast::match_name! { name,
+            "rule" => Some(self.rule_command(blocks)),
+            "hypertarget" => Some(self.hypertarget_command(blocks)),
+            "centerline" => Some(self.centerline_command(blocks)),
+            "caption" => Some(self.caption_command()),
+            "label" => (self.floats.last().is_some_and(|float| float.is_figure)
+                && !self.starred_label_at(1))
+            .then(|| self.figure_label_command()),
+            "item" | "raggedright" => Some(self.item_command(name)),
+            "bibliography" | "addbibresource" => Some(self.bibliography_command()),
+            "epigraph" => Some(self.epigraph_command(name, blocks)),
+            "parbox" => Some(self.parbox_command(blocks)),
+            "write" => self.write_stream().then(|| self.write_command(blocks)),
+            "hskip" | "kern" => (self.raw_tex() && self.field.is_none())
+                .then(|| self.skip_command(name, blocks)),
+            "endinput" => (!self.raw_tex()).then(|| {
                 self.finished = true;
                 Ok(true)
-            }
-            "subfile" => self.subfile_command(blocks),
-            "include" if !self.raw_tex() => self.include_command(),
-            "newtheorem" | "theoremstyle" => {
+            }),
+            "subfile" => Some(self.subfile_command(blocks)),
+            "include" => Some(if !self.raw_tex() {
+                self.include_command()
+            } else {
+                self.include_raw_command(blocks)
+            }),
+            "newtheorem" | "theoremstyle" => Some({
                 self.theorem_definition(name)?;
                 Ok(true)
-            }
-            "lstinputlisting" => self.lstinputlisting_command(blocks),
-            "setmainlanguage" | "setdefaultlanguage" => self.main_language_command(),
-            "graphicspath" => self.graphicspath_command(),
-            "addtocounter" => self.addtocounter_command(blocks),
+            }),
+            "lstinputlisting" => Some(self.lstinputlisting_command(blocks)),
+            "setmainlanguage" | "setdefaultlanguage" => Some(self.main_language_command()),
+            "graphicspath" => Some(self.graphicspath_command()),
+            "addtocounter" => Some(self.addtocounter_command(blocks)),
             "maketitle" | "bibliographystyle" | "listoffigures" | "listoftables" => {
-                self.title_list_command(name, blocks)
-            }
-            "usepackage" => self.usepackage_command(blocks),
-            "include" => self.include_raw_command(blocks),
-            "documentclass" => self.documentclass_command(blocks),
-            "textcolor" | "colorbox" if self.color_holds_block() => {
-                self.color_block_command(name, blocks)
-            }
+                Some(self.title_list_command(name, blocks))
+            },
+            "usepackage" => Some(self.usepackage_command(blocks)),
+            "documentclass" => Some(self.documentclass_command(blocks)),
+            "textcolor" | "colorbox" => self
+                .color_holds_block()
+                .then(|| self.color_block_command(name, blocks)),
             "blockquote" | "blockcquote" | "foreignblockquote" => {
-                self.blockquote_command(name, blocks)
-            }
-            "DeclareTitlecaseExclusions" => self.titlecase_exclusions_command(),
-            "ExplSyntaxOn" | "ExplSyntaxOff" if !self.raw_tex() => self.expl_syntax_command(),
-            _ if self.is_active_definition(name) => self.active_definition_command(name),
-            _ if is_definition(name) => self.definition_command(blocks),
-            _ if is_latex_unknown_command(name, self.native_features)
-                && !self.is_active_definition(name) =>
+                Some(self.blockquote_command(name, blocks))
+            },
+            "DeclareTitlecaseExclusions" => Some(self.titlecase_exclusions_command()),
+            "ExplSyntaxOn" | "ExplSyntaxOff" => {
+                (!self.raw_tex()).then(|| self.expl_syntax_command())
+            },
+            _ => None,
+        };
+        if let Some(res) = handled {
+            return res;
+        }
+        if is_meta_command(name) {
+            self.meta_command(name)
+        } else if self.is_active_definition(name) {
+            if !plain_scans()
+                && name == "def"
+                && self.extensions.contains(Extension::LatexMacros)
+                && !self.global
+                && self.pending.is_empty()
+                && self.skips.is_empty()
+                && self.recorders.is_empty()
+                && self.spans.is_none()
+                && !self.finished
+                && self.field.is_none()
+                && self.fast_def()?
             {
-                self.unknown_block_command(blocks)
+                return Ok(true);
             }
-            _ => Ok(false),
-        }
-    }
-
-    fn section_command(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<bool> {
-        if name == "minisec" {
-            self.bump();
-            self.skip_word_spaces();
-            self.star();
-            self.skip_options()?;
-            let title = self.argument_inlines_untrimmed()?;
-            self.heading(6, None, title, blocks)?;
-            if let Some(Block::Header(b)) = blocks.last_mut() {
-                b.1.classes.push("unlisted".into_text());
+            self.active_definition_command(name)
+        } else if is_definition(name) {
+            self.definition_command(blocks)
+        } else if is_latex_unknown_command(name, self.native_features) {
+            if !plain_scans()
+                && !self.raw_tex()
+                && !self.context.records_info()
+                && self.flags.is_empty()
+                && self.toggles.is_empty()
+                && self.pending.is_empty()
+                && self.skips.is_empty()
+                && self.recorders.is_empty()
+                && self.spans.is_none()
+                && self.field.is_none()
+                && !self.finished
+                && self.copies == 0
+                && !known_words::is_maybe_known_word_for(name.as_bytes(), self.native_features)
+            {
+                if self.position < self.failed_unknown_block_end {
+                    return Ok(false);
+                }
+                if let Some(consumed_block) = self.try_fast_unknown_block_command()? {
+                    return Ok(consumed_block);
+                }
             }
-            return Ok(true);
+            self.unknown_block_command(blocks)
+        } else {
+            Ok(false)
         }
-        if let Some(unit) = SectionUnit::from_name(name) {
-            self.bump();
-            self.skip_overlay(true);
-            self.skip_word_spaces();
-            let star = self.star();
-            self.skip_options()?;
-            let title = self.argument_inlines_untrimmed()?;
-            self.heading(
-                unit.header_level() + self.level_offset,
-                Some(Sectioning { unit, star }),
-                title,
-                blocks,
-            )?;
-            return Ok(true);
-        }
-        Ok(false)
     }
 
     fn rule_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
-        self.bump();
-        self.star();
-        self.skip_options()?;
+        self.start_command_options()?;
         for _ in 0..2 {
             self.skip_spaces();
             match self.peek_raw() {
@@ -110,7 +133,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 }
                 Some(tok) if tok.tag() == KindTag::Open => {
                     self.bump();
-                    if !self.tokens_until_close_or_end().1 {
+                    if !self.tokens_until_close_or_end_checked()?.1 {
                         self.ends_inside("unexpected ()")?;
                     }
                 }
@@ -130,40 +153,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         // an unbraced body like `\hypertarget{a} b` stays an inline Span.
         let has_block_body = {
             let mut look = self.ahead_from(1);
-            if look.peek().is_some_and(|tok| tok.is_other('*')) {
-                look.next();
-            }
-            while look.peek().is_some_and(|tok| {
-                matches!(
-                    tok.tag(),
-                    KindTag::Space | KindTag::Newline | KindTag::Comment
-                )
-            }) {
-                look.next();
-            }
+            let _ = look.next_if(|tok| tok.is_other('*'));
+            skip_option_gap(&mut look, usize::MAX);
             if look.peek().is_some_and(|tok| tok.tag() == KindTag::Open) {
-                look.next();
-                let mut depth = 1usize;
-                for tok in look.by_ref() {
-                    match tok.kind() {
-                        Kind::Open => depth += 1,
-                        Kind::Close => {
-                            depth -= 1;
-                            if depth == 0 {
-                                break;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                while look.peek().is_some_and(|tok| {
-                    matches!(
-                        tok.tag(),
-                        KindTag::Space | KindTag::Newline | KindTag::Comment | KindTag::Par
-                    )
-                }) {
-                    look.next();
-                }
+                read_token_group(&mut look, |_| {});
+                while look
+                    .next_if(|tok| is_option_space(tok.tag()) || tok.tag() == KindTag::Par)
+                    .is_some()
+                {}
                 look.peek().is_none_or(|tok| tok.tag() == KindTag::Open)
             } else {
                 true
@@ -186,9 +183,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     fn meta_command(&mut self, name: &str) -> R<bool> {
-        self.bump();
-        self.star();
-        self.skip_options()?;
+        self.start_command_options()?;
         let value = match name {
             "author" => self.author_meta_value()?,
             "title" => {
@@ -205,9 +200,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     fn centerline_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
-        self.bump();
-        self.star();
-        self.skip_options()?;
+        self.start_command_options()?;
         blocks.push(Block::Para(self.argument_inlines()?));
         Ok(true)
     }
@@ -271,10 +264,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(true)
     }
 
+    #[inline(never)]
     fn bibliography_command(&mut self) -> R<bool> {
-        self.bump();
-        self.star();
-        self.skip_options()?;
+        self.start_command_options()?;
         let names = self.argument_text()?;
         if names.is_empty() {
             self.meta
@@ -308,17 +300,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.bump();
         let mut content = self.argument_blocks()?;
         content.extend(self.argument_blocks()?);
-        blocks.push(Block::div(
-            Attr::new("", vec![name.into_text()], vec![]),
-            content,
-        ));
+        blocks.push(class_div(name, content));
         Ok(true)
     }
 
     fn parbox_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
-        self.bump();
-        self.star();
-        self.skip_options()?;
+        self.start_command_options()?;
         self.argument_tokens();
         self.as_ref().require_group_arg(false, true)?;
         blocks.extend(self.argument_blocks()?);
@@ -329,14 +316,19 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.start_record();
         self.bump();
         self.bump();
-        self.argument_tokens();
+        let res = self.closed_argument();
         let raw = self.stop_record();
+        res?;
         if self.raw_tex() {
-            blocks.push(Block::raw_block(Format::new("latex"), raw));
+            push_raw_latex(blocks, raw);
+        } else if self.field.is_none() && self.context.records_info() {
+            let pos = self.position_of_next();
+            self.context.report(LogMessage::SkippedContent(raw, pos));
         }
         Ok(true)
     }
 
+    #[inline(never)]
     fn skip_command(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<bool> {
         if name == "kern" && !self.has_tex_length_ahead(1, true) {
             self.start_record();
@@ -347,7 +339,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 self.peek_raw().map(|tok| tok.kind()),
                 Some(Kind::Par | Kind::Newline)
             ) {
-                blocks.push(Block::raw_block(Format::new("latex"), raw));
+                push_raw_latex(blocks, raw);
                 return Ok(true);
             }
             self.unread(consumed);
@@ -370,7 +362,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         ) && let [Inline::RawInline(b)] = content.0.as_mut_slice()
         {
             let (_, text) = &mut **b;
-            blocks.push(Block::raw_block(Format::new("latex"), std::mem::take(text)));
+            push_raw_latex(blocks, std::mem::take(text));
             self.recycle_inlines(content);
         } else {
             let read = self.inlines_into_trimmed(&mut content, Until::Paragraph);
@@ -386,7 +378,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn subfile_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
         if self.raw_tex() {
             let raw = self.unknown_command_raw()?;
-            blocks.push(Block::raw_block(Format::new("latex"), raw));
+            push_raw_latex(blocks, raw);
             return Ok(true);
         }
         let depth = self.next_depth();
@@ -398,18 +390,18 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     fn include_command(&mut self) -> R<bool> {
         let depth = self.next_depth();
-        self.bump();
-        self.star();
-        self.skip_options()?;
+        self.start_command_options()?;
         self.include_file(depth, false)?;
         Ok(true)
     }
 
+    #[inline(never)]
     fn lstinputlisting_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
         self.bump();
-        let options = self
-            .bracket_tokens()?
-            .map_or_else(Text::default, |tokens| self.tokens_text(&tokens));
+        let options = match self.bracket_tokens()? {
+            Some(tokens) => self.tokens_text_checked(&tokens)?,
+            None => Text::default(),
+        };
         let path = self.argument_text()?;
         let mut attr = code_attributes("lstlisting", &weavon_ast::join_text!("[", options, "]")).0;
         if attr.classes.is_empty()
@@ -444,6 +436,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(true)
     }
 
+    #[inline(never)]
     fn graphicspath_command(&mut self) -> R<bool> {
         self.bump();
         self.expand()?;
@@ -492,7 +485,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.argument_tokens();
         let raw = self.stop_record();
         if self.raw_tex() && !self.in_preamble {
-            blocks.push(Block::raw_block(Format::new("latex"), raw));
+            push_raw_latex(blocks, raw);
         }
         Ok(true)
     }
@@ -500,7 +493,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn title_list_command(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<bool> {
         let raw = self.unknown_command_raw()?;
         if self.raw_tex() && (!self.in_preamble || name == "maketitle") {
-            blocks.push(Block::raw_block(Format::new("latex"), raw));
+            push_raw_latex(blocks, raw);
         } else if !self.raw_tex() && self.field.is_none() && self.context.records_info() {
             let pos = self.position_of_next();
             self.context.report(LogMessage::SkippedContent(raw, pos));
@@ -512,16 +505,22 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if self.raw_tex() {
             let raw = self.unknown_command_raw()?;
             if !self.in_preamble {
-                blocks.push(Block::raw_block(Format::new("latex"), raw));
+                push_raw_latex(blocks, raw);
             }
             return Ok(true);
         }
-        self.bump();
-        self.star();
-        self.skip_options()?;
+        self.start_command_options()?;
         let packages = self.argument_text()?;
         if self.field.is_none() {
-            for package in packages.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+            for (idx, package) in packages
+                .split(',')
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .enumerate()
+            {
+                if idx & 255 == 255 && self.context.check_deadline().is_err() {
+                    return Err(Stop::Late);
+                }
                 self.use_package(package)?;
             }
         }
@@ -531,7 +530,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn include_raw_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
         let raw = self.unknown_command_raw()?;
         if self.raw_tex() && !self.in_preamble {
-            blocks.push(Block::raw_block(Format::new("latex"), raw));
+            push_raw_latex(blocks, raw);
         }
         Ok(true)
     }
@@ -551,6 +550,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(true)
     }
 
+    #[inline(never)]
     fn blockquote_command(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<bool> {
         self.bump();
         self.skip_word_spaces();
@@ -571,7 +571,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 CitationMode::NormalCitation,
                 (first, second),
                 &keys,
-            ))
+                self.context,
+            )?)
         } else {
             None
         };
@@ -600,11 +601,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     fn titlecase_exclusions_command(&mut self) -> R<bool> {
         self.bump();
-        self.titlecase_exclusions = self
+        let mut exclusions: Vec<Text> = self
             .argument_text()?
             .split(',')
             .map(|word| weavon_core::shared::text_owned(word.trim().to_lowercase()))
             .collect();
+        exclusions.sort_unstable();
+        exclusions.dedup();
+        self.titlecase_exclusions = exclusions;
         Ok(true)
     }
 
@@ -624,10 +628,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     fn definition_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
         let raw = self.definition_raw()?;
-        blocks.push(Block::raw_block(Format::new("latex"), raw));
+        push_raw_latex(blocks, raw);
         Ok(true)
     }
 
+    #[inline(never)]
     fn author_meta_value(&mut self) -> R<MetaValue> {
         self.skip_spaces();
         if !self
@@ -646,7 +651,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let mut tokens = Vec::new();
         let mut close_tok = None;
         let mut depth = 0usize;
+        let mut rounds = Rounds::default();
         while let Some(tok) = self.bump() {
+            self.round(&mut rounds)?;
             match tok.kind() {
                 Kind::Open => {
                     depth += 1;
@@ -666,11 +673,33 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if tokens.is_empty() {
             return Ok(MetaValue::MetaList(Vec::new()));
         }
+        let mut has_and = false;
+        for (i, tok) in tokens.iter().enumerate() {
+            if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1
+                && self.context.check_deadline().is_err()
+            {
+                return Err(Stop::Late);
+            }
+            if tok.tag() == KindTag::Word && tok.is_word("and", self.input, &self.pool) {
+                has_and = true;
+                break;
+            }
+        }
+        if !has_and {
+            return Ok(MetaValue::MetaList(vec![MetaValue::MetaInlines(
+                self.inlines_of(tokens)?,
+            )]));
+        }
         let mut parts: Vec<Vec<Tok>> = vec![Vec::new()];
         let mut brace_depth = 0usize;
         let mut after_and = false;
         let mut idx = 0usize;
         while idx < tokens.len() {
+            if idx & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1
+                && self.context.check_deadline().is_err()
+            {
+                return Err(Stop::Late);
+            }
             let tok = tokens[idx];
             if after_and
                 && matches!(
@@ -716,7 +745,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.ends_inside("unexpected end of input")?;
         }
         let mut authors = Vec::with_capacity(parts.len());
-        for part in parts {
+        for (i, part) in parts.into_iter().enumerate() {
+            if i & 255 == 255 && self.context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
             authors.push(MetaValue::MetaInlines(self.inlines_of(part)?));
         }
         Ok(MetaValue::MetaList(authors))
@@ -739,38 +771,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 }
             },
         }
-    }
-
-    fn heading(
-        &mut self,
-        level: i64,
-        section: Option<Sectioning>,
-        title: Vec<Inline>,
-        blocks: &mut Vec<Block>,
-    ) -> R<()> {
-        let mut attr = Attr::default();
-        if section.is_none_or(|section| section.star) {
-            attr.classes.push("unnumbered".into_text());
-        }
-        let number = section.and_then(|section| self.sections.count(section));
-        self.skip_blank();
-        if self
-            .peek_raw()
-            .is_some_and(|tok| self.is_word(tok, "label"))
-        {
-            self.bump();
-            attr.id = self.argument_text()?;
-            self.identifiers.register(&attr.id);
-            if let Some(number) = number {
-                self.section_numbers.push((attr.id.clone(), number));
-            }
-        }
-        if attr.id.is_empty() && self.extensions.contains(Extension::AutoIdentifiers) {
-            let exts = self.extensions;
-            attr.id = self.identifiers.unique(&auto_identifier(&title, exts));
-        }
-        blocks.push(Block::header(level, attr, title));
-        Ok(())
     }
 
     /// The file name of `\input name`, without braces. TeX reads it up to
@@ -896,7 +896,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         &mut self,
         until: Until,
         out: &mut Inlines,
-        wrap: impl FnOnce(Vec<Inline>) -> Inline,
+        wrap: fn(Vec<Inline>) -> Inline,
     ) -> R<()> {
         self.skip_word_spaces();
         let mut rest = self.inlines(until)?;

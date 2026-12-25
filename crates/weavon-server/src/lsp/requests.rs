@@ -6,7 +6,7 @@ use weavon::CancelToken;
 use crate::rpc::{self, Call, METHOD_NOT_FOUND, quote as json_str};
 
 use super::document::{Lines, key_char, line_start, token, uri_path};
-use super::features::{TOKEN_TYPES, folding, semantic_tokens};
+use super::features::{folding, semantic_tokens, token_types};
 use super::format::format;
 use super::references::{Heading, section_end};
 use super::scan::Kind;
@@ -39,31 +39,33 @@ fn roots(call: Call<'_>) -> Roots {
 }
 
 impl Lsp<'_> {
+    #[inline(never)]
+    fn handle_initialize(&mut self, call: Call<'_>) -> String {
+        let encodings = ["capabilities", "general", "positionEncodings"];
+        self.utf8 = value_at(call.params, &encodings)
+            .is_some_and(|list| list.items().any(|e| e.as_str() == Some("utf-8")));
+        self.roots = roots(call);
+        let encoding = if self.utf8 { "utf-8" } else { "utf-16" };
+        // The protocol permits rename options only for this client value.
+        let prepare = ["capabilities", "textDocument", "rename", "prepareSupport"];
+        let prepare = value_at(call.params, &prepare).and_then(|value| value.as_bool());
+        let rename = match prepare {
+            Some(true) => r#"{"prepareProvider":true}"#,
+            _ => "true",
+        };
+        say!(
+            r#"{"capabilities":{"positionEncoding":"{}","textDocumentSync":{"openClose":true,"change":2,"save":true},"documentSymbolProvider":true,"definitionProvider":true,"referencesProvider":true,"hoverProvider":true,"completionProvider":{"triggerCharacters":["@",":","_","."]},"documentFormattingProvider":true,"workspaceSymbolProvider":true,"foldingRangeProvider":true,"inlayHintProvider":true,"semanticTokensProvider":{"legend":{"tokenTypes":{},"tokenModifiers":[]},"full":true},"renameProvider":{},"codeActionProvider":{"codeActionKinds":["quickfix"]}},"serverInfo":{"name":"weavon","version":"{}"}}"#,
+            encoding,
+            token_types(),
+            rename,
+            weavon::WEAVON_VERSION,
+        )
+    }
+
+    #[inline(never)]
     pub(super) fn request(&mut self, call: Call<'_>, cancel: &CancelToken) -> Result<String, Fail> {
         if call.method == "initialize" {
-            let encodings = ["capabilities", "general", "positionEncodings"];
-            self.utf8 = value_at(call.params, &encodings)
-                .is_some_and(|list| list.items().any(|e| e.as_str() == Some("utf-8")));
-            self.roots = roots(call);
-            let encoding = if self.utf8 { "utf-8" } else { "utf-16" };
-            // The protocol permits rename options only for this client value.
-            let prepare = ["capabilities", "textDocument", "rename", "prepareSupport"];
-            let prepare = value_at(call.params, &prepare).and_then(|value| value.as_bool());
-            let rename = match prepare {
-                Some(true) => r#"{"prepareProvider":true}"#,
-                _ => "true",
-            };
-            return Ok(weavon_data::concat_slices(&[
-                r#"{"capabilities":{"positionEncoding":""#,
-                encoding,
-                r#"","textDocumentSync":{"openClose":true,"change":2,"save":true},"documentSymbolProvider":true,"definitionProvider":true,"referencesProvider":true,"hoverProvider":true,"completionProvider":{"triggerCharacters":["@",":","_","."]},"documentFormattingProvider":true,"workspaceSymbolProvider":true,"foldingRangeProvider":true,"inlayHintProvider":true,"semanticTokensProvider":{"legend":{"tokenTypes":"#,
-                TOKEN_TYPES,
-                r#","tokenModifiers":[]},"full":true},"renameProvider":"#,
-                rename,
-                r#","codeActionProvider":{"codeActionKinds":["quickfix"]}},"serverInfo":{"name":"weavon","version":""#,
-                weavon::WEAVON_VERSION,
-                r#""}}"#,
-            ]));
+            return Ok(self.handle_initialize(call));
         }
         if call.method == "shutdown" {
             self.shutdown = true;
@@ -166,12 +168,12 @@ impl Lsp<'_> {
                             };
                             let (start, end) = (span.start as usize, span.end as usize);
                             if start <= to && end >= from {
-                                out.push(format!(
-                                    r#"{{"title":{},"kind":"quickfix","isPreferred":true,"diagnostics":[{}],"edit":{{"changes":{{{}:[{}]}}}}}}"#,
-                                    json_str(&weavon_data::concat2("Replace with ", fix)),
-                                    diagnostic(d, &lines),
-                                    json_str(uri),
-                                    lines.edit(start, end, fix)
+                                out.push(say!(
+                                    r#"{"title":{},"kind":"quickfix","isPreferred":true,"diagnostics":[{}],"edit":{"changes":{{}:[{}]}}}"#,
+                                    &json_str(&weavon_data::concat2("Replace with ", fix)),
+                                    &diagnostic(d, &lines),
+                                    &json_str(uri),
+                                    &lines.edit(start, end, fix)
                                 ));
                             }
                         }
@@ -187,6 +189,7 @@ impl Lsp<'_> {
         Ok(weavon_data::concat3("[", &(items.join(",")), "]"))
     }
 
+    #[inline(never)]
     fn completion(&self, uri: &str, lines: &Lines<'_>, at: usize, cancel: &CancelToken) -> String {
         let text = lines.text;
         let before = text.at(line_start(text, at)..at);
@@ -256,8 +259,10 @@ pub(super) fn include(text: &str, at: usize) -> Option<&str> {
 }
 
 /// Returns the heading outline as nested document symbols.
+#[inline(never)]
 fn symbols(heads: &[Heading], lines: &Lines<'_>, text_end: usize) -> String {
-    let mut out = String::from("[");
+    let mut out = String::with_capacity(heads.len().saturating_mul(160) + 2);
+    out.push('[');
     let mut open_levels: Vec<usize> = Vec::new();
     for (index, head) in heads.iter().enumerate() {
         while open_levels.pop_if(|level| *level >= head.level).is_some() {
@@ -272,16 +277,22 @@ fn symbols(heads: &[Heading], lines: &Lines<'_>, text_end: usize) -> String {
             &head.title
         };
         let end = section_end(heads, index, text_end);
-        out.push_str(&format!(
-            r#"{{"name":{},"kind":15,"detail":"{}","range":{},"selectionRange":{},"children":["#,
-            json_str(name),
-            "#".repeat(head.level),
-            lines.range(head.start, end.max(head.end)),
-            lines.range(head.start, head.end),
-        ));
+        out.push_str(r#"{"name":"#);
+        out.push_str(&json_str(name));
+        out.push_str(r#","kind":15,"detail":""#);
+        for _ in 0..head.level {
+            out.push('#');
+        }
+        out.push_str(r#"","range":"#);
+        lines.push_range(&mut out, head.start, end.max(head.end));
+        out.push_str(r#","selectionRange":"#);
+        lines.push_range(&mut out, head.start, head.end);
+        out.push_str(r#","children":["#);
         open_levels.push(head.level);
     }
-    out.push_str(&"]}".repeat(open_levels.len()));
+    for _ in 0..open_levels.len() {
+        out.push_str("]}");
+    }
     out.push(']');
     out
 }

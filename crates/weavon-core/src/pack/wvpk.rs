@@ -303,7 +303,7 @@ pub fn verify_pack(
     let manifest = parse_manifest(manifest_bytes, limits)?;
     if manifest.key_id != key_id {
         return Err(PackError::InvalidManifest(
-            "The parse of the manifest gives a different key_id than its scan.".to_owned(),
+            cold!("The parse of the manifest gives a different key_id than its scan.").to_owned(),
         ));
     }
     if let Some(entry) = expected
@@ -311,14 +311,14 @@ pub fn verify_pack(
             || manifest.version != entry.version
             || manifest.kind != entry.kind)
     {
-        return Err(PackError::InvalidManifest(format!(
+        return Err(PackError::InvalidManifest(say!(
             "The manifest is the {} pack {} {}, and the index gives the {} pack {} {}.",
-            manifest.kind.as_str(),
+            display: manifest.kind.as_str(),
             manifest.name,
             manifest.version,
             entry.kind.as_str(),
             entry.name,
-            entry.version,
+            entry.version
         )));
     }
     check_totals(&manifest, limits)?;
@@ -367,6 +367,7 @@ pub fn unverified_plugin_descriptor(
     PluginDescriptor::parse(&bytes)
 }
 
+#[inline(never)]
 fn parse_manifest(bytes: &[u8], limits: &PackLimits) -> Result<PackManifest, PackError> {
     let max_values = limits
         .max_files
@@ -376,6 +377,7 @@ fn parse_manifest(bytes: &[u8], limits: &PackLimits) -> Result<PackManifest, Pac
     PackManifest::parse(tape.root())
 }
 
+#[inline(never)]
 fn read_manifest_len(source: &dyn ByteSource, limits: &PackLimits) -> Result<u64, PackError> {
     if source.len() < HEADER_LEN {
         return Err(PackError::Truncated);
@@ -425,6 +427,7 @@ fn check_totals(manifest: &PackManifest, limits: &PackLimits) -> Result<(), Pack
     Ok(())
 }
 
+#[inline(never)]
 fn hash_range(
     source: &dyn ByteSource,
     start: u64,

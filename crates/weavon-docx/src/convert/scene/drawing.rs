@@ -7,7 +7,7 @@ use weavon_scene::{
 };
 
 use super::props::{length, truthy, twips};
-use crate::convert::parts::{find_blip_rids, find_in, find_txbx_content};
+use crate::convert::parts::{find_blip_rids, find_elem, find_txbx_content};
 use crate::ns::DocxNs;
 use crate::xml::ElemRef;
 
@@ -64,21 +64,20 @@ impl Frame {
 }
 
 pub(super) fn picture_rids<'a>(ns: &DocxNs, container: ElemRef<'a>) -> [Option<&'a str>; 2] {
-    let vml = find_in(
-        container,
-        |el| ns.is_w(el, "txbxContent"),
-        |el| ns.is_v(el, "imagedata").then(|| ns.r_attr(el, "id")),
-    );
-    vml.map_or_else(|| find_blip_rids(container, ns), |rid| [rid, None])
+    if let Some(vml) = find_elem(container, &|el| ns.is_w(el, "txbxContent"), &|el| {
+        ns.is_v(el, "imagedata")
+    }) {
+        return [ns.r_attr(vml, "id"), None];
+    }
+    find_blip_rids(container, ns)
 }
 
 pub(super) fn picture(ns: &DocxNs, shape: ElemRef<'_>, src: Text) -> DrawingContent {
-    let crop = find_in(
-        shape,
-        |el| ns.is_wps(el, "txbx"),
-        |el| el.local_is("blipFill").then(|| crop(ns, el)),
-    );
-    let crop = crop.unwrap_or_default();
+    let crop = find_elem(shape, &|el| ns.is_wps(el, "txbx"), &|el| {
+        el.local_is("blipFill")
+    })
+    .map(|el| crop(ns, el))
+    .unwrap_or_default();
     if crop == RelativeRect::default() {
         return DrawingContent::Picture { src };
     }
@@ -158,20 +157,21 @@ struct Xfrm {
 impl Xfrm {
     fn read(ns: &DocxNs, properties: ElemRef<'_>) -> Self {
         let mut out = Self::default();
-        let xfrm = properties.elements().find(|c| ns.is_a(*c, "xfrm"));
-        for el in xfrm.into_iter().flat_map(ElemRef::elements) {
-            let (slot, names) = weavon_ast::match_name! { el.local(),
-                "off" => (&mut out.off, ["x", "y"]),
-                "ext" => (&mut out.ext, ["cx", "cy"]),
-                "chOff" => (&mut out.child_off, ["x", "y"]),
-                "chExt" => (&mut out.child_ext, ["cx", "cy"]),
-                _ => continue,
-            };
-            *slot = names.map(|name| {
-                let value = el.attr_unqualified(name);
-                let emu: Option<i64> = value.and_then(|value| value.trim().parse().ok());
-                emu.unwrap_or_default() as f64
-            });
+        if let Some(xfrm) = properties.elements().find(|c| ns.is_a(*c, "xfrm")) {
+            for el in xfrm.elements() {
+                let (slot, names) = weavon_ast::match_name! { el.local(),
+                    "off" => (&mut out.off, ["x", "y"]),
+                    "ext" => (&mut out.ext, ["cx", "cy"]),
+                    "chOff" => (&mut out.child_off, ["x", "y"]),
+                    "chExt" => (&mut out.child_ext, ["cx", "cy"]),
+                    _ => continue,
+                };
+                *slot = names.map(|name| {
+                    let value = el.attr_unqualified(name);
+                    let emu: Option<i64> = value.and_then(|value| value.trim().parse().ok());
+                    emu.unwrap_or_default() as f64
+                });
+            }
         }
         out
     }
@@ -287,20 +287,24 @@ enum At {
 /// The base and the value of the position `name`. A position in percent has
 /// its value for old programs in an `mc:Fallback`.
 fn position_of<'a>(ns: &DocxNs, anchor: ElemRef<'a>, name: &str) -> Option<(&'a str, At)> {
-    let fallback = |c: ElemRef<'a>| {
-        ns.is_mc(c, "AlternateContent")
-            .then(|| c.elements().find(|c| ns.is_mc(*c, "Fallback")))
-            .flatten()
-    };
-    let position = anchor
-        .elements()
-        .flat_map(|c| {
-            fallback(c)
-                .into_iter()
-                .flat_map(ElemRef::elements)
-                .chain([c])
-        })
-        .find(|c| ns.is_wp(*c, name))?;
+    let mut position = None;
+    'search: for c in anchor.elements() {
+        if ns.is_mc(c, "AlternateContent")
+            && let Some(fb) = c.elements().find(|&b| ns.is_mc(b, "Fallback"))
+        {
+            for inner in fb.elements() {
+                if ns.is_wp(inner, name) {
+                    position = Some(inner);
+                    break 'search;
+                }
+            }
+        }
+        if ns.is_wp(c, name) {
+            position = Some(c);
+            break;
+        }
+    }
+    let position = position?;
     let value = position.elements().find_map(|c| {
         let text = c.text_cow();
         let text = text.trim();

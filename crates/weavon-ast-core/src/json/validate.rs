@@ -1,410 +1,463 @@
-//! Single-pass, allocation-free validator for canonical Pandoc AST JSON.
-//!
-//! When [`is_canonical_pandoc_json`] returns `true`, the input bytes are
-//! guaranteed to be valid UTF-8 whose `from_json_with_limit` decode followed
-//! by `to_json` encode produces the exact same bytes. Any non-canonical or
-//! invalid input returns `false` so the caller can fall back to the normal
-//! decode+encode path, preserving exact normalization and error messages.
-
-mod block;
-mod inline;
-
-use std::borrow::Cow;
-
-use super::decimal::Decimal;
+use super::decimal::{Decimal, number_end};
+use super::fast::MAX_DEPTH;
 use super::haskell::show_double;
-use super::swar::{find_special_utf8, starts_with_6, starts_with_10};
+use super::swar::{
+    HIGHS, plain_end, starts_with_6, starts_with_10, starts_with_13, starts_with_16,
+    starts_with_17, starts_with_37,
+};
 use super::unescape::unescape;
-use crate::API_VERSION;
+use crate::{API_VERSION, Text};
 
-/// Recursion depth cap, matching `fast.rs` so validation stays stack-safe.
-const MAX_DEPTH: usize = 128;
-
-const CANONICAL_HEADER: &[u8] = br#"{"pandoc-api-version":[1,23,1,2],"meta":"#;
+const START: &[u8] = br#"{"pandoc-api-version":[1,23,1,2],"meta":"#;
 const _: () = assert!(
     API_VERSION[0] == 1 && API_VERSION[1] == 23 && API_VERSION[2] == 1 && API_VERSION[3] == 2
 );
 
-const EMPTY_ATTR: &[u8; 10] = br#"["",[],[]]"#;
-const INLINE_STR_QUOTE: &[u8; 16] = br#"{"t":"Str","c":""#;
-const CLOSE_STR_COMMA_SPACE: &[u8; 16] = br#""},{"t":"Space"}"#;
-const INLINE_SPACE: &[u8; 13] = br#"{"t":"Space"}"#;
-const INLINE_SOFTBREAK: &[u8; 17] = br#"{"t":"SoftBreak"}"#;
-const COMMA_INLINE_SPACE: &[u8; 14] = br#",{"t":"Space"}"#;
-const COMMA_INLINE_SOFTBREAK: &[u8; 18] = br#",{"t":"SoftBreak"}"#;
-const BLOCK_PARA: &[u8; 16] = br#"{"t":"Para","c":"#;
-const BLOCK_PLAIN: &[u8; 17] = br#"{"t":"Plain","c":"#;
-const TAG_OPEN: &[u8; 6] = br#"{"t":""#;
-const TAG_CONTENT: &[u8; 6] = br#"","c":"#;
-const ROW_FAST_OPEN: &[u8; 13] = br#"[["",[],[]],["#;
-const CELL_FAST_P1: &[u8; 16] = br#"[["",[],[]],{"t""#;
-const CELL_FAST_P2: &[u8; 16] = br#":"AlignDefault"}"#;
-const CELL_FAST_P3: &[u8; 6] = br#"},1,1,"#;
-const CELL_PLAIN_OPEN: &[u8; 18] = br#"[{"t":"Plain","c":"#;
+enum Part {
+    Nothing,
+    String,
+    Int,
+    Width,
+    Bool,
+    Attr,
+    ShortCaption,
+    Inlines,
+    Blocks,
+    Cell,
+    MetaValue,
+    MetaMap,
+    List(&'static Part),
+    Array(&'static [Part]),
+    Object(&'static [(&'static str, Part)]),
+    Node(&'static [(&'static str, Part)]),
+}
+
+use Part::{Array, Attr, Blocks, Inlines, Int, List, Node, Nothing, Object};
+
+const PAIR: Part = Array(&[Part::String, Part::String]);
+const LINK: Part = Array(&[Attr, Inlines, PAIR]);
+const CODE: Part = Array(&[Attr, Part::String]);
+
+const OTHER_INLINES: &[(&str, Part)] = &[
+    ("Emph", Inlines),
+    ("Strong", Inlines),
+    ("Code", CODE),
+    ("Link", LINK),
+    ("Note", Blocks),
+    ("Span", Array(&[Attr, Inlines])),
+    ("Math", Array(&[MATH_TYPE, Part::String])),
+    ("Quoted", Array(&[QUOTE_TYPE, Inlines])),
+    ("Cite", Array(&[List(&CITATION), Inlines])),
+    ("Image", LINK),
+    ("RawInline", PAIR),
+    ("LineBreak", Nothing),
+    ("Underline", Inlines),
+    ("Strikeout", Inlines),
+    ("Superscript", Inlines),
+    ("Subscript", Inlines),
+    ("SmallCaps", Inlines),
+];
+const QUOTE_TYPE: Part = Node(&[("SingleQuote", Nothing), ("DoubleQuote", Nothing)]);
+const MATH_TYPE: Part = Node(&[("DisplayMath", Nothing), ("InlineMath", Nothing)]);
+const CITATION: Part = Object(&[
+    (r#"{"citationId":"#, Part::String),
+    (r#","citationPrefix":"#, Inlines),
+    (r#","citationSuffix":"#, Inlines),
+    (r#","citationMode":"#, CITATION_MODE),
+    (r#","citationNoteNum":"#, Int),
+    (r#","citationHash":"#, Int),
+]);
+const CITATION_MODE: Part = Node(&[
+    ("AuthorInText", Nothing),
+    ("SuppressAuthor", Nothing),
+    ("NormalCitation", Nothing),
+]);
+
+const OTHER_BLOCKS: &[(&str, Part)] = &[
+    ("Header", Array(&[Int, Attr, Inlines])),
+    ("BulletList", List(&Blocks)),
+    ("CodeBlock", CODE),
+    ("Div", Array(&[Attr, Blocks])),
+    ("OrderedList", Array(&[LIST_ATTRIBUTES, List(&Blocks)])),
+    ("BlockQuote", Blocks),
+    ("DefinitionList", List(&Array(&[Inlines, List(&Blocks)]))),
+    ("Figure", Array(&[Attr, CAPTION, Blocks])),
+    ("RawBlock", PAIR),
+    ("HorizontalRule", Nothing),
+    ("LineBlock", List(&Inlines)),
+    (
+        "Table",
+        Array(&[
+            Attr,
+            CAPTION,
+            List(&COL_SPEC),
+            ROWS,
+            List(&TABLE_BODY),
+            ROWS,
+        ]),
+    ),
+];
+const LIST_ATTRIBUTES: Part = Array(&[
+    Int,
+    Node(&[
+        ("DefaultStyle", Nothing),
+        ("Example", Nothing),
+        ("Decimal", Nothing),
+        ("LowerRoman", Nothing),
+        ("UpperRoman", Nothing),
+        ("LowerAlpha", Nothing),
+        ("UpperAlpha", Nothing),
+    ]),
+    Node(&[
+        ("DefaultDelim", Nothing),
+        ("Period", Nothing),
+        ("OneParen", Nothing),
+        ("TwoParens", Nothing),
+    ]),
+]);
+const CAPTION: Part = Array(&[Part::ShortCaption, Blocks]);
+const COL_SPEC: Part = Array(&[
+    ALIGNMENT,
+    Node(&[("ColWidth", Part::Width), ("ColWidthDefault", Nothing)]),
+]);
+const ALIGNMENT: Part = Node(&[
+    ("AlignDefault", Nothing),
+    ("AlignLeft", Nothing),
+    ("AlignRight", Nothing),
+    ("AlignCenter", Nothing),
+]);
+const ROW: Part = Array(&[Attr, List(&Part::Cell)]);
+const ROWS: Part = Array(&[Attr, List(&ROW)]);
+const TABLE_BODY: Part = Array(&[Attr, Int, List(&ROW), List(&ROW)]);
+const CELL: Part = Array(&[Attr, ALIGNMENT, Int, Int, Blocks]);
+const PLAIN_CELL: &[u8; 37] = br#"[["",[],[]],{"t":"AlignDefault"},1,1,"#;
+
+const META_VALUE: &[(&str, Part)] = &[
+    ("MetaInlines", Inlines),
+    ("MetaString", Part::String),
+    ("MetaList", List(&Part::MetaValue)),
+    ("MetaMap", Part::MetaMap),
+    ("MetaBlocks", Blocks),
+    ("MetaBool", Part::Bool),
+];
 
 /// Returns `true` when `bytes` is a complete, canonical Pandoc AST JSON
-/// document within `max_depth` whose decode-then-encode output is guaranteed
-/// byte-for-byte identical to `bytes`.
+/// document within the limit `max_depth`. The decoder and then the encoder give
+/// the same bytes for such a document. A document with more than 128 levels of
+/// arrays and objects gives `false` for each `max_depth`.
 ///
-/// No leading BOM, no extraneous whitespace, and no trailing bytes (including
-/// trailing newlines) are accepted; callers with an optional single trailing
-/// `\n` should strip it before calling.
+/// The function accepts no byte order mark, no white space between the values
+/// and no bytes after the document. When a newline can follow the document,
+/// remove the newline before the call.
 pub fn is_canonical_pandoc_json(bytes: &[u8], max_depth: usize) -> bool {
-    let limit = max_depth.min(MAX_DEPTH);
-    if limit < 2 || !bytes.starts_with(CANONICAL_HEADER) {
-        return false;
-    }
     let mut validator = Validator {
         bytes,
-        pos: CANONICAL_HEADER.len(),
-        depth: 1,
-        limit,
+        high: 0,
+        word: *br#"{"t":"Str","c":""#,
+        space: *br#""},{"t":"Space"}"#,
     };
-    validator.meta_map()
-        && validator.eat_bytes(br#","blocks":"#)
-        && validator.blocks()
-        && validator.close(b'}')
-        && validator.pos == bytes.len()
+    let room = max_depth.min(MAX_DEPTH);
+    validator.document(room) == Some(bytes.len())
+        && (validator.high & HIGHS == 0 || std::str::from_utf8(bytes).is_ok())
 }
 
 struct Validator<'a> {
     bytes: &'a [u8],
-    pos: usize,
-    depth: usize,
-    limit: usize,
+    high: u64,
+    /// On arm64, the compiler makes each 8-byte word of a constant with four
+    /// instructions. One instruction loads both words of a field.
+    word: [u8; 16],
+    space: [u8; 16],
 }
 
 impl<'a> Validator<'a> {
-    #[inline]
-    fn eat(&mut self, byte: u8) -> bool {
-        if self.bytes.get(self.pos) == Some(&byte) {
-            self.pos += 1;
-            true
-        } else {
-            false
+    fn document(&mut self, room: usize) -> Option<usize> {
+        let room = room.checked_sub(1)?;
+        let mut pos = self.eat_all(0, START)?;
+        pos = self.meta_map(pos, room)?;
+        pos = self.eat_all(pos, br#","blocks":"#)?;
+        pos = self.blocks(pos, room)?;
+        self.eat(pos, b'}')
+    }
+
+    #[inline(always)]
+    fn eat(&self, pos: usize, byte: u8) -> Option<usize> {
+        (self.bytes.get(pos) == Some(&byte)).then_some(pos + 1)
+    }
+
+    fn eat_all(&self, pos: usize, text: &[u8]) -> Option<usize> {
+        let found = self.bytes.get(pos..)?.starts_with(text);
+        found.then_some(pos + text.len())
+    }
+
+    fn part(&mut self, pos: usize, room: usize, part: &'static Part) -> Option<usize> {
+        match part {
+            Part::Nothing => Some(pos),
+            Part::String => self.string(pos),
+            Part::Int => self.int(pos),
+            Part::Width => self.width(pos),
+            Part::Bool => self.boolean(pos),
+            Part::Attr => self.attr(pos, room),
+            Part::ShortCaption => self.short_caption(pos, room),
+            Part::Inlines => self.inlines(pos, room),
+            Part::Blocks => self.blocks(pos, room),
+            Part::Cell => self.cell(pos, room),
+            Part::MetaValue => self.node(pos, room, META_VALUE),
+            Part::MetaMap => self.meta_map(pos, room),
+            Part::List(item) => self.list(pos, room, item),
+            Part::Array(parts) => self.array(pos, room, parts),
+            Part::Object(fields) => self.object(pos, room, fields),
+            Part::Node(names) => self.node(pos, room, names),
         }
     }
 
-    fn eat_bytes(&mut self, lit: &[u8]) -> bool {
-        if self
-            .bytes
-            .get(self.pos..)
-            .is_some_and(|tail| tail.starts_with(lit))
-        {
-            self.pos += lit.len();
-            true
-        } else {
-            false
+    #[inline(never)]
+    fn list(&mut self, mut pos: usize, room: usize, item: &'static Part) -> Option<usize> {
+        let room = room.checked_sub(1)?;
+        pos = self.eat(pos, b'[')?;
+        if let Some(end) = self.eat(pos, b']') {
+            return Some(end);
         }
-    }
-
-    fn open(&mut self, byte: u8) -> bool {
-        if self.depth >= self.limit || self.bytes.get(self.pos) != Some(&byte) {
-            return false;
-        }
-        self.pos += 1;
-        self.depth += 1;
-        true
-    }
-
-    fn close(&mut self, byte: u8) -> bool {
-        if self.bytes.get(self.pos) != Some(&byte) {
-            return false;
-        }
-        self.pos += 1;
-        self.depth -= 1;
-        true
-    }
-
-    /// Validates a JSON string literal whose bytes match `encode::write_string`
-    /// verbatim: only `\"`, `\\`, `\n`, `\r`, `\t`, and lowercase `\u00xx`
-    /// for other control bytes `< 0x20`.
-    fn skip_canonical_string(&mut self) -> bool {
-        self.eat(b'"') && self.skip_canonical_string_body()
-    }
-
-    #[inline]
-    fn skip_canonical_string_body(&mut self) -> bool {
         loop {
-            let start = self.pos;
-            let Some((idx, non_ascii)) = find_special_utf8(self.bytes, start) else {
-                return false;
+            pos = self.part(pos, room, item)?;
+            match self.bytes.get(pos)? {
+                b',' => pos += 1,
+                b']' => return Some(pos + 1),
+                _ => return None,
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn array(&mut self, mut pos: usize, room: usize, parts: &'static [Part]) -> Option<usize> {
+        let room = room.checked_sub(1)?;
+        let mut before = b'[';
+        for part in parts {
+            pos = self.eat(pos, before)?;
+            pos = self.part(pos, room, part)?;
+            before = b',';
+        }
+        self.eat(pos, b']')
+    }
+
+    #[inline(never)]
+    fn object(
+        &mut self,
+        mut pos: usize,
+        room: usize,
+        fields: &'static [(&'static str, Part)],
+    ) -> Option<usize> {
+        let room = room.checked_sub(1)?;
+        for (text, part) in fields {
+            pos = self.eat_all(pos, text.as_bytes())?;
+            pos = self.part(pos, room, part)?;
+        }
+        self.eat(pos, b'}')
+    }
+
+    #[inline(never)]
+    fn cell(&mut self, pos: usize, room: usize) -> Option<usize> {
+        if room >= 3 && starts_with_37(self.bytes.get(pos..)?, PLAIN_CELL) {
+            let end = self.blocks(pos + PLAIN_CELL.len(), room - 1)?;
+            self.eat(end, b']')
+        } else {
+            self.part(pos, room, &CELL)
+        }
+    }
+
+    #[inline(never)]
+    fn node(
+        &mut self,
+        pos: usize,
+        room: usize,
+        names: &'static [(&'static str, Part)],
+    ) -> Option<usize> {
+        let room = room.checked_sub(1)?;
+        let tail = self.bytes.get(pos..)?;
+        if !starts_with_6(tail, br#"{"t":""#) {
+            return None;
+        }
+        let tail = &tail[6..];
+        let (name, part) = names.iter().find(|(name, _)| {
+            name.as_bytes().first() == tail.first()
+                && tail.get(name.len()) == Some(&b'"')
+                && tail.starts_with(name.as_bytes())
+        })?;
+        let rest = &tail[name.len()..];
+        let end = pos + 6 + name.len();
+        if let Part::Nothing = part {
+            return (rest.get(1) == Some(&b'}')).then_some(end + 2);
+        }
+        if !starts_with_6(rest, br#"","c":"#) {
+            return None;
+        }
+        let end = self.part(end + 6, room, part)?;
+        self.eat(end, b'}')
+    }
+
+    #[inline(never)]
+    fn blocks(&mut self, mut pos: usize, room: usize) -> Option<usize> {
+        let room = room.checked_sub(1)?;
+        pos = self.eat(pos, b'[')?;
+        if let Some(end) = self.eat(pos, b']') {
+            return Some(end);
+        }
+        loop {
+            let tail = self.bytes.get(pos..)?;
+            let start = if starts_with_16(tail, br#"{"t":"Para","c":"#) {
+                16
+            } else if starts_with_17(tail, br#"{"t":"Plain","c":"#) {
+                17
+            } else {
+                0
             };
-            if non_ascii && std::str::from_utf8(&self.bytes[start..idx]).is_err() {
-                return false;
-            }
-            match self.bytes[idx] {
-                b'"' => {
-                    self.pos = idx + 1;
-                    return true;
-                }
-                b'\\' => {
-                    if !self.skip_canonical_escape(idx) {
-                        return false;
-                    }
-                }
-                _ => return false,
+            pos = if start == 0 {
+                self.node(pos, room, OTHER_BLOCKS)?
+            } else {
+                let end = self.inlines(pos + start, room.checked_sub(1)?)?;
+                self.eat(end, b'}')?
+            };
+            match self.bytes.get(pos)? {
+                b',' => pos += 1,
+                b']' => return Some(pos + 1),
+                _ => return None,
             }
         }
     }
 
-    #[cold]
     #[inline(never)]
-    fn skip_canonical_escape(&mut self, backslash_pos: usize) -> bool {
-        match self.bytes.get(backslash_pos + 1).copied() {
-            Some(b'"' | b'\\' | b'n' | b'r' | b't') => {
-                self.pos = backslash_pos + 2;
-                true
-            }
-            Some(b'u') => {
-                let Some(&[b'0', b'0', h1, h2]) =
-                    self.bytes.get(backslash_pos + 2..backslash_pos + 6)
-                else {
-                    return false;
-                };
-                let valid_h1 = h1 == b'0' || h1 == b'1';
-                let valid_h2 = matches!(h2, b'0'..=b'9' | b'a'..=b'f');
-                let short_escape = h1 == b'0' && matches!(h2, b'9' | b'a' | b'd');
-                if valid_h1 && valid_h2 && !short_escape {
-                    self.pos = backslash_pos + 6;
-                    true
-                } else {
-                    false
-                }
-            }
-            _ => false,
+    fn inlines(&mut self, mut pos: usize, room: usize) -> Option<usize> {
+        let room = room.checked_sub(1)?;
+        pos = self.eat(pos, b'[')?;
+        if let Some(end) = self.eat(pos, b']') {
+            return Some(end);
         }
-    }
-
-    /// Validates a canonical `MetaMap` key and returns its decoded value for
-    /// strictly ascending order comparison (zero allocation when unescaped).
-    fn read_canonical_key(&mut self) -> Option<Cow<'a, str>> {
-        if !self.eat(b'"') {
+        if room == 0 {
             return None;
         }
-        let start = self.pos;
-        let (idx, _) = find_special_utf8(self.bytes, start)?;
-        match self.bytes[idx] {
-            b'"' => {
-                self.pos = idx + 1;
-                std::str::from_utf8(&self.bytes[start..idx])
-                    .ok()
-                    .map(Cow::Borrowed)
-            }
-            b'\\' => {
-                if std::str::from_utf8(&self.bytes[start..idx]).is_err()
-                    || !self.skip_canonical_escape(idx)
-                    || !self.skip_canonical_string_body()
-                {
-                    return None;
-                }
-                let raw = std::str::from_utf8(&self.bytes[start..self.pos - 1]).ok()?;
-                unescape(raw).map(|t| Cow::Owned(t.into_string()))
-            }
-            _ => None,
-        }
-    }
-
-    /// Validates a canonical `i64` literal as emitted by `encode.rs`.
-    #[inline]
-    fn skip_canonical_int(&mut self) -> bool {
-        if let Some(&b) = self.bytes.get(self.pos)
-            && b.is_ascii_digit()
-            && matches!(self.bytes.get(self.pos + 1), Some(b',' | b']' | b'}'))
-        {
-            self.pos += 1;
-            return true;
-        }
-        self.skip_canonical_int_slow()
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn skip_canonical_int_slow(&mut self) -> bool {
-        let neg = self.eat(b'-');
-        let start = self.pos;
-        match self.bytes.get(self.pos).copied() {
-            Some(b'0') => {
-                if neg {
-                    return false;
-                }
-                self.pos += 1;
-                !self.bytes.get(self.pos).is_some_and(u8::is_ascii_digit)
-            }
-            Some(b'1'..=b'9') => {
-                self.pos += 1;
-                while self.bytes.get(self.pos).is_some_and(u8::is_ascii_digit) {
-                    self.pos += 1;
-                }
-                let digits = &self.bytes[start..self.pos];
-                if digits.len() < 19 {
-                    true
-                } else if digits.len() == 19 {
-                    let max: &[u8] = if neg {
-                        b"9223372036854775808"
-                    } else {
-                        b"9223372036854775807"
-                    };
-                    digits <= max
-                } else {
-                    false
-                }
-            }
-            _ => false,
-        }
-    }
-
-    /// Validates a canonical `f64` literal (`ColWidth`) as emitted by `encode.rs`.
-    fn skip_canonical_double(&mut self) -> bool {
-        if self.eat_bytes(b"null") || self.eat_bytes(br#""+inf""#) || self.eat_bytes(br#""-inf""#) {
-            return true;
-        }
-        let start = self.pos;
-        let _ = self.eat(b'-');
-        match self.bytes.get(self.pos).copied() {
-            Some(b'0') => {
-                self.pos += 1;
-                if self.bytes.get(self.pos).is_some_and(u8::is_ascii_digit) {
-                    return false;
-                }
-            }
-            Some(b'1'..=b'9') => {
-                self.pos += 1;
-                while self.bytes.get(self.pos).is_some_and(u8::is_ascii_digit) {
-                    self.pos += 1;
-                }
-            }
-            _ => return false,
-        }
-        if self.eat(b'.') {
-            if !self.bytes.get(self.pos).is_some_and(u8::is_ascii_digit) {
-                return false;
-            }
-            while self.bytes.get(self.pos).is_some_and(u8::is_ascii_digit) {
-                self.pos += 1;
-            }
-        }
-        if self.eat(b'e') || self.eat(b'E') {
-            let _ = self.eat(b'+') || self.eat(b'-');
-            if !self.bytes.get(self.pos).is_some_and(u8::is_ascii_digit) {
-                return false;
-            }
-            while self.bytes.get(self.pos).is_some_and(u8::is_ascii_digit) {
-                self.pos += 1;
-            }
-        }
-        let Ok(tok) = std::str::from_utf8(&self.bytes[start..self.pos]) else {
-            return false;
-        };
-        let val = Decimal::parse(tok).to_f64();
-        val.is_finite() && show_double(val) == tok
-    }
-
-    /// Reads `{"t":"NAME"}` or `{"t":"NAME","c":`.
-    /// When the second tuple item is `true`, `self.depth` has been incremented
-    /// and the caller must finish with `self.close(b'}')`.
-    #[inline]
-    fn read_tag(&mut self) -> Option<(&'a [u8], bool)> {
-        let tail = self.bytes.get(self.pos..)?;
-        if self.depth >= self.limit || !starts_with_6(tail, TAG_OPEN) {
-            return None;
-        }
-        let start = self.pos + 6;
-        let (end, _) = find_special_utf8(self.bytes, start)?;
-        let after = self.bytes.get(end..)?;
-        if after.len() >= 2 && after[0] == b'"' && after[1] == b'}' {
-            self.pos = end + 2;
-            Some((&self.bytes[start..end], false))
-        } else if starts_with_6(after, TAG_CONTENT) {
-            self.pos = end + 6;
-            self.depth += 1;
-            Some((&self.bytes[start..end], true))
-        } else {
-            None
-        }
-    }
-
-    fn bare_tag(&mut self) -> Option<&'a [u8]> {
-        match self.read_tag()? {
-            (name, false) => Some(name),
-            (_, true) => None,
-        }
-    }
-
-    fn list(&mut self, item: fn(&mut Self) -> bool) -> bool {
-        if !self.open(b'[') {
-            return false;
-        }
-        if self.eat(b']') {
-            self.depth -= 1;
-            return true;
-        }
+        let bytes = self.bytes;
+        let mut high = 0;
         loop {
-            if !item(self) {
-                return false;
+            let tail = bytes.get(pos..)?;
+            if starts_with_16(tail, &self.word) {
+                let end = plain_end(bytes, pos + 16, &mut high);
+                let after = bytes.get(end..)?;
+                pos = if starts_with_16(after, &self.space) {
+                    end + 16
+                } else if after.starts_with(b"\"}") {
+                    end + 2
+                } else {
+                    let end = self.string(pos + 15)?;
+                    self.eat(end, b'}')?
+                };
+            } else if starts_with_13(tail, br#"{"t":"Space"}"#) {
+                pos += 13;
+            } else if starts_with_17(tail, br#"{"t":"SoftBreak"}"#) {
+                pos += 17;
+            } else {
+                pos = self.node(pos, room, OTHER_INLINES)?;
             }
-            match self.bytes.get(self.pos) {
-                Some(b',') => self.pos += 1,
-                Some(b']') => {
-                    self.pos += 1;
-                    self.depth -= 1;
-                    return true;
+            match bytes.get(pos)? {
+                b',' => pos += 1,
+                b']' => {
+                    self.high |= high;
+                    return Some(pos + 1);
                 }
-                _ => return false,
+                _ => return None,
             }
         }
     }
 
-    fn pair(&mut self) -> bool {
-        self.open(b'[')
-            && self.skip_canonical_string()
-            && self.eat(b',')
-            && self.skip_canonical_string()
-            && self.close(b']')
-    }
-
-    fn attr(&mut self) -> bool {
-        if self.depth + 2 <= self.limit
-            && self
-                .bytes
-                .get(self.pos..)
-                .is_some_and(|tail| starts_with_10(tail, EMPTY_ATTR))
-        {
-            self.pos += 10;
-            return true;
+    #[inline(never)]
+    fn attr(&mut self, pos: usize, room: usize) -> Option<usize> {
+        if room >= 2 && starts_with_10(self.bytes.get(pos..)?, br#"["",[],[]]"#) {
+            return Some(pos + 10);
         }
-        self.open(b'[')
-            && self.skip_canonical_string()
-            && self.eat(b',')
-            && self.list(Self::skip_canonical_string)
-            && self.eat(b',')
-            && self.list(Self::pair)
-            && self.close(b']')
+        self.array(pos, room, &[Part::String, List(&Part::String), List(&PAIR)])
     }
 
-    fn attr_text(&mut self) -> bool {
-        self.open(b'[')
-            && self.attr()
-            && self.eat(b',')
-            && self.skip_canonical_string()
-            && self.close(b']')
+    #[inline(never)]
+    fn string(&mut self, pos: usize) -> Option<usize> {
+        let mut pos = self.eat(pos, b'"')?;
+        loop {
+            pos = plain_end(self.bytes, pos, &mut self.high);
+            pos += match self.bytes.get(pos..)? {
+                [b'"', ..] => return Some(pos + 1),
+                [b'\\', b'"' | b'\\' | b'n' | b'r' | b't', ..] => 2,
+                [b'\\', b'u', b'0', b'0', b'0', b'9' | b'a' | b'd', ..] => return None,
+                [
+                    b'\\',
+                    b'u',
+                    b'0',
+                    b'0',
+                    b'0' | b'1',
+                    b'0'..=b'9' | b'a'..=b'f',
+                    ..,
+                ] => 6,
+                _ => return None,
+            };
+        }
     }
 
-    fn attr_inlines(&mut self) -> bool {
-        self.open(b'[') && self.attr() && self.eat(b',') && self.inlines() && self.close(b']')
+    fn number(&self, pos: usize) -> Option<(usize, &'a str)> {
+        let end = number_end(self.bytes, pos)?;
+        let text = std::str::from_utf8(&self.bytes[pos..end]).ok()?;
+        Some((end, text))
     }
 
-    fn attr_blocks(&mut self) -> bool {
-        self.open(b'[') && self.attr() && self.eat(b',') && self.blocks() && self.close(b']')
+    #[inline(never)]
+    fn int(&self, pos: usize) -> Option<usize> {
+        if let [b'0'..=b'9', b',' | b']' | b'}', ..] = self.bytes.get(pos..)? {
+            return Some(pos + 1);
+        }
+        let (end, text) = self.number(pos)?;
+        (text != "-0" && text.parse::<i64>().is_ok()).then_some(end)
     }
 
-    fn link(&mut self) -> bool {
-        self.open(b'[')
-            && self.attr()
-            && self.eat(b',')
-            && self.inlines()
-            && self.eat(b',')
-            && self.pair()
-            && self.close(b']')
+    #[inline(never)]
+    fn width(&self, pos: usize) -> Option<usize> {
+        if let Some((end, text)) = self.number(pos) {
+            let value = Decimal::parse(text).to_f64();
+            return (value.is_finite() && show_double(value) == text).then_some(end);
+        }
+        self.eat_all(pos, b"null")
+            .or_else(|| self.eat_all(pos, br#""+inf""#))
+            .or_else(|| self.eat_all(pos, br#""-inf""#))
+    }
+
+    #[inline(never)]
+    fn boolean(&self, pos: usize) -> Option<usize> {
+        self.eat_all(pos, b"true")
+            .or_else(|| self.eat_all(pos, b"false"))
+    }
+
+    #[inline(never)]
+    fn short_caption(&mut self, pos: usize, room: usize) -> Option<usize> {
+        self.eat_all(pos, b"null")
+            .or_else(|| self.inlines(pos, room))
+    }
+
+    #[inline(never)]
+    fn meta_map(&mut self, mut pos: usize, room: usize) -> Option<usize> {
+        let room = room.checked_sub(1)?;
+        pos = self.eat(pos, b'{')?;
+        if let Some(end) = self.eat(pos, b'}') {
+            return Some(end);
+        }
+        let mut previous: Option<Text> = None;
+        loop {
+            let end = self.string(pos)?;
+            let key = unescape(std::str::from_utf8(&self.bytes[pos + 1..end - 1]).ok()?)?;
+            if previous.is_some_and(|previous| previous >= key) {
+                return None;
+            }
+            previous = Some(key);
+            pos = self.eat(end, b':')?;
+            pos = self.node(pos, room, META_VALUE)?;
+            let Some(next) = self.eat(pos, b',') else {
+                return self.eat(pos, b'}');
+            };
+            pos = next;
+        }
     }
 }

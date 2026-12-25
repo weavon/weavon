@@ -5,6 +5,7 @@ use weavon_ast::{
     Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Target, Text,
 };
 
+use crate::gather::Gather as _;
 use crate::package::{A, RelIndex, internal_target, rel_attr};
 
 const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
@@ -128,7 +129,7 @@ impl RichText<'_> {
         let mut paragraphs: Vec<_> = body
             .children_ns(A, "p")
             .map(|para| without_end_space(self.paragraph(para)))
-            .collect();
+            .gather();
         match paragraphs.len() {
             0 => Vec::new(),
             1 => vec![Block::Plain(paragraphs.remove_at(0))],
@@ -256,7 +257,7 @@ fn paragraph_kind(para: &XmlElement, list_default: bool) -> (Kind, u8) {
     let props = para.child(A, "pPr");
     let level = props
         .and_then(|props| props.attr_unqualified("lvl"))
-        .and_then(|level| level.parse::<u8>().ok())
+        .and_then(|level| u8::try_from(weavon_data::parse_u32(level)?).ok())
         .unwrap_or(0)
         .min(8);
     let has = |name| props.is_some_and(|props| props.child(A, name).is_some());

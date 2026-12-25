@@ -6,9 +6,9 @@ use weavon_archive::xml::{Splice, SpliceError, Splices, first_invalid_xml_char};
 use weavon_ast::SortCold as _;
 use weavon_core::revision::Sha256Digest;
 
-use super::super::error::DocxEditError;
+use super::super::error::{DocxEditError, EditResult};
 use super::super::index::{DocxParagraph, FreshParaIds, PackagePart};
-use super::super::output::{Budget, PartOutput, Sink};
+use super::super::output::{Budget, PartOutput, Sink, push_hex8, push_parts, push_u64};
 use super::super::publish::Origin;
 use super::super::runs::{Cut, Cuts};
 use super::super::scan::{NodeKind, scan_part};
@@ -64,7 +64,7 @@ struct ParaIdValue {
 }
 
 impl Sink for NewParaIds<'_> {
-    fn copy(&mut self, range: Range<usize>) -> Result<(), DocxEditError> {
+    fn copy(&mut self, range: Range<usize>) -> EditResult<()> {
         let mut at = range.start;
         let first = self
             .para_id_values
@@ -79,17 +79,19 @@ impl Sink for NewParaIds<'_> {
             }
             let id = self.para_ids.take(self.path)?;
             self.out.copy(at..value.range.start)?;
-            self.out.push(format!("{id:08X}").as_bytes())?;
+            let mut hex = String::with_capacity(8);
+            push_hex8(&mut hex, id);
+            self.out.push(hex.as_bytes())?;
             at = value.range.end;
         }
         self.out.copy(at..range.end)
     }
 
-    fn push(&mut self, bytes: &[u8]) -> Result<(), DocxEditError> {
+    fn push(&mut self, bytes: &[u8]) -> EditResult<()> {
         self.out.push(bytes)
     }
 
-    fn check_fits(&self, len: usize) -> Result<(), DocxEditError> {
+    fn check_fits(&self, len: usize) -> EditResult<()> {
         self.out.check_fits(len)
     }
 }
@@ -101,7 +103,7 @@ pub(super) fn render_part(
     data: &Map,
     missing: MissingKeyPolicy,
     shared: &mut Shared,
-) -> Result<(Vec<u8>, Vec<Origin>), DocxEditError> {
+) -> EditResult<(Vec<u8>, Vec<Origin>)> {
     let para_id_values = part
         .tree
         .paragraphs()
@@ -153,7 +155,7 @@ impl<'t> Renderer<'t, '_> {
         items: &'t [Item],
         range: Range<usize>,
         scope: &mut Vec<&'d Map>,
-    ) -> Result<(), DocxEditError> {
+    ) -> EditResult<()> {
         let mut at = range.start;
         for item in items {
             match item {
@@ -189,7 +191,7 @@ impl<'t> Renderer<'t, '_> {
         section: &Section,
         scope: &mut Vec<&'d Map>,
         map: Option<&'d Map>,
-    ) -> Result<(), DocxEditError> {
+    ) -> EditResult<()> {
         let steps = u64::try_from(items.len())
             .unwrap_or(u64::MAX)
             .saturating_add(1);
@@ -208,7 +210,7 @@ impl<'t> Renderer<'t, '_> {
         rendered
     }
 
-    fn copy(&mut self, range: Range<usize>) -> Result<(), DocxEditError> {
+    fn copy(&mut self, range: Range<usize>) -> EditResult<()> {
         self.out.copy(range.clone())?;
         let first = self.starts.partition_point(|&start| start < range.start);
         let end = self.starts.partition_point(|&start| start < range.end);
@@ -221,7 +223,7 @@ impl<'t> Renderer<'t, '_> {
         Ok(())
     }
 
-    fn unit(&mut self, unit: &'t Unit, scope: &mut Vec<&Map>) -> Result<(), DocxEditError> {
+    fn unit(&mut self, unit: &'t Unit, scope: &mut Vec<&Map>) -> EditResult<()> {
         let actions = self.actions(unit, scope)?;
         let mut cuts: Vec<Cut<'_>> = Vec::with_capacity(actions.len());
         for (tag, action) in unit.tags.iter().zip(&actions) {
@@ -241,7 +243,7 @@ impl<'t> Renderer<'t, '_> {
                 .runs
                 .cut(tag.paragraph_index - unit.first_paragraph, range, insert)
                 .ok_or_else(|| {
-                    DocxEditError::verify(Some(&self.part.path), "a tag is not in one segment")
+                    DocxEditError::verify_box(Some(&self.part.path), "a tag is not in one segment")
                 })?;
             cuts.push(cut);
         }
@@ -256,11 +258,7 @@ impl<'t> Renderer<'t, '_> {
         Ok(())
     }
 
-    fn actions<'d>(
-        &self,
-        unit: &Unit,
-        scope: &mut Vec<&'d Map>,
-    ) -> Result<Vec<Action<'d>>, DocxEditError> {
+    fn actions<'d>(&self, unit: &Unit, scope: &mut Vec<&'d Map>) -> EditResult<Vec<Action<'d>>> {
         let depth = scope.len();
         let mut actions = Vec::with_capacity(unit.tags.len());
         let mut pushed: Vec<bool> = Vec::new();
@@ -326,12 +324,7 @@ impl<'t> Renderer<'t, '_> {
         Ok(actions)
     }
 
-    fn pass<'d>(
-        &self,
-        scope: &[&'d Map],
-        section: &Section,
-        inline: bool,
-    ) -> Result<Pass<'d>, DocxEditError> {
+    fn pass<'d>(&self, scope: &[&'d Map], section: &Section, inline: bool) -> EditResult<Pass<'d>> {
         let value = lookup(scope, &section.name);
         if value.is_none() && self.missing == MissingKeyPolicy::Error {
             let paragraph = self.paragraph_of(section.open)?;
@@ -362,7 +355,7 @@ impl<'t> Renderer<'t, '_> {
         }
     }
 
-    fn variable<'d>(&self, scope: &[&'d Map], tag: &Tag) -> Result<Action<'d>, DocxEditError> {
+    fn variable<'d>(&self, scope: &[&'d Map], tag: &Tag) -> EditResult<Action<'d>> {
         let text = match lookup(scope, &tag.name) {
             Some(TemplateValue::Text(text)) if text.contains('\r') => {
                 Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
@@ -389,37 +382,37 @@ impl<'t> Renderer<'t, '_> {
         Ok(Action::Value(text))
     }
 
-    fn data_error(&self, paragraph: usize, key: &str, problem: DataProblem) -> DocxEditError {
+    fn data_error(&self, paragraph: usize, key: &str, problem: DataProblem) -> Box<DocxEditError> {
         match self.paragraphs.get(paragraph) {
-            Some(paragraph) => DocxEditError::TemplateData {
+            Some(paragraph) => Box::new(DocxEditError::TemplateData {
                 key: key.to_owned(),
                 locator: paragraph.locator.clone(),
                 problem,
-            },
-            None => DocxEditError::verify(Some(&self.part.path), "a tag is in no paragraph"),
+            }),
+            None => DocxEditError::verify_box(Some(&self.part.path), "a tag is in no paragraph"),
         }
     }
 
-    fn paragraph_of(&self, at: TagAt) -> Result<usize, DocxEditError> {
+    fn paragraph_of(&self, at: TagAt) -> EditResult<usize> {
         self.unit_at(at.unit)?
             .tags
             .get(at.tag)
             .map(|tag| tag.paragraph_index)
-            .ok_or_else(|| DocxEditError::verify(Some(&self.part.path), "a tag is missing"))
+            .ok_or_else(|| DocxEditError::verify_box(Some(&self.part.path), "a tag is missing"))
     }
 
-    fn unit_at(&self, at: usize) -> Result<&'t Unit, DocxEditError> {
+    fn unit_at(&self, at: usize) -> EditResult<&'t Unit> {
         self.template
             .units
             .get(at)
-            .ok_or_else(|| DocxEditError::verify(Some(&self.part.path), "a unit is missing"))
+            .ok_or_else(|| DocxEditError::verify_box(Some(&self.part.path), "a unit is missing"))
     }
 
-    fn section_at(&self, at: usize) -> Result<&'t Section, DocxEditError> {
+    fn section_at(&self, at: usize) -> EditResult<&'t Section> {
         self.template
             .sections
             .get(at)
-            .ok_or_else(|| DocxEditError::verify(Some(&self.part.path), "a section is missing"))
+            .ok_or_else(|| DocxEditError::verify_box(Some(&self.part.path), "a section is missing"))
     }
 }
 
@@ -438,23 +431,16 @@ fn lookup<'d>(scope: &[&'d Map], name: &str) -> Option<&'d TemplateValue> {
 
 /// Makes the rendered part valid for Word. A table with no row goes away,
 /// and a cell whose last block is not a paragraph gets an empty paragraph.
-fn repair(
-    bytes: Vec<u8>,
-    origins: Vec<Origin>,
-    path: &str,
-) -> Result<(Vec<u8>, Vec<Origin>), DocxEditError> {
+fn repair(bytes: Vec<u8>, origins: Vec<Origin>, path: &str) -> EditResult<(Vec<u8>, Vec<Origin>)> {
     let rescan = |bytes: &[u8]| {
         scan_part(bytes).map_err(|error| {
-            DocxEditError::verify(
-                Some(path),
-                format!(
-                    "the filled part is not valid at byte {} ({})",
-                    error.offset, error.detail
-                ),
-            )
+            let mut msg = String::from("the filled part is not valid at byte ");
+            push_u64(&mut msg, error.offset as u64);
+            push_parts(&mut msg, &[" (", error.detail, ")"]);
+            DocxEditError::verify_owned(Some(path), msg)
         })
     };
-    let fail = |error: SpliceError| DocxEditError::verify(Some(path), error.to_string());
+    let fail = |error: SpliceError| DocxEditError::verify_owned(Some(path), error.to_string());
     let tree = rescan(&bytes)?;
     let mut has_row = vec![false; tree.nodes.len()];
     for node in &tree.nodes {
@@ -529,9 +515,9 @@ fn repair(
     for (at, paragraph) in inserts {
         let before = starts.partition_point(|&start| start < at);
         while merged.len() < before + splices.len() {
-            let origin = kept
-                .next()
-                .ok_or_else(|| DocxEditError::verify(Some(path), "a new paragraph has no place"))?;
+            let origin = kept.next().ok_or_else(|| {
+                DocxEditError::verify_box(Some(path), "a new paragraph has no place")
+            })?;
             merged.push(origin);
         }
         merged.push(empty);

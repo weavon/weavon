@@ -17,6 +17,7 @@ use weavon_scene::{
 use weavon_core::{Context, Diagnostic};
 use weavon_data::fonts::office_font;
 
+use super::cold_tables;
 use super::css::{FontFamily, MarginBoxRule};
 use super::font::office::{Metrics, first_name, has_widths_of, is_symbol_font};
 use super::font::{Fonts, Rgb};
@@ -438,12 +439,9 @@ impl SourceLayout {
                 && let Some(font) = office_font(name)
             {
                 helps = false;
-                warning = warning.with_help(weavon_ast::join_text!(
-                    "Run `weavon setup --fonts office` to use ",
-                    font.open,
-                    ", an open font in place of ",
-                    font.office,
-                    "."
+                warning = warning.with_help(cold_tables::message(
+                    cold_tables::OFFICE_FONT_HELP,
+                    &[font.open, font.office],
                 ));
             }
             context.emit_diagnostic(warning);
@@ -654,14 +652,11 @@ pub fn column_losses(context: &Context, columns: usize) -> Vec<Diagnostic> {
         .filter(|count| *count != columns)
         .map(|count| {
             let message = if count == 1 {
-                "The Word section has 1 column, and the PDF lays it out in 2.".to_owned()
+                cold_tables::text(cold_tables::ONE_COLUMN_LOST).to_owned()
             } else {
-                weavon_ast::join_text!(
-                    "The Word section has ",
-                    count,
-                    " columns, and the PDF lays it out in ",
-                    columns,
-                    "."
+                cold_tables::message(
+                    cold_tables::COLUMNS_LOST,
+                    &[&count.to_string(), &columns.to_string()],
                 )
             };
             Diagnostic::warning("W_LAYOUT_UNSUPPORTED", message)

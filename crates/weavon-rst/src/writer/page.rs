@@ -345,7 +345,10 @@ impl Page {
     /// Writes a part that is not in the page yet. Its events and bytes count
     /// when the page gets the part. A part that does not fit in `room` still
     /// makes [`Page::into_tape`] give `None`.
-    pub(super) fn record(&mut self, write: impl FnOnce(&mut Self) -> Result<()>) -> Result<Part> {
+    pub(super) fn record(
+        &mut self,
+        write: &mut dyn FnMut(&mut Self) -> Result<()>,
+    ) -> Result<Part> {
         let leads = std::mem::take(&mut self.leads);
         let nestle = self.nestle.take();
         let measure = self.measure.replace(Measure::default());

@@ -5,7 +5,7 @@ use weavon_archive::zip::ArchiveLimits;
 use weavon_ast::SortCold as _;
 use weavon_core::locator::Locator;
 
-use super::error::DocxEditError;
+use super::error::{DocxEditError, EditResult};
 use super::index::{Package, PackagePart, PartKind};
 use super::output::Budget;
 use super::publish::{DocxEditOutput, PartEdit, publish};
@@ -91,7 +91,10 @@ pub struct TemplateIssue {
 
 impl fmt::Display for TemplateIssue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} ({})", self.kind, self.locator)
+        self.kind.fmt(f)?;
+        f.write_str(" (")?;
+        self.locator.fmt(f)?;
+        f.write_str(")")
     }
 }
 
@@ -132,21 +135,21 @@ pub enum TemplateIssueKind {
 
 impl fmt::Display for TemplateIssueKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use crate::cold::{self, write_fmt};
         match self {
-            TemplateIssueKind::InvalidTag { tag } => write!(f, "the tag {tag} is not valid"),
-            TemplateIssueKind::Unclosed { name } => {
-                write!(f, "the section {name} has no end tag")
+            TemplateIssueKind::InvalidTag { tag } => {
+                write_fmt(f, cold::FMT_ISSUE_INVALID_TAG, &[tag])
             }
+            TemplateIssueKind::Unclosed { name } => write_fmt(f, cold::FMT_ISSUE_UNCLOSED, &[name]),
             TemplateIssueKind::UnexpectedClose { name } => {
-                write!(f, "the end tag of {name} has no open section")
+                write_fmt(f, cold::FMT_ISSUE_UNEXPECTED_CLOSE, &[name])
             }
             TemplateIssueKind::Mismatched { open, close } => {
-                write!(f, "the end tag of {close} ends the open section {open}")
+                write_fmt(f, cold::FMT_ISSUE_MISMATCHED, &[close, open])
             }
-            TemplateIssueKind::Placement { name } => write!(
-                f,
-                "the tags of the section {name} are not in one paragraph, in the rows of one table, or alone in paragraphs with one parent"
-            ),
+            TemplateIssueKind::Placement { name } => {
+                write_fmt(f, cold::FMT_ISSUE_PLACEMENT, &[name])
+            }
         }
     }
 }
@@ -173,13 +176,14 @@ pub enum DataProblem {
 
 impl fmt::Display for DataProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            DataProblem::Missing => "has no value in the data",
-            DataProblem::NotText => "has a list or a map value and not a text",
-            DataProblem::InlineList => "repeats a section in one paragraph",
-            DataProblem::InvalidText => "has a character that a DOCX part cannot hold",
-            DataProblem::RepeatLimit => "repeats its content more times than a fill can",
-        })
+        use crate::cold;
+        f.write_str(cold::get(match self {
+            DataProblem::Missing => cold::FMT_DATA_MISSING,
+            DataProblem::NotText => cold::FMT_DATA_NOT_TEXT,
+            DataProblem::InlineList => cold::FMT_DATA_INLINE_LIST,
+            DataProblem::InvalidText => cold::FMT_DATA_INVALID_TEXT,
+            DataProblem::RepeatLimit => cold::FMT_DATA_REPEAT_LIMIT,
+        }))
     }
 }
 
@@ -197,7 +201,7 @@ pub fn lint_docx_template(
     bytes: &[u8],
     limits: ArchiveLimits,
 ) -> Result<TemplateLint, DocxEditError> {
-    let package = Package::open(bytes, LINT_SOURCE, limits)?;
+    let package = Package::open(bytes, LINT_SOURCE, limits).map_err(|err| *err)?;
     Ok(read_template(&package).0)
 }
 
@@ -229,10 +233,20 @@ pub fn fill_docx_template(
     options: &FillOptions,
     limits: ArchiveLimits,
 ) -> Result<DocxEditOutput, DocxEditError> {
+    fill_docx_template_inner(bytes, source_id, data, options, limits).map_err(|err| *err)
+}
+
+fn fill_docx_template_inner(
+    bytes: &[u8],
+    source_id: &str,
+    data: &BTreeMap<String, TemplateValue>,
+    options: &FillOptions,
+    limits: ArchiveLimits,
+) -> EditResult<DocxEditOutput> {
     let package = Package::open(bytes, source_id, limits)?;
     let (lint, templates) = read_template(&package);
     if !lint.is_valid() {
-        return Err(DocxEditError::Template(lint.issues));
+        return Err(Box::new(DocxEditError::Template(lint.issues)));
     }
     let mut shared = render::Shared::new(Budget::new(limits), package.index.fresh_para_ids());
     let mut edits = Vec::with_capacity(templates.len());

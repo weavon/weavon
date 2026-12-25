@@ -1,0 +1,13 @@
+\input setup.inc
+\font\big=wvtext at 12.5pt
+\say{\pdffontsize\rm,\pdffontsize\big,\pdfmdfivesum{abc},\pdfescapestring{a(b)\string\ },\pdfescapename{a b/c},\pdfescapehex{az}}
+\say{\pdfstrcmp{a}{b}\pdfstrcmp{b}{b}\pdfstrcmp{c}{b},\pdfunescapehex{6162}}
+\pdfsetrandomseed 42 \say{\the\pdfrandomseed,\pdfuniformdeviate100 ,\pdfuniformdeviate100 ,\pdfuniformdeviate-7 ,\pdfuniformdeviate0 ,\pdfnormaldeviate,\pdfnormaldeviate,\pdfuniformdeviate1000000 }
+\say{\pdffiledump offset 1 length 3{bitmap.png},\pdffiledump length 4{photo.jpg},\pdffilesize{bitmap.png},\pdfmdfivesum file{bitmap.png}}
+\say{\ifpdfabsnum-3>2 T\else F\fi\ifpdfabsdim-1pt=1pt T\else F\fi\ifpdfprimitive\hbox T\else F\fi}
+\let\old=\hbox \def\hbox{x}\say{\ifpdfprimitive\hbox T\else F\fi} \setbox1\vbox{\pdfprimitive\hbox{a}}\say{\the\wd1}\let\hbox=\old
+\immediate\pdfobj{[ 1 2 ]}\count1=\pdflastobj \pdfobj reserveobjnum \count2=\pdflastobj \say{\number\numexpr\count2-\count1}
+\pdfobj useobjnum\count2 stream attr{/A 1} {data}\pdfrefobj\count2
+\say{\the\pdfoutput,\the\pdftexversion,\the\pdfminorversion,\the\pdfcompresslevel,\the\pdfhorigin,\the\pdflinkmargin,\the\pdfpkresolution,\the\pdfdecimaldigits}
+\shipout\hbox{a}
+\end

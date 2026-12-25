@@ -10,7 +10,9 @@
 //! - The point (0, 0) is the current point of TeX at the special.
 //! - The numbers of `d` are the lengths and then the phase.
 //! - `reset` removes the colors of `G g RG rg K k`. A line or a fill without
-//!   an own color has the color of the text.
+//!   an own color has the color of the text. In the PDF mode the text has the
+//!   color of `g rg k`, so `reset` does nothing and the color package writes
+//!   color stacks.
 //! - `x0 y0 x1 y1 dx dy a b c d e f [` starts a tile and `]` ends it. The
 //!   tile is the new color of `f`.
 //! - `w h x0 y0 x1 y1` and stops before `axial`, and `w h fx fy x y r` and
@@ -57,7 +59,8 @@ impl TextColor {
 
 #[derive(Debug, Clone)]
 struct State {
-    /// Only a scope with a transformation or a clip needs a [`Graphic::Save`].
+    /// Only a scope with a transformation, a clip or an unknown literal needs a
+    /// [`Graphic::Save`].
     has_save: bool,
     stroke: Option<Color>,
     fill: Option<Filling>,
@@ -68,16 +71,18 @@ struct State {
     join: LineJoin,
     miter_limit: f32,
     dash: Dash,
+    literal_origin: Point,
 }
 
 #[derive(Debug, Clone)]
-enum Filling {
+pub(crate) enum Filling {
     Color(Color),
     Tiles(Rc<Tiles>),
+    Resource(Rc<str>),
 }
 
 impl State {
-    fn new() -> Self {
+    fn new(origin: Point) -> Self {
         /// 0.4pt
         const WIDTH: Scaled = Scaled(26_214);
         State {
@@ -94,6 +99,7 @@ impl State {
                 lengths: Rc::new([]),
                 phase: Scaled::ZERO,
             },
+            literal_origin: origin,
         }
     }
 }
@@ -105,22 +111,108 @@ pub(crate) struct Canvas {
     state: State,
     outer: MeteredVec<State>,
     path: MeteredVec<Segment>,
+    /// The start of the last part of the path, where `h` goes back to.
+    part_start: Point,
     clip: Option<FillRule>,
+    /// Only the PDF mode has it. pdfTeX puts the origin of a literal here after a
+    /// glyph, and the text has the color of `g`, `rg` and `k`.
+    text_origin: Option<Point>,
+    pub(crate) resources: Rc<str>,
 }
+
+/// The width of a line at the start of a PDF page, which is 1/72 inch.
+const BIG_POINT: Scaled = Scaled(65_782);
 
 impl Canvas {
     pub(crate) fn new(meter: &Meter) -> Self {
         Canvas {
             items: MeteredVec::new(meter),
             ink: Ink::BLACK,
-            state: State::new(),
+            state: State::new(Point::default()),
             outer: MeteredVec::new(meter),
             path: MeteredVec::new(meter),
+            part_start: Point::default(),
             clip: None,
+            text_origin: None,
+            resources: "".into(),
         }
     }
 
+    pub(crate) fn for_pdf(meter: &Meter, corner: Point, resources: Rc<str>) -> Self {
+        Canvas {
+            state: State {
+                width: BIG_POINT,
+                ..State::new(corner)
+            },
+            text_origin: Some(corner),
+            resources,
+            ..Canvas::new(meter)
+        }
+    }
+
+    pub(crate) fn set_text_origin(&mut self, at: Point) {
+        self.text_origin = Some(at);
+    }
+
+    pub(crate) fn literal_origin(&self) -> Point {
+        self.state.literal_origin
+    }
+
+    pub(crate) fn set_literal_origin(&mut self, at: Point) {
+        self.state.literal_origin = at;
+    }
+
+    pub(crate) fn add_glyph(&mut self, glyph: Item, color: Color) -> Run<()> {
+        self.state.literal_origin = self.text_origin.unwrap_or_default();
+        self.add_text(glyph, color)
+    }
+
+    pub(crate) fn shift(&mut self, from: Point, to: Point) -> Run<()> {
+        self.state.literal_origin = from;
+        if from == to {
+            return Ok(());
+        }
+        let distance = |from: Scaled, to: Scaled| f64::from(to.0) - f64::from(from.0);
+        let (x, y) = (distance(from.x, to.x), distance(from.y, to.y));
+        let values = [1.0, 0.0, 0.0, 1.0, x, y];
+        self.add_scoped(Graphic::Transform(Matrix { values }.into()))
+    }
+
+    pub(crate) fn add_literal(&mut self, text: Rc<str>) -> Run<()> {
+        let at = self.state.literal_origin;
+        self.start_scope()?;
+        self.items.push(Item::Literal { at, text })
+    }
+
+    pub(crate) fn set_fill(&mut self, fill: Filling) {
+        self.state.fill = Some(fill);
+    }
+
+    pub(crate) fn fills_with_resource(&self) -> bool {
+        matches!(self.state.fill, Some(Filling::Resource(_)))
+    }
+
+    pub(crate) fn set_stroke(&mut self, color: Color) {
+        self.state.stroke = Some(color);
+    }
+
+    pub(crate) fn set_opacity(&mut self, fill: Option<f32>, stroke: Option<f32>) {
+        self.state.fill_opacity = fill.unwrap_or(self.state.fill_opacity);
+        self.state.stroke_opacity = stroke.unwrap_or(self.state.stroke_opacity);
+    }
+
+    pub(crate) fn current_point(&self) -> Option<Point> {
+        Some(match *self.path.last()? {
+            Segment::Move(end) | Segment::Line(end) | Segment::Curve(_, _, end) => end,
+            Segment::Close => self.part_start,
+        })
+    }
+
     pub(crate) fn add_text(&mut self, item: Item, color: Color) -> Run<()> {
+        let color = match self.state.fill {
+            Some(Filling::Color(own)) if self.text_origin.is_some() => own,
+            _ => color,
+        };
         let ink = Ink {
             color,
             opacity: self.state.fill_opacity,
@@ -132,15 +224,20 @@ impl Canvas {
         self.items.push(item)
     }
 
-    fn add_scoped(&mut self, graphic: Graphic) -> Run<()> {
+    fn start_scope(&mut self) -> Run<()> {
         if !self.outer.is_empty() && !self.state.has_save {
             self.items.push(Item::Graphic(Graphic::Save))?;
             self.state.has_save = true;
         }
+        Ok(())
+    }
+
+    fn add_scoped(&mut self, graphic: Graphic) -> Run<()> {
+        self.start_scope()?;
         self.items.push(Item::Graphic(graphic))
     }
 
-    fn save(&mut self) -> Run<()> {
+    pub(crate) fn save(&mut self) -> Run<()> {
         let inner = State {
             has_save: false,
             ..self.state.clone()
@@ -148,19 +245,26 @@ impl Canvas {
         self.outer.push(std::mem::replace(&mut self.state, inner))
     }
 
-    fn restore(&mut self) -> Run<bool> {
+    pub(crate) fn restore(&mut self) -> Run<Option<Point>> {
         let Some(outer) = self.outer.pop() else {
-            return Ok(false);
+            return Ok(None);
         };
         if self.state.has_save {
             self.items.push(Item::Graphic(Graphic::Restore))?;
         }
-        self.state = outer;
-        Ok(true)
+        let origin = self.state.literal_origin;
+        let start = outer.literal_origin;
+        self.state = State {
+            literal_origin: origin,
+            ..outer
+        };
+        Ok(Some(start))
     }
 
-    fn extend(&mut self, segment: Segment) -> Run<bool> {
-        if self.path.is_empty() && !matches!(segment, Segment::Move(_)) {
+    pub(crate) fn extend(&mut self, segment: Segment) -> Run<bool> {
+        if let Segment::Move(start) = segment {
+            self.part_start = start;
+        } else if self.path.is_empty() {
             return Ok(false);
         }
         self.path.push(segment)?;
@@ -192,6 +296,7 @@ impl Canvas {
                 tiles: tiles.clone(),
                 opacity,
             },
+            Some(Filling::Resource(name)) => Paint::Resource(name.clone()),
         };
         Fill { paint, rule }
     }
@@ -207,6 +312,13 @@ struct Tile {
 fn length(value: f64) -> Scaled {
     let max = f64::from(Scaled::MAX.0);
     Scaled(value.clamp(-max, max) as i32)
+}
+
+pub(crate) fn point_at(origin: Point, x: f64, y: f64) -> Point {
+    Point {
+        x: origin.x + length(x),
+        y: origin.y - length(y),
+    }
 }
 
 fn character_of(text: &str) -> Option<(char, Scaled)> {
@@ -243,11 +355,13 @@ impl Engine<'_> {
                         size,
                         at,
                     };
-                    canvas.add_text(Item::Graphic(graphic), self.text_color.current)?;
+                    canvas.add_glyph(Item::Graphic(graphic), self.text_color.current)?;
                 }
                 None => self.report(Problem::BadSpecial, text)?,
             }
-        } else if let Some(color) = text.strip_prefix("color ") {
+        } else if let Some(color) = text.strip_prefix("color ")
+            && canvas.text_origin.is_none()
+        {
             self.set_text_color(color)?;
         } else {
             return Ok(false);
@@ -321,8 +435,12 @@ impl Engine<'_> {
     }
 
     pub(crate) fn finish_canvas(&mut self, canvas: &mut Canvas) -> Run<()> {
-        while canvas.restore()? {
-            self.report(Problem::BadSpecial, "q")?;
+        let problem = match canvas.text_origin {
+            Some(_) => Problem::UnbalancedSave,
+            None => Problem::BadSpecial,
+        };
+        while canvas.restore()?.is_some() {
+            self.report(problem, "q")?;
         }
         Ok(())
     }
@@ -353,7 +471,7 @@ impl Engine<'_> {
                 self.add_output(size_of::<Tiles>() + inner.len() * size_of::<Item>())?;
                 let graphics = inner.into_vec().into_iter().filter_map(|item| match item {
                     Item::Graphic(graphic) => Some(graphic),
-                    Item::Glyph { .. } | Item::Special { .. } => None,
+                    _ => None,
                 });
                 canvas.state.fill = Some(Filling::Tiles(Rc::new(Tiles {
                     items: graphics.collect(),
@@ -370,17 +488,14 @@ impl Engine<'_> {
         }
     }
 
-    fn draw_operation(
+    pub(crate) fn draw_operation(
         &mut self,
         canvas: &mut Canvas,
         at: Point,
         name: &str,
         numbers: &[f64],
     ) -> Run<bool> {
-        let point = |x: f64, y: f64| Point {
-            x: at.x + length(x),
-            y: at.y - length(y),
-        };
+        let point = |x: f64, y: f64| point_at(at, x, y);
         let state = &mut canvas.state;
         match (name, numbers) {
             ("m", &[x, y]) => return canvas.extend(Segment::Move(point(x, y))),
@@ -410,7 +525,7 @@ impl Engine<'_> {
             ("B", []) => self.paint(canvas, Some(FillRule::NonZero), true)?,
             ("B*", []) => self.paint(canvas, Some(FillRule::EvenOdd), true)?,
             ("q", []) => canvas.save()?,
-            ("Q", []) => return canvas.restore(),
+            ("Q", []) => return Ok(canvas.restore()?.is_some()),
             ("cm", &[a, b, c, d, e, f]) => {
                 let Some(matrix) = Matrix::upward([a, b, c, d, e, f], at) else {
                     return Ok(false);
@@ -445,6 +560,7 @@ impl Engine<'_> {
             ("g", [_]) | ("rg", [_, _, _]) | ("k", [_, _, _, _]) => {
                 state.fill = color_of(numbers).map(Filling::Color);
             }
+            ("reset", []) if canvas.text_origin.is_some() => {}
             ("reset", []) => (state.stroke, state.fill) = (None, None),
             ("CA", &[opacity]) => state.stroke_opacity = part(opacity),
             ("ca", &[opacity]) => state.fill_opacity = part(opacity),

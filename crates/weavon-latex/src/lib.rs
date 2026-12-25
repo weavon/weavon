@@ -31,7 +31,7 @@ use std::sync::Arc;
 
 use weavon_ast::{Block, Inline, Pandoc, Text};
 use weavon_core::{
-    CiteMethod, Context, Diagnostic, Error, Extension, FormatId, LogMessage, MediaBag, Result,
+    CiteMethod, Context, Diagnostic, Error, Extension, FormatId, LogMessage, MediaBag,
     TemplateWriter, TopLevelDivision, WrapOption, Writer, WriterOptions,
 };
 use weavon_layout::sink::TapeEvent;
@@ -42,6 +42,8 @@ use crate::inlines::LocatorLabels;
 use crate::sink::LatexSink;
 
 use weavon_latex_core::escape;
+
+type Result<T> = std::result::Result<T, weavon_core::error::BoxError>;
 
 pub use escape::{StringContext, escape_uri, string_to_latex, to_label};
 
@@ -55,8 +57,12 @@ pub fn writer(format: &str) -> Option<Writer> {
 }
 
 /// Renders a document as LaTeX: a fragment, or the template of the options.
-pub fn write_latex(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> Result<Text> {
-    write(doc, options, context, false)
+pub fn write_latex(
+    doc: &Pandoc,
+    options: &WriterOptions,
+    context: &mut Context,
+) -> weavon_core::Result<Text> {
+    Ok(write(doc, options, context, false)?)
 }
 
 /// Returns the inline layout for `-t latex`.
@@ -67,7 +73,7 @@ pub fn inlines_to_doc(
     inlines: &[Inline],
     options: &WriterOptions,
     context: &mut Context,
-) -> Result<weavon_layout::Doc> {
+) -> weavon_core::Result<weavon_layout::Doc> {
     let mut writer = LatexWriter::new(options, context.limits.max_nesting_depth, false)?;
     writer.native = context.compat_mode().is_native();
     if writer.native {
@@ -87,12 +93,16 @@ pub fn inlines_to_doc(
     for diagnostic in writer.diagnostics {
         context.emit_diagnostic(diagnostic);
     }
-    doc
+    Ok(doc?)
 }
 
 /// Renders a document as Beamer slides: a fragment, or the template of the options.
-pub fn write_beamer(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> Result<Text> {
-    write(doc, options, context, true)
+pub fn write_beamer(
+    doc: &Pandoc,
+    options: &WriterOptions,
+    context: &mut Context,
+) -> weavon_core::Result<Text> {
+    Ok(write(doc, options, context, true)?)
 }
 
 fn write(
@@ -175,7 +185,7 @@ fn write_document(
             if beamer {
                 writer.write_slides(blocks)
             } else {
-                writer.write_blocks_after(&mut wrote, blocks.iter().copied())
+                writer.write_blocks_after(&mut wrote, &mut blocks.iter().copied())
             }
         };
         let start = if live {
@@ -268,6 +278,7 @@ fn render_after_newline(
         Error::App(weavon_core::shared::text_from(
             "The template exceeds the output limit.",
         ))
+        .into()
     })
 }
 
@@ -349,10 +360,11 @@ fn body_blocks(blocks: &[Block], cite_method: CiteMethod) -> Vec<&Block> {
 }
 
 /// The error for a document that is nested deeper than the limit.
-pub(crate) fn too_deep() -> Error {
+pub(crate) fn too_deep() -> weavon_core::error::BoxError {
     Error::Parse(weavon_core::shared::text_from(
         "the document is nested too deeply for the LaTeX writer",
     ))
+    .into()
 }
 
 /// The state of one run of the writer.

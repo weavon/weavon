@@ -181,10 +181,9 @@ impl PdfFile {
     #[inline(never)]
     fn check(&self) -> Result<()> {
         if self.buf.len() as u64 > self.limit {
-            return Err(pdf_err(weavon_ast::join_text!(
-                "The PDF output exceeds ",
-                self.limit,
-                " bytes."
+            return Err(pdf_err(say!(
+                "The PDF output exceeds {} bytes.",
+                self.limit
             )));
         }
         Ok(())
@@ -267,8 +266,9 @@ impl PdfFile {
             format_args!("xref\n0 {size}\n0000000000 65535 f \n"),
         );
         for offset in &self.offsets {
-            let offset = offset
-                .ok_or_else(|| pdf_err("The embedded PDF engine left an object unwritten."))?;
+            let offset = offset.ok_or_else(|| {
+                pdf_err(cold!("The embedded PDF engine left an object unwritten."))
+            })?;
             let _ =
                 std::io::Write::write_fmt(&mut self.buf, format_args!("{offset:010} 00000 n \n"));
         }
@@ -308,12 +308,9 @@ struct Flate {
 impl Flate {
     fn new(deflater: &mut Deflater, data: &[u8]) -> Result<Self> {
         let plain_bytes = data.len();
-        let data = deflater.compress(data).map_err(|error| {
-            pdf_err(weavon_ast::join_text!(
-                "The stream compression failed: ",
-                error
-            ))
-        })?;
+        let data = deflater
+            .compress(data)
+            .map_err(|error| pdf_err(say!("The stream compression failed: {}", error)))?;
         Ok(Self { plain_bytes, data })
     }
 }
@@ -465,7 +462,9 @@ pub(super) fn assemble(
         Some(_) => {
             let icc = srgb_v2_icc();
             if icc.is_empty() {
-                return Err(pdf_err("The sRGB color profile for PDF/A is missing."));
+                return Err(pdf_err(cold!(
+                    "The sRGB color profile for PDF/A is missing."
+                )));
             }
             let id = file.alloc();
             file.flate_stream(id, " /N 3", icc)?;
@@ -531,9 +530,9 @@ fn check_attachments(
     context: &mut Context,
 ) -> Result<()> {
     if profile.ua && has_attachments {
-        return Err(pdf_err(
-            "PDF/UA-1 cannot be combined with prepended or appended PDFs because imported pages cannot preserve full /StructTreeRoot and /ParentTree remapping.",
-        ));
+        return Err(pdf_err(cold!(
+            "PDF/UA-1 cannot be combined with prepended or appended PDFs because imported pages cannot preserve full /StructTreeRoot and /ParentTree remapping."
+        )));
     }
     if profile.archive.is_some() {
         for (kind, list) in [
@@ -542,8 +541,9 @@ fn check_attachments(
         ] {
             for (idx, doc) in list.iter().enumerate() {
                 if doc.uses_device_cmyk() {
-                    let message = format!(
-                        "Cannot assemble {kind} PDF #{} under PDF/A-2: it uses DeviceCMYK color space, which is incompatible with the emitted sRGB OutputIntent.",
+                    let message = say!(
+                        "Cannot assemble {} PDF #{} under PDF/A-2: it uses DeviceCMYK color space, which is incompatible with the emitted sRGB OutputIntent.",
+                        kind,
                         idx + 1
                     );
                     context.emit_diagnostic(Diagnostic::error(

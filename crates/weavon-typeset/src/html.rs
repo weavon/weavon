@@ -267,7 +267,7 @@ impl Element {
 }
 
 fn classify(name: &str) -> TagClass {
-    let element = match name {
+    let element = weavon_ast::match_name! { name,
         "div" => Element::Div,
         "p" => Element::P,
         "figure" => Element::Figure,
@@ -286,9 +286,15 @@ fn classify(name: &str) -> TagClass {
         "img" => Element::Img,
         "br" => Element::Br,
         "style" => return TagClass::Sheet,
-        _ if inline_html::is_inert(name) => return TagClass::Inert,
-        _ if inline_html::is_style_tag(name) => return TagClass::Style,
-        _ => return TagClass::Other,
+        _ => {
+            return if inline_html::is_inert(name) {
+                TagClass::Inert
+            } else if inline_html::is_style_tag(name) {
+                TagClass::Style
+            } else {
+                TagClass::Other
+            };
+        }
     };
     TagClass::Element(element)
 }

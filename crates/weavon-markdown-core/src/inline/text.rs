@@ -220,19 +220,25 @@ impl Inl<'_, '_> {
         };
         self.i = span.end;
         let body_str = self.slice(span.body.start, span.body.end);
-        let inline = if span.display {
-            let body = (self.p.cold.expand_math)(self.p, body_str.trim_matches(SPACE));
-            Inline::Math(MathType::DisplayMath, body)
+        let (kind, slice) = if span.display {
+            (MathType::DisplayMath, Parser::trim_space(body_str))
         } else {
             let slice = if span.after_comment {
-                body_str.trim_end_matches(SPACE)
+                Parser::trim_end_space(body_str)
             } else {
                 body_str
             };
-            let body = (self.p.cold.expand_math)(self.p, slice);
-            Inline::Math(MathType::InlineMath, body)
+            (MathType::InlineMath, slice)
         };
-        out.push(inline);
+        let body = if self.p.has_macros
+            && self.ext(Extension::LatexMacros)
+            && slice.as_bytes().contains(&b'\\')
+        {
+            (self.p.cold.expand_math)(self.p, slice)
+        } else {
+            Text::new(slice)
+        };
+        out.push(Inline::Math(kind, body));
         true
     }
 
@@ -456,6 +462,13 @@ impl Inl<'_, '_> {
 
 pub fn raw_content(raw: &str) -> Vec<Inline> {
     let bytes = raw.as_bytes();
+    if !bytes.iter().any(|&b| matches!(b, b' ' | b'\n')) {
+        return if raw.is_empty() {
+            Vec::new()
+        } else {
+            vec![Inline::Str(Text::new(raw))]
+        };
+    }
     // Fast count of tokens (words + separators).
     let mut tokens = 0usize;
     let mut i = 0usize;
@@ -625,7 +638,7 @@ pub fn normalize(xs: Vec<Inline>) -> Vec<Inline> {
 /// Merges adjacent `Str` inlines and runs of white space, as `normalize`
 /// does, without trimming the ends. The merge works in place.
 pub(super) fn join_white_space(mut xs: Vec<Inline>) -> Vec<Inline> {
-    join_in_place(&mut xs);
+    join_in_place(&mut xs, None);
     // The document keeps the list, so it gives back the capacity that the
     // parse and the merge left empty. A shrink in place of a small list can
     // keep its block of memory, so a small list is a copy.
@@ -660,8 +673,9 @@ pub(crate) fn inline_merge_kind(item: &Inline) -> u8 {
 
 /// Merges adjacent `Str` inlines, runs of white space, and adjacent matching
 /// formatting wrappers (`Emph`, `Strong`, `Underline`, `Strikeout`,
-/// `Superscript`, `Subscript`) in place.
-pub(super) fn join_in_place(xs: &mut Vec<Inline>) {
+/// `Superscript`, `Subscript`) in place. Returns `true` when merging two `Str`
+/// items could have formed a new abbreviation ending.
+pub(super) fn join_in_place(xs: &mut Vec<Inline>, ends: Option<&AbbreviationEnds>) -> bool {
     crate::step(xs.len());
     // Fast scan: if no empty `Str`, no adjacent `Str`s, no adjacent
     // whitespace items, and no adjacent matching formatting wrappers exist,
@@ -679,15 +693,28 @@ pub(super) fn join_in_place(xs: &mut Vec<Inline>) {
         prev_kind = kind;
     }
     if !needs_work {
-        return;
+        return false;
     }
+    let mut joined_str_abbrev = false;
     // `dedup_by` gives each element with the last element that it keeps.
-    xs.dedup_by(|next, last| merge_adjacent(last, next));
+    xs.dedup_by(|next, last| {
+        let merged = merge_adjacent(last, next);
+        if merged
+            && let Some(ends) = ends
+            && let Inline::Str(a) = last
+            && (!ends.is_only_dot()
+                || (a.as_bytes().last() == Some(&b'.') && ends.contains(abbrev_tail(a))))
+        {
+            joined_str_abbrev = true;
+        }
+        merged
+    });
     // Only the first element can be an empty `Str`, because `dedup_by`
     // keeps the first element. A `Str` after it merges into it.
     if matches!(xs.first(), Some(Inline::Str(a)) if a.is_empty()) {
         xs.remove(0);
     }
+    joined_str_abbrev
 }
 
 fn merge_adjacent(last: &mut Inline, next: &mut Inline) -> bool {
@@ -781,8 +808,30 @@ pub(super) fn drain_merged(xs: &mut Vec<Inline>, mark: usize) -> Vec<Inline> {
 /// Merges adjacent `Str` inlines, white space, and matching formatting
 /// wrappers, without trimming the ends.
 pub fn merge(mut xs: Vec<Inline>) -> Vec<Inline> {
-    join_in_place(&mut xs);
+    join_in_place(&mut xs, None);
     xs
+}
+
+/// Returns the trailing abbreviation candidate word of `s` (alphanumeric or `.`).
+#[inline]
+pub fn abbrev_tail(s: &str) -> &str {
+    if s.is_ascii() {
+        let bytes = s.as_bytes();
+        let mut start = bytes.len();
+        while start > 0 {
+            let b = bytes[start - 1];
+            if b.is_ascii_alphanumeric() || b == b'.' {
+                start -= 1;
+            } else {
+                break;
+            }
+        }
+        s.get(start..).unwrap_or(s)
+    } else {
+        s.rsplit(|c: char| !c.is_alphanumeric() && c != '.')
+            .next()
+            .unwrap_or(s)
+    }
 }
 
 /// The last characters of the abbreviations and a filter for their words, so

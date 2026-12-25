@@ -1,0 +1,13 @@
+\input setup.inc
+\pdflinkmargin=1pt \pdfdestmargin=3pt
+\def\rlap#1{\hbox to0pt{#1\hskip0pt minus 1fil}}
+\def\L{\pdfstartlink goto name{x}\vrule height8pt depth2pt width20pt\pdfendlink}
+\def\D#1{\pdfdest name{r#1} fitr width 10pt height 5pt depth 1pt \pdfdest name{x#1} xyz\pdfdest name{h#1} fith\pdfannot width 3pt height 4pt depth 1pt{/Subtype /Text}}
+\shipout\hbox{\pdfdest name{x} fit\L\D a\pdfsave\rlap{\L\D b}\pdfrestore\pdfsave\pdfsetmatrix{1 0 0 1}\rlap{\L\D c}\pdfrestore\L\D d\pdfsave\pdfsetmatrix{0.5 0 0 0.5}\rlap{\L\D e}\pdfrestore}
+\shipout\hbox{A\rlap{\pdfsave\pdfsetmatrix{.6 .8 -.8 .6}\rlap{BC\L}\pdfsave\pdfsetmatrix{2 0 0 2}\rlap{\L D\pdfsavepos}\pdfrestore\pdfrestore}C\pdfliteral{0 0 3 3 re f}}
+\say{\the\pdflastxpos,\the\pdflastypos}
+\def\N{\pdfstartlink goto name{x}\hskip-12pt\pdfendlink\pdfstartlink width-9pt height-5pt goto name{x}\pdfendlink}
+\shipout\hbox{\hskip50pt\pdfsave\pdfsetmatrix{0 1 -1 0}\rlap{\N}\pdfrestore\pdfsave\pdfsetmatrix{-1 0 0 1}\rlap{\N}\pdfrestore\hskip50pt}
+\shipout\vbox{\hbox{\pdfsetmatrix{2 0 0 2}\pdfstartlink width 5pt goto name{x}E\pdfendlink}\hbox{F}}
+\setbox1\hbox{\pdfsave\pdfsetmatrix{0 1 -1 0}\pdfrestore}\showbox1
+\end

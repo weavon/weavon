@@ -183,11 +183,13 @@ impl Object {
     }
 
     /// Returns the dictionary of a dictionary or of a stream.
+    #[inline(never)]
     pub(crate) fn as_dict(&self) -> Option<&Dict> {
         self.shared_dict().map(|dict| &**dict)
     }
 
     /// Returns the shared dictionary of a dictionary or of a stream.
+    #[inline(never)]
     pub(crate) fn shared_dict(&self) -> Option<&Rc<Dict>> {
         match self {
             Object::Dict(dict) => Some(dict),
@@ -223,7 +225,7 @@ fn parse_error_str(message: &str) -> BoxError {
 }
 
 fn token_limit() -> BoxError {
-    parse_error_str("the data has more tokens than the limit")
+    parse_error_str(cold!("the data has more tokens than the limit"))
 }
 
 fn kernel_error(error: &CosError) -> BoxError {
@@ -231,8 +233,8 @@ fn kernel_error(error: &CosError) -> BoxError {
         CosError::Malformed {
             reason: "a hexadecimal string has no closing bracket",
             ..
-        } => parse_error("unterminated hexadecimal string"),
-        _ => parse_error("unterminated literal string"),
+        } => parse_error(note!("unterminated hexadecimal string")),
+        _ => parse_error(note!("unterminated literal string")),
     }
 }
 
@@ -337,7 +339,7 @@ impl<'a> Parser<'a> {
     pub(crate) fn object(&mut self) -> Result<Object> {
         match self.lexer.next()? {
             Some(token) => self.object_from(token, 0),
-            None => Err(parse_error("unexpected end of data")),
+            None => Err(parse_error(note!("unexpected end of data"))),
         }
     }
 
@@ -364,21 +366,20 @@ impl<'a> Parser<'a> {
             Token::Keyword(b"false") => Object::Bool(false),
             Token::Keyword(b"null") => Object::Null,
             Token::Keyword(word) => {
-                return Err(parse_error(weavon_ast::join_text!(
-                    "unexpected keyword `",
-                    String::from_utf8_lossy(&word[..word.len().min(32)]),
-                    "`"
+                return Err(parse_error(say!(
+                    "unexpected keyword `{}`",
+                    String::from_utf8_lossy(&word[..word.len().min(32)])
                 )));
             }
             Token::ArrayClose | Token::DictClose => {
-                return Err(parse_error("unexpected closing delimiter"));
+                return Err(parse_error(note!("unexpected closing delimiter")));
             }
         })
     }
 
     pub(super) fn item(&mut self) -> Result<Option<Token<'a>>> {
         match self.lexer.next()? {
-            None => Err(parse_error("unterminated array")),
+            None => Err(parse_error(note!("unterminated array"))),
             Some(Token::ArrayClose) => Ok(None),
             token => Ok(token),
         }
@@ -387,13 +388,13 @@ impl<'a> Parser<'a> {
     pub(super) fn entry(&mut self) -> Result<Option<(String, Token<'a>)>> {
         loop {
             let key = match self.lexer.next()? {
-                None => return Err(parse_error("unterminated dictionary")),
+                None => return Err(parse_error(note!("unterminated dictionary"))),
                 Some(Token::DictClose) => return Ok(None),
                 Some(Token::Name(key)) => key,
                 Some(_) => continue,
             };
             return match self.lexer.next()? {
-                None => Err(parse_error("unterminated dictionary")),
+                None => Err(parse_error(note!("unterminated dictionary"))),
                 Some(Token::DictClose) => Ok(None),
                 Some(token) => Ok(Some((key, token))),
             };
@@ -402,10 +403,9 @@ impl<'a> Parser<'a> {
 
     pub(super) fn check_depth(&self, depth: usize) -> Result<()> {
         if depth >= self.max_depth {
-            return Err(parse_error(weavon_ast::join_text!(
-                "objects nest deeper than ",
-                self.max_depth,
-                " levels"
+            return Err(parse_error(say!(
+                "objects nest deeper than {} levels",
+                self.max_depth
             )));
         }
         Ok(())

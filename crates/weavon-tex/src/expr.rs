@@ -60,6 +60,16 @@ impl Engine<'_> {
             Query::Version => Value::Int(ETEX_VERSION),
             Query::PdfTexVersion => Value::Int(PDFTEX_VERSION),
             Query::ShellEscape => Value::Int(0),
+            Query::LastObject
+            | Query::LastForm
+            | Query::LastImage
+            | Query::LastImagePages
+            | Query::LastImageDepth
+            | Query::LastAnnotation
+            | Query::LastLink
+            | Query::ReturnValue
+            | Query::RandomSeed
+            | Query::ElapsedTime => Value::Int(self.pdf_query(query)),
             Query::LastXPosition => Value::Int(self.last_position.x.0),
             Query::LastYPosition => Value::Int(self.last_position.y.0),
             Query::GroupLevel => Value::Int(self.groups.len() as i32),

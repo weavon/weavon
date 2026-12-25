@@ -101,10 +101,10 @@ pub(crate) fn wrap_item(
         capitalize_initial_term(&mut xs);
     }
     if item.kind == ItemType::AuthorOnly {
-        let x = output::formatted(Formatting::default(), xs);
+        let x = output::plain(xs);
         xs = vec![first_names(&x).cloned().unwrap_or(Output::Null)];
     }
-    let mut x = match output::formatted(Formatting::default(), xs) {
+    let mut x = match output::plain(xs) {
         Output::Null => Output::Null,
         x => Output::Tagged(
             Tag::Item {
@@ -115,22 +115,16 @@ pub(crate) fn wrap_item(
         ),
     };
     if let Some(suffix) = &item.suffix {
-        x = output::formatted(
-            Formatting::default(),
-            vec![
-                x,
-                Output::Tagged(Tag::Suffix, Box::new(Output::Literal(suffix.clone()))),
-            ],
-        );
+        x = output::plain(vec![
+            x,
+            Output::Tagged(Tag::Suffix, Box::new(Output::Literal(suffix.clone()))),
+        ]);
     }
     if let Some(prefix) = &item.prefix {
-        x = output::formatted(
-            Formatting::default(),
-            vec![
-                Output::Tagged(Tag::Prefix, Box::new(Output::Literal(prefix.clone()))),
-                x,
-            ],
-        );
+        x = output::plain(vec![
+            Output::Tagged(Tag::Prefix, Box::new(Output::Literal(prefix.clone()))),
+            x,
+        ]);
     }
     x
 }
@@ -265,8 +259,6 @@ pub(crate) fn handle_author_only(cite: Output, is_note: bool) -> Output {
             Some(others) if is_note => joined_by(vec![x, Output::InNote(Box::new(others))]),
             Some(others) => joined_by(vec![x, Output::Literal(output::from_text(" ")), others]),
         };
-    let formatted: fn(Vec<Output>) -> Output =
-        |parts| output::formatted(Formatting::default(), parts);
     let plain: fn(Vec<Output>) -> Output = |parts| Output::Formatted(Box::default(), parts);
     let mut cite = cite;
     if let Output::Formatted(f, xs) = &mut cite
@@ -275,7 +267,7 @@ pub(crate) fn handle_author_only(cite: Output, is_note: bool) -> Output {
     {
         let f = std::mem::take(&mut **f);
         let others = (!xs.is_empty()).then(|| output::formatted(f, xs));
-        return apart(x, others, formatted);
+        return apart(x, others, output::plain);
     }
     if let Output::Formatted(f, ys) = &mut cite
         && let Some(Output::Formatted(f2, xs)) = ys.first_mut()
@@ -290,7 +282,7 @@ pub(crate) fn handle_author_only(cite: Output, is_note: bool) -> Output {
             parts.extend(ys);
             output::formatted(f, parts)
         });
-        return apart(x, others, if is_note { formatted } else { plain });
+        return apart(x, others, if is_note { output::plain } else { plain });
     }
     if is_note {
         Output::InNote(Box::new(cite))

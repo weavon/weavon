@@ -28,6 +28,25 @@ pub(crate) fn blocks_any(
     search_blocks(blocks, depth, false, inline_test, block_test)
 }
 
+/// Gives each inline and each block to a visitor, in document order. Returns
+/// `false` when the blocks have more than `depth` levels.
+pub(crate) fn visit(
+    blocks: &[Block],
+    depth: usize,
+    inline: &dyn Fn(&Inline),
+    block: &dyn Fn(&Block),
+) -> bool {
+    let inline = |item: &Inline| {
+        inline(item);
+        false
+    };
+    let block = |item: &Block| {
+        block(item);
+        false
+    };
+    !search_blocks(blocks, depth, true, &inline, &block)
+}
+
 /// Returns `true` when the inlines have more than `depth` levels.
 pub(crate) fn inlines_deeper(inlines: &[Inline], depth: usize) -> bool {
     search_inlines(inlines, depth, true, &|_| false, &|_| false)
@@ -71,10 +90,10 @@ fn search_inlines(
                 }
                 Inline::Cite(b) => {
                     let (citations, items) = &**b;
-                    any(items)
-                        || citations
-                            .iter()
-                            .any(|citation| any(&citation.prefix) || any(&citation.suffix))
+                    citations
+                        .iter()
+                        .any(|citation| any(&citation.prefix) || any(&citation.suffix))
+                        || any(items)
                 }
                 Inline::Note(blocks) => {
                     search_blocks(blocks, depth, below, inline_test, block_test)
@@ -133,11 +152,11 @@ fn search_blocks(
                 Block::Table(table) => {
                     caption(&table.caption)
                         || rows(&table.head.rows)
-                        || rows(&table.foot.rows)
                         || table
                             .bodies
                             .iter()
                             .any(|body| rows(&body.head) || rows(&body.body))
+                        || rows(&table.foot.rows)
                 }
                 Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => false,
             }

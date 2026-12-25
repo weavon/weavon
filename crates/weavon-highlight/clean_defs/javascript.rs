@@ -24,25 +24,10 @@ pub(super) const EXTENSIONS: &[&str] = &["*.cjs", "*.js", "*.julius", "*.kwinscr
 #[cold]
 pub(crate) fn syntax() -> Syntax {
     let lang = Lang::new(super::JAVASCRIPT)
-        .list(
-            "builtins",
-            &[
-                CLASS_BUILTIN,
-                CLASS_DOM,
-                CLASS_NODE,
-                DOM_VARIABLE,
-                NODE_VARIABLE,
-            ]
-            .concat(),
-        )
         .list("class_builtin", CLASS_BUILTIN)
         .list("class_dom", CLASS_DOM)
         .list("class_node", CLASS_NODE)
         .list("console_functions", CONSOLE_FUNCTIONS)
-        .list(
-            "constants",
-            &[MATH_CONSTANT, NUMBER_CONSTANT, DOM_CONSTANT].concat(),
-        )
         .list("controlflow", CONTROLFLOW)
         .list("dom_constant", DOM_CONSTANT)
         .list("dom_functions", DOM_FUNCTIONS)
@@ -64,7 +49,7 @@ pub(crate) fn syntax() -> Syntax {
         // names, so no word is known to belong to them.
         .list("dom_property", &[])
         .list("eventhandler_property", &[])
-        .list("functions", FUNCTION_COMMON)
+        .list_include("functions", "JavaScript", "function_common")
         .list("process_property", &[])
         .list("variable_property", &[])
         // Only the first line can hold a `#!` line.
@@ -89,7 +74,9 @@ pub(crate) fn syntax() -> Syntax {
             c.include("JSBaseSomeSymboles")
                 .include("FindKeywords")
                 .include("FindObjectMembersAndFunctions")
-                .rule(M::Kw("constants"), Constant, Push("NoRegExp"))
+                .rule(M::Kw("math_constant"), Constant, Push("NoRegExp"))
+                .rule(M::Kw("number_constant"), Constant, Push("NoRegExp"))
+                .rule(M::Kw("dom_constant"), Constant, Push("NoRegExp"))
                 .rule(M::Re(IDENT), Normal, Push("NoRegExp"))
                 .rule(M::Char('{'), Normal, Push("Object"))
                 .include("FindSomeSymbols")
@@ -265,7 +252,11 @@ fn number_and_keyword_contexts(lang: Lang) -> Lang {
             .rule(M::Re(IDENT), Function, Pop(1))
     })
     .context("FindBuiltins", Normal, |c| {
-        c.rule(M::Kw("builtins"), BuiltIn, Push("NoRegExp"))
+        c.rule(M::Kw("class_builtin"), BuiltIn, Push("NoRegExp"))
+            .rule(M::Kw("class_dom"), BuiltIn, Push("NoRegExp"))
+            .rule(M::Kw("class_node"), BuiltIn, Push("NoRegExp"))
+            .rule(M::Kw("dom_variable"), BuiltIn, Push("NoRegExp"))
+            .rule(M::Kw("node_variable"), BuiltIn, Push("NoRegExp"))
     })
 }
 

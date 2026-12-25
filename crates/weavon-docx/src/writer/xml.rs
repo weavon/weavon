@@ -1,5 +1,4 @@
 use std::cell::Cell;
-use std::fmt::{self, Write};
 use std::rc::Rc;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
@@ -9,22 +8,13 @@ use weavon_archive::xml::{QName, XmlElement, XmlNode, escape_xml_text_apos};
 
 pub(super) const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 pub(super) const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-pub(super) const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 pub(super) const DECL: &str = r#"<?xml version="1.0" encoding="UTF-8"?>"#;
-pub(super) const WORD_NAMESPACES: &str = concat!(
-    r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
-    r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" "#,
-    r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
-    r#"xmlns:o="urn:schemas-microsoft-com:office:office" "#,
-    r#"xmlns:v="urn:schemas-microsoft-com:vml" "#,
-    r#"xmlns:w10="urn:schemas-microsoft-com:office:word" "#,
-    r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
-    r#"xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" "#,
-    r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing""#,
-);
+pub(super) fn word_namespaces() -> &'static str {
+    crate::cold::get(crate::cold::WORD_NAMESPACES)
+}
 
 pub(super) fn size_error() -> weavon_core::error::BoxError {
-    crate::writer::parse_err("DOCX output exceeds the byte limit.").into()
+    crate::writer::parse_err(crate::cold::get(crate::cold::ERR_SIZE_LIMIT)).into()
 }
 
 #[derive(Clone)]
@@ -67,6 +57,13 @@ impl Budget {
     }
 }
 
+pub(super) enum Arg<'a> {
+    Raw(&'a str),
+    Esc(&'a str),
+    U64(u64),
+    I64(i64),
+}
+
 pub(super) struct Xml {
     content: String,
     budget: Budget,
@@ -74,15 +71,64 @@ pub(super) struct Xml {
 }
 
 impl Xml {
+    #[inline(never)]
     pub(super) fn raw(&mut self, value: &str) {
-        let _ = self.write_str(value);
+        if self.budget.charge(value.len()).is_ok() {
+            self.content.push_str(value);
+        }
     }
 
+    #[inline(never)]
     pub(super) fn escaped(&mut self, value: &str) {
         let start = self.content.len();
         escape_xml_text_apos(value, &mut self.content);
         if self.budget.charge(self.content.len() - start).is_err() {
             self.content.truncate_at(start);
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn u64(&mut self, value: u64) {
+        let start = self.content.len();
+        weavon_data::push_u64(&mut self.content, value);
+        if self.budget.charge(self.content.len() - start).is_err() {
+            self.content.truncate_at(start);
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn i64(&mut self, value: i64) {
+        let start = self.content.len();
+        weavon_data::push_i64(&mut self.content, value);
+        if self.budget.charge(self.content.len() - start).is_err() {
+            self.content.truncate_at(start);
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn raw_cold(&mut self, slot: usize) {
+        self.raw(crate::cold::get(slot));
+    }
+
+    #[inline(never)]
+    pub(super) fn fill_cold(&mut self, slot: usize, args: &[Arg<'_>]) {
+        self.fill(crate::cold::get(slot), args);
+    }
+
+    #[inline(never)]
+    pub(super) fn fill(&mut self, template: &str, args: &[Arg<'_>]) {
+        let mut parts = template.split('\0');
+        if let Some(first) = parts.next() {
+            self.raw(first);
+        }
+        for (arg, tail) in args.iter().zip(parts) {
+            match *arg {
+                Arg::Raw(s) => self.raw(s),
+                Arg::Esc(s) => self.escaped(s),
+                Arg::U64(n) => self.u64(n),
+                Arg::I64(n) => self.i64(n),
+            }
+            self.raw(tail);
         }
     }
 
@@ -102,7 +148,8 @@ impl Xml {
             self.budget.charge(2)?;
             self.content.insert_str(content_start - 1, " /");
         } else {
-            write!(self, "</{name}>").map_err(|_| size_error())?;
+            self.fill("</\0>", &[Arg::Raw(name)]);
+            self.budget.check()?;
         }
         Ok(())
     }
@@ -181,17 +228,9 @@ impl Xml {
     }
 }
 
-impl Write for Xml {
-    fn write_str(&mut self, value: &str) -> fmt::Result {
-        self.budget.charge(value.len()).map_err(|_| fmt::Error)?;
-        self.content.push_str(value);
-        Ok(())
-    }
-}
-
 pub(super) fn bookmark_end(out: &mut Xml, id: Option<u64>) {
     if let Some(id) = id {
-        let _ = write!(out, "<w:bookmarkEnd w:id=\"{id}\" />");
+        out.fill("<w:bookmarkEnd w:id=\"\0\" />", &[Arg::U64(id)]);
     }
 }
 
@@ -249,16 +288,15 @@ impl<'a> From<&'a XmlNode> for Step<'a> {
 }
 
 /// Writes nodes of a reference document on one line, text included.
-pub(super) fn write_nodes<'a>(out: &mut Xml, nodes: impl IntoIterator<Item = &'a XmlNode>) {
-    write_steps(out, nodes.into_iter().map(Step::from).collect());
+#[inline(never)]
+pub(super) fn write_nodes(out: &mut Xml, nodes: &[XmlNode]) {
+    write_steps(out, nodes.iter().map(Step::from).collect());
 }
 
 /// Writes elements of a reference document on one line.
-pub(super) fn write_elements<'a>(
-    out: &mut Xml,
-    elements: impl IntoIterator<Item = &'a XmlElement>,
-) {
-    write_steps(out, elements.into_iter().map(Step::Element).collect());
+#[inline(never)]
+pub(super) fn write_elements(out: &mut Xml, elements: &mut dyn Iterator<Item = &XmlElement>) {
+    write_steps(out, elements.map(Step::Element).collect());
 }
 
 fn write_steps(out: &mut Xml, mut stack: Vec<Step<'_>>) {

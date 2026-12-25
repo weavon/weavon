@@ -63,6 +63,7 @@ impl RunStyle {
         self.mono = self.family.map_or(family.mono, |id| fonts.family_mono(id));
     }
 
+    #[inline(never)]
     pub(crate) fn font_size(&self) -> f64 {
         self.size * self.scale * if self.caps { 0.85 } else { 1.0 }
     }
@@ -209,7 +210,7 @@ impl Typeset {
             Ok(i) => self.index[i].1,
             Err(i) => {
                 let index = u16::try_from(self.styles.len())
-                    .map_err(|_| pdf_err("The document has too many different text styles."))?;
+                    .map_err(|_| pdf_err(cold_tables::text(cold_tables::TEXT_STYLES_LIMIT)))?;
                 self.fonts.prepare_stack(style.font())?;
                 self.styles.push(RunStyle {
                     link: None,
@@ -656,6 +657,7 @@ pub(crate) struct Line {
 }
 
 impl Default for Line {
+    #[inline(never)]
     fn default() -> Self {
         Self {
             segs: Vec::new(),

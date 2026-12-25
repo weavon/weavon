@@ -14,7 +14,7 @@ use weavon_html_reader_cold::table::{
 
 use crate::parse::{Node, Parse, Parser, Stop};
 use crate::tag::Tag;
-use crate::text::{CleanAttrs, attribute, is_blank, to_attr, to_attr_excluding};
+use crate::text::{CleanAttrs, attribute, to_attr, to_attr_excluding};
 
 #[inline(always)]
 fn open_attr(parser: &Parser<'_>) -> Attr {
@@ -27,14 +27,9 @@ fn open_attr(parser: &Parser<'_>) -> Attr {
 }
 
 /// Moves over white space and comments between the parts of a table.
+#[inline]
 fn skip_blank(parser: &mut Parser<'_>) {
-    while match parser.peek() {
-        Some(Node::Text(text)) => is_blank(text),
-        Some(Node::Comment) => true,
-        _ => false,
-    } {
-        parser.advance();
-    }
+    parser.skip_blank_and_comments();
 }
 
 /// Cap on per-row `Vec::with_capacity` hints so ragged tables cannot reserve
@@ -150,7 +145,7 @@ pub(crate) fn table(parser: &mut Parser<'_>, out: &mut Vec<Block>) -> Parse<()> 
                 }
                 bodies.push(body);
                 // Rows without an open `tbody` tag can end with its close tag.
-                if matches!(parser.peek(), Some(Node::Close(Tag::Tbody))) {
+                if parser.at_close(Tag::Tbody) {
                     parser.advance();
                 }
             } else {
@@ -164,9 +159,10 @@ pub(crate) fn table(parser: &mut Parser<'_>, out: &mut Vec<Block>) -> Parse<()> 
             skip_blank(parser);
         }
         // A table needs its close tag.
-        match parser.peek() {
-            Some(Node::Close(Tag::Table)) => parser.advance(),
-            _ => return Err(Stop::Fail),
+        if parser.at_close(Tag::Table) {
+            parser.advance();
+        } else {
+            return Err(Stop::Fail);
         }
         let foot = foot.unwrap_or_default();
         let table = if let Some(cols) = grid_columns(&widths, &head, &bodies, &foot) {
@@ -279,6 +275,7 @@ fn grid_table(
     }
 }
 
+#[cold]
 fn columns(parser: &mut Parser<'_>) -> Parse<Vec<Width>> {
     let mut widths = Vec::new();
     if parser.at_open(Tag::Colgroup) {
@@ -308,13 +305,14 @@ fn columns(parser: &mut Parser<'_>) -> Parse<Vec<Width>> {
     Ok(widths)
 }
 
+#[cold]
 fn column(parser: &mut Parser<'_>, widths: &mut Vec<Width>) {
     let clean = match parser.peek() {
         Some(Node::Open(_, attr_range)) => parser.clean_attrs(attr_range),
         _ => CleanAttrs::new(),
     };
     parser.advance();
-    if matches!(parser.peek(), Some(Node::Close(Tag::Col))) {
+    if parser.at_close(Tag::Col) {
         parser.advance();
     }
     widths.push(parse_col_width(

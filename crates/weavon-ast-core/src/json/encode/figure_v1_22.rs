@@ -1,5 +1,5 @@
-use super::task::Task;
-use super::{Encode, Out, write_string_bytes};
+use super::tree::{Encoder, Part, close};
+use super::{Encode, write_string_bytes};
 use crate::{Attr, Block, Caption, Inline, Target};
 
 const FIGURE_BLOCKS_ATTR: &str = "weavon-figure-blocks";
@@ -118,9 +118,9 @@ pub(super) fn encode_figure_v1_22<'a>(
     fig_attr: &'a Attr,
     caption: &'a Caption,
     body: &'a [Block],
-    stack: &mut Vec<Task<'a>>,
-    out: &mut Out,
-) {
+    encoder: &mut Encoder<'a, '_, '_>,
+) -> Part<'a> {
+    let out = &mut *encoder.out;
     if let Some(simple) = simple_figure_v1_22(fig_attr, caption, body) {
         out.extend_from_slice(b"{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[");
         write_string_bytes(out, &fig_attr.id);
@@ -175,11 +175,10 @@ pub(super) fn encode_figure_v1_22<'a>(
             out.extend_from_slice(blocks_mode.as_bytes());
             out.extend_from_slice(b"\"]");
         }
-        out.extend_from_slice(b"]],");
-        stack.push(Task::Lit(b"]}]}"));
-        stack.push(Task::PrefixedTarget(simple.target));
-        stack.push(Task::Lit(b","));
-        stack.push(Task::Inlines(simple.caption));
+        out.extend_from_slice(b"]],[");
+        encoder.push(close!(b"]}]}"), Part::End);
+        encoder.push(close!(b"],"), Part::FigureTarget(simple.target));
+        Part::Inlines(simple.caption)
     } else {
         out.extend_from_slice(b"{\"t\":\"Div\",\"c\":[[");
         write_string_bytes(out, &fig_attr.id);
@@ -203,17 +202,13 @@ pub(super) fn encode_figure_v1_22<'a>(
         out.extend_from_slice(b"],");
         fig_attr.attributes.write_to(out);
         out.extend_from_slice(b"],[");
-        let has_body = !body.is_empty();
-        let has_long = !caption.long.is_empty();
-        stack.push(Task::Lit(b"]]}"));
-        if has_long {
-            stack.push(Task::BlocksFrom(&caption.long, 0));
-            if has_body {
-                stack.push(Task::Lit(b","));
-            }
-        }
-        if has_body {
-            stack.push(Task::BlocksFrom(body, 0));
-        }
+        let between = if caption.long.is_empty() || body.is_empty() {
+            close!(b"")
+        } else {
+            close!(b",")
+        };
+        encoder.push(close!(b"]]}"), Part::End);
+        encoder.push(between, Part::Blocks(&caption.long));
+        Part::Blocks(body)
     }
 }

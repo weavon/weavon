@@ -42,14 +42,6 @@ impl fmt::Display for TextEncoding {
     }
 }
 
-const BYTE_ORDER_MARKS: [(&[u8], TextEncoding); 5] = [
-    (b"\xFF\xFE\x00\x00", TextEncoding::Utf32Le),
-    (b"\x00\x00\xFE\xFF", TextEncoding::Utf32Be),
-    (b"\xEF\xBB\xBF", TextEncoding::Utf8),
-    (b"\xFF\xFE", TextEncoding::Utf16Le),
-    (b"\xFE\xFF", TextEncoding::Utf16Be),
-];
-
 /// From the `windows-1252` index of the WHATWG Encoding Standard.
 const WINDOWS_1252_80_9F: [char; 32] = [
     '\u{20AC}', '\u{81}', '\u{201A}', '\u{192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
@@ -78,9 +70,9 @@ impl DecodedText {
         (self.encoding == TextEncoding::Windows1252).then(|| {
             Diagnostic::warning(
                 "W_NOT_UTF8_ENCODED",
-                weavon_ast::join_text!(
-                    source,
-                    " is not valid UTF-8, so Weavon read it as Windows-1252."
+                say!(
+                    "{} is not valid UTF-8, so Weavon read it as Windows-1252.",
+                    source
                 ),
             )
         })
@@ -117,37 +109,57 @@ pub enum DecodeTextError {
     },
 }
 
+struct UpperHex(u32, usize);
+
+impl fmt::Display for UpperHex {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:0width$X}", self.0, width = self.1)
+    }
+}
+
 impl fmt::Display for DecodeTextError {
+    #[cold]
+    #[inline(never)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            DecodeTextError::Binary => f.write_str("binary data, not text"),
-            DecodeTextError::Truncated { encoding, offset } => write!(
+            DecodeTextError::Binary => fmt_cold!(f, "binary data, not text"),
+            DecodeTextError::Truncated { encoding, offset } => fmt_say!(
                 f,
-                "the {encoding} text ends inside a character at byte offset {offset}"
+                "the {} text ends inside a character at byte offset {}",
+                display: encoding,
+                offset
             ),
             DecodeTextError::Invalid {
                 encoding: TextEncoding::Utf8,
                 offset,
                 value,
-            } => write!(
+            } => fmt_say!(
                 f,
-                "the UTF-8 text has the invalid byte {value:02X} at byte offset {offset}"
+                "the UTF-8 text has the invalid byte {} at byte offset {}",
+                display: UpperHex(value, 2),
+                offset
             ),
             DecodeTextError::Invalid {
                 encoding: encoding @ (TextEncoding::Utf16Le | TextEncoding::Utf16Be),
                 offset,
                 value,
-            } => write!(
+            } => fmt_say!(
                 f,
-                "the {encoding} text has the unpaired surrogate {value:04X} at byte offset {offset}"
+                "the {} text has the unpaired surrogate {} at byte offset {}",
+                display: encoding,
+                UpperHex(value, 4),
+                offset
             ),
             DecodeTextError::Invalid {
                 encoding,
                 offset,
                 value,
-            } => write!(
+            } => fmt_say!(
                 f,
-                "the {encoding} text has the invalid code point {value:04X} at byte offset {offset}"
+                "the {} text has the invalid code point {} at byte offset {}",
+                display: encoding,
+                UpperHex(value, 4),
+                offset
             ),
         }
     }
@@ -184,12 +196,21 @@ impl std::error::Error for DecodeTextError {}
 /// [`DecodeTextError::Truncated`] or [`DecodeTextError::Invalid`] for
 /// bytes that break the encoding of their byte order mark.
 pub fn decode_text(bytes: Vec<u8>) -> Result<DecodedText, DecodeTextError> {
-    if let Some(&(mark, encoding)) = BYTE_ORDER_MARKS
-        .iter()
-        .filter(|(mark, _)| bytes.starts_with(mark))
-        .max_by_key(|(mark, _)| mark.len())
-    {
-        let text = decode_as(encoding, bytes, mark.len())?;
+    let bom = if bytes.starts_with(b"\xFF\xFE\x00\x00") {
+        Some((4, TextEncoding::Utf32Le))
+    } else if bytes.starts_with(b"\x00\x00\xFE\xFF") {
+        Some((4, TextEncoding::Utf32Be))
+    } else if bytes.starts_with(b"\xEF\xBB\xBF") {
+        Some((3, TextEncoding::Utf8))
+    } else if bytes.starts_with(b"\xFF\xFE") {
+        Some((2, TextEncoding::Utf16Le))
+    } else if bytes.starts_with(b"\xFE\xFF") {
+        Some((2, TextEncoding::Utf16Be))
+    } else {
+        None
+    };
+    if let Some((mark_len, encoding)) = bom {
+        let text = decode_as(encoding, bytes, mark_len)?;
         return Ok(DecodedText { text, encoding });
     }
     if let Some(decoded) = utf16_without_mark(&bytes) {
@@ -240,27 +261,21 @@ pub(crate) fn decode_whole_chars(bytes: &[u8], len: usize) -> Cow<'_, str> {
     )
 }
 
-const BINARY_HEADERS: [&[u8]; 13] = [
-    b"\x89PNG\r\n\x1A\n",
-    b"\xFF\xD8\xFF",
-    b"GIF87a",
-    b"GIF89a",
-    b"\x7FELF",
-    b"\xFE\xED\xFA\xCE",
-    b"\xFE\xED\xFA\xCF",
-    b"\xCE\xFA\xED\xFE",
-    b"\xCF\xFA\xED\xFE",
-    b"\xCA\xFE\xBA\xBE",
-    b"\x1F\x8B",
-    b"\x28\xB5\x2F\xFD",
-    b"PK\x05\x06",
-];
-
 fn has_binary_header(bytes: &[u8]) -> bool {
     is_binary_input(bytes)
-        || BINARY_HEADERS
-            .iter()
-            .any(|header| bytes.starts_with(header))
+        || bytes.starts_with(b"\x89PNG\r\n\x1A\n")
+        || bytes.starts_with(b"\xFF\xD8\xFF")
+        || bytes.starts_with(b"GIF87a")
+        || bytes.starts_with(b"GIF89a")
+        || bytes.starts_with(b"\x7FELF")
+        || bytes.starts_with(b"\xFE\xED\xFA\xCE")
+        || bytes.starts_with(b"\xFE\xED\xFA\xCF")
+        || bytes.starts_with(b"\xCE\xFA\xED\xFE")
+        || bytes.starts_with(b"\xCF\xFA\xED\xFE")
+        || bytes.starts_with(b"\xCA\xFE\xBA\xBE")
+        || bytes.starts_with(b"\x1F\x8B")
+        || bytes.starts_with(b"\x28\xB5\x2F\xFD")
+        || bytes.starts_with(b"PK\x05\x06")
         || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"))
         || (bytes.starts_with(b"BZh") && bytes.get(4..10) == Some(b"1AY&SY"))
 }

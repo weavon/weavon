@@ -1,8 +1,8 @@
 use crate::CrateResult as Result;
-use std::collections::HashSet;
 use weavon_archive::xml::{
     self, QName, XmlBudget, XmlElement, XmlError, XmlNode, XmlOptions, XmlParseError, XmlPos,
 };
+use weavon_ast::SortCold as _;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target};
@@ -645,32 +645,35 @@ pub(crate) fn write(
     let mut output = String::new();
     let mut stack = Vec::new();
     let mut blocks = doc.blocks.iter().collect::<Vec<_>>();
-    let mut heading_divs = HashSet::<*const Block>::new();
+    let mut heading_divs = Vec::new();
     let mut scan = vec![(None, &doc.blocks[..])];
-    let mut parents = Vec::new();
+    let mut parents: Vec<(Option<usize>, usize, bool)> = Vec::new();
     while let Some((parent, children)) = scan.pop() {
         for block in children {
             match block {
                 Block::Div(b) => {
                     let (_, contents) = &**b;
                     let id = parents.len();
-                    parents.push((parent, std::ptr::from_ref(block)));
+                    parents.push((parent, std::ptr::from_ref(block) as usize, false));
                     scan.push((Some(id), contents));
                 }
                 Block::Header(..) => {
                     let mut current = parent;
                     while let Some(index) = current {
-                        let (parent, ptr) = parents.copy_at(index);
-                        if !heading_divs.insert(ptr) {
+                        let (parent, ptr, seen) = parents.at_mut(index);
+                        if *seen {
                             break;
                         }
-                        current = parent;
+                        *seen = true;
+                        heading_divs.push(*ptr);
+                        current = *parent;
                     }
                 }
                 _ => {}
             }
         }
     }
+    heading_divs.sort_cold();
     blocks.reverse();
     let mut label_options = options.clone();
     label_options.template = None;
@@ -684,7 +687,11 @@ pub(crate) fn write(
     let mut note = Vec::new();
     while let Some(block) = blocks.pop() {
         match block {
-            Block::Div(b) if heading_divs.contains(&std::ptr::from_ref(block)) => {
+            Block::Div(b)
+                if heading_divs
+                    .binary_search(&(std::ptr::from_ref(block) as usize))
+                    .is_ok() =>
+            {
                 let (_, children) = &**b;
                 blocks.extend(children.iter().rev())
             }
@@ -876,11 +883,31 @@ fn opml_date(date: &str) -> Option<String> {
         (adjusted + adjusted / 4 - adjusted / 100 + adjusted / 400 + offset.get(index)? + day)
             .rem_euclid(7);
     let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    Some(format!(
-        "{}, {day:02} {} {year:04} 00:00:00 UTC",
+    let day = zero_pad(day, 2);
+    let year = zero_pad(year, 4);
+    Some(weavon_data::concat_slices(&[
         weekdays.get(weekday as usize)?,
-        months.get(index)?
-    ))
+        ", ",
+        &day,
+        " ",
+        months.get(index)?,
+        " ",
+        &year,
+        " 00:00:00 UTC",
+    ]))
+}
+
+fn zero_pad(value: i64, width: usize) -> String {
+    let raw = weavon_data::i64_str(value);
+    let pad = width.saturating_sub(raw.len());
+    if pad == 0 {
+        return raw;
+    }
+    if let Some(digits) = raw.strip_prefix('-') {
+        weavon_data::concat3("-", &"0".repeat(pad), digits)
+    } else {
+        weavon_data::concat2(&"0".repeat(pad), &raw)
+    }
 }
 
 fn label_tags(element: &XmlElement) -> (String, Option<String>) {

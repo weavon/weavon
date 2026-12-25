@@ -25,7 +25,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.bracket_tokens()?;
         let counter = shared.unwrap_or_else(|| name.clone());
         let style = self.theorems.style;
-        self.theorems.definitions.insert(
+        self.theorems.insert(
             name,
             Definition {
                 title,
@@ -37,7 +37,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     pub(super) fn theorem(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<()> {
-        let Some(definition) = self.theorems.definitions.get(name).cloned() else {
+        let Some(definition) = self.theorems.get(name).cloned() else {
             return self.div_body(name, blocks);
         };
         let subtitle = self.before_group(|parser| parser.bracket_inlines())?;
@@ -48,7 +48,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             remove_label_spans(&mut body, &label);
         }
         let chapter = self.sections.chapter();
-        let count = if self.theorems.definitions.contains_key(&definition.counter) {
+        let count = if self.theorems.contains(&definition.counter) {
             self.series
                 .add(chapter, Series::Theorem(definition.counter), 1)
         } else {

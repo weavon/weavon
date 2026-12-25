@@ -43,12 +43,12 @@ impl LatexWriter<'_> {
                     {
                         *syntax
                     } else {
-                        let found = Registry::embedded().lookup_classes(&attr.classes);
+                        let found = Registry::embedded().lookup_classes_lazy(&attr.classes);
                         self.last_embedded_syntax = Some((single.clone(), found));
                         found
                     }
                 }
-                _ => Registry::embedded().lookup_classes(&attr.classes),
+                _ => Registry::embedded().lookup_classes_lazy(&attr.classes),
             }
         } else {
             None
@@ -56,7 +56,7 @@ impl LatexWriter<'_> {
         let custom_syntax = self
             .registry
             .as_ref()
-            .and_then(|r| r.lookup_classes(&attr.classes));
+            .and_then(|r| r.lookup_classes_lazy(&attr.classes));
         let has_syntax = embedded_syntax.is_some() || custom_syntax.is_some();
         let number_lines = has_number_lines(attr);
         if !has_syntax && !number_lines {

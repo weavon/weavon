@@ -21,7 +21,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         match self.tabular(name) {
             Ok(table) => blocks.push(table),
             Err(Stop::NestedDocument) => {
-                let (_, closed) = self.environment_body_tokens(name);
+                let (_, closed) = self.environment_body_tokens(name)?;
                 if !closed {
                     self.unclosed(name)?;
                 }
@@ -198,7 +198,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             for (index, tokens) in row.into_iter().enumerate() {
                 if specifications.get(index).is_some_and(|(_, math)| *math) {
                     let expanded = self.expand_tokens(tokens)?;
-                    let text = self.tokens_text(&expanded);
+                    let text = self.tokens_text_checked(&expanded)?;
                     cells.push(Cell {
                         content: vec![Block::Para(vec![Inline::Math(
                             MathType::InlineMath,
@@ -262,6 +262,25 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let mut cells = vec![Vec::new()];
         let mut open: Vec<Text> = Vec::new();
         while let Some(&tok) = self.peek_raw() {
+            let is_row_end = open.is_empty()
+                && ((tok.tag() == KindTag::Symbol && tok.is_symbol('\\'))
+                    || (tok.tag() == KindTag::Word
+                        && self.tok_word(&tok) == Some("tabularnewline")));
+            if is_row_end {
+                self.bump();
+                let starred = self.star();
+                self.bracket_tokens()?;
+                if !starred
+                    && cells.len() == 1
+                    && cells.at(0).is_empty()
+                    && self
+                        .peek_raw()
+                        .is_some_and(|tok| tok.tag() == KindTag::Open)
+                {
+                    continue;
+                }
+                break;
+            }
             match tok.tag() {
                 KindTag::Word => match self.tok_word(&tok) {
                     Some("begin") if self.begin_is_closed() => {
@@ -282,21 +301,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         }
                         continue;
                     }
-                    Some("tabularnewline") if open.is_empty() => {
-                        self.bump();
-                        let starred = self.star();
-                        self.bracket_tokens()?;
-                        if !starred
-                            && cells.len() == 1
-                            && cells.at(0).is_empty()
-                            && self
-                                .peek_raw()
-                                .is_some_and(|tok| tok.tag() == KindTag::Open)
-                        {
-                            continue;
-                        }
-                        break;
-                    }
                     _ => {}
                 },
                 KindTag::Tab if open.is_empty() => {
@@ -306,21 +310,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     self.bump();
                     cells.push(Vec::new());
                     continue;
-                }
-                KindTag::Symbol if open.is_empty() && tok.is_symbol('\\') => {
-                    self.bump();
-                    let starred = self.star();
-                    self.bracket_tokens()?;
-                    if !starred
-                        && cells.len() == 1
-                        && cells.at(0).is_empty()
-                        && self
-                            .peek_raw()
-                            .is_some_and(|tok| tok.tag() == KindTag::Open)
-                    {
-                        continue;
-                    }
-                    break;
                 }
                 _ => {}
             }
@@ -462,23 +451,27 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             let Some(word) = self.peek_raw().and_then(|tok| self.tok_word(tok)) else {
                 return Ok(rule);
             };
-            match word {
+            weavon_ast::match_name! { word,
                 "hline" | "toprule" | "midrule" | "bottomrule" => {
                     self.bump();
                     rule = true;
-                }
+                },
                 "noalign" => {
                     self.bump();
                     self.argument_tokens();
-                }
-                "endfirsthead" | "endhead" if is_longtable => {
-                    self.bump();
-                    rule = true;
-                }
+                },
+                "endfirsthead" | "endhead" => {
+                    if is_longtable {
+                        self.bump();
+                        rule = true;
+                    } else {
+                        return Ok(rule);
+                    }
+                },
                 "cline" => {
                     self.bump();
                     return Ok(true);
-                }
+                },
                 "cmidrule" => {
                     self.bump();
                     self.skip_options()?;
@@ -486,7 +479,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     if self.peek_raw().is_some_and(|tok| tok.is_other('(')) {
                         self.bump();
                         let mut depth = 1usize;
+                        let mut paren_rounds = Rounds::default();
                         while let Some(tok) = self.bump() {
+                            self.round(&mut paren_rounds)?;
                             match tok.kind() {
                                 Kind::Other('(') => depth += 1,
                                 Kind::Other(')') => {
@@ -500,7 +495,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         }
                     }
                     return Ok(true);
-                }
+                },
                 _ => return Ok(rule),
             }
         }
@@ -513,6 +508,29 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 /// column, and pads short rows with empty cells. In a table where each cell
 /// holds one paragraph at most, the paragraphs are plain.
 fn fit_section(rows: Vec<Vec<Cell>>, columns: usize, simple: bool) -> Vec<Row> {
+    if rows.iter().all(|cells| {
+        cells.len() == columns && cells.iter().all(|c| c.row_span <= 1 && c.col_span <= 1)
+    }) {
+        return rows
+            .into_iter()
+            .map(|mut cells| {
+                for cell in &mut cells {
+                    cell.col_span = 1;
+                    cell.row_span = 1;
+                    if simple
+                        && let [block] = cell.content.as_mut_slice()
+                        && let Block::Para(inlines) = block
+                    {
+                        *block = Block::Plain(std::mem::take(inlines));
+                    }
+                }
+                Row {
+                    attr: Attr::default(),
+                    cells,
+                }
+            })
+            .collect();
+    }
     let total_rows = rows.len();
     let mut occupied = vec![0usize; columns];
     let mut out = Vec::with_capacity(total_rows);

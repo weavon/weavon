@@ -65,7 +65,8 @@ fn family(lang: Lang, qt: bool) -> Syntax {
         .list("macros", MACROS)
         .list("types", TYPES)
         .list("qt", if qt { QT_WORDS } else { &[] })
-        .list("qt functions", if qt { QT_FUNCTIONS } else { &[] })
+        .list("qt functions", if qt { QT_FUNCTIONS } else { &[] });
+    let lang = lang
         .context("Normal", Normal, |c| directives(c).include("Code"))
         .context("Code", Normal, |c| {
             code(

@@ -125,6 +125,13 @@ impl Omml {
     }
 
     fn expression(&mut self, exp: &Exp) {
+        if let Some((operator, sub, sup, stacked)) = nary(exp) {
+            self.open_nary(operator, sub, sup, stacked);
+            self.unstyled_run("\u{200b}");
+            self.close("e");
+            self.close("nary");
+            return;
+        }
         match exp {
             Exp::Num(text) => self.run(text, self.style.map(|style| style.other), false, false),
             Exp::Sym(class, text) => self.symbol(*class, text),
@@ -136,28 +143,14 @@ impl Omml {
                 sup,
                 limits,
             } => {
-                if let Some((operator, sub, sup, stacked)) = nary(exp) {
-                    self.open_nary(operator, sub, sup, stacked);
-                    self.unstyled_run("\u{200b}");
-                    self.close("e");
-                    self.close("nary");
-                } else {
-                    let stacked = limits.unwrap_or_else(|| {
-                        matches!(base.as_ref(), Exp::Accent { mark, .. } if matches!(mark.mathml, "⏞" | "⏟"))
-                            || (self.display && has_limits(base))
-                    });
-                    self.scripts(base, sub.as_deref(), sup.as_deref(), stacked);
-                }
+                let stacked = limits.unwrap_or_else(|| {
+                    matches!(base.as_ref(), Exp::Accent { mark, .. } if matches!(mark.mathml, "⏞" | "⏟"))
+                        || (self.display && has_limits(base))
+                });
+                self.scripts(base, sub.as_deref(), sup.as_deref(), stacked);
             }
             Exp::Stack { base, under, over } => {
-                if let Some((operator, sub, sup, stacked)) = nary(exp) {
-                    self.open_nary(operator, sub, sup, stacked);
-                    self.unstyled_run("\u{200b}");
-                    self.close("e");
-                    self.close("nary");
-                } else {
-                    self.scripts(base, under.as_deref(), over.as_deref(), true);
-                }
+                self.scripts(base, under.as_deref(), over.as_deref(), true);
             }
             Exp::Frac { num, den, line } => {
                 self.fraction(num, den, if *line { "bar" } else { "noBar" })

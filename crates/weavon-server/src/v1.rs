@@ -67,12 +67,33 @@ const MARKDOWN: &str = "text/markdown; charset=utf-8";
 const NDJSON: &str = "application/x-ndjson; charset=utf-8";
 const SARIF: &str = "application/sarif+json; charset=utf-8";
 const BINARY: &str = "application/octet-stream";
-const DOCX: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-const PPTX: &str = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
-const ODT: &str = "application/vnd.oasis.opendocument.text";
-const EPUB: &str = "application/epub+zip";
+fn docx_mime() -> &'static str {
+    cold!("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+}
+fn pptx_mime() -> &'static str {
+    cold!("application/vnd.openxmlformats-officedocument.presentationml.presentation")
+}
+fn odt_mime() -> &'static str {
+    cold!("application/vnd.oasis.opendocument.text")
+}
+fn epub_mime() -> &'static str {
+    cold!("application/epub+zip")
+}
+
+pub(crate) fn binary_mime(format: &str) -> &'static str {
+    match FormatId::from_name(format) {
+        Some(FormatId::Docx) => docx_mime(),
+        Some(FormatId::Pptx) => pptx_mime(),
+        Some(FormatId::Odt) => odt_mime(),
+        Some(FormatId::Epub | FormatId::Epub2 | FormatId::Epub3) => epub_mime(),
+        _ => BINARY,
+    }
+}
+
 const PDF: &str = "application/pdf";
-const LUA_SOURCE_TOO_LARGE: &str = "The Lua filter exceeds the source byte limit.";
+fn lua_source_too_large() -> &'static str {
+    cold!("The Lua filter exceeds the source byte limit.")
+}
 
 /// Returns `true` when `target` names a `/v1/` route.
 pub(crate) fn handles(target: &str) -> bool {
@@ -123,20 +144,20 @@ pub(crate) fn read_error(status: u16) -> Response {
         return busy();
     }
     let message = match status {
-        400 => "The request is not valid HTTP.",
-        413 => "The request body exceeds the byte limit.",
-        417 => "The server supports only the Expect value 100-continue.",
-        431 => "The request header exceeds the size limit.",
-        500 => "The conversion failed.",
-        504 => "The server could not complete the request in time.",
-        _ => "The request failed.",
+        400 => cold!("The request is not valid HTTP."),
+        413 => cold!("The request body exceeds the byte limit."),
+        417 => cold!("The server supports only the Expect value 100-continue."),
+        431 => cold!("The request header exceeds the size limit."),
+        500 => cold!("The conversion failed."),
+        504 => cold!("The server could not complete the request in time."),
+        _ => cold!("The request failed."),
     };
     Failure::new(status, message).response()
 }
 
 /// The JSON error response when a server queue or concurrency limit is full.
 pub(crate) fn busy() -> Response {
-    let mut response = Failure::new(503, "The server is busy. Retry later.").response();
+    let mut response = Failure::new(503, cold!("The server is busy. Retry later.")).response();
     response.headers.push(("Retry-After".into(), "1".into()));
     response
 }
@@ -151,15 +172,19 @@ pub(crate) fn timed_out() -> Response {
 }
 
 pub(crate) fn lua_header_too_large() -> Response {
-    Failure::bad(LUA_SOURCE_TOO_LARGE).response()
+    Failure::bad(lua_source_too_large()).response()
 }
 
 pub(crate) fn forbidden_origin() -> Response {
-    Failure::new(403, "The request origin is not allowed.").response()
+    Failure::new(403, cold!("The request origin is not allowed.")).response()
 }
 
 pub(crate) fn forbidden_host() -> Response {
-    Failure::new(403, "The request host is not a loopback name or address.").response()
+    Failure::new(
+        403,
+        cold!("The request host is not a loopback name or address."),
+    )
+    .response()
 }
 
 type Outcome = Result<Response, Failure>;
@@ -191,13 +216,16 @@ impl Failure {
     /// host detail goes to the client. Each other error is an input error.
     fn from_error(error: Error, scope: &Scope) -> Self {
         if scope.cancel.is_cancelled() || scope.deadline.remaining().is_zero() {
-            return Self::new(504, "The server could not complete the request in time.");
+            return Self::new(
+                504,
+                cold!("The server could not complete the request in time."),
+            );
         }
         match error {
-            Error::Cancelled => Self::new(504, "The conversion was cancelled."),
+            Error::Cancelled => Self::new(504, cold!("The conversion was cancelled.")),
             Error::Timeout => Self::new(
                 504,
-                "The conversion deadline passed. Raise it with --timeout.",
+                cold!("The conversion deadline passed. Raise it with --timeout."),
             ),
             Error::Io(_)
             | Error::ShouldNeverHappen(_)
@@ -208,7 +236,7 @@ impl Failure {
             | Error::NoScriptingEngine
             | Error::Pdf(_)
             | Error::MakePdf(_)
-            | Error::SyntaxMap(_) => Self::new(500, "The conversion failed."),
+            | Error::SyntaxMap(_) => Self::new(500, cold!("The conversion failed.")),
             other => Self::bad(other.to_string()),
         }
     }
@@ -266,9 +294,10 @@ impl Query {
             let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
             let name = form_decode(name)?;
             if !known.contains(&name.as_str()) {
-                return Err(Failure::bad(format!(
-                    "Unknown query parameter '{name}'. The parameters are {}.",
-                    known.join(", ")
+                return Err(Failure::bad(say!(
+                    "Unknown query parameter '{}'. The parameters are {}.",
+                    &name,
+                    &known.join(", ")
                 )));
             }
             let value = form_decode(value)?;
@@ -378,12 +407,14 @@ fn writer_name(to: &str, mode: CompatMode) -> Result<String, Failure> {
 
 /// Returns the media type of the output of a writer.
 fn output_type(writer: &str, binary: bool) -> &'static str {
+    let bin = binary_mime(writer);
+    if bin != BINARY {
+        return bin;
+    }
+    if binary {
+        return BINARY;
+    }
     match FormatId::from_name(writer) {
-        Some(FormatId::Docx) => DOCX,
-        Some(FormatId::Pptx) => PPTX,
-        Some(FormatId::Odt) => ODT,
-        Some(FormatId::Epub | FormatId::Epub2 | FormatId::Epub3) => EPUB,
-        _ if binary => BINARY,
         Some(
             FormatId::Html
             | FormatId::Html4
@@ -422,7 +453,9 @@ fn convert(request: &Request, query: &str, scope: &Scope) -> Outcome {
     let mode = match query.get("compat") {
         None => CompatMode::Native,
         Some(value) => CompatMode::parse(value).ok_or_else(|| {
-            Failure::bad("The query parameter 'compat' must be native or pandoc-3.14.")
+            Failure::bad(cold!(
+                "The query parameter 'compat' must be native or pandoc-3.14."
+            ))
         })?,
     };
     let lua = lua::source(request, &query, scope, mode)?;
@@ -550,17 +583,18 @@ fn math_method(value: Option<&str>, mode: CompatMode) -> Result<HtmlMathMethod, 
         None | Some("mathml") => Ok(HtmlMathMethod::MathMl),
         Some("plain") => Ok(HtmlMathMethod::PlainMath),
         Some("svg") if mode.is_native() => Ok(HtmlMathMethod::MathSvg),
-        Some("svg") => Err(Failure::bad(
-            "The query parameter 'math=svg' needs native mode.",
-        )),
-        Some(_) => Err(Failure::bad(
-            "The query parameter 'math' must be mathml, plain or svg.",
-        )),
+        Some("svg") => Err(Failure::bad(cold!(
+            "The query parameter 'math=svg' needs native mode."
+        ))),
+        Some(_) => Err(Failure::bad(cold!(
+            "The query parameter 'math' must be mathml, plain or svg."
+        ))),
     }
 }
 
 /// `POST /v1/convert?to=pdf`: reads the body in native mode and writes PDF
 /// with the embedded engine.
+#[inline(never)]
 fn convert_pdf(
     bytes: &[u8],
     query: &Query,
@@ -676,10 +710,36 @@ impl DiffRequest {
         let opt_str = |key: &str, value: weavon::ast::json::JsonValue<'_>| match value.kind() {
             JsonKind::Null => Ok(None),
             JsonKind::String(s) => Ok(Some(s.to_owned())),
-            _ => Err(invalid(&format!(
-                "field `{key}` must be a string, got {}",
+            _ => Err(invalid(&say!(
+                "field `{}` must be a string, got {}",
+                key,
                 value.type_name()
             ))),
+        };
+        let set_req = |slot: &mut Option<String>,
+                       key: &str,
+                       value: weavon::ast::json::JsonValue<'_>|
+         -> Result<(), Failure> {
+            if slot.is_some() {
+                return Err(invalid(&weavon_data::concat3(
+                    "duplicate field `",
+                    key,
+                    "`",
+                )));
+            }
+            *slot = Some(
+                value
+                    .as_str()
+                    .ok_or_else(|| {
+                        invalid(&say!(
+                            "field `{}` must be a string, got {}",
+                            key,
+                            value.type_name()
+                        ))
+                    })?
+                    .to_owned(),
+            );
+            Ok(())
         };
         let set_opt = |slot: &mut Option<Option<String>>,
                        key: &str,
@@ -697,38 +757,8 @@ impl DiffRequest {
         };
         for (key, value) in entries {
             weavon_ast::match_name! { key,
-                "old" => {
-                    if old.is_some() {
-                        return Err(invalid("duplicate field `old`"));
-                    }
-                    old = Some(
-                        value
-                            .as_str()
-                            .ok_or_else(|| {
-                                invalid(&weavon_ast::join_text!(
-                                    "field `old` must be a string, got ",
-                                    value.type_name()
-                                ))
-                            })?
-                            .to_owned(),
-                    );
-                },
-                "new" => {
-                    if new.is_some() {
-                        return Err(invalid("duplicate field `new`"));
-                    }
-                    new = Some(
-                        value
-                            .as_str()
-                            .ok_or_else(|| {
-                                invalid(&weavon_ast::join_text!(
-                                    "field `new` must be a string, got ",
-                                    value.type_name()
-                                ))
-                            })?
-                            .to_owned(),
-                    );
-                },
+                "old" => set_req(&mut old, key, value)?,
+                "new" => set_req(&mut new, key, value)?,
                 "old_from" => set_opt(&mut old_from, key, value)?,
                 "new_from" => set_opt(&mut new_from, key, value)?,
                 "to" => set_opt(&mut to, key, value)?,
@@ -765,13 +795,13 @@ fn diff(request: &Request, query: &str, scope: &Scope) -> Outcome {
         (_, "criticmarkup") => (None, MARKDOWN),
         (Some(FormatId::Html | FormatId::Html5), _) => (Some("html"), HTML),
         (Some(FormatId::Markdown), _) | (_, "md") => (Some("markdown"), MARKDOWN),
-        (Some(FormatId::Docx), _) => (Some("docx"), DOCX),
+        (Some(FormatId::Docx), _) => (Some("docx"), docx_mime()),
         (Some(FormatId::Json), _) => (Some("json"), JSON),
         (Some(FormatId::Pdf), _) => (Some("pdf"), PDF),
         _ => {
-            return Err(Failure::bad(
-                "The field 'to' must be criticmarkup, html, markdown, docx, json or pdf.",
-            ));
+            return Err(Failure::bad(cold!(
+                "The field 'to' must be criticmarkup, html, markdown, docx, json or pdf."
+            )));
         }
     };
     let mode = CompatMode::Native;
@@ -792,8 +822,13 @@ fn diff(request: &Request, query: &str, scope: &Scope) -> Outcome {
         date: body.date.map(Into::into),
         ..DiffOptions::default()
     };
-    let result = diff_documents_with_check(&old, &new, &options, &mut running(scope))
-        .map_err(|_| Failure::new(504, "The server could not complete the request in time."))?;
+    let result =
+        diff_documents_with_check(&old, &new, &options, &mut running(scope)).map_err(|_| {
+            Failure::new(
+                504,
+                cold!("The server could not complete the request in time."),
+            )
+        })?;
     let Some(writer) = writer else {
         let mut text = render_criticmarkup_diff(&result.document);
         if !text.ends_with('\n') {
@@ -862,9 +897,9 @@ fn chunk(request: &Request, query: &str, scope: &Scope) -> Outcome {
         ..ChunkOptions::default()
     };
     if query.get("overlap").is_some() && options.overlap_tokens >= options.max_tokens {
-        return Err(Failure::bad(
-            "The query parameter 'overlap' must be less than 'max_tokens'.",
-        ));
+        return Err(Failure::bad(cold!(
+            "The query parameter 'overlap' must be less than 'max_tokens'."
+        )));
     }
     let clean = query.flag("clean")?;
     let base_url = query.get("base_url").filter(|base| !base.is_empty());
@@ -889,9 +924,9 @@ fn lint(request: &Request, query: &str, scope: &Scope) -> Outcome {
     let query = Query::parse(query, &["from", "format"])?;
     let format = query.get("format").unwrap_or("sarif");
     if !weavon_ast::is_name!(format, "sarif" | "json" | "human" | "text") {
-        return Err(Failure::bad(
-            "The query parameter 'format' must be sarif, json, human or text.",
-        ));
+        return Err(Failure::bad(cold!(
+            "The query parameter 'format' must be sarif, json, human or text."
+        )));
     }
     let from = query.get("from").filter(|from| !from.is_empty());
     let mut context = context(scope, CompatMode::Native);
@@ -942,7 +977,7 @@ mod tests {
 
     #[test]
     fn each_writer_has_a_media_type() {
-        assert_eq!(output_type("docx", true), DOCX);
+        assert_eq!(output_type("docx", true), docx_mime());
         assert_eq!(output_type("html5", false), HTML);
         assert_eq!(output_type("llm-markdown", false), MARKDOWN);
         assert_eq!(output_type("markdown_mmd", false), MARKDOWN);

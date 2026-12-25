@@ -8,6 +8,106 @@ use crate::reader::{KEY, RANGE, find_record, i16_at, offset32_at, slice, tag_at,
 /// the cap keeps the scan bounded.
 pub(crate) const MAX_LOOKUP_REFERENCES: usize = 16_384;
 
+/// Which feature records of a `GSUB`/`GPOS` `FeatureList` apply to a lookup
+/// query.
+pub(crate) enum FeatureFilter {
+    /// Every feature record in the table.
+    All,
+    /// No feature record matches the requested script.
+    None,
+    /// Only feature indices whose slot is `true`.
+    Only(Vec<bool>),
+}
+
+/// Builds a [`FeatureFilter`] for `script` from the table's `ScriptList`.
+///
+/// Selects the first present script in `[script, DFLT, dflt, latn]`. When the
+/// table has no script records, returns [`FeatureFilter::All`].
+pub(crate) fn script_feature_filter(table: &[u8], script: [u8; 4]) -> FeatureFilter {
+    let Some(script_list) = u16_at(table, 4).map(usize::from) else {
+        return FeatureFilter::All;
+    };
+    if script_list == 0 {
+        return FeatureFilter::All;
+    }
+    let script_count = usize::from(u16_at(table, script_list).unwrap_or(0));
+    if script_count == 0 {
+        return FeatureFilter::All;
+    }
+    let Some(list) = u16_at(table, 6).map(usize::from) else {
+        return FeatureFilter::None;
+    };
+    let feat_count = usize::from(u16_at(table, list).unwrap_or(0));
+    let order = [script, *b"DFLT", *b"dflt", *b"latn"];
+    let mut best: Option<(usize, usize)> = None;
+    for i in 0..script_count.min(MAX_LOOKUP_REFERENCES) {
+        let rec = script_list + 2 + 6 * i;
+        let (Some(tag), Some(off)) = (tag_at(table, rec), u16_at(table, rec + 4)) else {
+            break;
+        };
+        if let Some(rank) = order.iter().position(|known| *known == tag)
+            && best.is_none_or(|(known, _)| rank < known)
+        {
+            best = Some((rank, script_list + usize::from(off)));
+        }
+    }
+    let Some((_, script_table)) = best else {
+        return FeatureFilter::None;
+    };
+    let mut allowed = vec![false; feat_count];
+    let mut budget = MAX_LOOKUP_REFERENCES;
+    if let Some(def_off) = u16_at(table, script_table)
+        && def_off != 0
+    {
+        collect_lang_sys(
+            table,
+            script_table + usize::from(def_off),
+            &mut allowed,
+            &mut budget,
+        );
+    }
+    let lang_count = usize::from(u16_at(table, script_table + 2).unwrap_or(0));
+    for i in 0..lang_count {
+        if budget == 0 {
+            break;
+        }
+        budget -= 1;
+        let rec = script_table + 4 + 6 * i;
+        let Some(off) = u16_at(table, rec + 4) else {
+            break;
+        };
+        collect_lang_sys(
+            table,
+            script_table + usize::from(off),
+            &mut allowed,
+            &mut budget,
+        );
+    }
+    FeatureFilter::Only(allowed)
+}
+
+fn collect_lang_sys(table: &[u8], lang_off: usize, allowed: &mut [bool], budget: &mut usize) {
+    if let Some(req) = u16_at(table, lang_off + 2)
+        && req != 0xFFFF
+        && let Some(slot) = allowed.get_mut(usize::from(req))
+    {
+        *slot = true;
+    }
+    let n = usize::from(u16_at(table, lang_off + 4).unwrap_or(0));
+    for k in 0..n {
+        if *budget == 0 {
+            break;
+        }
+        *budget -= 1;
+        let Some(idx) = u16_at(table, lang_off + 6 + 2 * k) else {
+            break;
+        };
+        if let Some(slot) = allowed.get_mut(usize::from(idx)) {
+            *slot = true;
+        }
+    }
+}
+
 /// Returns the sorted lookup indices of all features with the tag `feature`.
 ///
 /// The function reads the feature list directly. It does not select a script
@@ -15,7 +115,20 @@ pub(crate) const MAX_LOOKUP_REFERENCES: usize = 16_384;
 /// script. Each lookup index occurs once, and the scan stops after
 /// [`MAX_LOOKUP_REFERENCES`] references.
 pub(crate) fn feature_lookups(table: &[u8], feature: [u8; 4]) -> Vec<u16> {
+    feature_lookups_in(table, feature, &FeatureFilter::All)
+}
+
+/// Returns the sorted lookup indices of features with the tag `feature`
+/// permitted by `filter`.
+pub(crate) fn feature_lookups_in(
+    table: &[u8],
+    feature: [u8; 4],
+    filter: &FeatureFilter,
+) -> Vec<u16> {
     let mut out = Vec::new();
+    if matches!(filter, FeatureFilter::None) {
+        return out;
+    }
     let Some(list) = u16_at(table, 6).map(usize::from) else {
         return out;
     };
@@ -26,6 +139,11 @@ pub(crate) fn feature_lookups(table: &[u8], feature: [u8; 4]) -> Vec<u16> {
     let mut visited = 0usize;
     let count = usize::from(u16_at(table, list).unwrap_or(0));
     'records: for i in 0..count {
+        if let FeatureFilter::Only(allowed) = filter
+            && !allowed.get(i).copied().unwrap_or(false)
+        {
+            continue;
+        }
         let rec = list + 2 + 6 * i;
         if tag_at(table, rec) != Some(feature) {
             continue;

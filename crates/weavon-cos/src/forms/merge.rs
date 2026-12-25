@@ -1,9 +1,8 @@
 //! The interactive form of a new file (ISO 32000-1, 12.7.2).
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use crate::doc::resolve_readable;
 use crate::error::Result;
+use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, ObjRef, Object};
 use crate::rewrite::{Copier, Source};
 use crate::text::{self, text_string};
@@ -25,7 +24,7 @@ pub(crate) fn acro_form<'a, 's>(
     let mut resources = Dict::new();
     let mut need_appearances = false;
     let mut sig_flags = 0;
-    let mut taken = BTreeSet::new();
+    let mut taken = CosSet::new();
     for &source in sources {
         let catalog = source.doc.catalog()?;
         let Some(Object::Dict(source_form)) =
@@ -111,7 +110,7 @@ fn rewrite_fields<'a, 's>(
     source: Source<'a, 's>,
     kept: &[(ObjRef, ObjRef)],
     defaults: &[(&str, Object)],
-    taken: &mut BTreeSet<String>,
+    taken: &mut CosSet<String>,
 ) -> Result<()> {
     let mut fields = Vec::with_capacity(kept.len());
     for &(from, to) in kept {
@@ -123,11 +122,11 @@ fn rewrite_fields<'a, 's>(
             fields.push((to, field, name));
         }
     }
-    let own: BTreeSet<String> = fields
+    let own: CosSet<String> = fields
         .iter()
         .filter_map(|(_, _, name)| name.clone())
         .collect();
-    let mut renamed = BTreeMap::new();
+    let mut renamed: CosMap<String, String> = CosMap::new();
     for (to, mut field, name) in fields {
         let mut changed = false;
         for (key, value) in defaults {
@@ -137,13 +136,18 @@ fn rewrite_fields<'a, 's>(
             }
         }
         if let Some(name) = name.filter(|name| taken.contains(name)) {
-            let new = renamed.entry(name).or_insert_with_key(|name| {
-                (2..=taken.len() + own.len() + 2)
-                    .map(|n| format!("{name}_{n}"))
-                    .find(|new| !taken.contains(new) && !own.contains(new))
-                    .unwrap_or_default()
-            });
-            field.insert("T", Object::String(text_string(new)));
+            let new = match renamed.get(&name) {
+                Some(existing) => existing.clone(),
+                None => {
+                    let fresh = (2..=taken.len() + own.len() + 2)
+                        .map(|n| format!("{name}_{n}"))
+                        .find(|new| !taken.contains(new) && !own.contains(new))
+                        .unwrap_or_default();
+                    renamed.insert(name, fresh.clone());
+                    fresh
+                }
+            };
+            field.insert("T", Object::String(text_string(&new)));
             changed = true;
         }
         if changed {
@@ -151,8 +155,12 @@ fn rewrite_fields<'a, 's>(
             copier.put(to, &Object::Dict(field))?;
         }
     }
-    taken.extend(own.into_iter().filter(|name| !renamed.contains_key(name)));
-    taken.extend(renamed.into_values());
+    taken.extend(
+        own.iter()
+            .filter(|name| !renamed.contains_key(*name))
+            .cloned(),
+    );
+    taken.extend(renamed.into_vec().into_iter().map(|(_, v)| v));
     Ok(())
 }
 

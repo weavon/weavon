@@ -25,6 +25,7 @@ use weavon_font::{
     GlyphId, GlyphSet, ShapedGlyph, mirror_bidi_char, needs_complex_shaper, normalize_nfc, shape,
 };
 
+use super::cold_tables::{self, message};
 use super::css::FamilyName;
 use super::display::{DisplayList, DrawOp, Gap, HiddenGlyph, Origin, RunText, TextObject, TextRun};
 use super::font_index;
@@ -643,7 +644,7 @@ fn core_faces() -> Result<&'static [Arc<FaceData>; 3]> {
         ])
     })
     .as_ref()
-    .ok_or_else(|| pdf_err("The core fonts of the embedded PDF engine are damaged."))
+    .ok_or_else(|| pdf_err(cold_tables::text(cold_tables::CORE_FONTS_DAMAGED)))
 }
 
 #[cfg(test)]

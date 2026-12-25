@@ -214,6 +214,9 @@ pub enum Paint {
         /// The opacity of all copies.
         opacity: f32,
     },
+    /// The pattern or the color space of the PDF file with this name. Only a
+    /// literal of the PDF mode has it.
+    Resource(Rc<str>),
 }
 
 /// A tile that repeats in two directions. Its place on the page does not

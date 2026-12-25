@@ -8,12 +8,8 @@ impl<'a> Evaluator<'a, '_> {
         depth: usize,
         pos: usize,
     ) -> Result<Flow> {
-        let weight = setting(element, defaults, "weight")
-            .map(|v| self.text(&v, pos))
-            .transpose()?;
-        let style_value = setting(element, defaults, "style")
-            .map(|v| self.text(&v, pos))
-            .transpose()?;
+        let weight = self.setting_text(element, defaults, "weight", pos)?;
+        let style_value = self.setting_text(element, defaults, "style", pos)?;
         let mut body = self.content(body(element), depth, pos)?;
         if weight.as_deref() == Some("bold") {
             body = wrap(body, Inline::Strong);
@@ -63,9 +59,8 @@ impl<'a> Evaluator<'a, '_> {
         defaults: Option<&Scope<'a>>,
         pos: usize,
     ) -> Result<Flow> {
-        let mode = match setting(element, defaults, "form")
-            .map(|v| self.text(&v, pos))
-            .transpose()?
+        let mode = match self
+            .setting_text(element, defaults, "form", pos)?
             .as_deref()
         {
             Some("prose") => CitationMode::AuthorInText,
@@ -109,7 +104,7 @@ impl<'a> Evaluator<'a, '_> {
             Item::Block(Block::header(
                 1,
                 Attr::default(),
-                inlines(self.content(title, depth, pos)?, true),
+                self.inline_content(title, depth, pos)?,
             )),
             Item::Block(Block::div(Attr::new("refs", vec![], vec![]), vec![])),
         ]))
@@ -129,7 +124,7 @@ impl<'a> Evaluator<'a, '_> {
             let mut blocks = finish(text);
             if let Some(author) = author {
                 let mut text = vec![Inline::Str(weavon_core::shared::text_from("—\u{a0}"))];
-                text.extend(inlines(self.content(author, depth, pos)?, true));
+                text.extend(self.inline_content(author, depth, pos)?);
                 blocks.push(Block::Para(normalize(text, true)));
             }
             block(Block::BlockQuote(blocks))
@@ -170,7 +165,7 @@ impl<'a> Evaluator<'a, '_> {
         }
         Ok(inline(Inline::image(
             Attr::new("", vec![], attrs),
-            inlines(self.content(alt, depth, pos)?, true),
+            self.inline_content(alt, depth, pos)?,
             Target::new(path, ""),
         )))
     }
@@ -183,10 +178,10 @@ impl<'a> Evaluator<'a, '_> {
         pos: usize,
     ) -> Result<Flow> {
         let caption = setting(element, defaults, "caption").unwrap_or(Value::None);
-        let content = finish(self.content(first(element), depth, pos)?);
+        let content = self.block_content(first(element), depth, pos)?;
         let caption = Caption {
             short: None,
-            long: finish(self.content(caption, depth, pos)?),
+            long: self.block_content(caption, depth, pos)?,
         };
         Ok(if let [Block::Table(_)] = content.as_slice() {
             let mut content = content;
@@ -210,7 +205,7 @@ impl<'a> Evaluator<'a, '_> {
     ) -> Result<Flow> {
         let name = element.name.as_str();
         let attr = match name {
-            "box" => Attr::new("", vec![weavon_core::shared::text_from("box")], vec![]),
+            "box" => class_attr("box"),
             "align" => Attr::new(
                 "",
                 vec![],
@@ -278,11 +273,11 @@ impl<'a> Evaluator<'a, '_> {
                 )],
             )
         } else {
-            Attr::new("", vec![weavon_core::shared::text_from(name)], vec![])
+            class_attr(name)
         };
         Ok(block(Block::div(
             attr,
-            finish(self.content(body(element), depth, pos)?),
+            self.block_content(body(element), depth, pos)?,
         )))
     }
 
@@ -321,7 +316,7 @@ impl<'a> Evaluator<'a, '_> {
         let name = element.name.as_str();
         let mut items = Vec::new();
         for value in &element.pos {
-            items.push(finish(self.content(value.clone(), depth, pos)?));
+            items.push(self.block_content(value.clone(), depth, pos)?);
         }
         Ok(if name == "list" {
             block(Block::BulletList(items))
@@ -342,8 +337,8 @@ impl<'a> Evaluator<'a, '_> {
             if let Value::Array(pair) = value
                 && let [term, body] = pair.as_slice()
             {
-                let term = inlines(self.content(term.clone(), depth, pos)?, true);
-                let body = finish(self.content(body.clone(), depth, pos)?);
+                let term = self.inline_content(term.clone(), depth, pos)?;
+                let body = self.block_content(body.clone(), depth, pos)?;
                 entries.push((term, vec![body]));
             }
         }

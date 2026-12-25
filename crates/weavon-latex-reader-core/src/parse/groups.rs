@@ -8,7 +8,7 @@ impl Parser<'_, '_> {
             .get_or_init(|| self.match_groups(&self.tokens))
     }
 
-    pub(super) fn match_groups(&self, tokens: &[Tok]) -> GroupEnds {
+    pub fn match_groups(&self, tokens: &[Tok]) -> GroupEnds {
         let mut open = Vec::new();
         let mut ends = vec![None; tokens.len()];
         let mut index = 0u32;

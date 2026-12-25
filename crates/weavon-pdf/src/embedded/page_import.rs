@@ -402,6 +402,42 @@ fn decode_page_contents(source: &mut Source<'_>, node: &Obj) -> IResult<Vec<u8>>
     Ok(content)
 }
 
+#[derive(Clone, Default)]
+struct Inherited {
+    resources: Option<Rc<Obj>>,
+    media_box: Option<Rc<Obj>>,
+    crop_box: Option<Rc<Obj>>,
+    rotate: Option<i64>,
+}
+
+impl Inherited {
+    fn read(&mut self, source: &mut Source<'_>, node: &Obj) -> IResult<()> {
+        for (key, slot) in [
+            ("Resources", &mut self.resources),
+            ("MediaBox", &mut self.media_box),
+            ("CropBox", &mut self.crop_box),
+        ] {
+            if let Some(value) = node.get(key) {
+                *slot = Some(Rc::new(source.resolve(value)?));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn open_page_tree<'a>(
+    file: &'a SliceSource<&'a [u8]>,
+    max_bytes: usize,
+) -> IResult<(Source<'a>, Obj)> {
+    let mut source = Source::open(file, max_bytes)?;
+    let root = source.root.clone();
+    let root = source.resolve(&root)?;
+    let pages = root
+        .get("Pages")
+        .ok_or_else(|| cold!("the catalog has no /Pages entry"))?;
+    Ok((source, pages.clone()))
+}
+
 /// Imports the first page of `data`. `max_objects` limits the copied
 /// objects. `max_bytes` limits all stream bytes that the import makes: the
 /// decoded cross-reference and object streams, each content part (also a
@@ -413,27 +449,11 @@ pub(super) fn import_first_page(
     max_bytes: usize,
 ) -> Result<ImportedPage, String> {
     let file = file_of(data)?;
-    let mut source = Source::open(&file, max_bytes)?;
-    let root = source.root.clone();
-    let root = source.resolve(&root)?;
-    let pages = root
-        .get("Pages")
-        .ok_or("the catalog has no /Pages entry")?
-        .clone();
+    let (mut source, pages) = open_page_tree(&file, max_bytes)?;
     let mut node = source.resolve(&pages)?;
-    let mut resources = None;
-    let mut media_box = None;
-    let mut crop_box = None;
+    let mut inherited = Inherited::default();
     for _ in 0..MAX_DEPTH {
-        if let Some(value) = node.get("Resources") {
-            resources = Some(source.resolve(value)?);
-        }
-        if let Some(value) = node.get("MediaBox") {
-            media_box = Some(source.resolve(value)?);
-        }
-        if let Some(value) = node.get("CropBox") {
-            crop_box = Some(source.resolve(value)?);
-        }
+        inherited.read(&mut source, &node)?;
         let kids = match node.get("Kids") {
             Some(kids) => source.resolve(kids)?,
             None => break,
@@ -442,26 +462,22 @@ pub(super) fn import_first_page(
             Obj::Array(items) => items.first().cloned(),
             _ => None,
         }) else {
-            return Err("the page tree has no pages".into());
+            return Err(cold!("the page tree has no pages").into());
         };
         node = source.resolve(&first)?;
     }
     if node.get("Kids").is_some() {
-        return Err("the page tree nests too deeply".into());
+        return Err(cold!("the page tree nests too deeply").into());
     }
-    let bbox = match parse_box(&mut source, crop_box.as_ref())? {
+    let bbox = match parse_box(&mut source, inherited.crop_box.as_deref())? {
         Some(rect) => rect,
-        None => {
-            parse_box(&mut source, media_box.as_ref())?.ok_or("the page has no valid media box")?
-        }
+        None => parse_box(&mut source, inherited.media_box.as_deref())?
+            .ok_or_else(|| cold!("the page has no valid media box"))?,
     };
     let content = decode_page_contents(&mut source, &node)?;
 
     let mut copier = Copier::new(&mut source, max_objects, HashMap::new());
-    let resources = match resources {
-        Some(value) => copier.copy_resources(&value)?,
-        None => Obj::Dict(Vec::new()),
-    };
+    let resources = copier.copy_resources(inherited.resources.as_deref())?;
     copier.drain()?;
     Ok(ImportedPage {
         bbox,
@@ -481,22 +497,8 @@ pub(super) fn import_all_pages(
     max_objects: usize,
     max_bytes: usize,
 ) -> Result<ImportedDocument, String> {
-    #[derive(Clone)]
-    struct Inherited {
-        resources: Option<Rc<Obj>>,
-        media_box: Option<Rc<Obj>>,
-        crop_box: Option<Rc<Obj>>,
-        rotate: Option<i64>,
-    }
-
     let file = file_of(data)?;
-    let mut source = Source::open(&file, max_bytes)?;
-    let root = source.root.clone();
-    let root = source.resolve(&root)?;
-    let pages_root = root
-        .get("Pages")
-        .ok_or("the catalog has no /Pages entry")?
-        .clone();
+    let (mut source, pages_root) = open_page_tree(&file, max_bytes)?;
 
     struct RawPage {
         media_box: [f64; 4],
@@ -513,40 +515,23 @@ pub(super) fn import_all_pages(
     let mut page_obj_to_index: HashMap<u32, usize> = HashMap::new();
     let mut visited_nodes: HashSet<u32> = HashSet::new();
     let mut nodes_seen = 0usize;
-    let mut stack: Vec<(Obj, Inherited, usize)> = vec![(
-        pages_root,
-        Inherited {
-            resources: None,
-            media_box: None,
-            crop_box: None,
-            rotate: None,
-        },
-        0,
-    )];
+    let mut stack = vec![(pages_root, Inherited::default(), 0)];
 
     while let Some((node_ref, mut inherited, depth)) = stack.pop() {
         if depth > MAX_DEPTH {
-            return Err("the page tree nests too deeply".into());
+            return Err(cold!("the page tree nests too deeply").into());
         }
         nodes_seen += 1;
         if nodes_seen > MAX_PAGE_NODES {
-            return Err("the page tree has too many nodes".into());
+            return Err(cold!("the page tree has too many nodes").into());
         }
         if let Obj::Ref(number) = node_ref
             && !visited_nodes.insert(number)
         {
-            return Err("the page tree has a cycle".into());
+            return Err(cold!("the page tree has a cycle").into());
         }
         let node = source.resolve(&node_ref)?;
-        if let Some(value) = node.get("Resources") {
-            inherited.resources = Some(Rc::new(source.resolve(value)?));
-        }
-        if let Some(value) = node.get("MediaBox") {
-            inherited.media_box = Some(Rc::new(source.resolve(value)?));
-        }
-        if let Some(value) = node.get("CropBox") {
-            inherited.crop_box = Some(Rc::new(source.resolve(value)?));
-        }
+        inherited.read(&mut source, &node)?;
         if let Some(value) = node.get("Rotate") {
             let resolved = source.resolve(value)?;
             if let Some(angle) = resolved.number()
@@ -566,10 +551,10 @@ pub(super) fn import_all_pages(
                 continue;
             };
             let Obj::Array(items) = source.resolve(kids_val)? else {
-                return Err("a /Pages node has an invalid /Kids entry".into());
+                return Err(cold!("a /Pages node has an invalid /Kids entry").into());
             };
             if nodes_seen + stack.len() + items.len() > MAX_PAGE_NODES {
-                return Err("the page tree has too many nodes".into());
+                return Err(cold!("the page tree has too many nodes").into());
             }
             for kid in items.into_iter().rev() {
                 stack.push((kid, inherited.clone(), depth + 1));
@@ -578,14 +563,10 @@ pub(super) fn import_all_pages(
         }
 
         if raw_pages.len() >= max_pages {
-            return Err(weavon_ast::join_text!(
-                "the PDF exceeds the ",
-                max_pages,
-                "-page limit"
-            ));
+            return Err(say!("the PDF exceeds the {}-page limit", max_pages));
         }
         let media_box = parse_box(&mut source, inherited.media_box.as_deref())?
-            .ok_or("a page in the PDF has no valid /MediaBox")?;
+            .ok_or_else(|| cold!("a page in the PDF has no valid /MediaBox"))?;
         let crop_box = parse_box(&mut source, inherited.crop_box.as_deref())?;
         let annots = match node.get("Annots") {
             Some(value) => match source.resolve(value)? {
@@ -619,16 +600,13 @@ pub(super) fn import_all_pages(
     }
 
     if raw_pages.is_empty() {
-        return Err("the PDF has no pages".into());
+        return Err(cold!("the PDF has no pages").into());
     }
 
     let mut copier = Copier::new(&mut source, max_objects, page_obj_to_index);
     let mut pages = Vec::with_capacity(raw_pages.len());
     for raw in raw_pages {
-        let resources = match raw.resources {
-            Some(value) => copier.copy_resources(&value)?,
-            None => Obj::Dict(Vec::new()),
-        };
+        let resources = copier.copy_resources(raw.resources.as_deref())?;
         let annots = match raw.annots {
             Some(value) => Some(copier.copy_annots(&value)?),
             None => None,

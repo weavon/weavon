@@ -8,7 +8,7 @@ use weavon_ast::Text;
 #[cfg(target_os = "linux")]
 use super::super::access::open_entry_access;
 #[cfg(not(target_os = "linux"))]
-use super::super::access::{open_volume, unmoved_entry_access};
+use super::super::access::{open_acl_writers, open_volume, unmoved_entry_access};
 use super::super::files::{
     media_root, name_text, replace_media_file, temporary_folder_names, validate_relative_media_path,
 };
@@ -55,15 +55,24 @@ impl Place {
 
     #[cfg(not(target_os = "linux"))]
     fn access(&self, path: &str) -> io::Result<EntryAccess> {
+        use std::ffi::OsStr;
+        use std::os::fd::AsFd as _;
         let entry = || self.entry()?.ok_or_else(|| not_found(path));
         let volume = |before: Entry| match self {
-            Place::In(folder, name) if before.kind() == PathKind::Directory => {
+            Place::In(folder, name) if !before.is_on_device_of(folder.own_entry()?) => {
                 let unchanged = folder.open_unchanged_folder(name, before)?;
                 open_volume(unchanged.ok_or_else(|| changed(path))?)
             }
             Place::Root(folder) | Place::In(folder, _) => open_volume(folder),
         };
-        unmoved_entry_access(entry, volume)?.ok_or_else(|| changed(path))
+        let acl_writers = |before: Entry, volume: &_| {
+            let (folder, name) = match self {
+                Place::Root(folder) => (folder, OsStr::new(".")),
+                Place::In(folder, name) => (folder, name.as_os_str()),
+            };
+            open_acl_writers(folder.as_fd(), name, before, volume)?.ok_or_else(|| changed(path))
+        };
+        unmoved_entry_access(entry, volume, acl_writers)?.ok_or_else(|| changed(path))
     }
 }
 

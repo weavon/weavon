@@ -330,6 +330,40 @@ fn amounts_keep_their_sign_and_a_leading_decimal_point() {
 }
 
 #[test]
+fn an_amount_that_overlaps_an_earlier_amount_is_left_out() {
+    let cases: [(&str, &[(&str, &str)]); 5] = [
+        ("$5 USD", &[("usd 5", "$5")]),
+        ("$5 $6", &[("usd 5", "$5"), ("usd 6", "$6")]),
+        ("USD 5 EUR 6", &[("usd 5", "USD 5"), ("eur 6", "EUR 6")]),
+        (
+            "\u{20AC}1 $2 \u{20AC}3 $4",
+            &[
+                ("eur 1", "\u{20AC}1"),
+                ("usd 2", "$2"),
+                ("eur 3", "\u{20AC}3"),
+                ("usd 4", "$4"),
+            ],
+        ),
+        (
+            "\u{20AC}1 $2 USD",
+            &[("eur 1", "\u{20AC}1"), ("usd 2", "$2")],
+        ),
+    ];
+    for (text, expected) in cases {
+        let found: Vec<(String, String)> = extract_entities(text)
+            .into_iter()
+            .filter(|entity| entity.kind == Amount)
+            .map(|entity| (entity.key, entity.raw))
+            .collect();
+        let expected: Vec<(String, String)> = expected
+            .iter()
+            .map(|&(key, raw)| (key.to_owned(), raw.to_owned()))
+            .collect();
+        assert_eq!(found, expected, "{text}");
+    }
+}
+
+#[test]
 fn dates_accept_any_horizontal_space_and_verbs_are_not_references() {
     let date = |key: &str| vec![(Date, key.to_owned())];
     assert_eq!(
@@ -364,11 +398,12 @@ fn extraction_time(repeated: &str) -> (usize, Duration) {
 #[test]
 fn extraction_time_grows_linearly_with_repeated_patterns() {
     type Shape = (&'static str, fn(usize) -> String, usize);
-    let shapes: [Shape; 4] = [
+    let shapes: [Shape; 5] = [
         ("unclosed quotes", |n| "\u{201C}a ".repeat(n), 0),
         ("quoted parentheticals", |n| "(\"A\") ".repeat(n), 1),
         ("party lists", |n| "between Acme (\"A\") ".repeat(n), 2),
         ("amounts", |n| "$1 ".repeat(n), 1),
+        ("amounts of two passes", |n| "\u{20AC}1 $1 ".repeat(n), 2),
     ];
     for (name, make, per_repeat) in shapes {
         let (small_found, small_time) = extraction_time(&make(6_000));

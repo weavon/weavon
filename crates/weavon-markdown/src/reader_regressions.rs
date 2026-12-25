@@ -1,7 +1,10 @@
+use crate::read_markdown;
 use crate::tests::read_with;
 use weavon_ast::{
     Attr, Block, Format, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, QuoteType,
+    Target,
 };
+use weavon_core::{Context, Extension, ReaderOptions, default_extensions};
 
 fn blocks(input: &str) -> Vec<Block> {
     read_with(input, "markdown").blocks
@@ -253,4 +256,69 @@ fn a_closing_tag_after_a_void_or_self_closing_tag_stays_in_the_paragraph() {
     ] {
         assert_pandoc_json(input, expected);
     }
+}
+
+#[test]
+fn abbreviations_keep_nbsp_with_autolink_bare_uris() {
+    let expected = [Block::Para(vec![
+        Inline::Str("See".into()),
+        Inline::Space,
+        Inline::Str("e.g.\u{00a0}Mr.\u{00a0}Smith.".into()),
+    ])];
+    for (format, extra) in [
+        ("markdown", &[Extension::AutolinkBareUris][..]),
+        ("markdown_github", &[Extension::Smart][..]),
+        (
+            "markdown_mmd",
+            &[Extension::Smart, Extension::AutolinkBareUris][..],
+        ),
+    ] {
+        let mut options = ReaderOptions::default();
+        options.extensions = default_extensions(format);
+        for &ext in extra {
+            options.extensions.enable(ext);
+        }
+        let mut context = Context::pure();
+        let doc = read_markdown("See e.g. Mr. Smith.", "", &options, &mut context).unwrap();
+        assert_eq!(doc.blocks, expected, "{format}");
+    }
+
+    let mut options = ReaderOptions::default();
+    options.extensions = default_extensions("markdown");
+    options.extensions.enable(Extension::AutolinkBareUris);
+    let mut context = Context::pure();
+    let doc = read_markdown(
+        "Visit https://example.com e.g. Dr. Jones.",
+        "",
+        &options,
+        &mut context,
+    )
+    .unwrap();
+    assert_eq!(
+        doc.blocks,
+        [Block::Para(vec![
+            Inline::Str("Visit".into()),
+            Inline::Space,
+            Inline::link(
+                Attr::new("", vec!["uri".into()], vec![]),
+                vec![Inline::Str("https://example.com".into())],
+                Target::new("https://example.com", ""),
+            ),
+            Inline::Space,
+            Inline::Str("e.g.\u{00a0}Dr.\u{00a0}Jones.".into()),
+        ])]
+    );
+}
+
+#[test]
+fn custom_non_ascii_abbreviation_joins_after_ascii_prefix() {
+    let mut options = ReaderOptions::default();
+    options.extensions = default_extensions("markdown");
+    options.abbreviations = ["café".into()].into_iter().collect();
+    let mut context = Context::pure();
+    let doc = read_markdown("café bar", "", &options, &mut context).unwrap();
+    assert_eq!(
+        doc.blocks,
+        [Block::Para(vec![Inline::Str("café\u{00a0}bar".into())])]
+    );
 }

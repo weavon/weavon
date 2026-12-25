@@ -35,6 +35,9 @@ pub(in super::super) fn is_latex_block_only(name: &str) -> bool {
 }
 
 pub(in super::super) fn is_latex_unknown_command(name: &str, native: bool) -> bool {
+    if !known_words::is_maybe_known_word_for(name.as_bytes(), native) {
+        return true;
+    }
     is_unknown_command_for_mode(name, native)
         && !is_latex_block_only(name)
         && !weavon_ast::is_name!(
@@ -144,6 +147,9 @@ pub(crate) fn is_unknown_command(name: &str) -> bool {
 }
 
 fn is_unknown_command_for_mode(name: &str, native: bool) -> bool {
+    if !known_words::is_maybe_known_word_for(name.as_bytes(), native) {
+        return true;
+    }
     if !native && is_unknown_to_pandoc(name) {
         return true;
     }

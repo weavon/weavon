@@ -1,5 +1,5 @@
 use super::{
-    citations::{Collected, NoteLocation},
+    citations::{NoteLocation, Place},
     *,
 };
 use weavon_ast::slicing::EditExt as _;
@@ -23,78 +23,45 @@ pub(super) fn clean_quotes(mut inlines: Vec<Inline>) -> Vec<Inline> {
 /// a span with no class (oracle).
 pub(super) fn note_citation(
     inlines: Vec<Inline>,
-    cite: &Collected,
+    place: Place,
     lang: Option<&Lang>,
     depth: usize,
 ) -> Result<Vec<Inline>> {
     let mut out = Vec::with_capacity(inlines.len() + 2);
-    if cite.note_location != NoteLocation::Outside {
-        if cite.author_in_text {
-            for inline in inlines {
-                match inline {
-                    Inline::Span(b) if b.0.classes == ["csl-note"] => {
-                        let (_, content) = *b;
-                        if content.is_empty() {
-                            out.push(Inline::span(Attr::default(), content));
-                        } else {
-                            if !out.is_empty() {
-                                out.push(Inline::Str(weavon_core::shared::text_from(",")));
-                                out.push(Inline::Space);
-                            }
-                            out.extend(content);
-                        }
-                    }
-                    other => out.push(other),
-                }
+    for mut inline in inlines {
+        let content = match &mut inline {
+            Inline::Span(b) if b.0.classes == ["csl-note"] => std::mem::take(&mut b.1),
+            _ => {
+                out.push(inline);
+                continue;
             }
-            return Ok(remove_final_period(out));
-        }
-        if cite.note_location == NoteLocation::Start {
-            return Ok(inlines
-                .into_iter()
-                .map(|inline| match inline {
-                    Inline::Span(b) if b.0.classes == ["csl-note"] => {
-                        let (_, content) = *b;
-                        Inline::span(Attr::default(), content)
-                    }
-                    other => other,
-                })
-                .collect());
-        }
-        let mut content = Vec::new();
-        for inline in inlines {
-            match inline {
-                Inline::Span(b) if b.0.classes == ["csl-note"] => {
-                    let (_, inner) = *b;
-                    content.extend(inner);
-                }
-                other => content.push(other),
+        };
+        if place.location == NoteLocation::Outside {
+            let case = TextCase::CapitalizeFirst;
+            let content = crate::case_transform::add_text_case(lang, case, content, depth)
+                .map_err(|_| evaluation_error(EvalError::TooDeep))?;
+            out.push(Inline::Note(vec![Block::Para(content)]));
+        } else if place.author_in_text && !content.is_empty() {
+            if !out.is_empty() {
+                out.push(Inline::Str(weavon_core::shared::text_from(",")));
+                out.push(Inline::Space);
             }
+            out.extend(content);
+        } else if place.author_in_text || place.location == NoteLocation::Start {
+            out.push(Inline::span(Attr::default(), content));
+        } else {
+            out.extend(content);
         }
-        out.push(Inline::Str(weavon_core::shared::text_from("(")));
-        out.extend(remove_final_period(content));
-        out.push(Inline::Str(weavon_core::shared::text_from(")")));
+    }
+    if place.location == NoteLocation::Outside
+        || place.location == NoteLocation::Start && !place.author_in_text
+    {
         return Ok(out);
     }
-    for inline in inlines {
-        match inline {
-            Inline::Span(b) if b.0.classes == ["csl-note"] => {
-                let (_, content) = *b;
-                let content = crate::case_transform::add_text_case(
-                    lang,
-                    TextCase::CapitalizeFirst,
-                    content,
-                    depth,
-                )
-                .map_err(|_| {
-                    Error::App(weavon_core::shared::text_from(
-                        "the citations are nested too deeply",
-                    ))
-                })?;
-                out.push(Inline::Note(vec![Block::Para(content)]));
-            }
-            other => out.push(other),
-        }
+    let mut out = remove_final_period(out);
+    if !place.author_in_text {
+        out.insert(0, Inline::Str(weavon_core::shared::text_from("(")));
+        out.push(Inline::Str(weavon_core::shared::text_from(")")));
     }
     Ok(out)
 }
@@ -115,25 +82,19 @@ fn remove_final_period(mut inlines: Vec<Inline>) -> Vec<Inline> {
     let Some(last) = inlines.last_mut() else {
         return inlines;
     };
-    match last {
+    let inner = match last {
         Inline::Str(text) => {
             if text.ends_with('.') {
                 text.pop();
-            } else if let Some(quote) = text.chars().last()
-                && matches!(quote, '\u{201d}' | '\u{2019}' | '"' | '\'' | '\u{bb}')
+            } else if let Some(without) = text.strip_suffix(is_quote)
+                && let Some(stripped) = without.strip_suffix('.')
             {
-                let without = text
-                    .get(..text.len().saturating_sub(quote.len_utf8()))
-                    .unwrap_or("");
-                if let Some(stripped) = without.strip_suffix('.') {
-                    *text = weavon_core::shared::text_owned(weavon_data::concat2(
-                        stripped,
-                        (quote).encode_utf8(&mut [0; 4]),
-                    ));
-                }
+                let quote = text.get(without.len()..).unwrap_or("");
+                *text = weavon_core::shared::text_owned(weavon_data::concat2(stripped, quote));
             }
             // An empty text stays (oracle: `Str ""` before the closing
             // parenthesis of a citation in a note).
+            return inlines;
         }
         Inline::Emph(inner)
         | Inline::Strong(inner)
@@ -142,22 +103,12 @@ fn remove_final_period(mut inlines: Vec<Inline>) -> Vec<Inline> {
         | Inline::Superscript(inner)
         | Inline::Subscript(inner)
         | Inline::Strikeout(inner)
-        | Inline::Quoted(_, inner) => {
-            let content = std::mem::take(inner);
-            *inner = remove_final_period(content);
-        }
-        Inline::Span(b) => {
-            let (_, inner) = &mut **b;
-            let content = std::mem::take(inner);
-            *inner = remove_final_period(content);
-        }
-        Inline::Link(b) => {
-            let (_, inner, _) = &mut **b;
-            let content = std::mem::take(inner);
-            *inner = remove_final_period(content);
-        }
-        _ => {}
-    }
+        | Inline::Quoted(_, inner) => inner,
+        Inline::Span(b) => &mut b.1,
+        Inline::Link(b) => &mut b.1,
+        _ => return inlines,
+    };
+    *inner = remove_final_period(std::mem::take(inner));
     inlines
 }
 

@@ -199,10 +199,10 @@ series:
 
 #[test]
 fn nice_step_uses_1_2_5_multiples() {
-    assert_eq!(render::nice_step(0.13), 0.2);
-    assert_eq!(render::nice_step(3.1), 5.0);
-    assert_eq!(render::nice_step(18.0), 20.0);
-    assert_eq!(render::nice_step(72.0), 100.0);
+    assert_eq!(render::scale::nice_step(0.13), 0.2);
+    assert_eq!(render::scale::nice_step(3.1), 5.0);
+    assert_eq!(render::scale::nice_step(18.0), 20.0);
+    assert_eq!(render::scale::nice_step(72.0), 100.0);
 }
 
 #[cfg(feature = "format-office")]
@@ -239,6 +239,68 @@ fn external_csv_source_renders_and_sandbox_blocks_it() {
     let err =
         render_chart_svg("type: bar\nsource: ../secret.csv\n", &opts, &mut trav_ctx).unwrap_err();
     assert!(err.contains("outside the allowed root"), "{err}");
+}
+
+#[cfg(feature = "format-office")]
+#[test]
+fn y2_selects_a_csv_column_by_name_or_by_number() {
+    let mut host = PureHost::default();
+    host.files.insert(
+        "dual.csv".into(),
+        b"Quarter,North,South\nQ1,12,800\nQ2,19,1400\n".to_vec(),
+    );
+    host.files.insert(
+        "years.csv".into(),
+        b"Quarter,3,2024\nQ1,12,800\nQ2,19,1400\n".to_vec(),
+    );
+    let mut ctx = Context::new(Box::new(host));
+    let mut render = |file: &str, columns: &str| {
+        let spec = format!("type: line\nsource: {file}\n{columns}");
+        render_chart_svg(&spec, &ChartOptions::default(), &mut ctx)
+    };
+
+    let by_name = render("dual.csv", "y: [North]\ny2: [South]\n").unwrap();
+    assert!(by_name.contains(">North</text>") && by_name.contains(">South (right)</text>"));
+    for columns in [
+        "y: [2]\ny2: [3]\n",
+        "y2: 3\n",
+        "y2: South\n",
+        "y: [2, 3]\ny2: South\n",
+        "y: [North, South]\ny2: 3\n",
+    ] {
+        assert_eq!(render("dual.csv", columns).unwrap(), by_name, "{columns}");
+    }
+
+    let header_first = render("years.csv", "y2: 3\n").unwrap();
+    assert!(
+        header_first.contains(">3 (right)</text>") && header_first.contains(">2024</text>"),
+        "a header with the text 3 has priority over column number 3"
+    );
+    for column in ["0", "4", "West", "Quarter"] {
+        let error = render("dual.csv", &format!("y2: {column}\n")).unwrap_err();
+        assert!(
+            error.contains(&format!("`y2` names the unknown series '{column}'")),
+            "{error}"
+        );
+    }
+}
+
+#[cfg(feature = "format-office")]
+#[test]
+fn a_histogram_reads_a_csv_file_with_one_column() {
+    let mut host = PureHost::default();
+    host.files
+        .insert("data.csv".into(), b"ms\n1\n2\n9\n".to_vec());
+    let mut ctx = Context::new(Box::new(host));
+    let options = ChartOptions::default();
+    let spec = "type: histogram\nbins: 2\ndata_labels: true\nsource: data.csv\n";
+    let svg = render_chart_svg(spec, &options, &mut ctx).unwrap();
+    assert!(
+        svg.contains(">2</text>") && svg.contains(">1</text>"),
+        "{svg}"
+    );
+    let error = render_chart_svg("type: bar\nsource: data.csv\n", &options, &mut ctx).unwrap_err();
+    assert!(error.contains("needs at least 2 columns"), "{error}");
 }
 
 #[cfg(feature = "format-office")]
@@ -285,7 +347,7 @@ fn external_csv_and_json_sources_in_utf16_and_windows_1252_keep_their_labels() {
 #[test]
 fn each_chart_warning_points_at_its_own_block() {
     let drawn = "title: Sales\ntype: bar\nlabels: [A]\nseries:\n  - name: S\n    values: [3]\n";
-    let broken = "title: Sales\ntype: pie\ndata: [1, 2, 3]\n";
+    let broken = "title: Sales\ntype: radar\ndata: [1, 2, 3]\n";
     let source =
         format!("```chart\n{drawn}```\n\n```chart\n{broken}```\n\n```chart\n{broken}```\n");
     let mut doc = Pandoc {
@@ -363,7 +425,7 @@ fn expand_charts_handles_valid_invalid_and_media_bag_outputs() {
         "weavon-chart",
         "type: scatter\nseries:\n  - name: P\n    points: [[1, 2], [3, 4]]\n",
     );
-    let broken = code_block("chart", "type: pie\ndata: [1, 2, 3]\n");
+    let broken = code_block("chart", "type: radar\ndata: [1, 2, 3]\n");
     let empty = code_block("chart", "   \n");
     let normal = code_block("rust", "fn main() {}");
 
@@ -629,10 +691,15 @@ fn extreme_floats_tiny_ticks_and_non_finite_scatter_x_are_handled() {
         title: Some("Clean Scatter".to_owned()),
         x_label: None,
         y_label: None,
+        y2_label: None,
         width: 640.0,
         height: 380.0,
         show_grid: true,
         show_legend: Some(false),
+        stacked: false,
+        data_labels: false,
+        hole: 0.0,
+        bins: None,
         labels: Vec::new(),
         series: vec![Series {
             name: "Pts".to_owned(),
@@ -643,6 +710,7 @@ fn extreme_floats_tiny_ticks_and_non_finite_scatter_x_are_handled() {
                 (f64::INFINITY, 6.0),
                 (3.0, 4.0),
             ],
+            right: false,
         }],
     };
     let scatter_svg = render::render_chart(&chart).unwrap();

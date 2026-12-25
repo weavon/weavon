@@ -294,6 +294,28 @@ fn pick<T: PartialEq>(base: T, ours: T, theirs: T) -> Option<T> {
     }
 }
 
+const SMALL_ATTR_TOTAL: usize = 32;
+
+fn attr_index(attrs: &[(Text, Text)]) -> Vec<(&str, usize)> {
+    let mut index: Vec<(&str, usize)> = attrs
+        .iter()
+        .enumerate()
+        .map(|(at, (name, _))| (name.as_str(), at))
+        .collect();
+    index.sort_cold();
+    index.dedup_by(|later, first| later.0 == first.0);
+    index
+}
+
+fn attr_lookup<'a>(
+    index: &[(&str, usize)],
+    attrs: &'a [(Text, Text)],
+    name: &str,
+) -> Option<&'a str> {
+    let at = index.binary_search_by_key(&name, |&(key, _)| key).ok()?;
+    Some(attrs.at(index.at(at).1).1.as_str())
+}
+
 fn merge_attr(base: &Attr, ours: &Attr, theirs: &Attr) -> Option<Attr> {
     if let Some(attr) = pick(base, ours, theirs) {
         return Some(attr.clone());
@@ -307,14 +329,52 @@ fn merge_attr(base: &Attr, ours: &Attr, theirs: &Attr) -> Option<Attr> {
         }
     }
     let mut attributes = Vec::new();
-    let mut names: Vec<&Text> = Vec::new();
-    for (name, _) in ours.attributes.iter().chain(&theirs.attributes) {
-        if names.contains(&name) {
-            continue;
+    let total = base.attributes.len() + ours.attributes.len() + theirs.attributes.len();
+    if total <= SMALL_ATTR_TOTAL {
+        let mut names: Vec<&Text> = Vec::new();
+        for (name, _) in ours.attributes.iter().chain(&theirs.attributes) {
+            if names.contains(&name) {
+                continue;
+            }
+            names.push(name);
+            if let Some(value) = pick(base.get(name), ours.get(name), theirs.get(name))? {
+                attributes.push((name.clone(), value.into()));
+            }
         }
-        names.push(name);
-        if let Some(value) = pick(base.get(name), ours.get(name), theirs.get(name))? {
-            attributes.push((name.clone(), value.into()));
+    } else {
+        let base_index = attr_index(&base.attributes);
+        let ours_index = attr_index(&ours.attributes);
+        let theirs_index = attr_index(&theirs.attributes);
+        for (at, (name, value)) in ours.attributes.iter().enumerate() {
+            let Ok(slot) = ours_index.binary_search_by_key(&name.as_str(), |&(k, _)| k) else {
+                continue;
+            };
+            if ours_index.at(slot).1 != at {
+                continue;
+            }
+            let base_value = attr_lookup(&base_index, &base.attributes, name);
+            let theirs_value = attr_lookup(&theirs_index, &theirs.attributes, name);
+            if let Some(value) = pick(base_value, Some(value.as_str()), theirs_value)? {
+                attributes.push((name.clone(), value.into()));
+            }
+        }
+        for (at, (name, value)) in theirs.attributes.iter().enumerate() {
+            if ours_index
+                .binary_search_by_key(&name.as_str(), |&(k, _)| k)
+                .is_ok()
+            {
+                continue;
+            }
+            let Ok(slot) = theirs_index.binary_search_by_key(&name.as_str(), |&(k, _)| k) else {
+                continue;
+            };
+            if theirs_index.at(slot).1 != at {
+                continue;
+            }
+            let base_value = attr_lookup(&base_index, &base.attributes, name);
+            if let Some(value) = pick(base_value, None, Some(value.as_str()))? {
+                attributes.push((name.clone(), value.into()));
+            }
         }
     }
     Some(Attr {

@@ -6,6 +6,7 @@ use weavon_tagsoup::{BorrowedAttr, BorrowedTokenKind, BorrowedTokens};
 
 use super::conform::{MAX_DEPTH, find};
 use super::elements::{Rule, base_rule, has_word, is_block, is_void};
+use crate::gather::{Gather as _, Keep as _};
 
 pub(super) fn leave_text_to_caption(block: &mut Block, is_missing: impl Fn(&str) -> bool) {
     let Block::Figure(figure) = block else {
@@ -22,7 +23,7 @@ pub(super) fn leave_text_to_caption(block: &mut Block, is_missing: impl Fn(&str)
             .map_or_else(|| stringify(&image.1), Text::new);
         let caption = stringify_blocks(&caption.long);
         if alt.split_whitespace().eq(caption.split_whitespace()) {
-            attributes.attributes.retain(|(key, _)| key != "alt");
+            attributes.attributes.keep(|(key, _)| key != "alt");
             attributes.attributes.push(("alt".into(), Text::default()));
         }
     }
@@ -158,7 +159,7 @@ impl Figure<'_> {
         let Some(caption) = &self.caption else {
             return;
         };
-        let words: Vec<&str> = caption.text.split_whitespace().collect();
+        let words: Vec<&str> = caption.text.split_whitespace().gather();
         for (image, alt) in &self.missing_images {
             if alt.split_whitespace().eq(words.iter().copied()) {
                 equal.extend([*image, caption.index]);

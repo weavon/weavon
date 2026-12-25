@@ -8,7 +8,21 @@ In native mode, Weavon reads <!-- fact:native_inputs -->56<!-- /fact --> input f
 
 The `x_charts` extension renders fenced `chart` or `weavon-chart` code blocks into vector SVG charts in pure Rust. Enable it on the input format with `-f markdown+x_charts`.
 
-Supported chart types for `type` (also accepted as `chart` or `kind`) are `bar` (aliases `bars` and `column`), `line` (alias `lines`), `scatter` (aliases `points` and `xy`), and `area`. Invalid specs or blocked external files emit a `W_CHART_UNSUPPORTED` warning and keep the original code block in the output.
+Set the chart type with `type` (also accepted as `chart` or `kind`).
+
+| Type | Aliases | Chart |
+| --- | --- | --- |
+| `bar` | `bars`, `column` | One group of bars for each label. |
+| `stacked-bar` | `stacked_bar`, `stacked` | One bar for each label, with the series on top of each other. `type: bar` with `stacked: true` gives the same chart. |
+| `line` | `lines` | One line for each series. |
+| `scatter` | `points`, `xy` | One point for each pair of numbers. |
+| `area` | | One filled area for each series. |
+| `pie` | | One slice for each label of one series, with at most 32 slices. |
+| `donut` | `doughnut` | A pie chart with a hole. `inner_radius` sets the size of the hole. |
+| `histogram` | `hist` | The number of values in each interval. `bins` sets the number of intervals. |
+| `box` | `boxplot`, `box-plot`, `box_plot` | One box for each series, with the quartiles, the median, and whiskers at the smallest and the largest value. |
+
+Invalid specs or blocked external files emit a `W_CHART_UNSUPPORTED` warning and keep the original code block in the output.
 
 ### Inline row objects
 
@@ -57,6 +71,51 @@ series:
 ```
 ````
 
+### Donut charts, histograms, and a second axis
+
+A donut chart takes one series. `data_labels: true` prints the values on the chart.
+
+````markdown
+```chart
+type: donut
+title: Visits by device
+data_labels: true
+data: { Desktop: 62, Phone: 31, Tablet: 7 }
+```
+````
+
+A histogram counts the values of a series. Without `bins`, Weavon selects the number of intervals from the number of values.
+
+````markdown
+```chart
+type: histogram
+title: Response time
+x_label: Milliseconds
+bins: 5
+series:
+  - name: Requests
+    values: [12, 15, 15, 18, 21, 22, 22, 23, 27, 35]
+```
+````
+
+Set `axis: right` on a series to measure it on a second axis at the right side. `y2_label` gives the title of that axis. With tabular data, list the column names in `y2`. Bar, line, scatter, and area charts can have a second axis. The other types give a warning and keep the code block.
+
+````markdown
+```chart
+type: line
+title: Orders and conversion rate
+labels: [Jan, Feb, Mar]
+y_label: Orders
+y2_label: Rate (%)
+series:
+  - name: Orders
+    values: [1200, 1450, 1610]
+  - name: Rate
+    axis: right
+    values: [2.1, 2.4, 2.9]
+```
+````
+
 ### External CSV, TSV, XLSX, and JSON sources
 
 Set `source` (alias `file`) to read chart data from an external `.csv`, `.tsv`, `.xlsx`, or `.json` file. Relative paths resolve from the document folder and must stay inside the allowed root folder. Under `--sandbox`, external chart data files are blocked.
@@ -77,9 +136,15 @@ limit: 365
 
 | Key | Aliases | Meaning |
 | --- | --- | --- |
-| `type` | `chart`, `kind` | Required. One of `bar`, `line`, `scatter`, or `area`. |
+| `type` | `chart`, `kind` | Required. One of the types in the first table of this section. |
 | `title` | | Optional chart title (up to 256 characters). |
 | `x_label`, `y_label` | `x-label`, `xlabel`, `y-label`, `ylabel` | Optional axis labels. |
+| `y2_label` | `y2-label`, `y2label` | Optional label of the axis at the right side. |
+| `y2` | | Names of the series that use the axis at the right side. |
+| `stacked` | | Put the series of a bar chart on top of each other (`false` by default). |
+| `data_labels` | `data-labels`, `labels` | Print the value at each bar, point, or slice (`false` by default). |
+| `inner_radius` | `inner-radius`, `hole` | Hole of a pie or donut chart, as a part of its radius from 0 to 0.9 (0 for `pie` and 0.55 for `donut` by default). |
+| `bins` | | Number of intervals of a histogram, from 1 to 2,048. |
 | `width`, `height` | | SVG dimensions in pixels. Width clamps to 240 to 2400 (default 640). Height clamps to 180 to 1600 (default 380). |
 | `grid` | | Draw background grid lines (`true` by default). |
 | `legend` | | Force the legend on (`true`) or off (`false`). |
@@ -246,6 +311,7 @@ weavon report.md --css print.css -o report.pdf
 - Inline image alignment (`vertical-align` with `baseline`, `middle`, `top`, `bottom`, `text-top`, `text-bottom`, a length in points, `em` or `ex`, or a percentage of the line height) on images in a text line. A tall image extends the line instead of overlapping the line above. Block images ignore the property.
 - Font families (`font-family`) by name. A name selects the first face whose family or PostScript name matches a face loaded by `mainfont`, `monofont`, `CJKmainfont`, or `pdf-font`. In native mode a name that matches no loaded face gets the installed system font of that family, unless `--sandbox` or `WEAVON_NO_SYSTEM_FONTS` disables system fonts. The installed fonts that one document selects this way share the read limit of one font collection. A character that the first face of a list does not have takes the first later face of the list that has it, then the bundled fallback fonts. A named family uses its real bold and italic faces, and the generic families `serif`, `sans-serif`, `monospace`, and `emoji` select a bundled or installed face. A name that matches no face keeps the bundled faces.
 - Inline code styles from the `code` rule (`color`, `background`, `font-family`, `font-size`, `font-weight`, `font-style`, `text-decoration`, `padding`, and `border`).
+- Code block styles from the `pre` rule, from class rules, and from the `style` attribute of a code block (`font-size`, `line-height`, `color`, `background`, `border` and the border of one side, `font-family`, `font-weight`, `font-style`, `text-decoration`, and `display: none`).
 - Table cell styles from `th`, `td`, and `tr` rules, class rules such as `td.total`, and the `style` attribute of a cell (`background`, `color`, and `font-family`). A `none` or `transparent` background removes the default header background. The cells of the row head columns (`row_head_columns`) are header cells, so the `th` rule styles them.
 - Typography and columns (`font-size`, `line-height`, `color`, `text-align`, `columns` set to `1` or `2`, `hyphens`, `hanging-punctuation`, `microtype`, `text-indent` including `ic`, `text-autospace`, `text-spacing-trim`, `line-break`, `word-break`, `text-emphasis`, `text-emphasis-style`, `text-emphasis-color`, `text-emphasis-position`). Div rules apply `font-size`, `line-height`, and `text-align` to the paragraphs inside, `p` rules apply `margin-top` and `margin-bottom` around paragraphs, and an `a` rule sets the link color.
 - CJK layout and annotations: Knuth-Plass line breaking with inter-character spacing for prose and table cells, automatic quarter-em spacing between CJK ideographs or kana and Latin letters or digits (excluding Korean Hangul particles and explicit spaces), adjacent fullwidth punctuation compression and line-edge trimming with freed width used in justification, CLReq/JLReq/KLReq kinsoku and indivisible sequences (`——`, `……`), HTML `<ruby>`/`<rb>`/`<rt>`/`<rp>` annotations, and span-aware column width distribution and horizontal banding for wide portrait tables with merged columns.

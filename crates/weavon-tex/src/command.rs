@@ -5,7 +5,8 @@ use crate::engine::{Cmd, Engine, Run};
 use crate::error::Problem;
 use crate::list::{BoxUse, GroupKind, Mode, NO_DEPTH};
 use crate::node::{GlueKind, KernKind, LeaderKind, Mark, Node, Whatsit};
-use crate::primitives::{Command, IntParam, Primitive};
+use crate::pdf::Late;
+use crate::primitives::{Command, IntParam, PdfMode, Primitive};
 use crate::scaled::{Glue, Scaled};
 use crate::token::{Shared, Token};
 
@@ -26,9 +27,9 @@ impl Command {
     fn needs(self) -> Needs {
         use Command::*;
         match self {
-            HSkip | HFil | HFill | HSs | HFilNeg | VRule | UnHBox | UnHCopy | VAlign | Char
-            | ControlSpace | Accent | Hyphen | Discretionary | NoBoundary | BeginL | EndL
-            | BeginR | EndR => Needs::Horizontal,
+            QuitVMode | HSkip | HFil | HFill | HSs | HFilNeg | VRule | UnHBox | UnHCopy
+            | VAlign | Char | ControlSpace | Accent | Hyphen | Discretionary | NoBoundary
+            | BeginL | EndL | BeginR | EndR => Needs::Horizontal,
             VSkip | VFil | VFill | VSs | VFilNeg | HRule | UnVBox | UnVCopy | HAlign
             | PageDiscards | SplitDiscards => Needs::Vertical,
             VCenter | MSkip | MKern | MathChar | MathAccent | Radical | Delimiter | MathChoice
@@ -146,7 +147,7 @@ impl Engine<'_> {
                 let ch = self.scan_char_code()?;
                 self.append_text_character(ch)
             }
-            NoBoundary => Ok(()),
+            NoBoundary | QuitVMode => Ok(()),
             ControlSpace => self.append_space(false),
             Accent if self.list.mode.is_math() => {
                 self.report_token(Problem::NotAllowed, Some(token))?;
@@ -203,7 +204,11 @@ impl Engine<'_> {
 
     pub(crate) fn scan_whatsit(&mut self, command: Command) -> Run<Whatsit> {
         Ok(match command {
-            Command::Special => Whatsit::Special(self.scan_text(true)?),
+            Command::Special => {
+                let at_ship_out = self.keyword("shipout")?;
+                let text = self.scan_text(!at_ship_out)?;
+                Whatsit::Special(Late { at_ship_out, text })
+            }
             Command::Write => {
                 let stream = self.scan_int()?;
                 Whatsit::Write(stream, self.scan_text(false)?)
@@ -233,6 +238,12 @@ impl Engine<'_> {
                 let whatsit = self.scan_whatsit(command)?;
                 self.run_whatsit(&whatsit)
             }
+            Some(Cmd::Primitive(Primitive::PdfMode(
+                command @ (PdfMode::Object | PdfMode::Form | PdfMode::Image),
+            ))) => match next {
+                Some(token) => self.run_pdf_immediate(token, command),
+                None => Ok(()),
+            },
             _ => self.back_some(next),
         }
     }

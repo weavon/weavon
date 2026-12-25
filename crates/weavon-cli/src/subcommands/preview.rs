@@ -95,8 +95,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
 
     // Start the underlying preview watcher/renderer on an internal loopback port,
     // then expose the user-facing loopback listener that serves confined local
-    // assets, updates CSP `img-src 'self' data:`, injects readable default CSS,
-    // and avoids duplicate WebSocket + EventSource reload subscriptions.
+    // assets, updates CSP `img-src 'self' data:`, and injects readable default CSS.
     let backend = start_preview(PreviewConfig {
         input: Some(input_path),
         from: from.map(str::to_owned),
@@ -225,40 +224,6 @@ const MAX_CONTENT_BYTES: usize = 64 << 20;
 #[cfg(feature = "server")]
 fn default_content_css() -> &'static str {
     crate::cold_text::local(crate::cold_text::LOCAL_PREVIEW_CSS)
-}
-
-#[cfg(feature = "server")]
-fn shell_html(format: weavon_server::PreviewFormat) -> String {
-    use weavon_server::PreviewFormat;
-    let (fmt, frame, toolbar, height) = match format {
-        PreviewFormat::Html => (
-            "html",
-            r#"<iframe id="preview-frame" sandbox="allow-same-origin" src="/content"></iframe>"#,
-            r#"<div id="wv-toolbar"><button id="wv-sync-toggle" type="button" aria-pressed="true">Sync: ON</button><span id="wv-line-status">Line 1</span></div>"#,
-            "calc(100% - 32px)",
-        ),
-        PreviewFormat::Slides => (
-            "slides",
-            r#"<iframe id="preview-frame" sandbox="allow-scripts" src="/content"></iframe>"#,
-            "",
-            "100%",
-        ),
-        PreviewFormat::Pdf => (
-            "pdf",
-            r#"<iframe id="preview-frame" src="/document.pdf"></iframe>"#,
-            "",
-            "100%",
-        ),
-    };
-    crate::cold_text::local(crate::cold_text::LOCAL_PREVIEW_SHELL)
-        .replace("__HEIGHT__", height)
-        .replace("__TOOLBAR__", toolbar)
-        .replace("__FRAME__", frame)
-        .replace("__FMT__", fmt)
-        .replace(
-            "__SCRIPT__",
-            crate::cold_text::local(crate::cold_text::LOCAL_PREVIEW_SCRIPT),
-        )
 }
 
 #[cfg(feature = "server")]
@@ -404,24 +369,12 @@ fn handle_connection(mut client: std::net::TcpStream, state: &ProxyState) {
     }
     let path = req.target.split('?').next().unwrap_or("/");
     match (req.method.as_str(), path) {
-        ("GET", "/") => {
-            let body = shell_html(state.format);
-            let _ = write_http_response(
-                &mut client,
-                200,
-                &[
-                    ("Content-Type", "text/html; charset=utf-8"),
-                    ("X-Content-Type-Options", "nosniff"),
-                ],
-                body.as_bytes(),
-            );
-        }
         ("GET", "/content") => {
             proxy_content(&mut client, &req, state);
         }
         (
             "GET",
-            "/ws" | "/events" | "/cursor/events" | "/sourcemap" | "/cursor" | "/document.pdf",
+            "/" | "/ws" | "/events" | "/cursor/events" | "/sourcemap" | "/cursor" | "/document.pdf",
         )
         | ("POST", "/sync" | "/scroll" | "/cursor") => {
             proxy_passthrough(client, &req, state, deadline);
@@ -919,21 +872,6 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn preview_shell_does_not_open_websocket_and_eventsource_simultaneously() {
-        let html = shell_html(weavon_server::PreviewFormat::Html);
-        assert!(
-            html.contains(
-                r#"<iframe id="preview-frame" sandbox="allow-same-origin" src="/content">"#
-            )
-        );
-        assert!(!html.contains("allow-scripts"));
-        // EventSource is only invoked inside startSse() fallback, never unconditionally alongside WebSocket.
-        assert!(html.contains("const startSse="));
-        assert!(html.contains("startWs()"));
-        assert!(!html.contains("goWs();if(typeof EventSource"));
     }
 
     #[test]

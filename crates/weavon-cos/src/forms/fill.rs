@@ -1,4 +1,3 @@
-use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
 use crate::doc::CosDoc;
@@ -6,6 +5,7 @@ use crate::error::{CosError, Result};
 use crate::forms::appearance::{Fallback, Shown, check_appearances, text_appearance};
 use crate::forms::{FieldKind, FieldTree, TerminalField, choice_options, flatten, on_state};
 use crate::geometry::Bounds;
+use crate::map::CosSet;
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::output::Layout;
 use crate::overlay::{Node, Overlay, Rewrite};
@@ -122,8 +122,8 @@ pub fn fill_form(
     let mut overlay = Overlay::new(doc);
     let tree = FieldTree::read(&overlay)?;
     let mut fallback = Fallback::new(&overlay, options.font.as_ref())?;
-    let mut named = BTreeSet::new();
-    let mut drawn = BTreeSet::new();
+    let mut named = CosSet::new();
+    let mut drawn = CosSet::new();
     for (name, value) in values {
         overlay.limits().check()?;
         let refuse = |reason| CosError::Field {
@@ -176,7 +176,7 @@ pub fn fill_form(
     }
     let rewrite = Rewrite {
         layout: Layout::Plain,
-        redirects: BTreeMap::new(),
+        redirects: Vec::new(),
         keep_id: true,
     };
     overlay.write_rewrite(&rewrite, out).map(drop)
@@ -213,14 +213,23 @@ fn fill_field(
             set_state(overlay, field, None)
         }
         (FieldKind::Checkbox | FieldKind::Radio, FillValue::Checked(true)) => {
-            let mut states = BTreeSet::new();
+            let mut chosen: Option<String> = None;
             for &widget in &field.widgets {
                 let dict = overlay.dict_at(widget)?;
-                states.insert(on_state(overlay, &dict)?.unwrap_or_else(|| "Yes".to_owned()));
+                let state = on_state(overlay, &dict)?.unwrap_or_else(|| "Yes".to_owned());
+                match &chosen {
+                    None => chosen = Some(state),
+                    Some(prev) if *prev == state => {}
+                    Some(_) => {
+                        return Err(CosError::Invalid(
+                            "the buttons of the field have more than one on state",
+                        ));
+                    }
+                }
             }
-            match states.len() {
-                1 => set_state(overlay, field, states.pop_first()),
-                _ => Err(CosError::Invalid(
+            match chosen {
+                Some(state) => set_state(overlay, field, Some(state)),
+                None => Err(CosError::Invalid(
                     "the buttons of the field have more than one on state",
                 )),
             }

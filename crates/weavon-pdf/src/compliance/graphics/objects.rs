@@ -9,17 +9,17 @@ const MAX_FILTERS_IN_FILE: usize = 1 << 22;
 impl Walk<'_, '_> {
     pub(super) fn catalog(&mut self) {
         let Ok(catalog) = self.doc.catalog() else {
-            return self.refuse("has no catalog");
+            return self.refuse(note!("has no catalog"));
         };
-        self.forbid(&catalog, "Requirements", "has /Requirements");
+        self.forbid(&catalog, "Requirements", note!("has /Requirements"));
         if matches!(self.entry(&catalog, "NeedsRendering"), Object::Bool(true)) {
-            self.refuse("has /NeedsRendering true");
+            self.refuse(note!("has /NeedsRendering true"));
         }
         if let Some(form) = self.entry(&catalog, "AcroForm").as_dict() {
-            self.forbid(form, "XFA", "has an XFA form");
+            self.forbid(form, "XFA", note!("has an XFA form"));
         }
         if let Some(names) = self.entry(&catalog, "Names").as_dict() {
-            let defect = "has /AlternatePresentations";
+            let defect = note!("has /AlternatePresentations");
             self.forbid(names, "AlternatePresentations", defect);
         }
         if let Some(permissions) = self.entry(&catalog, "Perms").as_dict()
@@ -27,7 +27,7 @@ impl Walk<'_, '_> {
                 .iter()
                 .all(|(key, _)| is_one_of(key, "UR3 DocMDP"))
         {
-            self.refuse("has a permission that is not /UR3 or /DocMDP");
+            self.refuse(note!("has a permission that is not /UR3 or /DocMDP"));
         }
     }
 
@@ -36,7 +36,7 @@ impl Walk<'_, '_> {
         let size = self.entry(&trailer, "Size").as_i64().unwrap_or_default();
         let size = u32::try_from(size).unwrap_or(u32::MAX);
         if size > MAX_OBJECTS {
-            return self.refuse("has too many objects");
+            return self.refuse(note!("has too many objects"));
         }
         let mut waiting: Vec<u32> = (1..size).collect();
         let mut beyond_size = HashSet::new();
@@ -60,7 +60,9 @@ impl Walk<'_, '_> {
                         if !self.is_permitted_stream(&stream.dict) {
                             self.refuse_object(
                                 current,
-                                "has a filter or an external file that PDF/A-2 does not permit",
+                                cold!(
+                                    "has a filter or an external file that PDF/A-2 does not permit"
+                                ),
                             );
                         }
                         &stream.dict
@@ -69,7 +71,7 @@ impl Walk<'_, '_> {
                 };
                 values.extend(dict.values().cloned());
                 if let Some(defect) = metadata_defect(self.doc, dict) {
-                    let defect = join_text!("has XMP metadata with a defect, ", defect);
+                    let defect = say!("has XMP metadata with a defect, {}", defect);
                     self.refuse_object(current, &defect);
                 }
             }
@@ -81,7 +83,7 @@ impl Walk<'_, '_> {
             let is_in_time = self.doc.check_deadline();
             match is_in_time.and_then(|()| self.doc.object_parts(current, size)) {
                 Ok(parts) => values.extend(parts),
-                Err(_) => self.refuse_object(current, "cannot be read"),
+                Err(_) => self.refuse_object(current, cold!("cannot be read")),
             }
         }
     }
@@ -145,7 +147,9 @@ impl Walk<'_, '_> {
         let defect = match image_file(self.doc, image, "JPXDecode") {
             Some(Ok(data)) if has_one_filter => jpx::defect(&data, has_color_space),
             // veraPDF 1.30.4 fails a JPXDecode image with another filter.
-            Some(_) => Some("has a JPEG 2000 image with another filter or with wrong data"),
+            Some(_) => Some(note!(
+                "has a JPEG 2000 image with another filter or with wrong data"
+            )),
             None => None,
         };
         if let Some(defect) = defect {

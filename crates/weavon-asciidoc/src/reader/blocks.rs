@@ -454,14 +454,18 @@ impl State<'_> {
         let generated = attributes.attr.id.is_empty() && !discrete;
         let base = if generated {
             let title = heading_text(&title).to_lowercase();
-            weavon_data::concat2(
-                prefix,
-                &(title
-                    .split(|ch: char| ch.is_whitespace() || matches!(ch, '.' | '-'))
-                    .filter(|part| !part.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(separator)),
-            )
+            let mut base = String::from(prefix);
+            let mut first = true;
+            for part in title.split(|ch: char| ch.is_whitespace() || matches!(ch, '.' | '-')) {
+                if !part.is_empty() {
+                    if !first {
+                        base.push_str(separator);
+                    }
+                    first = false;
+                    base.push_str(part);
+                }
+            }
+            base
         } else {
             attributes.attr.id.to_string()
         };
@@ -502,11 +506,14 @@ impl State<'_> {
                 .map(|line| line.len() - line.trim_start_matches([' ', '\t']).len())
                 .min()
                 .unwrap_or(0);
-            slice
-                .iter()
-                .map(|line| weavon_core::shared::str_from(line, indent))
-                .collect::<Vec<_>>()
-                .join("\n")
+            let mut out = String::new();
+            for (index, line) in slice.iter().enumerate() {
+                if index > 0 {
+                    out.push('\n');
+                }
+                out.push_str(weavon_core::shared::str_from(line, indent));
+            }
+            out
         } else {
             self.listing_text(slice, path, depth)?
         };
@@ -600,13 +607,13 @@ impl State<'_> {
         body: &mut Vec<Block>,
         depth: usize,
     ) -> Result<()> {
-        let attribution = attrs
-            .position
-            .iter()
-            .skip(1)
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join(", ");
+        let mut attribution = String::new();
+        for (index, part) in attrs.position.iter().skip(1).enumerate() {
+            if index > 0 {
+                attribution.push_str(", ");
+            }
+            attribution.push_str(part);
+        }
         if !attribution.is_empty() {
             body.push(Block::Para(
                 self.inlines(&weavon_data::concat2("— ", &attribution), depth + 1)?,
@@ -712,7 +719,8 @@ impl State<'_> {
 
     fn listing_text(&mut self, lines: &[&str], parent: &Path, depth: usize) -> Result<String> {
         self.depth(depth)?;
-        let mut output = String::new();
+        let cap: usize = lines.iter().map(|line| line.len() + 1).sum();
+        let mut output = String::with_capacity(cap);
         let mut first = true;
         for line in lines {
             let included;
@@ -807,11 +815,16 @@ fn pending<'a>(lines: &[&'a str], i: &mut usize, mode: CompatMode) -> attrs::Att
         ..attrs::Attributes::default()
     };
     while let Some(&line) = lines.get(*i) {
+        let first = line.as_bytes().first().copied().unwrap_or(0);
+        if first != b'[' && first != b'.' {
+            break;
+        }
         let text = line.trim_end();
-        if let Some(value) = text
-            .strip_prefix("[[")
-            .and_then(|value| value.strip_suffix("]]"))
-            .filter(|_| mode.is_native() || text.len() == line.len())
+        if first == b'['
+            && let Some(value) = text
+                .strip_prefix("[[")
+                .and_then(|value| value.strip_suffix("]]"))
+                .filter(|_| mode.is_native() || text.len() == line.len())
         {
             let id = match value.split_once(',') {
                 Some((id, label)) if mode.is_native() => {
@@ -821,7 +834,9 @@ fn pending<'a>(lines: &[&'a str], i: &mut usize, mode: CompatMode) -> attrs::Att
                 _ => value,
             };
             attributes.attr.id = weavon_core::shared::text_from(id);
-        } else if let Some(value) = attribute_line(text) {
+        } else if first == b'['
+            && let Some(value) = attribute_line(text)
+        {
             attributes.parse(value, mode);
         } else if let Some(title) = title_line(text) {
             attributes.title = Some(title);

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::compile::children;
-use super::fast::may_be_wide;
+use super::fast_compile::may_be_wide;
 use super::{BOUNDARIES, CharPred, Direction, MAX_FIRST_DEPTH, ProgramCell, Regex};
 
 mod run;
@@ -91,12 +91,10 @@ impl Pred {
         }
     }
 
-    #[inline(always)]
     fn has(&self, byte: u8) -> bool {
         self.ascii >> (byte & 127) & 1 == 1
     }
 
-    #[inline(always)]
     fn matches(&self, c: char) -> bool {
         match u8::try_from(c) {
             Ok(b) if b < 128 => self.has(b),
@@ -275,6 +273,9 @@ impl Node {
         let mut tests = Box::new([GENERAL_PASS; 129]);
         let (body, _) = self.without_capture();
         let guard = self.guarded();
+        let guard_firsts: Option<Vec<Option<Chars>>> = guard
+            .filter(|(g, _)| g.len() < 64)
+            .map(|(g, _)| g.iter().map(Node::first).collect());
         for (byte, test) in (0..=128).zip(tests.iter_mut()) {
             let (branch, last) = match body {
                 Node::Alt(alt) => {
@@ -289,15 +290,22 @@ impl Node {
             };
             match (branch, guard) {
                 (Some(Node::Char(pred)), _) if byte < 128 && pred.has(byte) => *test = 0,
-                (Some(Node::Seq(_)), Some((guard, pred)))
+                (Some(Node::Seq(_)), Some((_, pred)))
                     if last && (pred.other.is_none() || byte < 128 && pred.has(byte)) =>
                 {
-                    *test = (0..64)
-                        .zip(guard)
-                        .filter(|(_, node)| node.can_start(byte))
-                        .fold(0, |bits, (i, _)| bits | 1 << i);
-                    if guard.len() >= 64 {
-                        *test = GENERAL_PASS;
+                    if let Some(firsts) = &guard_firsts {
+                        *test = (0..64)
+                            .zip(firsts)
+                            .filter(|(_, first)| {
+                                first.is_none_or(|f| {
+                                    if byte < 128 {
+                                        f.ascii >> byte & 1 == 1
+                                    } else {
+                                        f.wide
+                                    }
+                                })
+                            })
+                            .fold(0, |bits, (i, _)| bits | 1 << i);
                     }
                 }
                 _ => {}
@@ -368,16 +376,6 @@ impl Node {
             }
             _ => false,
         }
-    }
-
-    fn can_start(&self, byte: u8) -> bool {
-        self.first().is_none_or(|first| {
-            if byte < 128 {
-                first.ascii >> byte & 1 == 1
-            } else {
-                first.wide
-            }
-        })
     }
 }
 

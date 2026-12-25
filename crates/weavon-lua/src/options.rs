@@ -4,7 +4,7 @@
 
 mod access;
 
-pub(crate) use access::{call, reader_options, writer_options};
+pub(crate) use access::{call, reader_options, writer_argument, writer_options};
 
 use std::cell::RefCell;
 

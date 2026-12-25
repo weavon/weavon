@@ -260,7 +260,6 @@ const P: TokenStyle = TokenStyle::PLAIN;
 
 /// One built-in style as data, in the field order of skylighting.
 struct BuiltinStyle {
-    name: &'static str,
     tokens: &'static [(TokenType, TokenStyle)],
     default_color: Option<Color>,
     background_color: Option<Color>,
@@ -271,7 +270,6 @@ struct BuiltinStyle {
 use TokenType as T;
 
 const PYGMENTS: BuiltinStyle = BuiltinStyle {
-    name: "pygments",
     tokens: &[
         (T::Keyword, P.color(hex(0x007020)).bold()),
         (T::DataType, P.color(hex(0x902000))),
@@ -310,7 +308,6 @@ const PYGMENTS: BuiltinStyle = BuiltinStyle {
 };
 
 const TANGO: BuiltinStyle = BuiltinStyle {
-    name: "tango",
     tokens: &[
         (T::Keyword, P.color(rgb(32, 74, 135)).bold()),
         (T::DataType, P.color(rgb(32, 74, 135))),
@@ -348,7 +345,6 @@ const TANGO: BuiltinStyle = BuiltinStyle {
 };
 
 const ESPRESSO: BuiltinStyle = BuiltinStyle {
-    name: "espresso",
     tokens: &[
         (T::Keyword, P.color(hex(0x43a8ed)).bold()),
         (T::DataType, P.underline()),
@@ -386,7 +382,6 @@ const ESPRESSO: BuiltinStyle = BuiltinStyle {
 };
 
 const ZENBURN: BuiltinStyle = BuiltinStyle {
-    name: "zenburn",
     tokens: &[
         (T::Keyword, P.color(hex(0xf0dfaf))),
         (T::DataType, P.color(hex(0xdfdfbf))),
@@ -425,7 +420,6 @@ const ZENBURN: BuiltinStyle = BuiltinStyle {
 };
 
 const KATE: BuiltinStyle = BuiltinStyle {
-    name: "kate",
     tokens: &[
         (T::Keyword, P.color(rgb(31, 28, 27)).bold()),
         (T::DataType, P.color(rgb(0, 87, 174))),
@@ -474,7 +468,6 @@ const KATE: BuiltinStyle = BuiltinStyle {
 };
 
 const MONOCHROME: BuiltinStyle = BuiltinStyle {
-    name: "monochrome",
     tokens: &[
         (T::Keyword, P.bold()),
         (T::DataType, P.underline()),
@@ -496,7 +489,6 @@ const MONOCHROME: BuiltinStyle = BuiltinStyle {
 };
 
 const BREEZE_DARK: BuiltinStyle = BuiltinStyle {
-    name: "breezedark",
     tokens: &[
         (T::Keyword, P.color(rgb(207, 207, 194)).bold()),
         (T::DataType, P.color(rgb(41, 128, 185))),
@@ -545,7 +537,6 @@ const BREEZE_DARK: BuiltinStyle = BuiltinStyle {
 };
 
 const HADDOCK: BuiltinStyle = BuiltinStyle {
-    name: "haddock",
     tokens: &[
         (T::Keyword, P.color(hex(0x0000ff))),
         (T::Char, P.color(hex(0x008080))),
@@ -590,6 +581,153 @@ const BUILTINS: [BuiltinStyle; 8] = [
     HADDOCK,
 ];
 
+const fn opt_color_len(c: Option<Color>) -> usize {
+    if c.is_some() { 3 } else { 0 }
+}
+
+const fn style_packed_len(s: &BuiltinStyle) -> usize {
+    let mut len = 2
+        + opt_color_len(s.default_color)
+        + opt_color_len(s.background_color)
+        + opt_color_len(s.line_number_color)
+        + opt_color_len(s.line_number_background_color);
+    let mut i = 0;
+    while i < s.tokens.len() {
+        let (_, ts) = s.tokens[i];
+        len += 2 + opt_color_len(ts.color) + opt_color_len(ts.background);
+        i += 1;
+    }
+    len
+}
+
+const fn all_styles_packed_len() -> usize {
+    let mut total = 0;
+    let mut i = 0;
+    while i < BUILTINS.len() {
+        total += style_packed_len(&BUILTINS[i]);
+        i += 1;
+    }
+    total
+}
+
+const PACKED_STYLES_LEN: usize = all_styles_packed_len();
+
+const fn pack_all_styles() -> ([u8; PACKED_STYLES_LEN], [u16; 9]) {
+    let mut buf = [0u8; PACKED_STYLES_LEN];
+    let mut offs = [0u16; 9];
+    let mut pos = 0usize;
+    let mut si = 0usize;
+    while si < BUILTINS.len() {
+        offs[si] = pos as u16;
+        let s = &BUILTINS[si];
+        let hdr = (s.default_color.is_some() as u8)
+            | ((s.background_color.is_some() as u8) << 1)
+            | ((s.line_number_color.is_some() as u8) << 2)
+            | ((s.line_number_background_color.is_some() as u8) << 3);
+        buf[pos] = hdr;
+        pos += 1;
+        let colors = [
+            s.default_color,
+            s.background_color,
+            s.line_number_color,
+            s.line_number_background_color,
+        ];
+        let mut ci = 0;
+        while ci < 4 {
+            if let Some(c) = colors[ci] {
+                buf[pos] = c.r;
+                buf[pos + 1] = c.g;
+                buf[pos + 2] = c.b;
+                pos += 3;
+            }
+            ci += 1;
+        }
+        buf[pos] = s.tokens.len() as u8;
+        pos += 1;
+        let mut ti = 0;
+        while ti < s.tokens.len() {
+            let (tt, ts) = s.tokens[ti];
+            buf[pos] = tt as u8;
+            let flags = (ts.bold as u8)
+                | ((ts.italic as u8) << 1)
+                | ((ts.underline as u8) << 2)
+                | ((ts.color.is_some() as u8) << 3)
+                | ((ts.background.is_some() as u8) << 4);
+            buf[pos + 1] = flags;
+            pos += 2;
+            if let Some(c) = ts.color {
+                buf[pos] = c.r;
+                buf[pos + 1] = c.g;
+                buf[pos + 2] = c.b;
+                pos += 3;
+            }
+            if let Some(c) = ts.background {
+                buf[pos] = c.r;
+                buf[pos + 1] = c.g;
+                buf[pos + 2] = c.b;
+                pos += 3;
+            }
+            ti += 1;
+        }
+        si += 1;
+    }
+    offs[8] = pos as u16;
+    (buf, offs)
+}
+
+const PACKED_STYLES: ([u8; PACKED_STYLES_LEN], [u16; 9]) = pack_all_styles();
+
+#[inline(never)]
+fn unpack_builtin_style(idx: usize) -> Option<Style> {
+    let start = usize::from(*PACKED_STYLES.1.get(idx)?);
+    let end = usize::from(*PACKED_STYLES.1.get(idx + 1)?);
+    let mut b = PACKED_STYLES.0.get(start..end)?;
+    let take_u8 = |b: &mut &[u8]| -> Option<u8> {
+        let (&v, rest) = b.split_first()?;
+        *b = rest;
+        Some(v)
+    };
+    let take_rgb = |b: &mut &[u8], present: bool| -> Option<Option<Color>> {
+        if !present {
+            return Some(None);
+        }
+        let r = take_u8(b)?;
+        let g = take_u8(b)?;
+        let bl = take_u8(b)?;
+        Some(Some(Color::rgb(r, g, bl)))
+    };
+    let hdr = take_u8(&mut b)?;
+    let default_color = take_rgb(&mut b, hdr & 1 != 0)?;
+    let background_color = take_rgb(&mut b, hdr & 2 != 0)?;
+    let line_number_color = take_rgb(&mut b, hdr & 4 != 0)?;
+    let line_number_background_color = take_rgb(&mut b, hdr & 8 != 0)?;
+    let count = usize::from(take_u8(&mut b)?);
+    let mut token_styles = TokenStyleMap::new();
+    for _ in 0..count {
+        let tt = *TokenType::ALL.get(usize::from(take_u8(&mut b)?))?;
+        let flags = take_u8(&mut b)?;
+        let color = take_rgb(&mut b, flags & 8 != 0)?;
+        let background = take_rgb(&mut b, flags & 16 != 0)?;
+        token_styles.insert(
+            tt,
+            TokenStyle {
+                color,
+                background,
+                bold: flags & 1 != 0,
+                italic: flags & 2 != 0,
+                underline: flags & 4 != 0,
+            },
+        );
+    }
+    Some(Style {
+        token_styles,
+        default_color,
+        background_color,
+        line_number_color,
+        line_number_background_color,
+    })
+}
+
 impl Style {
     /// The names of the built-in styles, in the order of
     /// `pandoc --list-highlight-styles`.
@@ -620,16 +758,8 @@ impl Style {
     /// ```
     pub fn builtin(name: &str) -> Option<Style> {
         let name = name.to_lowercase();
-        BUILTINS
-            .iter()
-            .find(|style| style.name == name)
-            .map(|style| Style {
-                token_styles: style.tokens.iter().copied().collect(),
-                default_color: style.default_color,
-                background_color: style.background_color,
-                line_number_color: style.line_number_color,
-                line_number_background_color: style.line_number_background_color,
-            })
+        let idx = Self::BUILTIN_NAMES.iter().position(|&n| n == name)?;
+        unpack_builtin_style(idx)
     }
 
     /// Reads a KDE theme JSON document, as `--highlight-style FILE.theme`

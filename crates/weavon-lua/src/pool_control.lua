@@ -157,6 +157,7 @@ local function reset(tainted)
 
   raw_randomseed()
   native.turn_warnings_off()
+  native.forget_writer()
   raw_pcall(raw_collectgarbage, "restart")
   -- LUAI_GCPAUSE, LUAI_GCMUL and LUAI_GCSTEPSIZE of lgc.h.
   raw_pcall(raw_collectgarbage, "incremental", 200, 100, 13)

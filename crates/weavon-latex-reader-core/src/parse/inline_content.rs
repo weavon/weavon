@@ -2,18 +2,20 @@ use super::*;
 use weavon_ast::slicing::SliceExt as _;
 
 mod blocks;
-mod fast_list;
 mod fast_run;
+mod fast_table;
 mod plain_scan;
 mod symbols;
 mod words;
 
-pub use fast_list::RawEnd;
 use fast_run::{FastRun, LastInline};
+pub use fast_table::{is_env_word, skip_table_ws};
 use plain_scan::{coalesce_plain_text, is_plain_other_payload, try_fast_inline_cmd};
-pub use plain_scan::{plain_cell_inlines, push_extracting_spaces_from};
-pub use symbols::letter_symbol;
-pub use words::{URL_ESCAPES, unescape};
+pub use plain_scan::{
+    plain_cell_inlines, push_extracting_spaces_from, scan_plain_group_inlines, scan_plain_inlines,
+    scan_plain_inlines_end, scan_plain_source_group,
+};
+pub use words::{URL_ESCAPES, unescape, unescape_checked};
 
 /// No character has this code, so it closes no inlines.
 const NO_DELIMITER: u32 = u32::MAX;
@@ -54,9 +56,12 @@ impl<'a, 'c> Parser<'a, 'c> {
             Vec::new()
         };
         let mut open_quotes: Vec<(QuoteType, Inlines, usize)> = Vec::new();
-        let result = self.inlines_into_loop(out, &mut open_quotes, until, trim_leading);
-        if !matches!(result, Err(Stop::TooDeep)) {
-            self.flush_open_quotes(out, &mut open_quotes);
+        let mut result = self.inlines_into_loop(out, &mut open_quotes, until, trim_leading);
+        if !open_quotes.is_empty()
+            && !matches!(result, Err(Stop::TooDeep | Stop::Late))
+            && let Err(err) = self.flush_open_quotes(out, &mut open_quotes)
+        {
+            result = Err(err);
         }
         if paragraph {
             self.end_group_trials();
@@ -68,6 +73,8 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// Pandoc first tries to read a group word as a group up to the end of
     /// the paragraph. The failed try keeps its messages, so the messages
     /// after the word come one more time before the messages of the word.
+    #[cold]
+    #[inline(never)]
     pub fn end_group_trials(&mut self) {
         while let Some(word) = self.group_trials.pop() {
             let after = self.context.release_messages();
@@ -77,12 +84,17 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn flush_open_quotes(
         &mut self,
         out: &mut Inlines,
         open_quotes: &mut Vec<(QuoteType, Inlines, usize)>,
-    ) {
-        for (kind, mut inner, _) in open_quotes.drain(..) {
+    ) -> R<()> {
+        for (idx, (kind, mut inner, _)) in open_quotes.drain(..).enumerate() {
+            if idx & 1023 == 1023 && self.context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
             out.push_str(if kind == QuoteType::DoubleQuote {
                 "\u{201c}"
             } else {
@@ -91,6 +103,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             out.append_from(&mut inner);
             self.recycle_inlines(inner);
         }
+        Ok(())
     }
 
     fn inlines_into_loop(
@@ -195,7 +208,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 (Until::Paragraph | Until::Quote(_), KindTag::Par) => break,
                 (Until::Argument | Until::Delimiter(_), KindTag::Par) => {
                     if !open_quotes.is_empty() {
-                        self.flush_open_quotes(root_out, open_quotes);
+                        self.flush_open_quotes(root_out, open_quotes)?;
                     }
                     if let Some(tok) = self.bump() {
                         if self.native_features {
@@ -271,12 +284,22 @@ impl<'a, 'c> Parser<'a, 'c> {
             && self.depth < self.max_depth
             && self.flags.is_empty()
             && !self.macros_open;
+        let can_fast_footnote = fast_symbols
+            && !self.extensions.contains(Extension::RawTex)
+            && self.depth + 3 <= self.max_depth
+            && self.active_note.is_none();
+        let dollar_math_ok = fast_symbols
+            && !self.macros_open
+            && self.flags.is_empty()
+            && self.math_mode != Some(true)
+            && self
+                .body
+                .is_none_or(|body| body.committed || self.depth > body.depth);
         let context = &mut *self.context;
         let records_info = context.records_info();
         let mut run = FastRun {
             tokens: &self.tokens,
             input: self.input,
-            input_is_ascii: self.input_is_ascii,
             code_text: self.code_text > 0,
             fast_symbols,
             macro_mask: if self.extensions.contains(Extension::LatexMacros) {
@@ -284,11 +307,16 @@ impl<'a, 'c> Parser<'a, 'c> {
             } else {
                 0
             },
+            macros_open: self.macros_open,
+            flags_empty: self.flags.is_empty(),
             env_non_empty: !self.environments.is_empty(),
             fast_unknown,
             native_features: self.native_features,
             can_inline_cmd: fast_symbols && self.depth + 2 <= self.max_depth,
             can_fast_label: fast_unknown && self.floats.is_empty() && self.active_note.is_none(),
+            can_fast_footnote,
+            dollar_math_ok,
+            note_count: &mut self.note_count,
             below_max_depth: self.depth < self.max_depth,
             delimiter,
             is_quote,
@@ -296,6 +324,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             lc: self.line_cursor.get(),
             lc_dirty: false,
             line_offsets: &self.line_offsets,
+            utf8_checkpoints: &self.utf8_checkpoints,
             last_line_idx: &self.last_line_idx,
             source_name: &self.source_name,
             pool: &self.pool,
@@ -317,6 +346,14 @@ impl<'a, 'c> Parser<'a, 'c> {
             self.line_cursor.set(lc);
         }
         if pos > self.position {
+            if self.spans.is_some()
+                && let Some(last) = self.tokens[self.position..pos]
+                    .iter()
+                    .rev()
+                    .find(|tok| tok.depth == 0 && tok.span.is_source())
+            {
+                self.source_end = last.span.byte_start() + last.span.len();
+            }
             self.bumps += (pos - self.position) + extra_bumps;
             self.position = pos;
             self.expansion_call = None;
@@ -357,7 +394,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(LoopStep::Fallback)
     }
 
-    #[inline(always)]
+    #[inline(never)]
     fn close_open_quote(
         &mut self,
         root_out: &mut Inlines,
@@ -451,6 +488,8 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// command in a paragraph. Each close is such a word. An open is such a
     /// word when its group does not close, holds a block, or holds a
     /// declaration such as `\bf`.
+    #[cold]
+    #[inline(never)]
     pub fn raw_group_word_ahead(&self) -> bool {
         let Some(tok) = self.peek_raw().filter(|tok| tok.is_group_word()) else {
             return false;
@@ -472,6 +511,8 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// is true when the group holds a declaration such as `\bf`. The scan
     /// reads the body of each macro in place of its name, and the arguments
     /// after it as input.
+    #[cold]
+    #[inline(never)]
     pub fn group_close_in_expansion(&self) -> Option<bool> {
         if self.macros.is_empty() || !self.extensions.contains(Extension::LatexMacros) {
             return None;
@@ -527,6 +568,8 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// True when the group that the next token opens holds a declaration
     /// such as `\bf` outside its inner groups. In Pandoc, the declaration
     /// reads on past the group word that closes the group.
+    #[cold]
+    #[inline(never)]
     fn group_holds_declaration(&self) -> bool {
         let mut nesting = 0usize;
         for tok in self.ahead_from(1) {
@@ -559,6 +602,8 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     /// Reads a group word as an unknown command, as Pandoc does when the
     /// word opens or closes no group of the paragraph.
+    #[cold]
+    #[inline(never)]
     pub fn raw_group_word(&mut self, out: &mut Inlines) -> R<()> {
         let Some(tok) = self.bump() else {
             return Ok(());
@@ -577,11 +622,12 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     fn starts_block(&self, name: &str) -> bool {
-        weavon_ast::match_name! { name,
+        match name {
+            "item" | "end" | "section" | "subsection" | "subsubsection" | "paragraph"
+            | "subparagraph" | "chapter" | "part" => true,
             "begin" => self
                 .environment_name_ahead_cow()
                 .is_none_or(|environment| !(self.cold.is_inline_environment)(&environment)),
-            "end" => true,
             "textcolor" | "colorbox" => (self.cold.color_holds_block)(self),
             "write" => self.write_stream(),
             _ => self.fast_is_latex_block_only(name),
@@ -595,7 +641,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             && self
                 .ahead()
                 .nth(2)
-                .is_some_and(|tok| tok.tag() == KindTag::Open)
+                .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
     }
 }
 

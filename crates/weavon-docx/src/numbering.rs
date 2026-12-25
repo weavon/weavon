@@ -23,8 +23,9 @@ mod scan;
 use self::bodies::{parse_abstract_num_body, parse_num_body, parse_overrides_slice};
 use self::lazy::try_parse_lazy;
 use self::scan::{
-    consume_close_tag, parse_ascii_i64, parse_ascii_u32, read_tag_name, scan_single_w_attr,
-    scan_tag_attrs, skip_balanced_element, skip_ws,
+    consume_close_tag, next_child, parse_ascii_i64, parse_ascii_u32, read_tag_name,
+    scan_single_w_attr, scan_tag_attrs, scan_val_and_skip, skip_balanced_element,
+    skip_element_after_name, skip_tag_attrs, skip_ws,
 };
 
 /// Maximum dense lookup table size for numeric `w:numId` values before falling back to a map.
@@ -96,11 +97,63 @@ impl NumDef {
     }
 }
 
+#[derive(Debug, Clone)]
+struct TextMap<V> {
+    index: HashMap<Text, usize>,
+    values: Vec<V>,
+}
+
+impl<V> Default for TextMap<V> {
+    fn default() -> Self {
+        Self {
+            index: HashMap::new(),
+            values: Vec::new(),
+        }
+    }
+}
+
+impl<V> TextMap<V> {
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            index: HashMap::with_capacity(cap),
+            values: Vec::with_capacity(cap),
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    #[inline]
+    fn get(&self, key: &str) -> Option<&V> {
+        self.values.get(*self.index.get(key)?)
+    }
+
+    fn insert(&mut self, key: Text, val: V) {
+        if let Some(&idx) = self.index.get(key.as_str()) {
+            self.values[idx] = val;
+        } else {
+            let idx = self.values.len();
+            self.values.push(val);
+            self.index.insert(key, idx);
+        }
+    }
+
+    fn insert_if_absent(&mut self, key: Text, val: V) {
+        if !self.index.contains_key(key.as_str()) {
+            let idx = self.values.len();
+            self.values.push(val);
+            self.index.insert(key, idx);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 struct EagerNumbering {
-    abstract_nums: HashMap<Text, Vec<(i64, LevelDef)>>,
-    nums: HashMap<Text, NumDef>,
-    style_to_num: HashMap<Text, (Text, i64)>,
+    abstract_nums: TextMap<Vec<(i64, LevelDef)>>,
+    nums: TextMap<NumDef>,
+    style_to_num: TextMap<(Text, i64)>,
 }
 
 const NO_FAST_START_OV: i32 = i32::MIN;
@@ -201,18 +254,18 @@ impl ParsedOverrides {
 #[derive(Debug, Default)]
 struct LazyOverrideCache {
     dense_slots: Vec<u32>,
-    sparse_slots: HashMap<u32, u32>,
+    sparse_slots: Vec<(u32, u32)>,
     parsed: Vec<ParsedOverrides>,
 }
 
 #[derive(Debug)]
 struct LazyNumbering {
     source: String,
-    abstract_nums: HashMap<Text, Vec<(i64, LevelDef)>>,
+    abstract_nums: TextMap<Vec<(i64, LevelDef)>>,
     dense_base: u32,
     dense_nums: Vec<NumIndexEntry>,
-    sparse_nums: HashMap<Text, NumIndexEntry>,
-    style_to_num: HashMap<Text, (Text, i64)>,
+    sparse_nums: TextMap<NumIndexEntry>,
+    style_to_num: TextMap<(Text, i64)>,
     cache: RefCell<LazyOverrideCache>,
 }
 
@@ -299,7 +352,11 @@ impl LazyNumbering {
                 *cache.dense_slots.at_mut(idx) = pos;
                 pos as usize
             }
-        } else if let Some(&existing) = cache.sparse_slots.get(&entry.ov_start) {
+        } else if let Some(&(_, existing)) = cache
+            .sparse_slots
+            .iter()
+            .find(|&&(k, _)| k == entry.ov_start)
+        {
             existing as usize
         } else {
             let parsed = parse_overrides_slice(
@@ -308,7 +365,7 @@ impl LazyNumbering {
             );
             let pos = cache.parsed.len() as u32;
             cache.parsed.push(parsed);
-            cache.sparse_slots.insert(entry.ov_start, pos);
+            cache.sparse_slots.push((entry.ov_start, pos));
             pos as usize
         }
     }
@@ -358,7 +415,7 @@ impl LazyNumbering {
 enum NumberingInner {
     #[default]
     Empty,
-    Eager(EagerNumbering),
+    Eager(Box<EagerNumbering>),
     Lazy(Box<LazyNumbering>),
 }
 
@@ -476,8 +533,7 @@ impl Numbering {
                 for (ilvl, lvl) in levels {
                     if let Some(ps) = &lvl.p_style {
                         out.style_to_num
-                            .entry(ps.clone())
-                            .or_insert_with(|| (text_from(num_id), *ilvl));
+                            .insert_if_absent(ps.clone(), (text_from(num_id), *ilvl));
                     }
                 }
             }
@@ -490,7 +546,7 @@ impl Numbering {
             );
         }
         Self {
-            inner: NumberingInner::Eager(out),
+            inner: NumberingInner::Eager(Box::new(out)),
         }
     }
 

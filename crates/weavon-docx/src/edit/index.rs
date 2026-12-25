@@ -1,4 +1,3 @@
-use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::ops::Range;
 
@@ -10,7 +9,8 @@ use weavon_core::locator::{BlockNo, Loc, Locator, LocatorError, Part, PlainPath}
 use weavon_core::revision::{AnalysisId, Revision, Sha256Digest};
 
 use super::SEGMENTATION_VERSION;
-use super::error::DocxEditError;
+use super::error::{DocxEditError, EditResult};
+use super::output::concat_parts;
 use super::runs::{Runs, groups};
 use super::scan::{MAX_ANNOTATION_ID, PartTree, ScanError, scan_part};
 
@@ -63,7 +63,7 @@ pub struct DocxIndex {
     /// The paragraphs of each text part, in part order and then in document
     /// order.
     pub paragraphs: Vec<DocxParagraph>,
-    para_ids: BTreeMap<u32, Vec<usize>>,
+    para_ids: Vec<(u32, usize)>,
 }
 
 /// The paragraphs that have one `w14:paraId`.
@@ -83,16 +83,20 @@ impl DocxIndex {
         DocxIndex {
             revision,
             paragraphs: Vec::new(),
-            para_ids: BTreeMap::new(),
+            para_ids: Vec::new(),
         }
     }
 
     fn push_part(&mut self, paragraphs: Vec<DocxParagraph>) -> Range<usize> {
         let start = self.paragraphs.len();
+        let before = self.para_ids.len();
         for (at, paragraph) in paragraphs.iter().enumerate() {
             if let Some(para_id) = paragraph.para_id {
-                self.para_ids.entry(para_id).or_default().push(start + at);
+                self.para_ids.push((para_id, start + at));
             }
+        }
+        if self.para_ids.len() > before {
+            self.para_ids.sort_cold();
         }
         self.paragraphs.extend(paragraphs);
         start..self.paragraphs.len()
@@ -100,13 +104,16 @@ impl DocxIndex {
 
     /// Returns each paragraph with the `w14:paraId` `para_id`.
     pub fn para_id(&self, para_id: u32) -> ParaIdMatch<'_> {
-        let found: Vec<_> = self
-            .para_ids
-            .get(&para_id)
-            .into_iter()
-            .flatten()
-            .filter_map(|&at| self.paragraphs.get(at))
-            .collect();
+        let first = self.para_ids.partition_point(|&(id, _)| id < para_id);
+        let mut found = Vec::new();
+        for &(id, at) in self.para_ids.get(first..).unwrap_or_default() {
+            if id != para_id {
+                break;
+            }
+            if let Some(paragraph) = self.paragraphs.get(at) {
+                found.push(paragraph);
+            }
+        }
         match found.as_slice() {
             [] => ParaIdMatch::Missing,
             [paragraph] => ParaIdMatch::Unique(paragraph),
@@ -115,62 +122,72 @@ impl DocxIndex {
     }
 
     pub(super) fn fresh_para_ids(&self) -> FreshParaIds {
-        FreshParaIds {
-            used: self.para_ids.keys().copied().collect(),
-            next: 1,
-        }
+        let mut used: Vec<u32> = self.para_ids.iter().map(|&(id, _)| id).collect();
+        used.dedup();
+        FreshParaIds { used, next: 1 }
     }
 
     /// Returns each `w14:paraId` that two or more paragraphs have, in
     /// ascending order.
     pub fn duplicate_para_ids(&self) -> Vec<u32> {
-        self.para_ids
-            .iter()
-            .filter(|(_, paragraphs)| paragraphs.len() > 1)
-            .map(|(&para_id, _)| para_id)
-            .collect()
+        let mut out = Vec::new();
+        for pair in self.para_ids.windows(2) {
+            if pair[0].0 == pair[1].0 && out.last() != Some(&pair[0].0) {
+                out.push(pair[0].0);
+            }
+        }
+        out
     }
 }
 
 pub(super) struct FreshParaIds {
-    used: BTreeSet<u32>,
+    used: Vec<u32>,
     next: u32,
 }
 
 impl FreshParaIds {
-    pub(super) fn take(&mut self, part: &str) -> Result<u32, DocxEditError> {
+    pub(super) fn take(&mut self, part: &str) -> EditResult<u32> {
         while self.next <= MAX_PARA_ID {
             let id = self.next;
             self.next += 1;
-            if self.used.insert(id) {
+            if self.used.binary_search(&id).is_err() {
                 return Ok(id);
             }
         }
-        Err(DocxEditError::verify(
+        Err(DocxEditError::verify_cold(
             Some(part),
-            "the package has no free w14:paraId",
+            crate::cold::VER_NO_FREE_PARA_ID,
         ))
     }
 }
 
 pub(super) struct FreshIds {
-    used: BTreeSet<u32>,
+    used: Vec<u32>,
+    start: u32,
     next: u32,
     wrapped: bool,
 }
 
 impl FreshIds {
-    pub(super) fn take(&mut self) -> Result<u32, DocxEditError> {
+    pub(super) fn take(&mut self) -> EditResult<u32> {
         loop {
-            while self.next <= MAX_ANNOTATION_ID {
+            let limit = if self.wrapped {
+                self.start
+            } else {
+                MAX_ANNOTATION_ID.saturating_add(1)
+            };
+            while self.next < limit {
                 let id = self.next;
                 self.next += 1;
-                if self.used.insert(id) {
+                if !self.wrapped || self.used.binary_search(&id).is_err() {
                     return Ok(id);
                 }
             }
             if self.wrapped {
-                return Err(DocxEditError::verify(None, "the package has no free w:id"));
+                return Err(DocxEditError::verify_cold(
+                    None,
+                    crate::cold::VER_NO_FREE_ID,
+                ));
             }
             self.wrapped = true;
             self.next = 0;
@@ -192,7 +209,9 @@ pub fn index_docx(
     source_id: &str,
     limits: ArchiveLimits,
 ) -> Result<DocxIndex, DocxEditError> {
-    Package::open(bytes, source_id, limits).map(|package| package.index)
+    Package::open(bytes, source_id, limits)
+        .map(|package| package.index)
+        .map_err(|err| *err)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -244,9 +263,9 @@ impl<'a> Package<'a> {
         bytes: &'a [u8],
         source_id: &str,
         limits: ArchiveLimits,
-    ) -> Result<Self, DocxEditError> {
+    ) -> EditResult<Self> {
         let first =
-            block_locator(source_id, None, NonZeroU32::MIN).map_err(DocxEditError::SourceId)?;
+            block_locator(source_id, None, NonZeroU32::MIN).map_err(DocxEditError::source_id)?;
         let source_loc = PlainPath::new(source_id).map_or(Loc::Locator(first), Loc::Path);
         let archive = Archive::open(bytes, limits)?;
         let revision = Revision::new(
@@ -268,7 +287,7 @@ impl<'a> Package<'a> {
         Ok(package)
     }
 
-    fn text_parts(&mut self) -> Result<Vec<(PartKind, String)>, DocxEditError> {
+    fn text_parts(&mut self) -> EditResult<Vec<(PartKind, String)>> {
         let main = match self.relationships(PACKAGE_RELATIONSHIPS)? {
             None => FALLBACK_MAIN_PART.to_owned(),
             Some(relationships) => relationships
@@ -278,20 +297,18 @@ impl<'a> Package<'a> {
                 })
                 .and_then(|relationship| resolve_target("", &relationship.target))
                 .ok_or_else(|| {
-                    malformed(
+                    DocxEditError::malformed(
                         PACKAGE_RELATIONSHIPS,
                         0,
-                        "the package has no officeDocument relationship",
+                        crate::cold::get(crate::cold::VER_NO_OFFICE_REL),
                     )
                 })?,
         };
         let relationships = self
             .relationships(&rels_part_for(&main))?
             .unwrap_or_default();
-        let mut names = BTreeSet::new();
-        names.extend(self.archive.entry_names());
-        if !names.contains(main.as_str()) {
-            return Err(DocxEditError::MissingPart { part: main });
+        if !self.archive.contains(&main) {
+            return Err(DocxEditError::missing_part(&main));
         }
         let mut stories: Vec<_> = relationships
             .into_iter()
@@ -300,63 +317,65 @@ impl<'a> Package<'a> {
                 let kind = PartKind::of_relationship(&relationship.kind)?;
                 let path = resolve_target(&main, &relationship.target)?;
                 let number = part_number(&path);
-                names
-                    .contains(path.as_str())
+                self.archive
+                    .contains(&path)
                     .then_some((kind, number.is_none(), number, path))
             })
             .collect();
         stories.sort_cold();
-        let mut seen = BTreeSet::from([main.clone()]);
         let mut parts = vec![(PartKind::Document, main)];
-        parts.extend(
-            stories
-                .into_iter()
-                .filter(|(_, _, _, path)| seen.insert(path.clone()))
-                .map(|(kind, _, _, path)| (kind, path)),
-        );
+        for (kind, _, _, path) in stories {
+            if !parts.iter().any(|(_, seen)| seen == &path) {
+                parts.push((kind, path));
+            }
+        }
         Ok(parts)
     }
 
-    fn relationships(&mut self, path: &str) -> Result<Option<Vec<Relationship>>, DocxEditError> {
+    fn relationships(&mut self, path: &str) -> EditResult<Option<Vec<Relationship>>> {
         let Some(bytes) = self.archive.read(path)? else {
             return Ok(None);
         };
-        let text = std::str::from_utf8(&bytes)
-            .map_err(|error| malformed(path, error.valid_up_to(), "the bytes are not UTF-8"))?;
+        let text = std::str::from_utf8(&bytes).map_err(|error| {
+            DocxEditError::malformed(path, error.valid_up_to(), "the bytes are not UTF-8")
+        })?;
         let document = parse(text, &xml_limits(self.limits), XmlOptions::default())
-            .map_err(|error| malformed(path, 0, &error.to_string()))?;
+            .map_err(|error| DocxEditError::malformed(path, 0, &error.to_string()))?;
         Ok(Some(parse_relationships(&document)))
     }
 
-    pub(super) fn load_part(&mut self, path: &str) -> Result<usize, DocxEditError> {
+    pub(super) fn load_part(&mut self, path: &str) -> EditResult<usize> {
         match self.parts.iter().position(|part| part.path == path) {
             Some(position) => Ok(position),
             None => self.read_part(PartKind::Other, path.to_owned()),
         }
     }
 
-    pub(super) fn main_part(&self) -> Result<&PackagePart, DocxEditError> {
+    pub(super) fn main_part(&self) -> EditResult<&PackagePart> {
         self.parts
             .first()
             .filter(|part| part.kind == PartKind::Document)
-            .ok_or_else(|| DocxEditError::verify(None, "the package has no main part"))
+            .ok_or_else(|| DocxEditError::verify_cold(None, crate::cold::VER_NO_MAIN_PART))
     }
 
     pub(super) fn fresh_ids(&self) -> FreshIds {
-        let mut used = BTreeSet::new();
-        used.extend(
-            self.parts
-                .iter()
-                .flat_map(|part| part.tree.annotation_ids.iter().copied()),
-        );
+        let mut used: Vec<u32> = self
+            .parts
+            .iter()
+            .flat_map(|part| part.tree.annotation_ids.iter().copied())
+            .collect();
+        used.sort_cold();
+        used.dedup();
+        let start = used.last().map_or(0, |last| last.saturating_add(1));
         FreshIds {
-            next: used.last().map_or(0, |last| last.saturating_add(1)),
+            start,
+            next: start,
             used,
             wrapped: false,
         }
     }
 
-    pub(super) fn read_entry(&mut self, path: &str) -> Result<Option<Vec<u8>>, DocxEditError> {
+    pub(super) fn read_entry(&mut self, path: &str) -> EditResult<Option<Vec<u8>>> {
         Ok(self.archive.read(path)?)
     }
 
@@ -371,11 +390,11 @@ impl<'a> Package<'a> {
             .unwrap_or_default()
     }
 
-    fn read_part(&mut self, kind: PartKind, path: String) -> Result<usize, DocxEditError> {
+    fn read_part(&mut self, kind: PartKind, path: String) -> EditResult<usize> {
         let bytes = self
             .archive
             .read(&path)?
-            .ok_or_else(|| DocxEditError::MissingPart { part: path.clone() })?;
+            .ok_or_else(|| DocxEditError::missing_part(&path))?;
         let (tree, paragraphs) = index_part(&self.index.revision.source_id, &path, kind, &bytes)?;
         let paragraphs = self.index.push_part(paragraphs);
         self.parts.push(PackagePart {
@@ -413,9 +432,9 @@ pub(super) fn index_part(
     path: &str,
     kind: PartKind,
     bytes: &[u8],
-) -> Result<(PartTree, Vec<DocxParagraph>), DocxEditError> {
-    let tree =
-        scan_part(bytes).map_err(|ScanError { offset, detail }| malformed(path, offset, detail))?;
+) -> EditResult<(PartTree, Vec<DocxParagraph>)> {
+    let tree = scan_part(bytes)
+        .map_err(|ScanError { offset, detail }| DocxEditError::malformed(path, offset, detail))?;
     let nodes: Vec<_> = tree.paragraphs().collect();
     let ranges: Vec<_> = nodes.iter().map(|node| node.range.clone()).collect();
     let mut paragraphs = Vec::with_capacity(nodes.len());
@@ -431,7 +450,11 @@ pub(super) fn index_part(
                 .ok()
                 .and_then(NonZeroU32::new)
                 .ok_or_else(|| {
-                    malformed(path, node.range.start, "the part has too many paragraphs")
+                    DocxEditError::malformed(
+                        path,
+                        node.range.start,
+                        crate::cold::get(crate::cold::VER_TOO_MANY_PARAS),
+                    )
                 })?;
             let text = runs.text(at).to_owned();
             paragraphs.push(DocxParagraph {
@@ -446,7 +469,7 @@ pub(super) fn index_part(
                     (kind != PartKind::Document).then_some(path),
                     block_number,
                 )
-                .map_err(DocxEditError::SourceId)?,
+                .map_err(DocxEditError::source_id)?,
             });
         }
     }
@@ -460,16 +483,8 @@ pub(super) fn block_locator(
 ) -> Result<Locator, LocatorError> {
     let path = match part {
         None => source_id.to_owned(),
-        Some(part) => format!("{source_id}/{part}"),
+        Some(part) => concat_parts(&[source_id, "/", part]),
     };
     let block = BlockNo::new(block.get()).ok_or(LocatorError::EmptyPart)?;
     Locator::new(path, Part::DocBlock { block })
-}
-
-fn malformed(part: &str, offset: usize, detail: &str) -> DocxEditError {
-    DocxEditError::MalformedPart {
-        part: part.to_owned(),
-        offset,
-        detail: detail.to_owned(),
-    }
 }

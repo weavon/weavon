@@ -11,13 +11,13 @@ mod slice;
 mod spans;
 mod text;
 
-pub use links::{CiteGroup, autolink_len, bare_email_len, is_email};
+pub use links::{CiteGroup, is_ascii_unicode_whitespace};
 pub use text::trim_inlines;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use text::unescape;
 pub use text::{
-    AbbreviationEnds, decode_entities, decode_entities_cow, entity_at, is_comment_block,
-    is_one_comment, merge, normalize, raw_content, unescape_cow,
+    AbbreviationEnds, abbrev_tail, decode_entities, decode_entities_cow, entity_at,
+    is_comment_block, is_one_comment, merge, normalize, raw_content, unescape_cow,
 };
 use text::{SPECIAL_BYTE, drain_merged, join_in_place};
 use weavon_ast::slicing::SliceExt as _;
@@ -197,7 +197,7 @@ pub struct MathSpan {
     /// trailing spaces.
     after_comment: bool,
     /// The position after the closing dollars.
-    end: usize,
+    pub end: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -212,6 +212,32 @@ pub fn is_alnum(c: Option<char>) -> bool {
 
 pub fn is_space(c: Option<char>) -> bool {
     matches!(c, Some(' ' | '\t' | '\n') | None)
+}
+
+#[inline]
+fn inner_may_have_abbrev(xs: &[Inline], ends: &AbbreviationEnds) -> bool {
+    let only_dot = ends.is_only_dot();
+    let len = xs.len();
+    for (idx, item) in xs.iter().enumerate() {
+        match item {
+            Inline::Emph(_)
+            | Inline::Strong(_)
+            | Inline::Strikeout(_)
+            | Inline::Superscript(_)
+            | Inline::Subscript(_)
+            | Inline::Quoted(..) => return true,
+            Inline::Str(s)
+                if idx + 1 < len
+                    && (!only_dot
+                        || (s.as_bytes().last() == Some(&b'.')
+                            && ends.contains(abbrev_tail(s)))) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 impl<'p, 's> Inl<'p, 's> {
@@ -398,25 +424,27 @@ impl<'s> Inl<'_, 's> {
             && !self.ext(Extension::EastAsianLineBreaks);
         let mut prev_kind = 0u8; // 0 = other, 1 = Str, 2 = ws
         let mut needs_join = false;
-        let mut maybe_abbrev = false;
+        let mut maybe_abbrev = smart && !allow_fast;
         while self.i < self.s.hi && self.p.can_read() {
             let hi = self.s.hi;
             if allow_fast {
                 let seq_table = &self.p.seq_table;
-                let b = bytes.copy_at(self.i);
+                let b = bytes[self.i];
                 let cls = seq_table[usize::from(b)];
                 if cls == 0 || (cls == 1 && Self::is_plain_lookahead(bytes, self.i, hi, look_flags))
                 {
                     let start = self.i;
                     let mut k = start + 1;
                     loop {
-                        while k < hi && seq_table[usize::from(bytes.copy_at(k))] == 0 {
+                        let mut c = 0u8;
+                        while k < hi {
+                            c = seq_table[usize::from(bytes[k])];
+                            if c != 0 {
+                                break;
+                            }
                             k += 1;
                         }
-                        if k < hi
-                            && seq_table[usize::from(bytes[k])] == 1
-                            && Self::is_plain_lookahead(bytes, k, hi, look_flags)
-                        {
+                        if k < hi && c == 1 && Self::is_plain_lookahead(bytes, k, hi, look_flags) {
                             k += 1;
                             continue;
                         }
@@ -430,13 +458,18 @@ impl<'s> Inl<'_, 's> {
                     {
                         prev.push_str(slice);
                     } else {
-                        out.push(Inline::Str(weavon_core::shared::text_from(slice)));
+                        out.push(Inline::Str(Text::new(slice)));
                         prev_kind = 1;
                     }
-                    if smart {
-                        let last_b = bytes.copy_at(k - 1);
+                    if smart && !maybe_abbrev {
+                        let last_b = bytes[k - 1];
                         if only_dot {
-                            if last_b == b'.' && k < hi && matches!(bytes[k], b' ' | b'\t') {
+                            if last_b == b'.'
+                                && k < hi
+                                && matches!(bytes[k], b' ' | b'\t')
+                                && let Some(Inline::Str(s)) = out.last()
+                                && self.p.abbreviation_ends.contains(abbrev_tail(s))
+                            {
                                 maybe_abbrev = true;
                             }
                         } else if self.p.abbreviation_ends.may_end_ascii(last_b) {
@@ -444,7 +477,7 @@ impl<'s> Inl<'_, 's> {
                         }
                     }
                     if k + 1 < hi {
-                        let sep = bytes.copy_at(k);
+                        let sep = bytes[k];
                         if sep == b' ' && !matches!(bytes[k + 1], b' ' | b'\t' | b'\n') {
                             self.i = k + 1;
                             crate::step(1);
@@ -505,18 +538,27 @@ impl<'s> Inl<'_, 's> {
                         if s.is_empty() {
                             needs_join = true;
                         }
-                        if smart {
-                            maybe_abbrev = true;
+                        if smart && !maybe_abbrev {
+                            if only_dot {
+                                if s.as_bytes().last() == Some(&b'.')
+                                    && self.p.abbreviation_ends.contains(abbrev_tail(s))
+                                {
+                                    maybe_abbrev = true;
+                                }
+                            } else {
+                                maybe_abbrev = true;
+                            }
                         }
                     }
-                    Inline::Emph(_)
-                    | Inline::Strong(_)
-                    | Inline::Underline(_)
-                    | Inline::Strikeout(_)
-                    | Inline::Superscript(_)
-                    | Inline::Subscript(_)
-                    | Inline::Quoted(..)
-                        if smart =>
+                    Inline::Emph(inner)
+                    | Inline::Strong(inner)
+                    | Inline::Strikeout(inner)
+                    | Inline::Superscript(inner)
+                    | Inline::Subscript(inner)
+                    | Inline::Quoted(_, inner)
+                        if smart
+                            && !maybe_abbrev
+                            && inner_may_have_abbrev(inner, &self.p.abbreviation_ends) =>
                     {
                         maybe_abbrev = true;
                     }
@@ -529,6 +571,8 @@ impl<'s> Inl<'_, 's> {
                     maybe_abbrev = true;
                 }
                 prev_kind = 0;
+            } else if smart && !maybe_abbrev && !only_dot {
+                maybe_abbrev = true;
             }
         }
         (out, needs_join, maybe_abbrev)
@@ -741,7 +785,7 @@ impl<'s> Inl<'_, 's> {
                 }
                 self.i = k;
                 crate::step(1 + (k - start));
-                self.buf.push(Inline::Str(weavon_core::shared::text_from(
+                self.buf.push(Inline::Str(Text::new(
                     self.s.all.get(start..k).unwrap_or(""),
                 )));
                 return;
@@ -796,7 +840,7 @@ impl<'s> Inl<'_, 's> {
             }
             '^' => (self.p.cold.inline_caret)(self, out),
             '~' => (self.p.cold.inline_tilde)(self, out),
-            '<' => self.angle(out),
+            '<' => (self.p.cold.inline_angle)(self, out),
             '$' if self.ext(Extension::TexMathDollars) => self.dollar_math(out),
             '&' => (self.p.cold.inline_entity)(self, out),
             '@' if self.ext(Extension::Citations) || self.ext(Extension::ExampleLists) => {

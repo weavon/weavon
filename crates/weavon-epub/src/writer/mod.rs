@@ -14,6 +14,7 @@ mod values;
 use std::collections::{HashMap, HashSet};
 
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_archive::media::image_size_and_mime;
 use weavon_archive::zip::ArchiveWriter;
 use weavon_ast::{Block, Meta, Pandoc};
@@ -621,7 +622,7 @@ impl Pages<'_> {
                 self.styles
                     .iter()
                     .map(|style| Val::text(weavon_data::concat2(&*prefix, &(style.href))))
-                    .collect(),
+                    .gather(),
             ),
         );
         fields

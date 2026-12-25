@@ -1,15 +1,14 @@
-use std::collections::VecDeque;
-
 use weavon_ast::Inline;
 
 use super::super::formatting::is_space;
 use super::children;
+use super::deque::Deque;
 use super::layers::{Edge, Layers};
 
 #[derive(Debug, Default)]
 #[cfg_attr(test, derive(Clone))]
 pub(in super::super) struct Parts {
-    pub(super) list: VecDeque<Part>,
+    pub(super) list: Deque<Part>,
     pub(super) depth_bound: usize,
 }
 
@@ -51,15 +50,18 @@ impl From<Chain> for Parts {
     fn from(chain: Chain) -> Self {
         Parts {
             depth_bound: chain.depth(),
-            list: VecDeque::from([Part::Chain(chain)]),
+            list: Deque::from_one(Part::Chain(chain)),
         }
     }
 }
 
 impl Parts {
     pub(in super::super) fn plain(inlines: Vec<Inline>, depth_bound: usize) -> Self {
-        let part = (!inlines.is_empty()).then_some(Part::Plain(inlines));
-        let list = part.into_iter().collect();
+        let list = if inlines.is_empty() {
+            Deque::default()
+        } else {
+            Deque::from_one(Part::Plain(inlines))
+        };
         Parts { list, depth_bound }
     }
 
@@ -89,27 +91,30 @@ impl Parts {
     pub(in super::super) fn extend(&mut self, mut parts: Parts) {
         self.depth_bound = self.depth_bound.max(parts.depth_bound);
         if self.list.len() < parts.list.len() {
-            for part in self.list.drain(..).rev() {
-                parts.list.push_front(part);
-            }
+            let own = std::mem::take(&mut self.list);
+            parts.list.prepend(own);
             self.list = parts.list;
         } else {
-            self.list.append(&mut parts.list);
+            self.list.append(parts.list);
         }
     }
 
     pub(super) fn pop_chain(&mut self, edge: Edge) -> Option<Chain> {
+        let is_chain = match edge {
+            Edge::Start => matches!(self.list.front(), Some(Part::Chain(_))),
+            Edge::End => matches!(self.list.back(), Some(Part::Chain(_))),
+        };
+        if !is_chain {
+            return None;
+        }
         let part = match edge {
             Edge::Start => self.list.pop_front(),
             Edge::End => self.list.pop_back(),
         };
-        match (part, edge) {
-            (Some(Part::Chain(chain)), _) => return Some(chain),
-            (Some(plain), Edge::Start) => self.list.push_front(plain),
-            (Some(plain), Edge::End) => self.list.push_back(plain),
-            (None, _) => {}
+        match part {
+            Some(Part::Chain(chain)) => Some(chain),
+            _ => None,
         }
-        None
     }
 
     pub(super) fn has_space(&self, edge: Edge) -> bool {
@@ -123,7 +128,6 @@ impl Parts {
 
     pub(super) fn is_all_spaces(&self) -> bool {
         self.list
-            .iter()
             .all(|part| matches!(part, Part::Plain(inlines) if inlines.iter().all(is_space)))
     }
 
@@ -152,7 +156,7 @@ impl Parts {
 
     pub(in super::super) fn into_inlines(self) -> Vec<Inline> {
         let mut out = Vec::new();
-        for part in self.list {
+        for part in self.list.into_vec() {
             match part {
                 Part::Plain(inlines) if out.is_empty() => out = inlines,
                 Part::Plain(mut inlines) => out.append(&mut inlines),

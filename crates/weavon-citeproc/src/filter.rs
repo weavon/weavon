@@ -16,9 +16,9 @@ use crate::loader::bibliography::{
     unknown_format,
 };
 pub use crate::loader::bibliography::{collect_references, unsupported_bibliography};
-#[cfg(test)]
-use citations::{Collected, NoteLocation, parse_locator};
 use citations::{LOCATOR_NAMES, Visit, collect_citations, locator_terms, visit_citations};
+#[cfg(test)]
+use citations::{NoteLocation, Place, parse_locator};
 pub use citations::{PageLabel, biblatex_page_label};
 use notes::{MoveNotes, clean_quotes, note_citation};
 
@@ -180,7 +180,7 @@ fn process_citations_inner(
     };
 
     let terms = locator_terms(&locale, &LOCATOR_NAMES);
-    let collected = collect_citations(doc, &terms);
+    let (mut citations, places) = collect_citations(doc, &terms);
     let mut nocite = ris_ids;
     if let Some(value) = doc.meta.get("nocite") {
         walk::query_inlines(value, |inline| {
@@ -191,7 +191,6 @@ fn process_citations_inner(
         });
     }
     let all = nocite.iter().any(|id| id == "*");
-    let mut citations: Vec<Citation> = collected.iter().map(|c| c.citation.clone()).collect();
     // A `nocite` key with no reference gives no warning (oracle).
     let known: HashSet<&str> = references.iter().map(|r| r.id.as_str()).collect();
     let nocite_items: Vec<CitationItem> = nocite
@@ -243,12 +242,12 @@ fn process_citations_inner(
         .into());
     }
     let is_note = style.options.is_note_style;
-    let mut contents = Vec::with_capacity(collected.len());
-    for (cite, rendered) in collected.iter().zip(result.citations) {
+    let mut contents = Vec::with_capacity(places.len());
+    for (place, rendered) in places.into_iter().zip(result.citations) {
         Context::check_deadline_at(deadline)?;
         let inlines = clean_quotes(rendered);
         let inlines = if is_note {
-            note_citation(inlines, cite, locale.language.as_ref(), max_depth)?
+            note_citation(inlines, place, locale.language.as_ref(), max_depth)?
         } else {
             inlines
         };
@@ -334,11 +333,14 @@ fn insert_bibliography(doc: &mut Pandoc, style: &Style, entries: Vec<Block>, nat
         classes.push(tf("hanging-indent"));
     }
     let mut attributes: Vec<(weavon_ast::Text, weavon_ast::Text)> = Vec::new();
-    if let Some(n) = style.options.entry_spacing {
-        attributes.push((tf("entry-spacing"), to(n.to_string())));
-    }
-    if let Some(n) = style.options.line_spacing {
-        attributes.push((tf("line-spacing"), to(n.to_string())));
+    let options = &style.options;
+    for (key, spacing) in [
+        ("entry-spacing", options.entry_spacing),
+        ("line-spacing", options.line_spacing),
+    ] {
+        if let Some(n) = spacing {
+            attributes.push((tf(key), to(n.to_string())));
+        }
     }
     let mut owners = std::collections::HashMap::new();
     let mut groups = Vec::new();
@@ -577,9 +579,8 @@ mod tests {
 
     #[test]
     fn author_in_text_in_a_note_uses_a_comma_between_nonempty_parts() {
-        let cite = Collected {
-            citation: Citation::default(),
-            note_location: NoteLocation::Inside,
+        let place = Place {
+            location: NoteLocation::Inside,
             author_in_text: true,
         };
         let note = |inlines| Inline::span(Attr::new("", vec!["csl-note".into()], vec![]), inlines);
@@ -596,7 +597,7 @@ mod tests {
                 vec![author, Inline::Str(",".into()), Inline::Space, title],
             ),
         ] {
-            assert_eq!(note_citation(input, &cite, None, 100).ok(), Some(expected));
+            assert_eq!(note_citation(input, place, None, 100).ok(), Some(expected));
         }
     }
 

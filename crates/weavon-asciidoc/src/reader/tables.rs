@@ -543,13 +543,22 @@ fn column_style(spec: &str) -> Option<char> {
 }
 
 fn alignment(spec: &str) -> Option<Alignment> {
-    let rest = spec.rsplit_once(['+', '*']).map_or(spec, |(_, rest)| rest);
-    rest.split('.').next().and_then(|text| {
-        text.chars().find_map(|ch| match ch {
-            '<' => Some(Alignment::AlignLeft),
-            '>' => Some(Alignment::AlignRight),
-            '^' => Some(Alignment::AlignCenter),
-            _ => None,
-        })
-    })
+    if spec.is_empty() {
+        return None;
+    }
+    let bytes = spec.as_bytes();
+    let start = bytes
+        .iter()
+        .rposition(|&b| b == b'+' || b == b'*')
+        .map_or(0, |pos| pos + 1);
+    for &b in &bytes[start..] {
+        match b {
+            b'.' => break,
+            b'<' => return Some(Alignment::AlignLeft),
+            b'>' => return Some(Alignment::AlignRight),
+            b'^' => return Some(Alignment::AlignCenter),
+            _ => {}
+        }
+    }
+    None
 }

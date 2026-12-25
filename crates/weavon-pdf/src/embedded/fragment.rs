@@ -15,7 +15,7 @@ pub(super) fn compile_page(
     let pdf = compile_fragment(context, preamble, source)?;
     let limit = usize::try_from(context.limits.max_resource_size).unwrap_or(usize::MAX);
     import_first_page(&pdf, MAX_FRAGMENT_OBJECTS, limit)
-        .map_err(|reason| weavon_ast::join_text!("the fragment PDF does not import: ", reason))
+        .map_err(|reason| say!("the fragment PDF does not import: {}", reason))
 }
 
 /// The programs that compile a fragment, in order.
@@ -34,7 +34,7 @@ fn compile_fragment(
 ) -> Result<Vec<u8>, String> {
     let host = context.host();
     if host.is_sandboxed() {
-        return Err("the sandbox does not permit external programs".into());
+        return Err(cold!("the sandbox does not permit external programs").into());
     }
     let parent: Text = ["TMPDIR", "TEMP", "TMP"]
         .iter()
@@ -45,7 +45,7 @@ fn compile_fragment(
         .unwrap_or_else(|| text_from("/tmp"));
     let dir = host
         .create_temporary_directory(&parent, "weavon-fragment")
-        .map_err(|error| weavon_ast::join_text!("no temporary directory: ", error))?;
+        .map_err(|error| say!("no temporary directory: {}", error))?;
     let mut packages = String::new();
     if source.contains("tikz") || source.contains("pgfplots") || source.contains("\\begin{axis}") {
         packages.push_str("\\usepackage{tikz}\n");
@@ -63,9 +63,10 @@ fn compile_fragment(
     let host = context.host();
     let result = (|| {
         host.write_file(&tex_path, document.as_bytes())
-            .map_err(|error| weavon_ast::join_text!("cannot write the fragment: ", error))?;
-        let tex_arguments =
-            text_words("-no-shell-escape -interaction=nonstopmode -halt-on-error fragment.tex");
+            .map_err(|error| say!("cannot write the fragment: {}", error))?;
+        let tex_arguments = text_words(cold!(
+            "-no-shell-escape -interaction=nonstopmode -halt-on-error fragment.tex"
+        ));
         let environment: [(Text, Option<Text>); 3] = [
             (text_from("openin_any"), Some(text_from("p"))),
             (text_from("openout_any"), Some(text_from("p"))),
@@ -86,9 +87,7 @@ fn compile_fragment(
                 Ok(output) if output.exit_code == 0 => {
                     return host
                         .read_file_limited(&pdf_path, usize::try_from(limit).unwrap_or(usize::MAX))
-                        .map_err(|error| {
-                            weavon_ast::join_text!(program, " wrote no PDF: ", error)
-                        });
+                        .map_err(|error| say!("{} wrote no PDF: {}", program, error));
                 }
                 Ok(output) => {
                     let log = String::from_utf8_lossy(&output.stdout);
@@ -97,12 +96,12 @@ fn compile_fragment(
                         .lines()
                         .chain(err_log.lines())
                         .find(|line| line.starts_with('!') || line.starts_with("error:"))
-                        .unwrap_or("the compilation failed");
+                        .unwrap_or_else(|| cold!("the compilation failed"));
                     reasons.push(weavon_ast::join_text!(program, ": ", line));
                     break;
                 }
                 Err(error) if error.kind() == ErrorKind::NotFound => {
-                    reasons.push(weavon_ast::join_text!(program, " is not installed"));
+                    reasons.push(say!("{} is not installed", program));
                 }
                 Err(error) => {
                     let error = error.to_string();

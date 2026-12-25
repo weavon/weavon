@@ -15,85 +15,55 @@ impl<'a> Read<'a, '_> {
         nodes: &'a [Node],
         depth: usize,
     ) -> Result<Vec<Inline>> {
-        struct Frame<'a> {
-            nodes: std::slice::Iter<'a, Node>,
-            wrap: Option<fn(Vec<Inline>) -> Inline>,
-            out: Vec<Inline>,
-            depth: usize,
-            element: Option<&'a Element>,
-            last: Option<(NodeKind, SourceSpan)>,
-        }
         let in_link = std::mem::take(&mut self.in_link);
-        let mut stack = vec![Frame {
-            nodes: nodes.iter(),
-            wrap: None,
-            out: Vec::new(),
-            depth,
-            element: None,
-            last: None,
-        }];
-        loop {
-            let in_link = in_link && stack.len() == 1;
-            let Some(frame) = stack.last_mut() else {
-                break;
-            };
-            match frame.nodes.next() {
-                Some(node) => {
-                    self.check(frame.depth)?;
-                    match node {
-                        Node::Text(value) if self.literal_layout => {
-                            docbook::layout_text(&mut frame.out, value);
-                        }
-                        Node::Text(value) => text(&mut frame.out, value),
-                        Node::Element(el) if self.skips_fb2_inline(el, in_link) => {}
-                        Node::Element(el) => {
-                            let depth = frame.depth + 1;
-                            if let Some(wrap) = inline_wrapper(el) {
-                                stack.push(Frame {
-                                    nodes: el.children.iter(),
-                                    wrap: Some(wrap),
-                                    out: Vec::new(),
-                                    depth,
-                                    element: Some(el),
-                                    last: None,
-                                });
-                            } else {
-                                let last = frame.last.take();
-                                self.mark_nested(last);
-                                self.inline(el, depth, &mut frame.out)?;
-                            }
-                        }
-                    }
+        self.inline_content_inner(nodes, depth, in_link)
+    }
+
+    fn inline_content_inner(
+        &mut self,
+        nodes: &'a [Node],
+        depth: usize,
+        in_link: bool,
+    ) -> Result<Vec<Inline>> {
+        let mut out = Vec::new();
+        let mut last: Option<(NodeKind, SourceSpan)> = None;
+        for node in nodes {
+            self.check(depth)?;
+            match node {
+                Node::Text(value) if self.literal_layout => {
+                    docbook::layout_text(&mut out, value);
                 }
-                None => {
-                    let Some(finished) = stack.pop() else {
-                        break;
-                    };
-                    self.mark_nested(finished.last);
-                    let Some(parent) = stack.last_mut() else {
-                        return Ok(finished.out);
-                    };
-                    if let (Some(wrap), Some(el)) = (finished.wrap, finished.element) {
-                        let before = parent.out.len();
-                        let mark = wrap(finished.out);
+                Node::Text(value) => text(&mut out, value),
+                Node::Element(el) if self.skips_fb2_inline(el, in_link) => {}
+                Node::Element(el) => {
+                    let next_depth = depth + 1;
+                    if let Some(wrap) = inline_wrapper(el) {
+                        let inner = self.inline_content_inner(&el.children, next_depth, false)?;
+                        let before = out.len();
+                        let mark = wrap(inner);
                         let kind = NodeKind::of_inline(&mark);
-                        append(&mut parent.out, [mark]);
-                        let span = self.trace.as_ref().and_then(|trace| trace.element(el));
-                        if let Some(span) = span {
-                            let joined = parent.out.len() == before;
-                            let last = parent.last.replace((kind, span));
-                            match &mut parent.last {
+                        append(&mut out, [mark]);
+                        if let Some(span) = self.trace.as_ref().and_then(|trace| trace.element(el))
+                        {
+                            let joined = out.len() == before;
+                            let prev = last.replace((kind, span));
+                            match &mut last {
                                 Some((_, mark)) if joined => {
-                                    *mark = last.map_or(span, |(_, last)| last.cover(span));
+                                    *mark = prev.map_or(span, |(_, prev)| prev.cover(span));
                                 }
-                                _ => self.mark_nested(last),
+                                _ => self.mark_nested(prev),
                             }
                         }
+                    } else {
+                        let prev = last.take();
+                        self.mark_nested(prev);
+                        self.inline(el, next_depth, &mut out)?;
                     }
                 }
             }
         }
-        Ok(Vec::new())
+        self.mark_nested(last);
+        Ok(out)
     }
 
     pub(super) fn inline(
@@ -571,7 +541,14 @@ fn docbook_literal(el: &Element) -> String {
     if !text.contains(['\r', '\n']) {
         return text.into_string();
     }
-    text.lines().map(str::trim).collect::<Vec<_>>().join(" ")
+    let mut out = String::with_capacity(text.len());
+    for (index, line) in text.lines().enumerate() {
+        if index > 0 {
+            out.push(' ');
+        }
+        out.push_str(line.trim());
+    }
+    out
 }
 
 pub(super) fn is_math(el: &Element) -> bool {

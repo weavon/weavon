@@ -111,6 +111,7 @@ def pptx() -> None:
             f"<p:txBody><a:bodyPr/><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp>"
         )
 
+    heading = '<p:ph type="title"/>'
     ids = "".join(f'<p:sldId id="{255 + n}" r:id="rId{n}"/>' for n in range(1, len(SLIDES) + 1))
     package("deck.pptx", [
         ("_rels/.rels", rels([("officeDocument", "ppt/presentation.xml")])),
@@ -119,7 +120,7 @@ def pptx() -> None:
         *(
             (
                 f"ppt/slides/slide{number}.xml",
-                f"<p:sld {ns}><p:cSld><p:spTree>{shape(title, '<p:ph type=\"title\"/>') if title else ''}"
+                f"<p:sld {ns}><p:cSld><p:spTree>{shape(title, heading) if title else ''}"
                 f"{''.join(map(shape, texts))}</p:spTree></p:cSld></p:sld>",
             )
             for number, (title, texts) in enumerate(SLIDES, 1)

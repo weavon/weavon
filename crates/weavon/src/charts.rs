@@ -2,9 +2,12 @@
 //!
 //! [`expand_charts`] replaces each code block with the class `chart` or
 //! `weavon-chart` with a crisp, pure-Rust vector SVG chart. Supported chart
-//! types are `bar`, `line`, `scatter`, and `area`, fed either from inline
+//! types are `bar` (grouped or stacked), `line`, `scatter`, `area`, `pie`,
+//! `donut`, `histogram`, and `box`, fed either from inline
 //! YAML/JSON/key-value data or from an external `.csv`, `.tsv`, `.xlsx`, or
-//! `.json` file read through the sandboxed [`weavon_core::Host`].
+//! `.json` file read through the sandboxed [`weavon_core::Host`]. Bar, line,
+//! scatter, and area charts can put series on a right-hand axis, and each
+//! type can print data labels.
 //!
 //! Malformed specifications, unsupported chart types, or blocked external
 //! sources emit a `W_CHART_UNSUPPORTED` warning and leave the code block intact.
@@ -38,6 +41,23 @@ pub(crate) enum ChartKind {
     Line,
     Scatter,
     Area,
+    Pie,
+    Histogram,
+    Box,
+}
+
+impl ChartKind {
+    pub(crate) fn categorical(self) -> bool {
+        matches!(self, Self::Bar | Self::Pie)
+    }
+
+    pub(crate) fn min_columns(self) -> usize {
+        if matches!(self, Self::Histogram | Self::Box) {
+            1
+        } else {
+            2
+        }
+    }
 }
 
 /// One data series of a chart.
@@ -46,6 +66,7 @@ pub(crate) struct Series {
     pub(crate) name: String,
     pub(crate) color: Option<String>,
     pub(crate) points: Vec<(f64, f64)>,
+    pub(crate) right: bool,
 }
 
 /// Fully resolved chart ready for SVG rendering.
@@ -55,10 +76,16 @@ pub(crate) struct ResolvedChart {
     pub(crate) title: Option<String>,
     pub(crate) x_label: Option<String>,
     pub(crate) y_label: Option<String>,
+    pub(crate) y2_label: Option<String>,
     pub(crate) width: f64,
     pub(crate) height: f64,
     pub(crate) show_grid: bool,
     pub(crate) show_legend: Option<bool>,
+    pub(crate) stacked: bool,
+    pub(crate) data_labels: bool,
+    /// The radius of the hole of a pie chart, as a share of its radius.
+    pub(crate) hole: f64,
+    pub(crate) bins: Option<usize>,
     pub(crate) labels: Vec<String>,
     pub(crate) series: Vec<Series>,
 }

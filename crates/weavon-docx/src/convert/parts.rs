@@ -30,7 +30,7 @@ use crate::xml::{
 mod find;
 mod rels;
 
-pub(super) use self::find::{find_blip_rids, find_in, find_txbx_content};
+pub(super) use self::find::{find_blip_rids, find_elem, find_txbx_content};
 pub(super) use self::rels::{RelRef, RelsIndex};
 
 #[derive(Clone, Copy)]
@@ -185,7 +185,7 @@ pub(super) struct NotesPart {
     ns: DocxNs,
     doc: Option<CompactDoc>,
     dense_notes: Vec<ElemId>,
-    notes: HashMap<Text, ElemId>,
+    notes: HashMap<Text, usize>,
 }
 
 impl NotesPart {
@@ -202,8 +202,18 @@ impl NotesPart {
         {
             return Some(elem_id);
         }
-        self.notes.get(id).copied()
+        self.notes.get(id).map(|&id| id as ElemId)
     }
+}
+
+#[cold]
+#[inline(never)]
+fn expand_limit_err(limit: u64, unit: &str) -> weavon_core::error::BoxError {
+    Error::Parse(
+        weavon_data::wrap_u64(crate::cold::get(crate::cold::ERR_NOTE_EXPAND), limit, unit)
+            .into_text(),
+    )
+    .into()
 }
 
 pub(super) fn load_notes_part(
@@ -242,7 +252,7 @@ pub(super) fn load_notes_part(
                 }
                 *dense_notes.at_mut(idx) = el.id();
             } else {
-                notes.insert(text_from(id), el.id());
+                notes.insert(text_from(id), el.id() as usize);
             }
         }
     }
@@ -271,12 +281,21 @@ pub(super) struct CommentsPart {
     rels: OnceCell<RelsIndex>,
     ns: DocxNs,
     doc: Option<CompactDoc>,
-    pub(super) comments: HashMap<Text, CommentDef>,
+    comment_index: HashMap<Text, usize>,
+    comment_defs: Vec<CommentDef>,
 }
 
 impl CommentsPart {
     pub(super) fn has_tables(&self) -> bool {
         self.doc.as_ref().is_some_and(|doc| doc.has_local("tbl"))
+    }
+
+    pub(super) fn get(&self, id: &str) -> Option<&CommentDef> {
+        self.comment_defs.get(*self.comment_index.get(id)?)
+    }
+
+    pub(super) fn contains(&self, id: &str) -> bool {
+        self.comment_index.contains_key(id)
     }
 }
 
@@ -295,23 +314,28 @@ pub(super) fn load_comments_part(
         return Ok(CommentsPart::default());
     };
     let ns = DocxNs::from_doc(&doc);
-    let mut comments = HashMap::new();
+    let mut comment_index = HashMap::new();
+    let mut comment_defs = Vec::new();
     for el in ns.w_children(doc.root(), "comment") {
         let Some(id) = ns.w_attr(el, "id") else {
             continue;
         };
         let author = text_from(ns.w_attr(el, "author").unwrap_or(""));
         let date = text_from(ns.w_attr(el, "date").unwrap_or(""));
-        comments.insert(
-            text_from(id),
-            CommentDef {
-                author,
-                date,
-                element: el.id(),
-            },
-        );
+        let def = CommentDef {
+            author,
+            date,
+            element: el.id(),
+        };
+        if let Some(&idx) = comment_index.get(id) {
+            comment_defs[idx] = def;
+        } else {
+            let idx = comment_defs.len();
+            comment_defs.push(def);
+            comment_index.insert(text_from(id), idx);
+        }
     }
-    if comments.is_empty() {
+    if comment_defs.is_empty() {
         return Ok(CommentsPart::default());
     }
     Ok(CommentsPart {
@@ -319,7 +343,8 @@ pub(super) fn load_comments_part(
         rels: OnceCell::new(),
         ns,
         doc: Some(doc),
-        comments,
+        comment_index,
+        comment_defs,
     })
 }
 
@@ -337,12 +362,14 @@ impl<'a, 'b> Converter<'a, 'b> {
             || !self.active_comments.is_empty()
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn nesting_error(&self) -> Error {
         Error::Parse(
-            weavon_ast::join_text!(
-                "DOCX nesting exceeded limit of ",
-                self.context.limits.max_nesting_depth,
-                " levels"
+            weavon_data::wrap_u64(
+                crate::cold::get(crate::cold::ERR_NESTING_DEPTH),
+                self.context.limits.max_nesting_depth as u64,
+                " levels",
             )
             .into_text(),
         )
@@ -351,15 +378,7 @@ impl<'a, 'b> Converter<'a, 'b> {
     pub(super) fn charge_expanded_node(&mut self) -> Result<()> {
         self.expanded_nodes_used = self.expanded_nodes_used.saturating_add(1);
         if self.expanded_nodes_used > self.max_expanded_nodes {
-            return Err(Error::Parse(
-                weavon_ast::join_text!(
-                    "DOCX note/comment expansion exceeded limit of ",
-                    self.max_expanded_nodes,
-                    " nodes"
-                )
-                .into_text(),
-            )
-            .into());
+            return Err(expand_limit_err(self.max_expanded_nodes as u64, " nodes"));
         }
         Ok(())
     }
@@ -380,15 +399,10 @@ impl<'a, 'b> Converter<'a, 'b> {
                 .expanded_text_bytes_used
                 .saturating_add(text.len() as u64);
             if self.expanded_text_bytes_used > self.max_expanded_text_bytes {
-                return Err(Error::Parse(
-                    weavon_ast::join_text!(
-                        "DOCX note/comment expansion exceeded limit of ",
-                        self.max_expanded_text_bytes,
-                        " text bytes"
-                    )
-                    .into_text(),
-                )
-                .into());
+                return Err(expand_limit_err(
+                    self.max_expanded_text_bytes,
+                    " text bytes",
+                ));
             }
         }
         Ok(())
@@ -581,7 +595,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         let Some(id) = ns.w_attr(el, "id") else {
             return Ok(None);
         };
-        let Some(comment) = self.comments.comments.get(id) else {
+        let Some(comment) = self.comments.get(id) else {
             return Ok(None);
         };
         if self.options.track_changes != TrackChanges::AllChanges {
@@ -610,7 +624,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         let id = ns.w_attr(el, "id")?;
         // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps the end of a comment that has no definition.
         (self.options.track_changes == TrackChanges::AllChanges
-            && (!self.context.compat_mode().is_native() || self.comments.comments.contains_key(id)))
+            && (!self.context.compat_mode().is_native() || self.comments.contains(id)))
         .then(|| {
             Inline::span(
                 Attr::new(
@@ -629,7 +643,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             return Ok(Vec::new());
         }
         let comments = self.comments;
-        let Some(comment) = comments.comments.get(id) else {
+        let Some(comment) = comments.get(id) else {
             return Ok(Vec::new());
         };
         let Some(doc) = comments.doc.as_ref() else {
@@ -802,7 +816,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             self.layout_unsupported(
                 weavon_ast::join_text!(scope.path, "#txbxContent-", content.id()),
                 &weavon_core::shared::stringify_blocks(&blocks),
-                "The PDF places the text box in the document flow.",
+                crate::cold::get(crate::cold::WARN_TEXT_BOX),
             );
         }
         if is_cap {
@@ -853,7 +867,11 @@ impl<'a, 'b> Converter<'a, 'b> {
             return Ok(None);
         };
         if matches!(scope.rels, PartRels::Loaded(_)) && self.context.capture_scene() {
-            self.body_images.insert(rid.to_owned(), key.clone());
+            if let Some((_, existing)) = self.body_images.iter_mut().find(|(k, _)| k == rid) {
+                *existing = key.clone();
+            } else {
+                self.body_images.push((rid.to_owned(), key.clone()));
+            }
         }
         let target = Target::new(key, title);
         Ok(Some(Inline::image(Attr::new("", vec![], kvs), alt, target)))
@@ -862,17 +880,21 @@ impl<'a, 'b> Converter<'a, 'b> {
     /// Returns the name of `part` in the media bag. `None` means that the package
     /// has no such part, or that the part is not readable.
     fn load_media(&mut self, part: String) -> Result<Option<Text>> {
-        if let Some(cached) = self.media_cache.get(&part) {
-            return Ok(cached.clone());
+        if let Some(&idx) = self.media_index.get(&part) {
+            return Ok(self.media_cache[idx].clone());
         }
         let bytes = match self.archive.read(&part) {
             Ok(Some(bytes)) => bytes,
             Ok(None) | Err(ArchiveError::Corrupt { .. }) => {
-                self.media_cache.insert(part, None);
+                let idx = self.media_cache.len();
+                self.media_cache.push(None);
+                self.media_index.insert(part, idx);
                 return Ok(None);
             }
             Err(err) => {
-                self.media_cache.insert(part, None);
+                let idx = self.media_cache.len();
+                self.media_cache.push(None);
+                self.media_index.insert(part, idx);
                 return Err(map_read_error(err).into());
             }
         };
@@ -891,7 +913,9 @@ impl<'a, 'b> Converter<'a, 'b> {
                 contents: bytes,
             },
         );
-        self.media_cache.insert(part, Some(key.clone()));
+        let idx = self.media_cache.len();
+        self.media_cache.push(Some(key.clone()));
+        self.media_index.insert(part, idx);
         Ok(Some(key))
     }
 
@@ -903,8 +927,8 @@ impl<'a, 'b> Converter<'a, 'b> {
         root: ElemRef<'_>,
         part: &str,
         limits: &XmlBudget,
-    ) -> Result<HashMap<String, Text>> {
-        let mut images = HashMap::new();
+    ) -> Result<Vec<(String, Text)>> {
+        let mut images: Vec<(String, Text)> = Vec::new();
         let mut rels = None;
         let mut stack = vec![root];
         while let Some(el) = stack.pop() {
@@ -924,7 +948,11 @@ impl<'a, 'b> Converter<'a, 'b> {
             if let Some(target) = target
                 && let Some(name) = self.load_media(target)?
             {
-                images.insert(rid.to_owned(), name);
+                if let Some((_, existing)) = images.iter_mut().find(|(k, _)| k == rid) {
+                    *existing = name;
+                } else {
+                    images.push((rid.to_owned(), name));
+                }
             }
         }
         Ok(images)

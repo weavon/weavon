@@ -160,11 +160,12 @@ impl Response {
         } else {
             "Connection: close\r\n"
         };
-        let mut head = format!(
-            "HTTP/1.1 {} {}\r\nContent-Length: {}\r\n{connection}",
-            self.status,
+        let mut head = say!(
+            "HTTP/1.1 {} {}\r\nContent-Length: {}\r\n{}",
+            &self.status.to_string(),
             self.reason(),
-            self.body.len(),
+            &self.body.len().to_string(),
+            connection
         );
         for (name, value) in &self.headers {
             // A CR or LF in a value would start a new header field. No caller

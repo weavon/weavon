@@ -3,14 +3,12 @@
 //! `tools/collation_rules.txt` holds the rules, and
 //! `tools/collation_tailorings.py` compiles them to `tailorings.tsv`.
 
-use std::sync::OnceLock;
-
-use super::{Element, Node, Table, child_key, root_table, tables};
+use super::{Element, Node, TAGS, Table, child_key};
 use weavon_ast::slicing::SliceExt as _;
 
 /// The number of the tailoring in the packed data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Tailoring(usize);
+pub struct Tailoring(pub(super) usize);
 
 impl Tailoring {
     /// The tailoring of a language, for example `es`. `collation` is the
@@ -21,12 +19,8 @@ impl Tailoring {
         region: Option<&str>,
         collation: Option<&str>,
     ) -> Option<Self> {
-        if collation.is_none() && matches!(language, "" | "en") {
-            return None;
-        }
-        let tags = tables()?.tags;
         let find = |wanted: &str| {
-            tags.lines()
+            TAGS.lines()
                 .position(|line| line.split(' ').any(|tag| tag == wanted))
                 .map(Self)
         };
@@ -37,28 +31,6 @@ impl Tailoring {
                     .or_else(|| find(&format!("{language}-u-co-{value}")))
             })
             .or_else(|| find(language))
-    }
-
-    pub(super) fn table(self) -> &'static Table {
-        static TABLES: OnceLock<Vec<OnceLock<Table>>> = OnceLock::new();
-        let cache = TABLES.get_or_init(|| {
-            let count = tables().map_or(0, |data| data.tags.lines().count());
-            vec![OnceLock::new(); count]
-        });
-        let Some(cached) = cache.get(self.0) else {
-            return root_table();
-        };
-        cached.get_or_init(|| {
-            let mut table = root_table().clone();
-            if let Some(data) = tables() {
-                #[cfg(feature = "cjk-collations")]
-                if let Some(order) = data.tags.lines().nth(self.0).and_then(han::order) {
-                    table.push_han_order(&order);
-                }
-                let _ = data.apply(self.0, &mut table);
-            }
-            table
-        })
     }
 }
 
@@ -111,31 +83,36 @@ impl Table {
 }
 
 #[cfg(feature = "cjk-collations")]
-mod han {
+pub(super) mod han {
     use weavon_ast::SortCold as _;
 
-    use super::super::{Element, Node, Table, child_key};
+    use super::super::{Element, Node, TAGS, Table, Tailoring, child_key};
 
     /// The first primary weight of the listed characters.
     const FIRST: u16 = 0xFB20;
     const _: () = assert!((FIRST as u32) + 1 < super::super::implicit::FIRST_IDEOGRAPH);
 
-    /// The characters of the order that a line of tags names.
-    pub(super) fn order(tags: &str) -> Option<String> {
-        let packed: &[u8] = match tags.strip_prefix("zh-u-co-")? {
+    /// The compressed characters of an order that lists characters.
+    pub(in crate::collate) fn packed(Tailoring(line): Tailoring) -> Option<&'static [u8]> {
+        Some(match TAGS.lines().nth(line)?.strip_prefix("zh-u-co-")? {
             "big5han" => include_bytes!(concat!(env!("OUT_DIR"), "/big5han.lzma")),
             "gb2312" => include_bytes!(concat!(env!("OUT_DIR"), "/gb2312.lzma")),
             "pinyin" => include_bytes!(concat!(env!("OUT_DIR"), "/pinyin.lzma")),
             "stroke" => include_bytes!(concat!(env!("OUT_DIR"), "/stroke.lzma")),
             "zhuyin" => include_bytes!(concat!(env!("OUT_DIR"), "/zhuyin.lzma")),
             _ => return None,
-        };
-        String::from_utf8(weavon_data::lzma_decompress_prefix(packed, usize::MAX)?).ok()
+        })
+    }
+
+    /// The characters of an order that lists characters.
+    pub(in crate::collate) fn order(tailoring: Tailoring) -> Option<String> {
+        let characters = weavon_data::lzma_decompress_prefix(packed(tailoring)?, usize::MAX)?;
+        String::from_utf8(characters).ok()
     }
 
     impl Table {
         /// Sorts the characters in their given order, before all other ideographs.
-        pub(super) fn push_han_order(&mut self, characters: &str) {
+        pub(in crate::collate) fn push_han_order(&mut self, characters: &str) {
             let mut added = Vec::new();
             for (rank, c) in (0u16..).zip(characters.chars()) {
                 let value = Some((self.elements.len() as u32, 2));

@@ -20,7 +20,7 @@ use weavon_core::{
     CaptionPosition, Context, Error, Extension, FormatId, HighlightMethod, LogMessage, WrapOption,
     WriterOptions,
 };
-use weavon_templates::Val;
+use weavon_templates::{Context as TemplateContext, Val};
 
 pub(super) fn write(
     doc: &Pandoc,
@@ -130,56 +130,47 @@ pub(super) fn write(
             }
         }
     }
-    let mut default = |key: &str, value: Val| {
-        vars.0.entry(key.into()).or_insert(value);
-    };
-    default(
+    set_default(
+        &mut vars,
         "smart",
         Val::Bool(options.extensions.contains(Extension::Smart)),
     );
-    default(
+    set_default(
+        &mut vars,
         "citations",
         Val::Bool(options.extensions.contains(Extension::Citations)),
     );
-    default("toc", Val::Bool(options.table_of_contents));
-    default("toc-depth", Val::text(options.toc_depth.to_string()));
-    default(
-        "abstract-title",
-        Val::text(writer.context.term(Term::Abstract)),
-    );
-    default("page-numbering", Val::text("1"));
+    set_default(&mut vars, "toc", Val::Bool(options.table_of_contents));
+    set_text(&mut vars, "toc-depth", &options.toc_depth.to_string());
+    let title = writer.context.term(Term::Abstract);
+    set_text(&mut vars, "abstract-title", &title);
+    set_text(&mut vars, "page-numbering", "1");
     if options.number_sections {
-        default("section-numbering", Val::text("1.1.1.1.1"));
+        set_text(&mut vars, "section-numbering", "1.1.1.1.1");
     }
     for (key, position) in [
         ("figure-caption-position", options.figure_caption_position),
         ("table-caption-position", options.table_caption_position),
     ] {
-        default(
-            key,
-            Val::text(match position {
-                CaptionPosition::CaptionAbove => "top",
-                CaptionPosition::CaptionBelow => "bottom",
-            }),
-        );
+        let position = match position {
+            CaptionPosition::CaptionAbove => "top",
+            CaptionPosition::CaptionBelow => "bottom",
+        };
+        set_text(&mut vars, key, position);
     }
     if !writer.csl.is_empty() {
-        default("csl-settings", Val::Bool(true));
+        set_default(&mut vars, "csl-settings", Val::Bool(true));
         if writer.csl.has_class("hanging-indent") {
-            default("csl-hanging-indent", Val::text("1.5em"));
+            set_text(&mut vars, "csl-hanging-indent", "1.5em");
         }
         if let Some(spacing) = writer.csl.get("entry-spacing") {
-            default(
-                "csl-entry-spacing",
-                Val::text(weavon_data::concat2(spacing, "em")),
-            );
+            let spacing = weavon_data::concat2(spacing, "em");
+            set_text(&mut vars, "csl-entry-spacing", &spacing);
         }
     }
     if let Some((style, _)) = writer.highlight {
-        default(
-            "highlighting-definitions",
-            Val::text(highlight::definitions(&style)),
-        );
+        let definitions = highlight::definitions(&style);
+        set_text(&mut vars, "highlighting-definitions", &definitions);
     }
     if let Some(MetaValue::MetaInlines(inlines)) = doc.meta.0.get("nocite") {
         let mut ids = Vec::new();
@@ -188,17 +179,25 @@ pub(super) fn write(
                 let (citations, _) = &**b;
                 for citation in citations {
                     if citation.id == "*" {
-                        default("full-bibliography", Val::Bool(true));
+                        set_default(&mut vars, "full-bibliography", Val::Bool(true));
                     } else {
                         ids.push(Val::text(citation.id.as_str()));
                     }
                 }
             }
         }
-        default("nocite-ids", Val::List(ids));
+        set_default(&mut vars, "nocite-ids", Val::List(ids));
     }
     vars.0.remove("body");
     (context.render_template_body(template, vars, body.into_tape(), width)).map_err(Into::into)
+}
+
+fn set_text(vars: &mut TemplateContext, key: &str, text: &str) {
+    set_default(vars, key, Val::text(text));
+}
+
+fn set_default(vars: &mut TemplateContext, key: &str, value: Val) {
+    vars.0.entry(key.into()).or_insert(value);
 }
 
 fn too_long() -> crate::BoxError {

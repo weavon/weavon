@@ -11,12 +11,13 @@
 
 use std::collections::HashSet;
 use std::io::{ErrorKind, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::process::Command;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use weavon_server::preview::{PreviewConfig, PreviewFormat, PreviewHandle, start_preview};
+use weavon_server::ws;
 
 fn preview() -> PreviewHandle {
     start_preview(PreviewConfig {
@@ -39,6 +40,7 @@ fn get(addr: SocketAddr, path: &str) -> String {
 }
 
 const MAX_FRAME_BYTES: u64 = 16 * 1024 * 1024;
+const MASK: [u8; 4] = [0x37, 0xFA, 0x21, 0x3D];
 
 struct Socket(TcpStream);
 
@@ -72,6 +74,24 @@ impl Socket {
     }
 
     fn any_message(&mut self) -> Value {
+        loop {
+            let (opcode, payload) = self.frame();
+            match opcode {
+                ws::TEXT => return serde_json::from_slice(&payload).unwrap(),
+                ws::PING => self.pong(&payload),
+                _ => assert_eq!(opcode, ws::PONG, "an opcode the preview does not send"),
+            }
+        }
+    }
+
+    fn pong(&mut self, payload: &[u8]) {
+        let mut frame = vec![0x80 | ws::PONG, 0x80 | u8::try_from(payload.len()).unwrap()];
+        frame.extend(MASK);
+        frame.extend(payload.iter().zip(MASK.iter().cycle()).map(|(a, b)| a ^ b));
+        self.0.write_all(&frame).unwrap();
+    }
+
+    fn frame(&mut self) -> (u8, Vec<u8>) {
         let mut head = [0; 2];
         self.0.read_exact(&mut head).unwrap();
         let extra = match head[1] & 0x7F {
@@ -89,7 +109,23 @@ impl Socket {
         assert!(len <= MAX_FRAME_BYTES, "oversized preview frame: {len}");
         let mut payload = vec![0; usize::try_from(len).unwrap()];
         self.0.read_exact(&mut payload).unwrap();
-        serde_json::from_str(std::str::from_utf8(&payload).unwrap()).unwrap()
+        (head[0] & 0x0F, payload)
+    }
+}
+
+#[test]
+fn a_client_answers_a_ping_and_waits_for_the_next_message() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = Socket(TcpStream::connect(listener.local_addr().unwrap()).unwrap());
+    let (mut server, _) = listener.accept().unwrap();
+    for payload in [&b""[..], b"ping"] {
+        ws::write_frame(&mut server, ws::PING, payload).unwrap();
+    }
+    ws::write_frame(&mut server, ws::TEXT, br#"{"type":"reload"}"#).unwrap();
+    assert_eq!(client.any_message(), json!({"type": "reload"}));
+    for payload in [&b""[..], b"ping"] {
+        let answer = ws::read_message(&mut server, 125).unwrap();
+        assert_eq!(answer, (ws::PONG, payload.to_vec()));
     }
 }
 

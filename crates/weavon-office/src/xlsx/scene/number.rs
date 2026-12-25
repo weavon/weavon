@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 
+use crate::gather::Gather as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::civil_date;
 use weavon_data::{parse_f64, parse_usize, push_u64, push_u64_padded};
@@ -334,7 +335,7 @@ impl Digits {
                 .bytes()
                 .filter(u8::is_ascii_digit)
                 .map(|digit| digit - b'0')
-                .collect(),
+                .gather(),
             point: weavon_data::parse_i32(exponent).unwrap_or(0) + 1,
         };
         new.trim();
@@ -512,7 +513,7 @@ fn slash(tokens: &[Token<'_>]) -> Option<usize> {
 fn fixed_digit(token: &Token<'_>) -> Option<u32> {
     match token {
         Token::Mark('0') => Some(0),
-        Token::Text(text) => text.parse::<u8>().ok().map(u32::from),
+        Token::Text(text) => weavon_data::parse_u32(text).filter(|&n| n <= 255),
         _ => None,
     }
 }

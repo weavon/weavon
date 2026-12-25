@@ -40,7 +40,9 @@ pub(super) fn marker(tail: &str) -> Option<(usize, String)> {
         return Some((body.len() + 2, text.into()));
     }
     let digits = !body.is_empty() && body.bytes().all(|byte| byte.is_ascii_digit());
-    let code = digits.then(|| body.parse::<u32>().ok()).flatten()?;
+    let code = digits
+        .then(|| weavon_data::parse_usize(body).and_then(|n| u32::try_from(n).ok()))
+        .flatten()?;
     let ch = match code {
         0xD800..=0xDFFF => char::REPLACEMENT_CHARACTER,
         _ => char::from_u32(code)?,

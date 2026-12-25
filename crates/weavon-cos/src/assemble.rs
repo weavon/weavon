@@ -3,7 +3,6 @@ mod tags;
 
 pub use tags::{TagSources, merge_tags};
 
-use std::collections::BTreeSet;
 use std::io::Write;
 
 use crate::doc::{CosDoc, resolve_readable};
@@ -11,13 +10,13 @@ use crate::error::{CosError, Result};
 use crate::forms::merge::acro_form;
 use crate::layers::optional_content;
 use crate::limits::CosLimits;
+use crate::map::CosSet;
 use crate::object::{Dict, ObjRef, Object};
 use crate::outline::Outline;
 use crate::output::{Layout, Trailer};
 use crate::page_range::{PageRange, PageRangeError};
 use crate::pages::{Page, PageTree};
 use crate::rewrite::{Copier, Destinations, Source, Unreadable};
-use crate::sort::insert_all;
 use crate::xref::Version;
 
 /// Writes to `out` a new file with the pages of `pages` in the order of
@@ -258,22 +257,25 @@ fn drop_omitted_annotations<'a, 's>(
     if part.picked.len() == part.tree.pages.len() {
         return Ok(());
     }
-    let picked: BTreeSet<usize> = insert_all(part.picked.iter().copied());
-    let mut kept = BTreeSet::new();
-    let mut omitted = BTreeSet::new();
+    let mut picked = vec![false; part.tree.pages.len()];
+    for &at in &part.picked {
+        if let Some(slot) = picked.get_mut(at) {
+            *slot = true;
+        }
+    }
+    let mut kept = CosSet::new();
+    let mut omitted = CosSet::new();
     for (at, page) in part.tree.pages.iter().enumerate() {
         limits.check()?;
-        let owners = if picked.contains(&at) {
-            &mut kept
-        } else {
-            &mut omitted
-        };
+        let owners = if picked[at] { &mut kept } else { &mut omitted };
         if let Some(Object::Array(annots)) = resolve_readable(part.doc, page.dict.get(b"Annots"))? {
             owners.extend(annots.iter().filter_map(Object::as_reference));
         }
     }
-    for &annot in omitted.difference(&kept) {
-        copier.drop_annotation(source, annot);
+    for &annot in omitted.iter() {
+        if !kept.contains(&annot) {
+            copier.drop_annotation(source, annot);
+        }
     }
     Ok(())
 }

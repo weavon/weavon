@@ -99,26 +99,27 @@ impl<'d> Layout<'d, '_> {
             }
             Block::CodeBlock(b) => {
                 let (attr, text) = &**b;
-                let size = self.s.font_size * 0.86;
-                let code_lh = size * 1.38;
-                let pad = FrameKind::Code {
-                    fill: CODE_FILL,
-                    border: CODE_BORDER,
-                }
-                .padding();
+                let (rule, size, code_lh) = self.code_block_metrics(attr);
+                let pad = FrameKind::CODE_PADDING;
                 let inset = (pad + 2.0).min((w - 1.0).max(0.0) / 2.0);
                 let mut inner_w = (w - 2.0 * inset).max(1.0);
+                let mut style = self.style(size);
+                style.mono = true;
+                self.apply_code_rule_text(&rule, &mut style);
                 if has_number_lines(attr) {
                     let line_count = text.split('\n').count().max(1);
                     let digits = code_line_number_digits(code_start_from(attr), line_count);
-                    let char_width = self.ts.fonts.measure(" ", Font::MONO) * size;
+                    let char_font = if rule.family.is_some() {
+                        style.font()
+                    } else {
+                        Font::MONO
+                    };
+                    let char_width = self.ts.fonts.measure(" ", char_font) * size;
                     let raw_gutter = (digits as f64 + 1.5) * char_width;
                     if raw_gutter < inner_w * 0.4 {
                         inner_w = (inner_w - raw_gutter).max(1.0);
                     }
                 }
-                let mut style = self.style(size);
-                style.mono = true;
                 let id = self.ts.intern(&style)?;
                 let mut total_lines = 0usize;
                 for raw_line in text.split('\n') {
@@ -208,12 +209,7 @@ impl<'d> Layout<'d, '_> {
             return Ok((2.0 * pad + lh + self.s.font_size * 0.3 + inner_h, para_gap));
         }
         let style = self.resolve_div_style(attr);
-        let pushed = if style.text.has_any() {
-            self.mods.push(Mod::Style(style.text.clone()));
-            1
-        } else {
-            0
-        };
+        let pushed = self.push_div_mods(attr, &style, false);
         let prev = self.push_ancestors(attr);
         let measured = self.measure_div_box(&style, children, w, depth, para_gap);
         self.pop_ancestors(prev);
@@ -229,12 +225,7 @@ impl<'d> Layout<'d, '_> {
         depth: usize,
         para_gap: f64,
     ) -> Result<(f64, f64)> {
-        let (padding, cw) = if style.has_box() {
-            let (padding, cw) = style.content_padding(w);
-            (padding, cw)
-        } else {
-            (BoxPadding::default(), w)
-        };
+        let (padding, cw) = style.content_padding(w);
         let inner_h = if style.display == Some(Display::Flex) {
             let col_gap = style.column_gap.unwrap_or(0.0).clamp(0.0, cw * 0.5);
             let row_gap = style.row_gap.unwrap_or(0.0).clamp(0.0, 144.0);

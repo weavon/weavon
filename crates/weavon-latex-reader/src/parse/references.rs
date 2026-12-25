@@ -2,31 +2,34 @@ use super::*;
 use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
-    pub(super) fn reference_command(
+    #[inline(never)]
+    pub(super) fn try_reference_command(
         &mut self,
         name: &str,
         source: &str,
         out: &mut Inlines,
-    ) -> R<()> {
-        match name {
+    ) -> R<bool> {
+        weavon_ast::match_name! { name,
             "url" => {
                 let url = self.argument_text()?;
-                let url = unescape(&self.expand_text(url)?, URL_ESCAPES);
+                let expanded = self.expand_text(url)?;
+                let url = unescape_checked(&expanded, URL_ESCAPES, self.context)?;
                 out.push(Inline::link(
                     Attr::new("", vec!["uri".into_text()], vec![]),
                     vec![Inline::Str(url.clone())],
                     Target::new(url, ""),
                 ));
-            }
+            },
             "nolinkurl" => {
-                let url = unescape(&self.argument_text()?, URL_ESCAPES);
+                let raw = self.argument_text()?;
+                let url = unescape_checked(&raw, URL_ESCAPES, self.context)?;
                 out.push(Inline::code(Attr::default(), url));
-            }
+            },
             "hyperlink" | "hypertarget" | "hyperref" => {
                 let target = if name == "hyperref" {
                     if let Some(label) = self.bracket_tokens()? {
                         self.require_link_text()?;
-                        weavon_ast::join_text!("#", self.tokens_text(&label))
+                        weavon_ast::join_text!("#", self.tokens_text_checked(&label)?)
                     } else {
                         let url = self.argument_text()?;
                         self.as_ref().require_group_arg(true, true)?;
@@ -52,77 +55,83 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 } else {
                     out.push(Inline::link(Attr::default(), text, Target::new(target, "")));
                 }
-            }
+            },
             "href" => {
                 let url = self.argument_text()?;
-                let url = unescape(&self.expand_text(url)?, URL_ESCAPES);
+                let expanded = self.expand_text(url)?;
+                let url = unescape_checked(&expanded, URL_ESCAPES, self.context)?;
                 self.require_link_text()?;
                 let text = self.argument_inlines_untrimmed()?;
                 out.push(Inline::link(Attr::default(), text, Target::new(url, "")));
-            }
-            "label" if self.raw_tex() => {
-                // Pandoc keeps the label without its star.
-                self.label_star();
-                self.unknown_inline(source, out)?;
-            }
+            },
             "label" => {
                 self.label_star();
-                let label = self.argument_text()?;
-                if let Some(float) = self.floats.last_mut() {
-                    float.label = Some(label.clone());
-                }
-                if let Some(number) = self.active_note {
-                    let mut num = Text::default();
-                    let _ = std::fmt::Write::write_fmt(&mut num, format_args!("{number}"));
-                    self.section_numbers.push((label.clone(), num));
-                }
-                out.push(Inline::span(
-                    Attr::new(label.clone(), vec![], vec![("label".into_text(), label)]),
-                    vec![],
-                ));
-            }
-            "ref" | "vref" | "eqref" | "autoref" | "cref" | "Cref" if self.raw_tex() => {
-                self.unknown_inline(source, out)?;
-            }
-            "ref" | "vref" | "eqref" | "autoref" | "cref" | "Cref" => {
-                self.has_section_refs = true;
-                let label = self.argument_text()?;
-                let kind = match name {
-                    "vref" => "ref",
-                    "autoref" | "cref" => "ref+label",
-                    "Cref" => "ref+Label",
-                    other => other,
-                };
-                let mut display = Text::with_capacity(label.len() + 2);
-                display.push('[');
-                display.push_str(&label);
-                display.push(']');
-                let mut url = Text::with_capacity(label.len() + 1);
-                url.push('#');
-                url.push_str(&label);
-                out.push(Inline::link(
-                    Attr::new(
-                        "",
+                if self.raw_tex() {
+                    self.unknown_inline(source, out)?;
+                } else {
+                    let label = self.argument_text()?;
+                    if let Some(float) = self.floats.last_mut() {
+                        float.label = Some(label.clone());
+                    }
+                    if let Some(number) = self.active_note {
+                        self.section_numbers.push((
+                            label.clone(),
+                            weavon_core::shared::text_owned(number.to_string()),
+                        ));
+                    }
+                    out.push(Inline::span(
+                        Attr::new(label.clone(), vec![], vec![("label".into_text(), label)]),
                         vec![],
-                        vec![
-                            ("reference-type".into_text(), text_from(kind)),
-                            ("reference".into_text(), label),
-                        ],
-                    ),
-                    vec![Inline::Str(display)],
-                    Target::new(url, ""),
-                ));
-            }
+                    ));
+                }
+            },
+            "ref" | "vref" | "eqref" | "autoref" | "cref" | "Cref" => {
+                if self.raw_tex() {
+                    self.unknown_inline(source, out)?;
+                } else {
+                    self.has_section_refs = true;
+                    let label = self.argument_text()?;
+                    let kind = match name {
+                        "vref" => "ref",
+                        "autoref" | "cref" => "ref+label",
+                        "Cref" => "ref+Label",
+                        other => other,
+                    };
+                    let display = weavon_ast::join_text!("[", label, "]");
+                    let url = weavon_ast::join_text!("#", label);
+                    out.push(Inline::link(
+                        Attr::new(
+                            "",
+                            vec![],
+                            vec![
+                                ("reference-type".into_text(), text_from(kind)),
+                                ("reference".into_text(), label),
+                            ],
+                        ),
+                        vec![Inline::Str(display.into())],
+                        Target::new(url, ""),
+                    ));
+                }
+            },
             "includegraphics" => {
                 self.star();
-                let options = self.bracket_tokens()?.map(|tokens| {
+                let options = if let Some(tokens) = self.bracket_tokens()? {
                     let mut keep = without_comments();
-                    tokens
-                        .iter()
-                        .filter(|tok| keep(tok))
-                        .map(|tok| self.tok_text(tok))
-                        .collect::<Text>()
-                });
+                    let mut text = Text::default();
+                    for (i, tok) in tokens.iter().enumerate() {
+                        if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1
+                            && self.context.check_deadline().is_err()
+                        {
+                            return Err(Stop::Late);
+                        }
+                        if keep(tok) {
+                            text.push_str(self.tok_text(tok));
+                        }
+                    }
+                    Some(text)
+                } else {
+                    None
+                };
                 let mut path = self.argument_text_with(false, without_comments())?;
                 if !path.is_empty()
                     && std::path::Path::new(&path).extension().is_none()
@@ -131,33 +140,32 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     for extension in [
                         "pdf", "png", "jpg", "jpeg", "mps", "jbig2", "jb2", "svg", "eps",
                     ] {
-                        let mut candidate = Text::with_capacity(path.len() + 1 + extension.len());
-                        candidate.push_str(&path);
-                        candidate.push('.');
-                        candidate.push_str(extension);
+                        let candidate = weavon_ast::join_text!(path, ".", extension);
                         if self.context.host().file_exists(&candidate) {
-                            path = candidate;
+                            path = candidate.into();
                             break;
                         }
                     }
                 }
                 let mut attr = Attr::default();
                 let mut alt = text_from("image");
-                for (key, value) in options.iter().flat_map(|text| key_value_options(text)) {
-                    weavon_ast::match_name! { key,
-                        "width" | "height" => {
-                            attr.attributes.push((text_from(key), dimension(value)))
-                        },
-                        "alt" => alt = text_from(value),
-                        _ => {}
-                    }
+                if let Some(text) = options.as_deref() {
+                    for_each_kv_option(text, Some(self.context), &mut |key, value| {
+                        weavon_ast::match_name! { key,
+                            "width" | "height" => {
+                                attr.attributes.push((text_from(key), dimension(value)))
+                            },
+                            "alt" => alt = text_from(value),
+                            _ => {}
+                        }
+                    })?;
                 }
                 let alt = vec![Inline::Str(alt)];
                 out.push(Inline::image(attr, alt, Target::new(path, "")));
-            }
-            _ => return Err(self.stuck("has no reference command handler")),
+            },
+            _ => return Ok(false),
         }
-        Ok(())
+        Ok(true)
     }
 
     pub(super) fn quoted_argument(&mut self, name: &str, out: &mut Inlines) -> R<()> {
@@ -259,7 +267,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let mut raw = Text::with_capacity(source.len() + rest.len());
         raw.push_str(source);
         raw.push_str(&rest);
-        let citations = key_group(mode, (first?, second?), &keys);
+        let citations = key_group(mode, (first?, second?), &keys, self.context)?;
         out.push(Inline::cite(
             citations,
             vec![Inline::raw_inline(Format::new("latex"), raw)],
@@ -310,7 +318,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 None => (None, None),
             };
             let keys = self.citation_keys_text()?;
-            citations.extend(key_group(CitationMode::NormalCitation, options, &keys));
+            citations.extend(key_group(
+                CitationMode::NormalCitation,
+                options,
+                &keys,
+                self.context,
+            )?);
         }
         if let Some(first) = citations.first_mut() {
             first.mode = first_mode;
@@ -527,32 +540,26 @@ pub(super) fn key_group(
     mode: CitationMode,
     options: (Option<Vec<Inline>>, Option<Vec<Inline>>),
     keys: &str,
-) -> Vec<Citation> {
+    context: &Context,
+) -> R<Vec<Citation>> {
     let (prefix, suffix) = match options {
         (Some(prefix), Some(suffix)) => (prefix, suffix),
         (Some(suffix), None) => (Vec::new(), suffix),
         _ => (Vec::new(), Vec::new()),
     };
-    let keys: Vec<Text> = keys
+    let mut out = Vec::new();
+    for (index, key) in keys
         .split(|c: char| c == ',' || c.is_whitespace())
         .filter(|key| !key.is_empty())
-        .map(Text::new)
-        .collect();
-    let count = keys.len();
-    keys.into_iter()
         .enumerate()
-        .map(|(index, id)| Citation {
-            id,
-            prefix: if index == 0 {
-                prefix.clone()
-            } else {
-                Vec::new()
-            },
-            suffix: if index + 1 == count {
-                suffix.clone()
-            } else {
-                Vec::new()
-            },
+    {
+        if index & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
+        out.push(Citation {
+            id: Text::new(key),
+            prefix: Vec::new(),
+            suffix: Vec::new(),
             mode: if index > 0 && mode == CitationMode::AuthorInText {
                 CitationMode::NormalCitation
             } else {
@@ -560,8 +567,15 @@ pub(super) fn key_group(
             },
             note_num: 0,
             hash: 0,
-        })
-        .collect()
+        });
+    }
+    if let Some(first) = out.first_mut() {
+        first.prefix = prefix;
+    }
+    if let Some(last) = out.last_mut() {
+        last.suffix = suffix;
+    }
+    Ok(out)
 }
 
 /// The section number for the text of a `\ref`, `\autoref` or `\cref` link.

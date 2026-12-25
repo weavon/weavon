@@ -70,7 +70,7 @@ impl<const BYTES: usize> BloomFilter<BYTES> {
     }
 }
 
-static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/entities.bwt"));
+static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/entities.lzma"));
 
 #[derive(Default)]
 struct EntityTable {
@@ -80,23 +80,57 @@ struct EntityTable {
 
 impl EntityTable {
     fn load() -> Option<Self> {
-        let bytes = crate::decompress_bwt(BLOB)?;
-        let text = String::from_utf8(bytes).ok()?;
-        let mut rows = Vec::new();
-        let mut iter = text.split('\0');
-        let mut offset = 0usize;
-        while let Some(name) = iter.next() {
-            if name.is_empty() && iter.next().is_none() {
-                break;
+        use weavon_ast::SortCold as _;
+
+        let bytes = crate::lzma_decompress_prefix(BLOB, usize::MAX)?;
+        let mut reader = packed::Reader(&bytes);
+        let count = reader.count()?;
+        let mut text = String::new();
+        let mut value_spans = Vec::with_capacity(count);
+        let mut prev_first = 0u32;
+        for _ in 0..count {
+            let head = reader.varint()?;
+            let has_second = (head & 1) != 0;
+            let first = prev_first.checked_add(head >> 1)?;
+            prev_first = first;
+            let start = u32::try_from(text.len()).ok()?;
+            text.push(char::from_u32(first)?);
+            if has_second {
+                text.push(reader.char()?);
             }
-            let value = iter.next()?;
-            let name_start = u32::try_from(offset).ok()?;
-            let name_end = name_start.checked_add(u32::try_from(name.len()).ok()?)?;
-            let val_start = name_end.checked_add(1)?;
-            let val_end = val_start.checked_add(u32::try_from(value.len()).ok()?)?;
-            offset = usize::try_from(val_end).ok()?.checked_add(1)?;
-            rows.push(((name_start, name_end), (val_start, val_end)));
+            let end = u32::try_from(text.len()).ok()?;
+            value_spans.push((start, end));
         }
+
+        let names_str = std::str::from_utf8(reader.0).ok()?;
+        let mut rows = Vec::with_capacity(count);
+        let mut lines = names_str.split_terminator('\n');
+        for val_span in value_spans {
+            let line = lines.next()?;
+            for entry in line.split(',') {
+                let (stem, has_legacy) = match entry.strip_prefix('+') {
+                    Some(stem) => (stem, true),
+                    None => (entry, false),
+                };
+                let start = u32::try_from(text.len()).ok()?;
+                text.push_str(stem);
+                let bare_end = u32::try_from(text.len()).ok()?;
+                text.push(';');
+                let full_end = u32::try_from(text.len()).ok()?;
+                rows.push(((start, full_end), val_span));
+                if has_legacy {
+                    rows.push(((start, bare_end), val_span));
+                }
+            }
+        }
+        if lines.next().is_some() {
+            return None;
+        }
+        rows.sort_cold_by(|&(a, _), &(b, _)| {
+            let sa = text.get(a.0 as usize..a.1 as usize).unwrap_or_default();
+            let sb = text.get(b.0 as usize..b.1 as usize).unwrap_or_default();
+            sa.cmp(sb)
+        });
         Some(Self { text, rows })
     }
 

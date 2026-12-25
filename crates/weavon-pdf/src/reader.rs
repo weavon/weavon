@@ -176,7 +176,7 @@ pub fn read_pdf_with_fallback(
             if tree.dropped_text > 0 {
                 diagnostics.push(Diagnostic::warning(
                     PAGE_TRUNCATED_DIAGNOSTIC_CODE,
-                    weavon_ast::join_text!("the structure tree has more alternate text than the reader work limit; the reader drops ", tree.dropped_text, " alternate text(s) or link target(s)"),
+                    say!("the structure tree has more alternate text than the reader work limit; the reader drops {} alternate text(s) or link target(s)", tree.dropped_text),
                 ));
             }
             let built = tags::build(&tree, &contents, cells_left, shared)?;
@@ -186,9 +186,9 @@ pub fn read_pdf_with_fallback(
             diagnostics.push(
                 Diagnostic::warning(
                     STRUCTURE_TREE_DIAGNOSTIC_CODE,
-                    weavon_ast::join_text!("the reader ignores the structure tree: ", message),
+                    say!("the reader ignores the structure tree: {}", message),
                 )
-                .with_help("The reader uses the page layout to find the blocks."),
+                .with_help(cold!("The reader uses the page layout to find the blocks.")),
             );
             None
         }
@@ -284,9 +284,10 @@ pub fn read_pdf_with_fallback(
 fn skipped_streams_warning(index: usize, count: usize) -> Diagnostic {
     Diagnostic::warning(
         STREAM_SKIPPED_DIAGNOSTIC_CODE,
-        format!(
-            "page {}: the reader skipped {count} content stream(s) that did not decode",
-            index + 1
+        say!(
+            "page {}: the reader skipped {} content stream(s) that did not decode",
+            index + 1,
+            count
         ),
     )
 }
@@ -294,9 +295,10 @@ fn skipped_streams_warning(index: usize, count: usize) -> Diagnostic {
 fn document_truncated_warning(index: usize, pages_after: usize) -> Diagnostic {
     Diagnostic::warning(
         PAGE_TRUNCATED_DIAGNOSTIC_CODE,
-        format!(
-            "page {}: the document has more content than the reader work limit; the reader keeps the text before the limit and skips the {pages_after} page(s) after it",
-            index + 1
+        say!(
+            "page {}: the document has more content than the reader work limit; the reader keeps the text before the limit and skips the {} page(s) after it",
+            index + 1,
+            pages_after
         ),
     )
 }
@@ -304,17 +306,18 @@ fn document_truncated_warning(index: usize, pages_after: usize) -> Diagnostic {
 fn cmap_truncated_warning() -> Diagnostic {
     Diagnostic::warning(
         PAGE_TRUNCATED_DIAGNOSTIC_CODE,
-        "a font CMap has more entries than the reader work limit; the reader keeps the entries before the limit, so the text of some characters can be missing",
+        cold!(
+            "a font CMap has more entries than the reader work limit; the reader keeps the entries before the limit, so the text of some characters can be missing"
+        ),
     )
 }
 
 fn page_truncated_warning(index: usize) -> Diagnostic {
     Diagnostic::warning(
         PAGE_TRUNCATED_DIAGNOSTIC_CODE,
-        weavon_ast::join_text!(
-            "page ",
-            index + 1,
-            ": the page has more content than the limit; the reader keeps the text before the limit"
+        say!(
+            "page {}: the page has more content than the limit; the reader keeps the text before the limit",
+            index + 1
         ),
     )
 }
@@ -429,10 +432,10 @@ fn scanned_page(index: usize, page: &document::Page, content: &PageContent) -> O
 fn scanned_warning(info: &PdfPageInfo) -> Diagnostic {
     Diagnostic::warning(
         SCANNED_PAGE_DIAGNOSTIC_CODE,
-        weavon_ast::join_text!("ScannedPageNeedsOcr: page ", info.page_number, " contains images with no extractable text; supply a PdfPageFallback hook for OCR"),
+        say!("ScannedPageNeedsOcr: page {} contains images with no extractable text; supply a PdfPageFallback hook for OCR", info.page_number),
     )
     .with_help(
-        "The page is possibly a scanned image. Run OCR on the file, or call read_pdf_with_fallback with a PdfPageFallback hook.",
+        cold!("The page is possibly a scanned image. Run OCR on the file, or call read_pdf_with_fallback with a PdfPageFallback hook."),
     )
 }
 

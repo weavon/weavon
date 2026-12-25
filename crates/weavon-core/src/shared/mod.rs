@@ -47,6 +47,11 @@ mod escape;
 mod fast_identifiers;
 mod flatten;
 mod fx_hash;
+#[cfg(test)]
+#[allow(
+    unreachable_pub,
+    reason = "generated reference table kept for parity tests"
+)]
 mod html_attributes;
 mod identifiers;
 mod inlines;
@@ -61,6 +66,7 @@ mod schemes;
 #[rustfmt::skip]
 mod nfc_tables;
 #[rustfmt::skip]
+#[cfg(test)]
 mod tables;
 pub mod sections;
 mod text;
@@ -79,7 +85,6 @@ pub use escape::{
 pub use fast_identifiers::{FastIdentifierSet, ascii_auto_identifier_into};
 pub use flatten::{blocks_into_inlines, blocks_to_inlines};
 pub use fx_hash::{FastHashMap, FastHashSet, FxHasher};
-pub use html_attributes::is_html5_attribute;
 pub use identifiers::{
     CommonmarkIdentifierSet, IdentifierSet, auto_identifier, commonmark_auto_identifier,
     is_haskell_alphanum, is_haskell_space,
@@ -175,4 +180,55 @@ pub fn str_from(s: &str, start: usize) -> &str {
 #[inline(never)]
 pub fn str_to(s: &str, end: usize) -> &str {
     s.get(..end).unwrap_or("")
+}
+
+static HTML5_ATTRIBUTES_FC: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/html_attrs.fc"));
+
+/// Returns `true` when HTML5 permits the attribute name without a `data-`
+/// prefix, as in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: a name of the HTML5 attribute list, or a name
+/// that starts with `data-` or `aria-` or that contains a `:`.
+pub fn is_html5_attribute(key: &str) -> bool {
+    key.starts_with("data-")
+        || key.starts_with("aria-")
+        || key.contains(':')
+        || packed::front_coded_contains(HTML5_ATTRIBUTES_FC, key, false)
+}
+
+#[cfg(test)]
+mod html_attribute_tests {
+    use super::*;
+    use packed::{fingerprint, front_coded_entries};
+
+    #[test]
+    fn front_coded_html5_attributes_match_reference() {
+        let entries = front_coded_entries(HTML5_ATTRIBUTES_FC);
+        assert_eq!(entries.len(), 219);
+        assert!(entries.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(
+            fingerprint(entries.iter().map(String::as_str)),
+            0xa53b_7e1e_6185_fc5a
+        );
+        for entry in &entries {
+            assert!(is_html5_attribute(entry), "{entry}");
+            assert!(html_attributes::is_html5_attribute(entry), "{entry}");
+        }
+        for sample in [
+            "",
+            "data-x",
+            "aria-label",
+            "xml:lang",
+            "HREF",
+            "not-an-attr",
+            "zzz",
+            "a",
+            "href",
+            "wrap",
+        ] {
+            assert_eq!(
+                is_html5_attribute(sample),
+                html_attributes::is_html5_attribute(sample),
+                "{sample}"
+            );
+        }
+    }
 }

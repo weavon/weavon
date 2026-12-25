@@ -1,14 +1,18 @@
 //! Packs the bundled syntax definitions and their lookup index.
 
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
 
+#[path = "src/tokenizer/static_prefix.rs"]
+mod static_prefix;
 #[path = "src/xml.rs"]
 mod xml;
 
+use static_prefix::static_regex_prefix_full;
 use weavon_highlight_core::token;
 
 mod syntax {
@@ -19,7 +23,10 @@ mod clean_defs;
 mod syntax_pack;
 mod xml_encode;
 
-use syntax_pack::{Packed, STREAMS, pack_syntax, put_number, put_text};
+use syntax_pack::{
+    Packed, ParsedListItem, ParsedRule, ParsedSyntax, STREAMS, parse_and_pack_syntax, put_number,
+    put_text,
+};
 
 /// The groups of the common languages. A group has zlib data, so the first use
 /// of these languages is fast. Languages with similar data are in one group.
@@ -27,7 +34,6 @@ use syntax_pack::{Packed, STREAMS, pack_syntax, put_number, put_text};
 /// time to decode.
 /// `tools/first_use.py` measures the effect of a change.
 const COMMON_GROUPS: &[&[&str]] = &[
-    // The comment definitions that many languages include.
     &["Alerts", "Comments", "Modelines", "SPDX-Comments"],
     &[
         "C",
@@ -38,28 +44,10 @@ const COMMON_GROUPS: &[&[&str]] = &[
         "DoxygenLua",
     ],
     &[
-        "Python",
-        "Rust",
-        "JSON",
-        "YAML",
-        "Bash",
-        "Go",
-        "SQL",
-        "TOML",
-        "XML",
-        "Diff",
-        "SQL (PostgreSQL)",
-        "SQL (MySQL)",
+        "Python", "Rust", "JSON", "YAML", "Bash", "Go", "TOML", "XML", "Diff", "SQL",
     ],
-    &[
-        "JavaScript",
-        "TypeScript",
-        "JavaScript React (JSX)",
-        "CSS",
-        "HTML",
-        "SCSS",
-        "SASS",
-    ],
+    &["JavaScript", "TypeScript"],
+    &["HTML", "CSS", "SCSS"],
     &[
         "Java", "C#", "Kotlin", "Swift", "Scala", "PHP/PHP", "Ruby", "Haskell",
     ],
@@ -72,12 +60,44 @@ const COMMON_GROUPS: &[&[&str]] = &[
         "Lua",
         "R Script",
         "PowerShell",
+    ],
+    &[
         "Markdown",
         "LaTeX",
+        "JavaScript React (JSX)",
+        "SASS",
+        "SQL (PostgreSQL)",
+        "SQL (MySQL)",
     ],
 ];
 
 const LZMA_GROUPS: usize = 3;
+
+const LAZY_CONTEXT_SYNTAXES: &[&str] = &[
+    "C",
+    "C++",
+    "Python",
+    "Rust",
+    "JavaScript",
+    "TypeScript",
+    "Bash",
+    "JSON",
+    "YAML",
+    "SQL",
+    "Go",
+    "Java",
+    "HTML",
+    "CSS",
+    "C#",
+    "Kotlin",
+    "Swift",
+    "Ruby",
+    "PHP/PHP",
+];
+
+fn is_lazy_context_syntax(name: &str) -> bool {
+    LAZY_CONTEXT_SYNTAXES.contains(&name)
+}
 
 fn short_name(path: &str) -> String {
     let filename = path.rsplit(['/', '\\']).next().unwrap_or(path);
@@ -109,7 +129,311 @@ struct OwnedDefinition {
     short_name: String,
     extensions: String,
     path: String,
+    parsed: ParsedSyntax,
     packed: Packed,
+}
+
+const ASCII_DIGITS_MASK: u128 = 0x03ffu128 << b'0';
+const ASCII_SPACES_MASK: u128 =
+    (1u128 << 9) | (1u128 << 10) | (1u128 << 11) | (1u128 << 12) | (1u128 << 13) | (1u128 << 32);
+const ASCII_IDENT_MASK: u128 =
+    (0x03ff_ffffu128 << b'A') | (0x03ff_ffffu128 << b'a') | (1u128 << b'_');
+
+fn keyword_list_mask(
+    defs: &[OwnedDefinition],
+    syn_idx_by_name: &HashMap<&str, usize>,
+    syn_idx: usize,
+    list_name: &str,
+    case_sensitive: bool,
+) -> Option<(u128, bool)> {
+    let list_exists = defs[syn_idx]
+        .parsed
+        .lists
+        .iter()
+        .any(|l| l.name == list_name);
+    if !list_exists {
+        return None;
+    }
+    let mut ascii = 0u128;
+    let mut non_ascii = false;
+    let mut expanded: HashSet<(usize, &str)> = HashSet::new();
+    let mut stack: Vec<(usize, &str)> = vec![(syn_idx, list_name)];
+    while let Some((cur_syn, cur_list)) = stack.pop() {
+        if !expanded.insert((cur_syn, cur_list)) {
+            continue;
+        }
+        let Some(list) = defs[cur_syn]
+            .parsed
+            .lists
+            .iter()
+            .find(|l| l.name == cur_list)
+        else {
+            continue;
+        };
+        for item in &list.items {
+            match item {
+                ParsedListItem::Word(word) => {
+                    let Some(&b0) = word.as_bytes().first() else {
+                        return Some((u128::MAX, true));
+                    };
+                    if b0 >= 128 {
+                        non_ascii = true;
+                        if !case_sensitive {
+                            ascii |= (1u128 << b'i')
+                                | (1u128 << b'I')
+                                | (1u128 << b'k')
+                                | (1u128 << b'K')
+                                | (1u128 << b's')
+                                | (1u128 << b'S');
+                        }
+                    } else if case_sensitive {
+                        ascii |= 1u128 << b0;
+                    } else {
+                        let lo = b0.to_ascii_lowercase();
+                        let hi = b0.to_ascii_uppercase();
+                        ascii |= (1u128 << lo) | (1u128 << hi);
+                        if matches!(lo, b'i' | b'k' | b's') {
+                            non_ascii = true;
+                        }
+                    }
+                }
+                ParsedListItem::Include { syntax, list } => {
+                    let target_syn = if syntax.is_empty() {
+                        cur_syn
+                    } else if let Some(&idx) = syn_idx_by_name.get(syntax.as_str()) {
+                        idx
+                    } else {
+                        continue;
+                    };
+                    stack.push((target_syn, list.as_str()));
+                }
+            }
+        }
+    }
+    Some((ascii, non_ascii))
+}
+
+fn direct_rule_mask(
+    defs: &[OwnedDefinition],
+    syn_idx_by_name: &HashMap<&str, usize>,
+    syn_idx: usize,
+    rule: &ParsedRule,
+) -> Option<(u128, bool)> {
+    let dynamic = rule.flags & 2 != 0;
+    let case_sensitive = rule.flags & 4 == 0;
+    let res = match rule.tag {
+        0 | 1 => {
+            let c = rule.chars[0]
+                .and_then(|v| u32::try_from(v).ok())
+                .and_then(char::from_u32)?;
+            if dynamic && c.is_ascii_digit() {
+                (u128::MAX, true)
+            } else if c.is_ascii() {
+                (1u128 << (c as u8), false)
+            } else {
+                (0, true)
+            }
+        }
+        2 => {
+            let s = rule.string.as_deref().unwrap_or("");
+            let mut ascii = 0u128;
+            let mut non_ascii = false;
+            for c in s.chars() {
+                if c.is_ascii() {
+                    ascii |= 1u128 << (c as u8);
+                } else {
+                    non_ascii = true;
+                }
+            }
+            (ascii, non_ascii)
+        }
+        3 => {
+            let s = rule.string.as_deref().unwrap_or("");
+            if dynamic || !case_sensitive || s.is_empty() {
+                (u128::MAX, true)
+            } else {
+                let b0 = s.as_bytes()[0];
+                if b0 < 128 {
+                    (1u128 << b0, false)
+                } else {
+                    (0, true)
+                }
+            }
+        }
+        4 => {
+            let s = rule.string.as_deref().unwrap_or("");
+            if !case_sensitive || s.is_empty() {
+                (u128::MAX, true)
+            } else {
+                let b0 = s.as_bytes()[0];
+                if b0 < 128 {
+                    (1u128 << b0, false)
+                } else {
+                    (0, true)
+                }
+            }
+        }
+        5 | 19 => {
+            let s = rule.string.as_deref().unwrap_or("");
+            if dynamic {
+                (u128::MAX, true)
+            } else if let Some((ascii, non_ascii, _)) = static_regex_prefix_full(s, case_sensitive)
+            {
+                (ascii, non_ascii)
+            } else {
+                (u128::MAX, true)
+            }
+        }
+        6 | 7 => {
+            let list = rule.list.as_deref().unwrap_or("");
+            return keyword_list_mask(defs, syn_idx_by_name, syn_idx, list, rule.tag == 6);
+        }
+        8 | 14 => {
+            let c = rule.chars[0]
+                .and_then(|v| u32::try_from(v).ok())
+                .and_then(char::from_u32)?;
+            if c.is_ascii() {
+                (1u128 << (c as u8), false)
+            } else {
+                (0, true)
+            }
+        }
+        9 => (ASCII_SPACES_MASK, false),
+        10 => (ASCII_IDENT_MASK, false),
+        11 => (ASCII_DIGITS_MASK, false),
+        12 => (ASCII_DIGITS_MASK | (1u128 << b'.'), false),
+        15 | 16 => (1u128 << b'0', false),
+        17 => (1u128 << b'\\', false),
+        18 => (1u128 << b'\'', false),
+        _ => return None,
+    };
+    Some(res)
+}
+
+fn compute_cross_start_masks(defs: &[OwnedDefinition]) -> Vec<(usize, String, u128, bool)> {
+    let syn_idx_by_name: HashMap<&str, usize> = defs
+        .iter()
+        .enumerate()
+        .map(|(i, d)| (d.name.as_str(), i))
+        .collect();
+    let ctx_idx_by_name: Vec<HashMap<&str, usize>> = defs
+        .iter()
+        .map(|d| {
+            d.parsed
+                .contexts
+                .iter()
+                .enumerate()
+                .map(|(ci, c)| (c.name.as_str(), ci))
+                .collect()
+        })
+        .collect();
+
+    let mut valid: Vec<Vec<bool>> = defs
+        .iter()
+        .map(|d| vec![true; d.parsed.contexts.len()])
+        .collect();
+    let mut masks: Vec<Vec<(u128, bool)>> = defs
+        .iter()
+        .map(|d| vec![(0u128, false); d.parsed.contexts.len()])
+        .collect();
+    let mut edges: Vec<Vec<Vec<(usize, usize)>>> = defs
+        .iter()
+        .map(|d| vec![Vec::new(); d.parsed.contexts.len()])
+        .collect();
+
+    let mut cross_refs: BTreeSet<(&str, &str)> = BTreeSet::new();
+
+    for (si, def) in defs.iter().enumerate() {
+        for (ci, ctx) in def.parsed.contexts.iter().enumerate() {
+            for rule in &ctx.rules {
+                if let Some((other, target_ctx)) = &rule.included {
+                    let target_si = if other.is_empty() {
+                        si
+                    } else if let Some(&ti) = syn_idx_by_name.get(other.as_str()) {
+                        cross_refs.insert((other.as_str(), target_ctx.as_str()));
+                        ti
+                    } else {
+                        valid[si][ci] = false;
+                        continue;
+                    };
+                    let target_ci = if target_ctx.is_empty() {
+                        if defs[target_si].parsed.contexts.is_empty() {
+                            valid[si][ci] = false;
+                            continue;
+                        }
+                        0
+                    } else if let Some(&tci) = ctx_idx_by_name[target_si].get(target_ctx.as_str()) {
+                        tci
+                    } else {
+                        valid[si][ci] = false;
+                        continue;
+                    };
+                    edges[si][ci].push((target_si, target_ci));
+                } else if let Some((a, na)) = direct_rule_mask(defs, &syn_idx_by_name, si, rule) {
+                    masks[si][ci].0 |= a;
+                    masks[si][ci].1 |= na;
+                } else {
+                    valid[si][ci] = false;
+                }
+            }
+        }
+    }
+
+    loop {
+        let mut changed = false;
+        for si in 0..defs.len() {
+            for ci in 0..defs[si].parsed.contexts.len() {
+                if !valid[si][ci] {
+                    continue;
+                }
+                let mut cur = masks[si][ci];
+                let mut ok = true;
+                for &(tsi, tci) in &edges[si][ci] {
+                    if !valid[tsi][tci] {
+                        ok = false;
+                        break;
+                    }
+                    cur.0 |= masks[tsi][tci].0;
+                    cur.1 |= masks[tsi][tci].1;
+                }
+                if !ok {
+                    valid[si][ci] = false;
+                    changed = true;
+                } else if cur != masks[si][ci] {
+                    masks[si][ci] = cur;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    let mut out = Vec::new();
+    for (syn, ctx_name) in cross_refs {
+        let Some(&si) = syn_idx_by_name.get(syn) else {
+            continue;
+        };
+        let ci = if ctx_name.is_empty() {
+            0
+        } else if let Some(&ci) = ctx_idx_by_name[si].get(ctx_name) {
+            ci
+        } else {
+            continue;
+        };
+        if !valid[si][ci] {
+            continue;
+        }
+        let (ascii, non_ascii) = masks[si][ci];
+        let keep = (!non_ascii && ascii.count_ones() <= 48) || ascii.count_ones() <= 32;
+        if !keep {
+            continue;
+        }
+        out.push((si, ctx_name.to_owned(), ascii, non_ascii));
+    }
+    out.sort_by(|a, b| (a.0, a.1.as_str()).cmp(&(b.0, b.1.as_str())));
+    out
 }
 
 /// The indexes of `keys` sorted by the lower case of the key, then by index.
@@ -230,6 +554,7 @@ fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=data/syntax-definitions.txt");
     println!("cargo:rerun-if-changed=clean_defs/java_classes.txt");
     println!("cargo:rerun-if-changed=src/xml.rs");
+    println!("cargo:rerun-if-changed=src/tokenizer/static_prefix.rs");
     println!("cargo:rerun-if-changed=../weavon-highlight-core/src/token.rs");
     println!("cargo:rerun-if-changed=syntax_pack.rs");
     println!("cargo:rerun-if-changed=xml_encode.rs");
@@ -261,29 +586,56 @@ fn main() -> io::Result<()> {
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join(";");
+        let name = root.attr("name").to_owned();
         let encoded = xml_encode::encode_xml_language(&root)
             .map_err(|error| io::Error::other(format!("{path}: {error}")))?;
+        let emit_ctx_lens = is_lazy_context_syntax(&name);
+        let (parsed, packed) = parse_and_pack_syntax(&name, &encoded, emit_ctx_lens)?;
         defs.push(OwnedDefinition {
-            name: root.attr("name").to_owned(),
+            name,
             short_name: short_name(path),
             extensions,
             path: path.to_owned(),
-            packed: pack_syntax(&encoded)?,
+            parsed,
+            packed,
         });
     }
 
     for &(language, build) in clean_defs::DEFINITIONS {
         let encoded = build().encode();
+        let emit_ctx_lens = is_lazy_context_syntax(language.name);
+        let (parsed, packed) = parse_and_pack_syntax(language.name, &encoded, emit_ctx_lens)?;
         defs.push(OwnedDefinition {
             name: language.name.to_owned(),
             short_name: language.short_name.to_owned(),
             extensions: language.extensions.join(";"),
             path: String::new(),
-            packed: pack_syntax(&encoded)?,
+            parsed,
+            packed,
         });
     }
 
     defs.sort_by(|a, b| a.name.cmp(&b.name));
+
+    let cross_masks = compute_cross_start_masks(&defs);
+    if cross_masks.len() > 64 {
+        return Err(io::Error::other("CROSS_MASK_NON_ASCII exceeds 64 entries"));
+    }
+    let mut cross_syns = String::new();
+    let mut cross_ctxs = String::new();
+    let mut cross_ascii = String::new();
+    let mut cross_non_ascii = 0u64;
+    for (i, (si, ctx, ascii, non_ascii)) in cross_masks.iter().enumerate() {
+        write!(cross_syns, "{si}, ").map_err(io::Error::other)?;
+        if i > 0 {
+            cross_ctxs.push('\0');
+        }
+        cross_ctxs.push_str(ctx);
+        write!(cross_ascii, "{ascii:#034x}u128, ").map_err(io::Error::other)?;
+        if *non_ascii {
+            cross_non_ascii |= 1u64 << i;
+        }
+    }
 
     let groups = group_definitions(&defs)?;
     let mut texts = vec![pack_index(&defs, &groups)?];
@@ -311,9 +663,15 @@ fn main() -> io::Result<()> {
 const ZLIB_GROUPS: usize = {zlib_groups};
 /// The end of each group in `syntaxes.bin` and the length of its text.
 const GROUPS: [(u32, u32); {}] = [{table}];
+const CROSS_MASK_SYN: [u8; {}] = [{cross_syns}];
+const CROSS_MASK_CTXS: &str = {cross_ctxs:?};
+const CROSS_MASK_ASCII: [u128; {}] = [{cross_ascii}];
+const CROSS_MASK_NON_ASCII: u64 = {cross_non_ascii:#018x}u64;
 ",
             defs.len(),
             texts.len(),
+            cross_masks.len(),
+            cross_masks.len(),
         ),
     )
 }

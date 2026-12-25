@@ -69,17 +69,25 @@ impl Error {
     /// The text of the lexical error for archive readers.
     pub fn message(self) -> &'static str {
         match self {
-            Self::Bang => "unknown or missed symbol in markup",
-            Self::Tag => "tag not closed: `>` not found before end of input",
-            Self::Quote(b'\'') => "attribute value not closed: `'` not found before end of input",
-            Self::Quote(_) => "attribute value not closed: `\"` not found before end of input",
-            Self::Comment => "comment not closed: `-->` not found before end of input",
-            Self::CData => "CDATA not closed: `]]>` not found before end of input",
-            Self::Pi => "processing instruction not closed: `?>` not found before end of input",
-            Self::Declaration => "XML declaration not closed: `?>` not found before end of input",
-            Self::Doctype => "DOCTYPE not closed: `>` not found before end of input",
+            Self::Bang => cold!("unknown or missed symbol in markup"),
+            Self::Tag => cold!("tag not closed: `>` not found before end of input"),
+            Self::Quote(b'\'') => {
+                cold!("attribute value not closed: `'` not found before end of input")
+            }
+            Self::Quote(_) => {
+                cold!("attribute value not closed: `\"` not found before end of input")
+            }
+            Self::Comment => cold!("comment not closed: `-->` not found before end of input"),
+            Self::CData => cold!("CDATA not closed: `]]>` not found before end of input"),
+            Self::Pi => {
+                cold!("processing instruction not closed: `?>` not found before end of input")
+            }
+            Self::Declaration => {
+                cold!("XML declaration not closed: `?>` not found before end of input")
+            }
+            Self::Doctype => cold!("DOCTYPE not closed: `>` not found before end of input"),
             Self::DoctypeName => {
-                "`<!DOCTYPE>` declaration does not contain a name of a document type"
+                cold!("`<!DOCTYPE>` declaration does not contain a name of a document type")
             }
         }
     }
@@ -546,7 +554,7 @@ impl<'a> AttributeNames<'a> {
     /// Adds a name and returns the previous offset if the name is duplicated.
     pub fn insert(&mut self, attr: &Attribute<'a>) -> Option<usize> {
         if let Some(large) = &mut self.large {
-            return large.insert(attr.name, attr.at);
+            return insert_large(large, attr);
         }
         for &(start, end) in self.small.get(..self.count).unwrap_or_default() {
             if self.raw.get(start..end) == Some(attr.name) {
@@ -556,18 +564,30 @@ impl<'a> AttributeNames<'a> {
         if let Some(slot) = self.small.get_mut(self.count) {
             *slot = (attr.at, attr.at + attr.name.len());
             self.count += 1;
-        } else {
-            let mut large = HashMap::with_capacity(self.small.len() * 2);
-            for (start, end) in self.small {
-                if let Some(k) = self.raw.get(start..end) {
-                    large.insert(k, start);
-                }
-            }
-            large.insert(attr.name, attr.at);
-            self.large = Some(large);
+            return None;
         }
+        self.insert_overflow(attr)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn insert_overflow(&mut self, attr: &Attribute<'a>) -> Option<usize> {
+        let mut large = HashMap::with_capacity(self.small.len() * 2);
+        for (start, end) in self.small {
+            if let Some(k) = self.raw.get(start..end) {
+                large.insert(k, start);
+            }
+        }
+        large.insert(attr.name, attr.at);
+        self.large = Some(large);
         None
     }
+}
+
+#[cold]
+#[inline(never)]
+fn insert_large<'a>(large: &mut HashMap<&'a str, usize>, attr: &Attribute<'a>) -> Option<usize> {
+    large.insert(attr.name, attr.at)
 }
 
 #[cfg(test)]
@@ -603,5 +623,62 @@ mod tests {
         scanner.seek(100);
         assert_eq!(scanner.position(), 4);
         assert!(matches!(scanner.read(), Ok(token) if token.kind == Kind::Eof));
+    }
+
+    #[test]
+    fn attribute_names_handles_80k_descending_names_without_quadratic_blowup() {
+        use std::fmt::Write as _;
+        use std::time::{Duration, Instant};
+
+        const COUNT: usize = 80_000;
+        let mut raw = String::with_capacity(COUNT * 13 + 64);
+        raw.push_str("article");
+        for i in 0..COUNT {
+            let _ = write!(raw, " a{:07}=\"\"", COUNT - 1 - i);
+        }
+        let dup_first_pos = raw.len() + 1;
+        raw.push_str(" a0079999=\"dup1\"");
+        let dup_last_pos = raw.len() + 1;
+        raw.push_str(" a0000000=\"dup2\"");
+
+        let started = Instant::now();
+        let mut attributes = super::Attributes::new(&raw, "article".len());
+        let mut names = super::AttributeNames::new(&raw);
+        let mut unique = 0usize;
+        let mut duplicates = Vec::new();
+        while let Some(attr) = match attributes.read() {
+            Ok(attr) => attr,
+            Err(err) => panic!("unexpected attribute error at {}", err.at),
+        } {
+            if let Some(prev) = names.insert(&attr) {
+                duplicates.push((prev, attr.at, attr.name));
+            } else {
+                unique += 1;
+            }
+        }
+        let elapsed = started.elapsed();
+
+        assert_eq!(unique, COUNT);
+        assert_eq!(duplicates.len(), 2);
+        assert_eq!(duplicates[0].1, dup_first_pos);
+        assert_eq!(duplicates[0].2, "a0079999");
+        assert!(duplicates[0].0 < dup_first_pos);
+        assert_eq!(
+            raw.get(duplicates[0].0..duplicates[0].0 + "a0079999".len()),
+            Some("a0079999")
+        );
+        assert_eq!(duplicates[1].1, dup_last_pos);
+        assert_eq!(duplicates[1].2, "a0000000");
+        assert!(duplicates[1].0 < dup_last_pos);
+        assert_eq!(
+            raw.get(duplicates[1].0..duplicates[1].0 + "a0000000".len()),
+            Some("a0000000")
+        );
+        if std::env::var_os("WEAVON_TIMING").is_some() {
+            assert!(
+                elapsed < Duration::from_millis(500),
+                "80,000 descending attribute names took {elapsed:?}"
+            );
+        }
     }
 }

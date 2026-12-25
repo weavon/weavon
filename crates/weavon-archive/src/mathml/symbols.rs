@@ -276,12 +276,21 @@ pub(super) fn escape_tex_text(s: &str) -> String {
 pub(super) fn operator(name: &str) -> Option<(u8, &'static str)> {
     static TABLE: Table = OnceLock::new();
     let value = lookup(&TABLE, crate::cold_tables::MATHML_MO, name)?;
-    Some((value.as_bytes().copy_at(0), value.at(1..)))
+    Some((value.as_bytes().copy_at(0), own_or_run(value.at(1..), name)))
 }
 
 fn tex_symbol(ch: &str) -> Option<&'static str> {
     static TABLE: Table = OnceLock::new();
-    lookup(&TABLE, crate::cold_tables::MATHML_TEX, ch)
+    lookup(&TABLE, crate::cold_tables::MATHML_TEX, ch).map(|tex| own_or_run(tex, ch))
+}
+
+/// `build.rs` empties the TeX that `ch` also has in a run of a Word equation.
+fn own_or_run(own: &'static str, ch: &str) -> &'static str {
+    if !own.is_empty() {
+        return own;
+    }
+    let tex = ch.chars().next().and_then(crate::omml_tex::char_tex);
+    tex.map_or(own, |tex| tex.run)
 }
 
 type Table = OnceLock<HashMap<&'static str, &'static str>>;
@@ -292,4 +301,31 @@ fn lookup(table: &'static Table, id: usize, key: &str) -> Option<&'static str> {
         std::iter::from_fn(|| Some((fields.next()?, fields.next()?))).collect()
     });
     table.get(key).copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tables_are_the_data_files() {
+        let rows = |text: &'static str| -> Vec<(&str, &str)> {
+            let fields: Vec<&str> = text.split('\0').collect();
+            let rows = fields.as_chunks::<2>().0;
+            rows.iter().map(|&[key, value]| (key, value)).collect()
+        };
+        let tex = rows(include_str!("../../cold_tables/mathml_tex.txt"));
+        assert!(tex.len() > 300);
+        for (key, value) in tex {
+            assert_eq!(tex_symbol(key), Some(value), "{key}");
+        }
+        let operators = rows(include_str!("../../cold_tables/mathml_mo.txt"));
+        assert!(operators.len() > 60);
+        for (key, value) in operators {
+            let (class, tex) = operator(key).expect("an operator");
+            assert_eq!((class, tex), (value.as_bytes()[0], &value[1..]), "{key}");
+        }
+        assert_eq!(tex_symbol("x"), None);
+        assert_eq!(operator("⊎"), None);
+    }
 }

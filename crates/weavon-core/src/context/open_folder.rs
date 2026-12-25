@@ -172,6 +172,11 @@ mod unix {
         }
 
         #[cfg(not(target_os = "linux"))]
+        pub(in crate::context) fn is_on_device_of(self, other: Entry) -> bool {
+            self.0.st_dev == other.0.st_dev
+        }
+
+        #[cfg(not(target_os = "linux"))]
         pub(in crate::context) fn is_unchanged_from(self, before: Entry) -> bool {
             let facts = |Entry(stat): Entry| {
                 // macOS gives the generation number only to the superuser.

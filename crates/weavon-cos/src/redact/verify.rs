@@ -1,6 +1,5 @@
 mod remaining;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use weavon_core::byte_source::ByteSource;
@@ -12,6 +11,7 @@ use crate::encoding::BaseEncoding;
 use crate::error::{CosError, Result, skip_damage};
 use crate::geometry::{Bounds, Matrix};
 use crate::limits::{CosLimits, FormWork, Limit};
+use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, Indirect, ObjRef, Object, StreamRef};
 use crate::objstm::ObjStm;
 use crate::overlay::{Data, Overlay, Stream, collect_refs};
@@ -145,7 +145,7 @@ pub fn verify_redaction(
     let mut compiled = Vec::new();
     let mut texts = Vec::new();
     let mut forms = Vec::new();
-    let mut areas: BTreeMap<usize, Vec<(usize, Bounds)>> = BTreeMap::new();
+    let mut areas: CosMap<usize, Vec<(usize, Bounds)>> = CosMap::new();
     for (index, target) in targets.iter().enumerate() {
         match target {
             RedactTarget::Text { text, .. } => {
@@ -157,8 +157,7 @@ pub fn verify_redaction(
             }
             RedactTarget::Region { page, rect } => {
                 areas
-                    .entry(*page)
-                    .or_default()
+                    .get_or_default(*page)
                     .push((index, Bounds::of_rect(*rect)));
             }
         }
@@ -206,8 +205,8 @@ pub fn verify_redaction(
             }
         }
     }
-    let leaks: Vec<RedactionLeak> = check.leaks.into_iter().collect();
-    let unchecked: Vec<ObjRef> = check.unchecked.into_iter().collect();
+    let leaks: Vec<RedactionLeak> = check.leaks.into_sorted_vec();
+    let unchecked: Vec<ObjRef> = check.unchecked.into_sorted_vec();
     Ok(RedactionReport {
         clean: leaks.is_empty() && unchecked.is_empty(),
         leaks,
@@ -218,7 +217,7 @@ pub fn verify_redaction(
 }
 
 fn needles(text: &str) -> Vec<Vec<u8>> {
-    let mut forms = BTreeSet::new();
+    let mut forms = CosSet::new();
     for case in [text.to_owned(), text.to_lowercase(), text.to_uppercase()] {
         let utf8 = case.as_bytes().to_vec();
         let pdf_doc: Option<Vec<u8>> = case
@@ -229,15 +228,18 @@ fn needles(text: &str) -> Vec<Vec<u8>> {
         let little = case.encode_utf16().flat_map(u16::to_le_bytes).collect();
         let all = [Some(utf8), pdf_doc, Some(big), Some(little)];
         for form in all.into_iter().flatten() {
-            let hex: Vec<u8> = form
-                .iter()
-                .flat_map(|byte| format!("{byte:02x}").into_bytes())
-                .collect();
+            const HEX: &[u8; 16] = b"0123456789abcdef";
+            let mut hex = Vec::with_capacity(form.len() * 2);
+            for &byte in &form {
+                hex.push(HEX[(byte >> 4) as usize]);
+                hex.push(HEX[(byte & 0x0F) as usize]);
+            }
             forms.insert(hex);
             forms.insert(form);
         }
     }
     forms
+        .into_sorted_vec()
         .into_iter()
         .map(|form| form.to_ascii_lowercase())
         .collect()
@@ -254,18 +256,18 @@ struct Check<'p> {
     patterns: &'p [Pattern],
     reader: Option<remaining::Reader<'p>>,
     texts: Vec<usize>,
-    areas: BTreeMap<usize, Vec<(usize, Bounds)>>,
-    leaks: BTreeSet<RedactionLeak>,
-    unchecked: BTreeSet<ObjRef>,
-    reachable: Option<BTreeSet<ObjRef>>,
+    areas: CosMap<usize, Vec<(usize, Bounds)>>,
+    leaks: CosSet<RedactionLeak>,
+    unchecked: CosSet<ObjRef>,
+    reachable: Option<CosSet<ObjRef>>,
     uses: Uses,
     fonts: Fonts,
     page: usize,
     earlier: bool,
-    newest: BTreeMap<ObjRef, Option<Object>>,
-    walked: BTreeSet<u64>,
+    newest: CosMap<ObjRef, Option<Object>>,
+    walked: CosSet<u64>,
     work: FormWork,
-    forms: HashMap<ObjRef, Option<Form>>,
+    forms: CosMap<ObjRef, Option<Form>>,
     shows_text: bool,
     draws_images: bool,
 }
@@ -415,19 +417,17 @@ impl Check<'_> {
         }
     }
 
-    fn reachable(&mut self, doc: &CosDoc<'_>) -> Result<&BTreeSet<ObjRef>> {
+    fn reachable(&mut self, doc: &CosDoc<'_>) -> Result<&CosSet<ObjRef>> {
         if self.reachable.is_none() {
             let overlay = Overlay::new(doc);
-            let mut found = skip_damage(overlay.reachable())?.unwrap_or_default();
-            self.uses = skip_damage(Uses::read(&overlay, &found))?.unwrap_or_default();
-            let holders: Vec<ObjRef> = found
-                .iter()
-                .filter_map(|r| match doc.xref_entry(r.num) {
-                    Some(XrefEntry::Compressed { stream, .. }) => Some(ObjRef::new(stream, 0)),
-                    _ => None,
-                })
-                .collect();
-            found.extend(holders);
+            let found_vec = skip_damage(overlay.reachable())?.unwrap_or_default();
+            self.uses = skip_damage(Uses::read(&overlay, &found_vec))?.unwrap_or_default();
+            let mut found: CosSet<ObjRef> = found_vec.iter().copied().collect();
+            for r in &found_vec {
+                if let Some(XrefEntry::Compressed { stream, .. }) = doc.xref_entry(r.num) {
+                    found.insert(ObjRef::new(stream, 0));
+                }
+            }
             self.reachable = Some(found);
         }
         Ok(self.reachable.get_or_insert_default())
@@ -459,14 +459,14 @@ impl Check<'_> {
     /// a composite font hides the text from a search of the decoded data.
     fn earlier_pages(&mut self, doc: &CosDoc<'_>) -> Result<()> {
         self.earlier = true;
-        let mut before = BTreeMap::new();
+        let mut before = CosMap::new();
         doc.earlier_revisions(|old, changed| {
             let newest = |num: u32| doc.xref_entry(num) != old.xref_entry(num);
             let mut since_newest = Closure::new(old, &newest);
             let revised = |num: u32| changed.contains(&num);
             let mut since_before = Closure::new(old, &revised);
             self.fonts = Fonts::default();
-            let mut pages = BTreeMap::new();
+            let mut pages = CosMap::new();
             let Some(tree) = skip_damage(old.pages())? else {
                 // The first part of a linearized file has no catalog.
                 if skip_damage(old.catalog())?.is_some() {
@@ -629,12 +629,12 @@ impl Check<'_> {
         }
         let place = self.shown_at(owners);
         let order = reading_order(glyphs);
+        let in_order_texts: Vec<&str> = glyphs.iter().map(|glyph| glyph.text.as_str()).collect();
+        let read_texts: Vec<&str> = order.iter().map(|&at| glyphs[at].text.as_str()).collect();
         for (index, pattern) in self.patterns.iter().enumerate() {
             let one = std::slice::from_ref(pattern);
-            let in_order =
-                !pattern::find(one, glyphs.iter().map(|glyph| glyph.text.as_str())).is_empty();
-            let read =
-                !pattern::find(one, order.iter().map(|&at| glyphs[at].text.as_str())).is_empty();
+            let in_order = !pattern::find(one, &in_order_texts).is_empty();
+            let read = !pattern::find(one, &read_texts).is_empty();
             if in_order || read {
                 self.leak(index, place);
             }
@@ -651,7 +651,7 @@ impl Check<'_> {
         stack: &mut Vec<ObjRef>,
     ) -> Result<Shown> {
         let Some((items, unused)) = skip_damage(content::parse_all(data, overlay.limits()))? else {
-            self.unchecked.extend(owners);
+            self.unchecked.extend(owners.iter().copied());
             return Ok(Shown::default());
         };
         if !stack.is_empty() {
@@ -663,7 +663,10 @@ impl Check<'_> {
         self.inline_images(&items, owners, overlay.doc())?;
         let found = walk(overlay, &items, resources, ctm, &mut self.fonts)?;
         self.shows_text |= !found.glyphs.is_empty();
-        self.draws_images |= (found.marks.values()).any(|mark| matches!(mark, Mark::Image(_)));
+        self.draws_images |= found
+            .marks
+            .iter()
+            .any(|(_, mark)| matches!(mark, Mark::Image(_)));
         if !stack.is_empty() {
             overlay
                 .limits()
@@ -671,15 +674,15 @@ impl Check<'_> {
         }
         let mut painted: Vec<Bounds> = found
             .marks
-            .values()
-            .filter_map(|mark| match mark {
+            .iter()
+            .filter_map(|(_, mark)| match mark {
                 Mark::Image(bounds) | Mark::Shading { clip: bounds } => Some(*bounds),
                 _ => None,
             })
             .collect();
         let mut out = Vec::with_capacity(found.glyphs.len());
         let mut glyphs = found.glyphs.into_iter().peekable();
-        for (&index, mark) in &found.marks {
+        for &(index, ref mark) in &found.marks {
             let Mark::Form { r, ctm, .. } = mark else {
                 continue;
             };
@@ -742,7 +745,7 @@ impl Check<'_> {
     fn operands(&mut self, items: &[Item], unused: &Unused, data: &[u8], owners: &[ObjRef]) {
         if let Some(reader) = &mut self.reader {
             if reader.content(items, unused, data).is_none() {
-                self.unchecked.extend(owners.first());
+                self.unchecked.extend(owners.first().copied());
             }
             return;
         }
@@ -766,7 +769,7 @@ impl Check<'_> {
 struct Closure<'c, 's> {
     doc: &'c CosDoc<'s>,
     changed: &'c dyn Fn(u32) -> bool,
-    found: HashMap<ObjRef, bool>,
+    found: CosMap<ObjRef, bool>,
 }
 
 impl<'c, 's> Closure<'c, 's> {
@@ -774,7 +777,7 @@ impl<'c, 's> Closure<'c, 's> {
         Closure {
             doc,
             changed,
-            found: HashMap::new(),
+            found: CosMap::new(),
         }
     }
 

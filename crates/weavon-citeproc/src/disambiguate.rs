@@ -10,12 +10,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use weavon_ast::SortCold as _;
 
-use crate::citeproc::{Citation, CitationItem, Engine};
+use crate::citeproc::{Citation, CitationItem, Engine, SortKeys};
 use crate::eval::{DisambiguationData, EvalError, NameHint, initialize_name};
 use crate::item_cache::{Analysis, DisambData, ItemCache};
 use crate::output::{self, Output, Tag};
 use crate::reference::{Name, Val};
-use crate::sort::{self, SortKeyValue};
 use crate::types::{
     GivenNameDisambiguationRule, ItemType, Position, SubsequentAuthorSubstituteRule,
 };
@@ -35,7 +34,7 @@ type States = Vec<DisambiguationData>;
 /// disambiguation.
 pub(crate) fn disambiguate_citations(
     engine: &mut Engine,
-    bib_sort_keys: &[Vec<SortKeyValue>],
+    bib_sort_keys: &SortKeys,
     citations: &[Citation],
 ) -> Result<Vec<Output>, EvalError> {
     let mut ids: Vec<String> = engine.refs.iter().map(|r| r.id.clone()).collect();
@@ -273,7 +272,7 @@ fn initials(lang: Option<&crate::lang::Lang>, name: &Name) -> Option<String> {
 struct Disambiguation<'e, 'a, 'k> {
     engine: &'e mut Engine<'a>,
     lang: Option<&'k crate::lang::Lang>,
-    bib_sort_keys: &'k [Vec<SortKeyValue>],
+    bib_sort_keys: &'k SortKeys,
     citations: &'k [Citation],
     rendered: Vec<Rendered>,
     states: States,
@@ -506,13 +505,7 @@ impl Disambiguation<'_, '_, '_> {
             }
         }
         let keys = self.bib_sort_keys;
-        let index = &self.engine.index;
-        let key_of = |id: &str| {
-            index
-                .get(id)
-                .and_then(|&i| keys.get(i))
-                .map_or(&[][..], Vec::as_slice)
-        };
+        let place = |d: &DisambData| self.engine.index.get(&d.item).copied();
         let mut companions: Vec<Group> = Vec::new();
         let mut done: Vec<&[usize]> = Vec::new();
         for (_, indices) in &membership {
@@ -527,7 +520,7 @@ impl Disambiguation<'_, '_, '_> {
                 .flatten()
                 .cloned()
                 .collect();
-            list.sort_cold_by(|a, b| sort::compare_values(key_of(&a.item), key_of(&b.item)));
+            list.sort_cold_by(|a, b| keys.compare(place(a), place(b)));
             companions.push(list);
         }
         companions.sort_cold();

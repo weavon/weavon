@@ -196,9 +196,10 @@ impl FsPackStore {
         PackIndex::verify_update(roots, None, index, signature, limits)
             .map(|checked| (checked, index))
             .map_err(|error| {
-                PackError::InvalidIndex(format!(
-                    "The kept index {} does not pass the check. {error} Delete it to trust a different root key.",
-                    self.dir.join(KEPT_INDEX).display()
+                PackError::InvalidIndex(say!(
+                    "The kept index {} does not pass the check. {} Delete it to trust a different root key.",
+                    display: self.dir.join(KEPT_INDEX).display(),
+                    error
                 ))
             })
     }
@@ -229,8 +230,9 @@ impl FsPackStore {
             && sequence == accepted.sequence
             && kept_index != index
         {
-            return Err(PackError::InvalidIndex(format!(
-                "It has the sequence {sequence} of the kept index {}, and different bytes.",
+            return Err(PackError::InvalidIndex(say!(
+                "It has the sequence {} of the kept index {}, and different bytes.",
+                display: sequence,
                 self.dir.join(KEPT_INDEX).display()
             )));
         }
@@ -345,7 +347,7 @@ impl PackStore for FsPackStore {
 fn not_a_folder() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
-        "the pack folder is a symbolic link or not a folder",
+        cold!("the pack folder is a symbolic link or not a folder"),
     )
 }
 
@@ -383,7 +385,7 @@ impl Folder {
         if !file.metadata()?.is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                weavon_ast::join_text!(file_name, ": not a regular file"),
+                say!("{}: not a regular file", file_name),
             ));
         }
         Ok(file)
@@ -420,7 +422,7 @@ impl Folder {
         if !file.metadata()?.is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                weavon_ast::join_text!(LOCK_FILE, ": not a regular file"),
+                say!("{}: not a regular file", LOCK_FILE),
             ));
         }
         Ok(Lock::take(file)?)

@@ -2,12 +2,93 @@
 //! tests the clean-room definitions (`MIT OR Apache-2.0`).
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::syntax::{
     CharSet, Context, ContextName, ContextSwitch, KeywordAttr, KeywordList, ListItem, Matcher,
-    NameMap, Re, Rule, RuleIndex, Syntax, standard_delims,
+    NameMap, Re, Rule, RuleIndex, Syntax, WordSet, standard_delims,
 };
 use crate::token::TokenType;
+
+pub(crate) struct LazyListCache {
+    case_sensitive: OnceLock<Arc<WordSet>>,
+    folded: OnceLock<Arc<WordSet>>,
+}
+
+impl LazyListCache {
+    pub(crate) fn new() -> Self {
+        Self {
+            case_sensitive: OnceLock::new(),
+            folded: OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn slot(&self, case_sensitive: bool) -> &OnceLock<Arc<WordSet>> {
+        if case_sensitive {
+            &self.case_sensitive
+        } else {
+            &self.folded
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct LazyContextStreams {
+    pub(crate) text: &'static str,
+    pub(crate) code: &'static str,
+    pub(crate) chars: &'static str,
+    pub(crate) targets: &'static str,
+}
+
+pub(crate) struct LazyContexts {
+    pub(crate) names: Box<[&'static str]>,
+    pub(crate) streams: Box<[LazyContextStreams]>,
+    pub(crate) slots: Box<[OnceLock<Option<Box<Context>>>]>,
+}
+
+impl LazyContexts {
+    #[inline]
+    pub(crate) fn find(&self, name: &str) -> Option<usize> {
+        let &first = self.names.first()?;
+        if name.is_empty() || name == first {
+            return Some(0);
+        }
+        self.names
+            .get(1..)?
+            .binary_search(&name)
+            .ok()
+            .map(|i| i + 1)
+    }
+}
+
+pub(crate) struct LazySyntax {
+    pub(crate) delims: CharSet,
+    pub(crate) list_names: Box<[&'static str]>,
+    pub(crate) list_raws: Box<[&'static str]>,
+    pub(crate) list_flags: Box<[u8]>,
+    pub(crate) list_cache: Box<[LazyListCache]>,
+    pub(crate) list_budget: Mutex<(usize, usize, usize)>,
+    pub(crate) contexts: Option<LazyContexts>,
+}
+
+impl LazySyntax {
+    #[inline]
+    pub(crate) fn find_list(&self, name: &str) -> Option<usize> {
+        self.list_names.binary_search(&name).ok()
+    }
+}
+
+impl std::fmt::Debug for LazySyntax {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LazySyntax")
+            .field("lists", &self.list_names.len())
+            .field(
+                "contexts",
+                &self.contexts.as_ref().map_or(0, |c| c.names.len()),
+            )
+            .finish()
+    }
+}
 
 /// The licence of each clean-room syntax.
 const LICENSE: &str = "MIT OR Apache-2.0";
@@ -23,30 +104,21 @@ const INCLUDED_LIST: usize = 31;
 /// writer has no deeper context stack.
 const MAX_POPS: usize = 128;
 
-pub(crate) fn decode<'a>(
+#[inline(never)]
+pub(crate) fn decode_lazy<'a>(
     name: &str,
     short_name: &str,
     path: &str,
     extensions: impl Iterator<Item = &'a str>,
-    [words, text, code, chars, targets]: [&str; STREAMS],
-) -> Option<Syntax> {
-    let mut r = Reader {
-        words,
-        text,
-        code,
-        chars,
-        targets,
-        syntax: name,
-        delims: standard_delims(),
-        lists: Vec::new(),
-        contexts: Vec::new(),
-        rules: Vec::new(),
-    };
-    let has_metadata = r.number()? & 1 != 0;
+    [mut words, mut text, mut code, mut chars, mut targets]: [&'static str; STREAMS],
+) -> Option<(Syntax, LazySyntax)> {
+    let header_flags = take_number(&mut code)?;
+    let has_metadata = header_flags & 1 != 0;
+    let has_ctx_lens = header_flags & 2 != 0;
     let (author, version, license, filename) = if has_metadata {
-        let author = r.text()?.to_owned();
-        let version = r.text()?.to_owned();
-        let license = r.text()?.to_owned();
+        let author = take_text(&mut text)?.to_owned();
+        let version = take_text(&mut text)?.to_owned();
+        let license = take_text(&mut text)?.to_owned();
         let filename = path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
         (author, version, license, filename)
     } else {
@@ -57,22 +129,360 @@ pub(crate) fn decode<'a>(
             weavon_ast::join_text!(short_name.to_lowercase(), ".rs"),
         )
     };
-    r.delims = r.delimiters()?;
-
-    let mut lists = BTreeMap::new();
-    for _ in 0..r.number()? {
-        let list = r.text()?;
-        r.lists.push(list);
-        lists.insert(list.to_owned(), r.list()?);
+    let mut delims = standard_delims();
+    delims.extend(take_text(&mut text)?.chars());
+    for c in take_text(&mut text)?.chars() {
+        delims.remove(c);
     }
 
-    for _ in 0..r.number()? {
-        let context = r.text()?;
-        r.contexts.push(context);
+    let list_count = take_number(&mut code)?;
+    if list_count > words.len() {
+        return None;
+    }
+    let mut list_names = Vec::with_capacity(list_count);
+    let mut list_raws = Vec::with_capacity(list_count);
+    let mut list_flags = Vec::with_capacity(list_count);
+    for _ in 0..list_count {
+        list_names.push(take_text(&mut text)?);
+        list_flags.push(u8::try_from(take_number(&mut code)?).ok()?);
+        list_raws.push(take_text(&mut words)?);
+    }
+
+    let ctx_count = take_number(&mut code)?;
+    if ctx_count == 0 || ctx_count > text.len() {
+        return None;
+    }
+    let mut ctx_names = Vec::with_capacity(ctx_count);
+    for _ in 0..ctx_count {
+        ctx_names.push(take_text(&mut text)?);
+    }
+    let starting_context = (*ctx_names.first()?).to_owned();
+    let list_cache = (0..list_count).map(|_| LazyListCache::new()).collect();
+    let mut contexts = NameMap::default();
+    let lazy_contexts = if ctx_count == 1 || has_ctx_lens {
+        let mut streams = Vec::with_capacity(ctx_count);
+        if ctx_count == 1 {
+            streams.push(LazyContextStreams {
+                text,
+                code,
+                chars,
+                targets,
+            });
+        } else {
+            let n = ctx_count - 1;
+            let mut lens = vec![[0usize; 4]; n];
+            for kind in 0..4 {
+                for slot in &mut lens {
+                    slot[kind] = take_number(&mut code)?;
+                }
+            }
+            for [t_len, c_len, ch_len, tgt_len] in lens {
+                let (ct, rest_t) = text.split_at_checked(t_len)?;
+                let (cc, rest_c) = code.split_at_checked(c_len)?;
+                let (cch, rest_ch) = chars.split_at_checked(ch_len)?;
+                let (ctgt, rest_tgt) = targets.split_at_checked(tgt_len)?;
+                text = rest_t;
+                code = rest_c;
+                chars = rest_ch;
+                targets = rest_tgt;
+                streams.push(LazyContextStreams {
+                    text: ct,
+                    code: cc,
+                    chars: cch,
+                    targets: ctgt,
+                });
+            }
+            streams.push(LazyContextStreams {
+                text,
+                code,
+                chars,
+                targets,
+            });
+        }
+        let slots = (0..ctx_count).map(|_| OnceLock::new()).collect();
+        Some(LazyContexts {
+            names: ctx_names.into_boxed_slice(),
+            streams: streams.into_boxed_slice(),
+            slots,
+        })
+    } else {
+        let mut r = ContextReader {
+            text,
+            code,
+            chars,
+            targets,
+            syntax: name,
+            delims: &delims,
+            lists: &list_names,
+            contexts: &ctx_names,
+            rules: Vec::new(),
+            resolve_list: None,
+        };
+        for &ctx_name in &ctx_names {
+            contexts.insert(ctx_name.to_owned(), r.context(ctx_name)?);
+        }
+        None
+    };
+
+    Some((
+        Syntax {
+            name: name.to_owned(),
+            filename,
+            short_name: short_name.to_owned(),
+            lists: BTreeMap::new(),
+            contexts,
+            author,
+            version,
+            license,
+            extensions: extensions.map(str::to_owned).collect(),
+            starting_context,
+        },
+        LazySyntax {
+            delims,
+            list_names: list_names.into_boxed_slice(),
+            list_raws: list_raws.into_boxed_slice(),
+            list_flags: list_flags.into_boxed_slice(),
+            list_cache,
+            list_budget: Mutex::new((
+                crate::syntax::MAX_RESOLVED_WORDS,
+                crate::syntax::MAX_RESOLVED_BYTES,
+                crate::registry::MAX_TOTAL_DEFINITION_BYTES,
+            )),
+            contexts: lazy_contexts,
+        },
+    ))
+}
+
+pub(crate) fn find_packed_list(
+    [mut words, mut text, mut code, _, _]: [&'static str; STREAMS],
+    target: &str,
+) -> Option<&'static str> {
+    let header_flags = take_number(&mut code)?;
+    if header_flags & 1 != 0 {
+        take_text(&mut text)?;
+        take_text(&mut text)?;
+        take_text(&mut text)?;
+    }
+    take_text(&mut text)?;
+    take_text(&mut text)?;
+    let list_count = take_number(&mut code)?;
+    if list_count > words.len() {
+        return None;
+    }
+    for _ in 0..list_count {
+        let name = take_text(&mut text)?;
+        let _flags = take_number(&mut code)?;
+        let raw = take_text(&mut words)?;
+        if name == target {
+            return Some(raw);
+        }
+    }
+    None
+}
+
+#[inline(never)]
+pub(crate) fn decode_lazy_context(
+    syntax_name: &str,
+    lazy: &LazySyntax,
+    lazy_ctxs: &LazyContexts,
+    idx: usize,
+    resolve_list: &mut dyn FnMut(usize, bool) -> Option<Arc<WordSet>>,
+) -> Option<Context> {
+    let streams = *lazy_ctxs.streams.get(idx)?;
+    let name = *lazy_ctxs.names.get(idx)?;
+    let mut r = ContextReader {
+        text: streams.text,
+        code: streams.code,
+        chars: streams.chars,
+        targets: streams.targets,
+        syntax: syntax_name,
+        delims: &lazy.delims,
+        lists: &lazy.list_names,
+        contexts: &lazy_ctxs.names,
+        rules: Vec::new(),
+        resolve_list: Some(resolve_list),
+    };
+    r.context(name)
+}
+
+pub(crate) enum PackedListEntry<'a> {
+    Word(&'a str),
+    Include(&'a str, &'a str),
+}
+
+pub(crate) fn for_each_packed_list_item(
+    mut rest: &str,
+    mut on_entry: impl FnMut(PackedListEntry<'_>) -> bool,
+) {
+    let mut last = String::new();
+    while let Some(mark) = take_number(&mut rest) {
+        let end = rest.bytes().position(|b| b < b' ').unwrap_or(rest.len());
+        let Some((text, tail)) = rest.split_at_checked(end) else {
+            return;
+        };
+        rest = tail;
+        if mark == INCLUDED_LIST {
+            let (syn, lst) = split_target_ref(text, "");
+            if !on_entry(PackedListEntry::Include(syn, lst)) {
+                return;
+            }
+            last.clear();
+        } else {
+            let shared = mark - 1;
+            if shared > last.len() || !last.is_char_boundary(shared) {
+                return;
+            }
+            last.truncate(shared);
+            last.push_str(text);
+            if !on_entry(PackedListEntry::Word(&last)) {
+                return;
+            }
+        }
+    }
+}
+
+pub(crate) fn single_included_list(raw: &str) -> Option<(&str, &str)> {
+    let bytes = raw.as_bytes();
+    if bytes.first() != Some(&(INCLUDED_LIST as u8)) {
+        return None;
+    }
+    let tail = raw.get(1..)?;
+    if tail.bytes().any(|b| b < b' ') {
+        return None;
+    }
+    Some(split_target_ref(tail, ""))
+}
+
+pub(crate) fn decode_list_items(mut rest: &str) -> Option<Vec<ListItem>> {
+    let mut items = Vec::with_capacity(rest.bytes().filter(|b| *b < b' ').count());
+    while let Some(mark) = take_number(&mut rest) {
+        let end = rest.bytes().position(|b| b < b' ').unwrap_or(rest.len());
+        let (text, tail) = rest.split_at_checked(end)?;
+        rest = tail;
+        items.push(if mark == INCLUDED_LIST {
+            let (syntax, list) = split_target(text, "");
+            ListItem::IncludeList(syntax, list)
+        } else {
+            let shared = match items.last() {
+                Some(ListItem::Item(last)) => last.get(..mark - 1)?,
+                _ => "",
+            };
+            ListItem::Item([shared, text].concat())
+        });
+    }
+    Some(items)
+}
+
+#[cfg(test)]
+pub(crate) fn decode<'a>(
+    name: &str,
+    short_name: &str,
+    path: &str,
+    extensions: impl Iterator<Item = &'a str>,
+    [mut words, mut text, mut code, mut chars, mut targets]: [&str; STREAMS],
+) -> Option<Syntax> {
+    let header_flags = take_number(&mut code)?;
+    let has_metadata = header_flags & 1 != 0;
+    let has_ctx_lens = header_flags & 2 != 0;
+    let (author, version, license, filename) = if has_metadata {
+        let author = take_text(&mut text)?.to_owned();
+        let version = take_text(&mut text)?.to_owned();
+        let license = take_text(&mut text)?.to_owned();
+        let filename = path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
+        (author, version, license, filename)
+    } else {
+        (
+            AUTHOR.to_owned(),
+            "1".to_owned(),
+            LICENSE.to_owned(),
+            weavon_ast::join_text!(short_name.to_lowercase(), ".rs"),
+        )
+    };
+    let mut delims = standard_delims();
+    delims.extend(take_text(&mut text)?.chars());
+    for c in take_text(&mut text)?.chars() {
+        delims.remove(c);
+    }
+
+    let list_count = take_number(&mut code)?;
+    if list_count > words.len() {
+        return None;
+    }
+    let mut list_names = Vec::with_capacity(list_count);
+    let mut lists = BTreeMap::new();
+    for _ in 0..list_count {
+        let list = take_text(&mut text)?;
+        let _flags = take_number(&mut code)?;
+        list_names.push(list);
+        lists.insert(list.to_owned(), decode_list_items(take_text(&mut words)?)?);
+    }
+
+    let ctx_count = take_number(&mut code)?;
+    if ctx_count == 0 || ctx_count > text.len() {
+        return None;
+    }
+    let mut ctx_names = Vec::with_capacity(ctx_count);
+    for _ in 0..ctx_count {
+        ctx_names.push(take_text(&mut text)?);
     }
     let mut contexts = NameMap::default();
-    for name in r.contexts.clone() {
-        contexts.insert(name.to_owned(), r.context(name)?);
+    if ctx_count == 1 || has_ctx_lens {
+        let mut ctx_streams = Vec::with_capacity(ctx_count);
+        if ctx_count == 1 {
+            ctx_streams.push([text, code, chars, targets]);
+        } else {
+            let n = ctx_count - 1;
+            let mut lens = vec![[0usize; 4]; n];
+            for kind in 0..4 {
+                for slot in &mut lens {
+                    slot[kind] = take_number(&mut code)?;
+                }
+            }
+            for [t_len, c_len, ch_len, tgt_len] in lens {
+                let (ct, rest_t) = text.split_at_checked(t_len)?;
+                let (cc, rest_c) = code.split_at_checked(c_len)?;
+                let (cch, rest_ch) = chars.split_at_checked(ch_len)?;
+                let (ctgt, rest_tgt) = targets.split_at_checked(tgt_len)?;
+                text = rest_t;
+                code = rest_c;
+                chars = rest_ch;
+                targets = rest_tgt;
+                ctx_streams.push([ct, cc, cch, ctgt]);
+            }
+            ctx_streams.push([text, code, chars, targets]);
+        }
+        for (idx, [ct, cc, cch, ctgt]) in ctx_streams.into_iter().enumerate() {
+            let ctx_name = *ctx_names.get(idx)?;
+            let mut r = ContextReader {
+                text: ct,
+                code: cc,
+                chars: cch,
+                targets: ctgt,
+                syntax: name,
+                delims: &delims,
+                lists: &list_names,
+                contexts: &ctx_names,
+                rules: Vec::new(),
+                resolve_list: None,
+            };
+            contexts.insert(ctx_name.to_owned(), r.context(ctx_name)?);
+        }
+    } else {
+        let mut r = ContextReader {
+            text,
+            code,
+            chars,
+            targets,
+            syntax: name,
+            delims: &delims,
+            lists: &list_names,
+            contexts: &ctx_names,
+            rules: Vec::new(),
+            resolve_list: None,
+        };
+        for &ctx_name in &ctx_names {
+            contexts.insert(ctx_name.to_owned(), r.context(ctx_name)?);
+        }
     }
 
     Some(Syntax {
@@ -85,7 +495,7 @@ pub(crate) fn decode<'a>(
         version,
         license,
         extensions: extensions.map(str::to_owned).collect(),
-        starting_context: (*r.contexts.first()?).to_owned(),
+        starting_context: (*ctx_names.first()?).to_owned(),
     })
 }
 
@@ -106,20 +516,20 @@ fn take_char(stream: &mut &str) -> Option<char> {
     Some(c)
 }
 
-struct Reader<'a> {
-    words: &'a str,
+struct ContextReader<'a, 'b> {
     text: &'a str,
     code: &'a str,
     chars: &'a str,
     targets: &'a str,
-    syntax: &'a str,
-    delims: CharSet,
-    lists: Vec<&'a str>,
-    contexts: Vec<&'a str>,
+    syntax: &'b str,
+    delims: &'b CharSet,
+    lists: &'b [&'a str],
+    contexts: &'b [&'a str],
     rules: Vec<Rule>,
+    resolve_list: Option<&'b mut dyn FnMut(usize, bool) -> Option<Arc<WordSet>>>,
 }
 
-impl<'a> Reader<'a> {
+impl<'a> ContextReader<'a, '_> {
     fn number(&mut self) -> Option<usize> {
         take_number(&mut self.code)
     }
@@ -145,27 +555,6 @@ impl<'a> Reader<'a> {
         Some(delims)
     }
 
-    fn list(&mut self) -> Option<Vec<ListItem>> {
-        let mut rest = take_text(&mut self.words)?;
-        let mut items = Vec::with_capacity(rest.bytes().filter(|b| *b < b' ').count());
-        while let Some(mark) = take_number(&mut rest) {
-            let end = rest.bytes().position(|b| b < b' ').unwrap_or(rest.len());
-            let (text, tail) = rest.split_at_checked(end)?;
-            rest = tail;
-            items.push(if mark == INCLUDED_LIST {
-                let (syntax, list) = split_target(text, "");
-                ListItem::IncludeList(syntax, list)
-            } else {
-                let shared = match items.last() {
-                    Some(ListItem::Item(last)) => last.get(..mark - 1)?,
-                    _ => "",
-                };
-                ListItem::Item([shared, text].concat())
-            });
-        }
-        Some(items)
-    }
-
     fn context(&mut self, name: &str) -> Option<Context> {
         let flags = self.number()?;
         let attribute = self.attribute()?;
@@ -183,7 +572,7 @@ impl<'a> Reader<'a> {
         Some(Context {
             name: name.to_owned(),
             syntax: self.syntax.to_owned(),
-            rules: self.rules(attribute)?,
+            rules: self.rules(attribute, 0)?,
             attribute,
             line_empty_context,
             line_end_context,
@@ -194,19 +583,19 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn rules(&mut self, attribute: TokenType) -> Option<Vec<Rule>> {
+    fn rules(&mut self, attribute: TokenType, depth: usize) -> Option<Vec<Rule>> {
         let start = self.rules.len();
         loop {
             let tag = self.number()?;
             if tag == 0 {
                 return Some(self.rules.drain(start..).collect());
             }
-            let rule = self.rule(tag - 1, attribute)?;
+            let rule = self.rule(tag - 1, attribute, depth)?;
             self.rules.push(rule);
         }
     }
 
-    fn rule(&mut self, tag: usize, parent_attribute: TokenType) -> Option<Rule> {
+    fn rule(&mut self, tag: usize, parent_attribute: TokenType, depth: usize) -> Option<Rule> {
         if tag == 13 {
             return Some(Rule {
                 matcher: Matcher::IncludeRules(self.target()?),
@@ -242,16 +631,28 @@ impl<'a> Reader<'a> {
                 Matcher::RegExpr(Box::new(Re::new(pattern, case_sensitive, tag == 19)))
             }
             6 | 7 => {
-                let list = match self.number()? {
-                    0 => self.text()?,
-                    position => self.lists.get(position - 1)?,
+                let kw_cs = tag == 6;
+                let kw_list = match self.number()? {
+                    0 => KeywordList::Unresolved(self.text()?.to_owned()),
+                    position => {
+                        let list_idx = position - 1;
+                        let list_name = *self.lists.get(list_idx)?;
+                        if depth == 0
+                            && let Some(resolve) = self.resolve_list.as_deref_mut()
+                            && let Some(resolved) = resolve(list_idx, kw_cs)
+                        {
+                            KeywordList::Resolved(resolved)
+                        } else {
+                            KeywordList::Unresolved(list_name.to_owned())
+                        }
+                    }
                 };
                 Matcher::Keyword(
                     KeywordAttr {
-                        case_sensitive: tag == 6,
+                        case_sensitive: kw_cs,
                         delims: word_delimiters.clone(),
                     },
-                    KeywordList::Unresolved(list.to_owned()),
+                    kw_list,
                 )
             }
             8 => Matcher::LineContinue(self.char()?),
@@ -273,7 +674,7 @@ impl<'a> Reader<'a> {
             None
         };
         let children = if flags & 64 != 0 {
-            self.rules(attribute)?
+            self.rules(attribute, depth + 1)?
         } else {
             Vec::new()
         };
@@ -317,8 +718,13 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn split_target(target: &str, current: &str) -> ContextName {
+fn split_target_ref<'a>(target: &'a str, current: &'a str) -> (&'a str, &'a str) {
     let (name, syntax) = target.split_once("##").unwrap_or((target, current));
+    (syntax, name)
+}
+
+fn split_target(target: &str, current: &str) -> ContextName {
+    let (syntax, name) = split_target_ref(target, current);
     (syntax.to_owned(), name.to_owned())
 }
 
@@ -328,9 +734,7 @@ mod tests {
     use crate::regex::Regex;
     use crate::registry::Registry;
     use crate::token::TokenType::{DecVal, Normal, Operator};
-    use crate::tokenizer::{
-        REGEX_STEPS_PER_BYTE, lookup_context, tokenize, worst_regex_steps_per_byte,
-    };
+    use crate::tokenizer::{REGEX_STEPS_PER_BYTE, tokenize, worst_regex_steps_per_byte};
 
     /// Each rule of a syntax, with the child rules.
     fn rules(syntax: &Syntax) -> Vec<(&Context, &Rule)> {
@@ -351,7 +755,7 @@ mod tests {
         let resolves = |(syn, name): &ContextName| {
             registry
                 .get(syn)
-                .and_then(|s| lookup_context(s, name))
+                .and_then(|s| registry.resolve_context(s, name))
                 .is_some()
         };
         let mut targets: Vec<(&str, &ContextName)> = Vec::new();
@@ -384,7 +788,7 @@ mod tests {
             .collect();
         let list_exists = |syn: &str, list: &str| {
             registry
-                .get(syn)
+                .get_full(syn)
                 .is_some_and(|s| s.lists.contains_key(list))
         };
         for (name, items) in &syntax.lists {
@@ -405,14 +809,14 @@ mod tests {
         crate::registry::clean_definitions().collect()
     }
 
-    fn words_of<'a>(syntax: &'a Syntax, list: &str) -> Vec<&'a str> {
+    fn words_of(syntax: &Syntax, list: &str) -> Vec<String> {
         let Some(items) = syntax.lists.get(list) else {
             unreachable!("missing list {list}");
         };
         items
             .iter()
             .filter_map(|item| match item {
-                ListItem::Item(word) => Some(word.as_str()),
+                ListItem::Item(word) => Some(word.clone()),
                 ListItem::IncludeList(_, _) => None,
             })
             .collect()
@@ -421,10 +825,10 @@ mod tests {
     #[test]
     fn stylesheet_keyword_order_matches_the_original_lists() {
         let registry = Registry::embedded();
-        let Some(css) = registry.get("CSS") else {
+        let Some(css) = registry.lookup("CSS") else {
             unreachable!("missing CSS syntax");
         };
-        let Some(scss) = registry.get("SCSS") else {
+        let Some(scss) = registry.lookup("SCSS") else {
             unreachable!("missing SCSS syntax");
         };
         for (words, expected) in [

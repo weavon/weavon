@@ -45,6 +45,24 @@ impl CellParser for WordParser {
         }
         Some(attr)
     }
+
+    fn split_pipes_slow(
+        &mut self,
+        line: &str,
+        extensions: Extensions,
+        out: &mut SmallBuf<(usize, usize)>,
+    ) -> bool {
+        super::split_pipes_slow(line, extensions, self, out)
+    }
+
+    fn join_pipe_pi<'a>(
+        &mut self,
+        line: &str,
+        next_line: &mut dyn FnMut(usize) -> Option<&'a str>,
+        scanned_pi_end: &mut bool,
+    ) -> PipePiJoin {
+        super::join_pipe_pi(line, next_line, scanned_pi_end, self)
+    }
 }
 
 fn options() -> TableOptions {
@@ -1314,6 +1332,22 @@ fn pipe_table_inner_scans_abort_immediately_on_expired_deadline() {
             }
             self.remaining -= 1;
             true
+        }
+        fn split_pipes_slow(
+            &mut self,
+            line: &str,
+            extensions: Extensions,
+            out: &mut SmallBuf<(usize, usize)>,
+        ) -> bool {
+            super::split_pipes_slow(line, extensions, self, out)
+        }
+        fn join_pipe_pi<'a>(
+            &mut self,
+            line: &str,
+            next_line: &mut dyn FnMut(usize) -> Option<&'a str>,
+            scanned_pi_end: &mut bool,
+        ) -> PipePiJoin {
+            super::join_pipe_pi(line, next_line, scanned_pi_end, self)
         }
     }
 

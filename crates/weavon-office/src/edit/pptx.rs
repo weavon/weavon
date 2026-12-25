@@ -6,10 +6,8 @@ use weavon_core::{BinaryReader, Context, ReaderOptions};
 use super::fill::Tally;
 use super::opc::refuse_strict;
 use super::session::Session;
-use super::types::{
-    Budget, EditError, EditErrorKind, EditOptions, EditOutcome, EditResult, FillMode,
-    invalid_value, not_found,
-};
+use super::types::{Budget, EditError, EditOptions, EditOutcome, EditResult, FillMode};
+use crate::gather::Gather as _;
 use crate::pptx::PptxReader;
 
 pub(crate) mod chart;
@@ -18,6 +16,7 @@ mod new_slide;
 mod slides;
 mod text;
 
+use crate::texts::Quoted;
 use deck::{Deck, Holder, SlideText, block};
 use text::{SlideChange, TextOp};
 
@@ -171,7 +170,7 @@ fn apply(bytes: &[u8], edit: &PptxEdit, options: &EditOptions) -> EditResult<Edi
             all,
         } => {
             if find.is_empty() {
-                return Err(invalid_value("The text to find is empty"));
+                return Err(edit_err!(InvalidValue, "The text to find is empty"));
             }
             let (page, targets) = resolve(&mut session, &deck, target, Reach::Many)?;
             let text = SlideText::load(&mut session.parts, deck.slide(page)?)?.texts()?;
@@ -179,65 +178,78 @@ fn apply(bytes: &[u8], edit: &PptxEdit, options: &EditOptions) -> EditResult<Edi
                 .iter()
                 .filter_map(|&idx| Some((idx, text.get(idx)?.matches(find.as_str()).count())))
                 .filter(|&(_, count)| count > 0)
-                .collect();
+                .gather();
             match found.iter().map(|&(_, count)| count).sum::<usize>() {
-                0 => return Err(not_found(format!("The text {find:?} does not occur"))),
+                0 => {
+                    return Err(edit_err!(
+                        NotFound,
+                        "The text {} does not occur",
+                        Quoted(find)
+                    ));
+                }
                 1 => {}
                 _ if *all => {}
                 count => {
-                    let mut error = EditError::new(
-                        EditErrorKind::AmbiguousLocator,
-                        format!("The text {find:?} occurs {count} times, not once"),
+                    let mut error = edit_err!(
+                        AmbiguousLocator,
+                        "The text {} occurs {} times, not once",
+                        Quoted(find),
+                        count
                     );
                     for (idx, count) in found {
                         error = error.with_secondary(
-                            session.locator(block(page, idx)?)?,
-                            format!("The block has {count} of the matches"),
+                            session.locate(block(page, idx))?,
+                            say!("The block has {} of the matches", count),
                         );
                     }
                     return Err(error);
                 }
             }
-            let changed: Vec<usize> = found.iter().map(|&(idx, _)| idx).collect();
+            let changed: Vec<usize> = found.iter().map(|&(idx, _)| idx).gather();
             let op = TextOp::Replace { find, replace };
             let change = text::edit_slide(&mut session, &deck, page, &changed, &op, &mut budget)?;
             finish_text(session, bytes, vec![change])
         }
         PptxEdit::DuplicateSlide { slide, to } => {
-            let page = slide_page(slide)?;
-            let order = slides::duplicate(&mut session, &deck, page, *to)?;
-            session.finish(read_deck, bytes, &|output, limits| {
-                slides::check(output, limits, &order)
-            })
+            let order = slides::duplicate(&mut session, &deck, slide_page(slide)?, *to)?;
+            finish_slides(session, bytes, &order, &[])
         }
         PptxEdit::InsertSlide { to, title, body } => {
             refuse_strict(&deck.presentation)?;
             budget.take(title.len() + body.iter().map(String::len).sum::<usize>())?;
             let order = slides::insert(&mut session, &deck, *to, title, body)?;
             let mut expected = vec![title.clone()];
-            expected.extend(body.iter().cloned());
+            expected.extend_from_slice(body);
             let change = SlideChange {
                 page: *to,
                 expected,
             };
-            session.finish(read_deck, bytes, &|output, limits| {
-                slides::check(output, limits, &order)?;
-                text::check(output, limits, std::slice::from_ref(&change))
-            })
+            finish_slides(session, bytes, &order, &[change])
         }
         PptxEdit::DeleteSlide { slide } => {
             let order = slides::delete(&mut session, &deck, slide_page(slide)?)?;
-            session.finish(read_deck, bytes, &|output, limits| {
-                slides::check(output, limits, &order)
-            })
+            finish_slides(session, bytes, &order, &[])
         }
         PptxEdit::MoveSlide { slide, to } => {
             let order = slides::move_slide(&mut session, &deck, slide_page(slide)?, *to)?;
-            session.finish(read_deck, bytes, &|output, limits| {
-                slides::check(output, limits, &order)
-            })
+            finish_slides(session, bytes, &order, &[])
         }
     }
+}
+
+fn finish_slides(
+    session: Session<'_>,
+    bytes: &[u8],
+    order: &slides::NewOrder,
+    changes: &[SlideChange],
+) -> EditResult<EditOutcome> {
+    session.finish(read_deck, bytes, &|output, limits| {
+        slides::check(output, limits, order)?;
+        if changes.is_empty() {
+            return Ok(());
+        }
+        text::check(output, limits, changes)
+    })
 }
 
 pub(super) fn read_deck(bytes: &[u8], context: &mut Context) -> weavon_core::Result<()> {
@@ -294,16 +306,17 @@ fn slide_page(part: &Part) -> EditResult<PageNo> {
     check_family(part)?;
     match part {
         Part::Page { page } => Ok(*page),
-        _ => Err(EditError::new(
-            EditErrorKind::InvalidLocator,
-            format!("A slide edit takes a slide `pN`, not `{part}`"),
+        _ => Err(edit_err!(
+            InvalidLocator,
+            "A slide edit takes a slide `pN`, not `{}`",
+            part
         )),
     }
 }
 
 fn check_family(part: &Part) -> EditResult<()> {
     part.check_family(FormatFamily::FixedPages)
-        .map_err(|error| EditError::new(EditErrorKind::InvalidLocator, error.to_string()))
+        .map_err(|error| edit_err!(InvalidLocator, "{}", error))
 }
 
 /// The number of paragraphs that a text edit takes.
@@ -328,22 +341,26 @@ fn resolve(
                     let idx = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
                     if idx >= text.paras.len() {
                         let locator = session.locator(part.clone())?;
-                        return Err(not_found(format!(
-                            "Slide {page} has {} blocks, so it has no block {block}",
-                            text.paras.len()
-                        ))
+                        return Err(edit_err!(
+                            NotFound,
+                            "Slide {} has {} blocks, so it has no block {}",
+                            page,
+                            text.paras.len(),
+                            block
+                        )
                         .at(locator));
                     }
                     (*page, vec![idx])
                 }
                 Part::Page { page } if reach == Reach::Many => {
                     let text = SlideText::load(&mut session.parts, deck.slide(*page)?)?;
-                    (*page, (0..text.paras.len()).collect())
+                    (*page, (0..text.paras.len()).gather())
                 }
                 _ => {
-                    return Err(EditError::new(
-                        EditErrorKind::InvalidLocator,
-                        format!("A text edit of one paragraph takes `pN/bM`, not `{part}`"),
+                    return Err(edit_err!(
+                        InvalidLocator,
+                        "A text edit of one paragraph takes `pN/bM`, not `{}`",
+                        part
                     ));
                 }
             }
@@ -355,9 +372,9 @@ fn resolve(
             notes,
         } => {
             if reach == Reach::One && paragraph.is_none() {
-                return Err(EditError::new(
-                    EditErrorKind::InvalidLocator,
-                    "A text edit of one paragraph needs the paragraph of the shape",
+                return Err(edit_err!(
+                    InvalidLocator,
+                    "A text edit of one paragraph needs the paragraph of the shape"
                 ));
             }
             let text = SlideText::load(&mut session.parts, deck.slide(*slide)?)?;
@@ -367,7 +384,11 @@ fn resolve(
         }
     };
     if targets.is_empty() {
-        return Err(not_found(format!("Slide {page} has no paragraph to edit")));
+        return Err(edit_err!(
+            NotFound,
+            "Slide {} has no paragraph to edit",
+            page
+        ));
     }
     Ok((page, targets))
 }

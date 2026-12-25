@@ -40,6 +40,7 @@ pub(crate) struct Para {
 }
 
 impl Para {
+    #[inline(never)]
     pub(crate) fn new(align: Align, strut: Look) -> Self {
         Self {
             pieces: Vec::new(),

@@ -27,13 +27,25 @@
 //!   example `\pdfprotrudechars`, `\letterspacefont`, `\pdfmatch` and
 //!   `\pdfsavepos`. The commands `\pdffontexpand` and `\pdfadjustspacing` and
 //!   the codes of the space between words are correct input, but no line
-//!   changes. A command that only writes a PDF file, for example `\pdfximage`,
-//!   stops the run with [`Halt::PdfMode`], as in pdfTeX when `\pdfoutput` is
-//!   zero.
+//!   changes.
+//! - A program that sets `\pdfoutput` to 1 before its first page selects the
+//!   PDF mode of pdfTeX. Then the commands for pictures, forms, literals, color
+//!   stacks, matrices, links, destinations, annotations, outlines and objects
+//!   have the same results as in `pdftex`. In the DVI mode, a command that only
+//!   writes a PDF file, for example `\pdfximage`, stops the run with
+//!   [`Halt::PdfMode`], as in pdfTeX.
 //! - [`Engine::display_pages`] gives each page as a [`DisplayPage`] for a
 //!   painter. The page has a [`TextRun`] for the glyphs with one font on one
-//!   baseline. It also has a [`Link`] and a [`Destination`] for the specials of
-//!   hyperref and of dvipdfmx.
+//!   baseline, an [`Image`] for each picture and a [`Form`] for each part that
+//!   the program uses again. It also has a [`Link`], a [`Destination`] and an
+//!   [`Annotation`] for the commands of pdfTeX. The operators of a
+//!   `\pdfliteral` become a typed [`Drawing`] when the engine knows them.
+//! - In the DVI mode, the display pages have the links, the pictures and the
+//!   transformations of the specials of hyperref, breakurl, HyperTeX, graphics,
+//!   dvips and dvipdfmx. A special that the engine does not know stays a
+//!   [`DisplayItem::Special`].
+//! - [`Engine::document`] gives the parts of a PDF file that belong to no page,
+//!   for example the outlines, the information dictionary and the objects.
 //! - [`Encoding::Utf8`] makes each character one token. The LaTeX kernel reads
 //!   UTF-8 text as bytes and thus needs [`Encoding::Bytes`].
 //!
@@ -97,6 +109,8 @@ mod node;
 mod pack;
 mod page;
 mod paragraph;
+mod pdf;
+mod postscript;
 mod primitives;
 mod protrusion;
 mod scaled;
@@ -111,11 +125,13 @@ mod termination;
 mod text;
 mod tfm;
 mod token;
+mod values;
 mod word;
 
 pub use budget::Limits;
 pub use display_list::{
-    Area, Destination, DisplayItem, DisplayPage, DisplayPages, Link, PlacedGlyph, TextRun,
+    Annotation, Area, Destination, DisplayItem, DisplayPage, DisplayPages, Form, Link, PlacedGlyph,
+    TextRun, View,
 };
 pub use drawing::{
     Color, Dash, Drawing, Fill, FillRule, Gradient, Graphic, Ink, LineCap, LineJoin, Matrix, Paint,
@@ -128,6 +144,7 @@ pub use format::FormatError;
 pub use list::Mode;
 pub use mouth::Encoding;
 pub use pack::{BadBox, BoxFault};
+pub use pdf::{Anchor, Document, Image, ImageKind, Outline, PdfObject};
 pub use scaled::Scaled;
 pub use ship::{Item, Page, Point};
-pub use special::{Border, Paper, Target};
+pub use special::{Border, BorderLine, Paper, Place, Target};

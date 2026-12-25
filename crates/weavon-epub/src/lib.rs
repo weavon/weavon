@@ -5,6 +5,7 @@
 
 pub mod accessibility;
 mod book_xml;
+mod gather;
 mod path;
 mod reader;
 mod tree;

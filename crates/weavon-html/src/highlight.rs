@@ -84,7 +84,7 @@ impl Html<'_> {
                 })
         } else if use_embedded {
             let registry = Registry::embedded();
-            let syntax = registry.lookup_classes(&attr.classes);
+            let syntax = registry.lookup_classes_lazy(&attr.classes);
             if syntax.is_none()
                 && !attr
                     .classes
@@ -105,7 +105,7 @@ impl Html<'_> {
                 .registry
                 .as_ref()
                 .unwrap_or_else(|| Registry::embedded());
-            let syntax = registry.lookup_classes(&attr.classes);
+            let syntax = registry.lookup_classes_lazy(&attr.classes);
             if syntax.is_none()
                 && !attr
                     .classes
@@ -194,7 +194,7 @@ impl Html<'_> {
             {
                 *cached_syntax
             } else {
-                let found = registry.lookup_classes(&attr.classes);
+                let found = registry.lookup_classes_lazy(&attr.classes);
                 self.last_highlight_syntax = Some((class.clone(), found));
                 found
             };

@@ -33,6 +33,7 @@ mod error;
 mod face;
 mod facedata;
 mod fallback;
+mod grapheme;
 mod line_break;
 mod math;
 mod nfc;

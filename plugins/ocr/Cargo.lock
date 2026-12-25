@@ -331,6 +331,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavon-alloc"
+version = "0.3.2"
+
+[[package]]
 name = "weavon-ast"
 version = "0.3.2"
 dependencies = [
@@ -362,6 +366,7 @@ dependencies = [
  "memchr",
  "nix",
  "rustix",
+ "weavon-alloc",
  "weavon-ast",
  "weavon-buildutil",
  "weavon-data",

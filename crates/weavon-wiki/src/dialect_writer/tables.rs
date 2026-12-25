@@ -1,7 +1,7 @@
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Row, Table};
-use weavon_layout::literal;
+use weavon_layout::real_length;
 
 use super::{Dialect, Renderer};
 use crate::cell_error;
@@ -62,7 +62,7 @@ impl Renderer<'_> {
                         text.push('\n');
                     }
                 }
-                let length = literal(text.replace('\n', " ")).offset();
+                let length = real_length(&text.replace('\n', " "));
                 let padding = if r >= table.head.rows.len() {
                     match table.col_specs.at(column).align {
                         Alignment::AlignLeft | Alignment::AlignRight => 2,

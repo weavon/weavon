@@ -43,17 +43,23 @@ pub(crate) fn jpeg_samples(
 
 pub(super) fn check_input_dimensions(width: u32, height: u32) -> Result<(), Failure> {
     if width == 0 || height == 0 {
-        return skip("the image has no pixels");
+        return skip(note!("the image has no pixels"));
     }
     if width > MAX_INPUT_DIMENSION || height > MAX_INPUT_DIMENSION {
-        return skip(format!(
-            "the image is {width} x {height} pixels, and the limit is {MAX_INPUT_DIMENSION} pixels for each side"
+        return skip(say!(
+            "the image is {} x {} pixels, and the limit is {} pixels for each side",
+            width,
+            height,
+            MAX_INPUT_DIMENSION
         ));
     }
     let pixels = (width as usize).checked_mul(height as usize);
     if pixels.is_none_or(|p| p > MAX_INPUT_PIXELS) {
-        return skip(format!(
-            "the image is {width} x {height} pixels, exceeding the {MAX_INPUT_PIXELS}-pixel input limit"
+        return skip(say!(
+            "the image is {} x {} pixels, exceeding the {}-pixel input limit",
+            width,
+            height,
+            MAX_INPUT_PIXELS
         ));
     }
     Ok(())
@@ -75,10 +81,9 @@ pub(super) fn check_source_budget(
     max_peak: usize,
 ) -> Result<(), Failure> {
     if needed_bytes.is_none_or(|bytes| bytes > max_peak) {
-        return skip(weavon_ast::join_text!(
-            "the image exceeds the ",
-            max_peak,
-            "-byte decode working memory limit"
+        return skip(say!(
+            "the image exceeds the {}-byte decode working memory limit",
+            max_peak
         ));
     }
     Ok(())

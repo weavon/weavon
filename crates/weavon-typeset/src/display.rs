@@ -505,6 +505,7 @@ pub struct DisplayList {
 
 impl DisplayList {
     /// Makes an empty list for a canvas.
+    #[inline(never)]
     pub fn new(canvas: Canvas) -> Self {
         Self {
             canvas,

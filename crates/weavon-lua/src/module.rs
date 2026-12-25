@@ -225,7 +225,8 @@ fn dispatch(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
             push::one(push::text(lua, &text)?)
         },
         "construct" | "walk" | "utils" | "structure" | "layout" | "image" | "simple_table"
-        | "options" | "source" | "template" | "path" | "text" | "json" | "format" => {
+        | "options" | "source" | "template" | "scaffolding" | "path" | "text" | "json"
+        | "format" => {
             let name = name_argument(rest, 0)?;
             let call = Call {
                 cx,
@@ -261,6 +262,7 @@ fn function(call: &Call, group: &str) -> Peek<Vec<Value>> {
         "source" => crate::source::call(call)?,
         "image" => crate::image::call(call)?,
         "template" => crate::template::call(call, call.name)?,
+        "scaffolding" => crate::scaffolding::call(call)?,
         "simple_table" => crate::simple_table::call(call)?,
         _ => return json::call(call, call.name),
     })
@@ -547,14 +549,17 @@ fn versions(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
     let lua = cx.lua;
     let operation = name_argument(arguments, 0)?;
     let first = argument(arguments, 1);
+    let own_cache =
+        || cache_of(lua, &first).filter(|_| node_type_name(lua, &first) == Some("Version"));
     weavon_ast::match_name! { operation.as_str(),
         "construct" => {
+            let name = name_argument(arguments, 1)?;
             let call = Call {
                 cx,
                 name: "Version",
-                arguments: arguments.get(1..).unwrap_or_default(),
+                arguments: arguments.get(2..).unwrap_or_default(),
             };
-            let parts = call.required(0, "version_specifier", |v| version(cx, v))?;
+            let parts = call.required(0, &name, |v| version(cx, v))?;
             push::one(new_object(
                 lua,
                 Node::Version(SVersion::new_lua(lua, parts)?),
@@ -582,7 +587,7 @@ fn versions(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
             }))
         },
         "set" => {
-            let cache = match cache_of(lua, &first) {
+            let cache = match own_cache() {
                 Some(cache) => cache,
                 None => {
                     let parts = with_node(lua, &first, |node| match node {
@@ -605,7 +610,7 @@ fn versions(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
         },
         "index" => {
             let key = argument(arguments, 2);
-            if let Some(cache) = cache_of(lua, &first) {
+            if let Some(cache) = own_cache() {
                 return push::one(push::raw_get_value_key(&cache, key)?);
             }
             let parts = version(cx, &first).map_err(PeekError::thrown)?;

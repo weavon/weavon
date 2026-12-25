@@ -16,7 +16,11 @@ use crate::http::Deadline;
 use crate::params::Params;
 
 const MAX_FILE_BYTES: usize = 16 << 20;
-const PDF_HINT: &str = "To create a pdf using pandoc, use -t latex|beamer|context|ms|html5|typst\nand specify an output file with .pdf extension (-o filename.pdf).";
+fn pdf_hint() -> &'static str {
+    cold!(
+        "To create a pdf using pandoc, use -t latex|beamer|context|ms|html5|typst\nand specify an output file with .pdf extension (-o filename.pdf)."
+    )
+}
 
 pub(crate) struct Message {
     verbosity: &'static str,
@@ -81,7 +85,10 @@ pub(crate) fn convert(
         formats::reader(&from.name).ok_or_else(|| Error::UnknownReader(from.name.clone()))?;
     let writer = formats::writer(&to.name).ok_or_else(|| {
         if to.name == FormatId::Pdf {
-            crate::app_err_fmt(format_args!("Unknown output format 'pdf'{PDF_HINT}"))
+            crate::app_err(&weavon_data::concat2(
+                "Unknown output format 'pdf'",
+                pdf_hint(),
+            ))
         } else {
             Error::UnknownWriter(to.name.clone())
         }

@@ -552,7 +552,7 @@ pub(super) fn style(name: &str, xs: Vec<Inline>) -> Inline {
         "super" => Inline::Superscript(xs),
         "smallcaps" => Inline::SmallCaps(xs),
         "highlight" => Inline::span(
-            Attr::new("", vec![weavon_core::shared::text_from("mark")], vec![]),
+            class_attr("mark"),
             xs,
         ),
         "linebreak" => Inline::LineBreak,
@@ -610,11 +610,7 @@ pub(super) fn citation(id: &str, mode: CitationMode, _supplement: Vec<Inline>) -
 
 pub(super) fn reference(id: &str, supplement: Vec<Inline>) -> Inline {
     Inline::link(
-        Attr::new(
-            "",
-            vec![weavon_core::shared::text_from("typst-ref")],
-            vec![],
-        ),
+        class_attr("typst-ref"),
         supplement,
         Target::new(weavon_data::concat2("#", id), ""),
     )
@@ -662,6 +658,10 @@ fn setting<'a>(
         .get(key)
         .or_else(|| defaults?.get(key))
         .cloned()
+}
+
+pub(super) fn class_attr(class: &str) -> Attr {
+    Attr::new("", vec![weavon_core::shared::text_from(class)], vec![])
 }
 
 fn inline(x: Inline) -> Flow {
@@ -718,11 +718,36 @@ impl<'a> Evaluator<'a, '_> {
         })
     }
 
+    fn inline_content(
+        &mut self,
+        value: Value<'a>,
+        depth: usize,
+        pos: usize,
+    ) -> Result<Vec<Inline>> {
+        Ok(inlines(self.content(value, depth, pos)?, true))
+    }
+
+    fn block_content(&mut self, value: Value<'a>, depth: usize, pos: usize) -> Result<Vec<Block>> {
+        Ok(finish(self.content(value, depth, pos)?))
+    }
+
+    fn setting_text(
+        &mut self,
+        element: &Element<'a>,
+        defaults: Option<&Scope<'a>>,
+        key: &str,
+        pos: usize,
+    ) -> Result<Option<String>> {
+        setting(element, defaults, key)
+            .map(|value| self.text(&value, pos))
+            .transpose()
+    }
+
     pub(super) fn document(&mut self, named: &Scope<'a>, depth: usize, pos: usize) -> Result<()> {
         for (key, val) in named {
             let value = weavon_ast::match_name! { key.as_ref(),
                 "title" | "date" => {
-                    MetaValue::MetaInlines(inlines(self.content(val.clone(), depth, pos)?, true))
+                    MetaValue::MetaInlines(self.inline_content(val.clone(), depth, pos)?)
                 },
                 "author" | "keywords" => {
                     let values = match val {
@@ -731,10 +756,7 @@ impl<'a> Evaluator<'a, '_> {
                     };
                     let mut list = Vec::new();
                     for val in values {
-                        list.push(MetaValue::MetaInlines(inlines(
-                            self.content(val.clone(), depth, pos)?,
-                            true,
-                        )));
+                        list.push(MetaValue::MetaInlines(self.inline_content(val.clone(), depth, pos)?));
                     }
                     MetaValue::MetaList(list)
                 },
@@ -805,12 +827,12 @@ impl<'a> Evaluator<'a, '_> {
                 block(Block::header(
                     (level + offset) as i64,
                     Attr::default(),
-                    inlines(self.content(body(element), depth, pos)?, true),
+                    self.inline_content(body(element), depth, pos)?,
                 ))
             },
             "title" => {
                 if !element.pos.is_empty() {
-                    let title = inlines(self.content(body(element), depth, pos)?, true);
+                    let title = self.inline_content(body(element), depth, pos)?;
                     self.meta.0.insert(
                         weavon_core::shared::text_from("title"),
                         MetaValue::MetaInlines(title),
@@ -824,25 +846,20 @@ impl<'a> Evaluator<'a, '_> {
                 let supp = setting(element, defaults, "supplement").unwrap_or(Value::None);
                 inline(reference(
                     &self.text(&first(element), pos)?,
-                    inlines(self.content(supp, depth, pos)?, true),
+                    self.inline_content(supp, depth, pos)?,
                 ))
             },
             "cite" => self.cite_element(element, defaults, pos)?,
             "bibliography" => self.bibliography_element(element, defaults, depth, pos)?,
             "raw" => {
-                let lang = setting(element, defaults, "lang")
-                    .map(|v| self.text(&v, pos))
-                    .transpose()?
+                let lang = self.setting_text(element, defaults, "lang", pos)?
                     .unwrap_or_default();
                 let block = matches!(setting(element, defaults, "block"), Some(Value::Bool(true)));
                 Flow::from([raw(&lang, &self.text(&first(element), pos)?, block)])
             },
             "quote" => self.quote_element(element, defaults, depth, pos)?,
-            "footnote" => inline(Inline::Note(finish(self.content(
-                body(element),
-                depth,
-                pos,
-            )?))),
+            "footnote" => inline(Inline::Note(self.block_content(
+                body(element), depth, pos)?)),
             "image" => self.image_element(element, defaults, depth, pos)?,
             "figure" => self.figure_element(element, defaults, depth, pos)?,
             "box" | "align" | "rotate" => self.box_element(element, defaults, depth, pos)?,

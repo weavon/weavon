@@ -259,7 +259,7 @@ impl Engine<'_> {
     pub(crate) fn scan_rule(&mut self, command: Command) -> Run<Rule> {
         // The TeXbook, chapter 21: a rule is 0.4 points thick by default.
         const THICKNESS: Scaled = Scaled(26_214);
-        let mut rule = match command {
+        self.scan_rule_sizes(match command {
             Command::VRule => Rule {
                 width: THICKNESS,
                 height: RUNNING,
@@ -270,7 +270,10 @@ impl Engine<'_> {
                 height: THICKNESS,
                 depth: Scaled::ZERO,
             },
-        };
+        })
+    }
+
+    pub(crate) fn scan_rule_sizes(&mut self, mut rule: Rule) -> Run<Rule> {
         loop {
             let size = if self.keyword("width")? {
                 &mut rule.width

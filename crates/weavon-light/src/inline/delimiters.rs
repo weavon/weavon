@@ -502,59 +502,14 @@ impl Parser<'_> {
     }
 
     fn resolve_notes(&mut self, xs: &mut [Inline], depth: usize) -> Result<()> {
-        // Note references contain a temporary raw block with the definition key.
-        enum Work<'a, 'n> {
-            Inline(&'a mut Inline, usize),
-            Leave(&'n str),
+        if !xs.is_empty() {
+            check_depth(depth, self.limit)?;
         }
-        fn add_note_holders<'a>(
-            work: &mut Vec<Work<'a, '_>>,
-            xs: &'a mut [Inline],
-            depth: usize,
-            limit: usize,
-        ) -> Result<()> {
-            if !xs.is_empty() {
-                check_depth(depth, limit)?;
-            }
-            let nodes = xs.iter_mut().rev().filter(|x| {
-                !matches!(
-                    x,
-                    Inline::Str(_)
-                        | Inline::Space
-                        | Inline::SoftBreak
-                        | Inline::LineBreak
-                        | Inline::Code(_)
-                        | Inline::Math(..)
-                        | Inline::RawInline(_)
-                )
-            });
-            work.extend(nodes.map(|x| Work::Inline(x, depth)));
-            Ok(())
-        }
-        let limit = self.limit;
-        let mut work = Vec::new();
-        add_note_holders(&mut work, xs, depth, limit)?;
-        while let Some(event) = work.pop() {
-            let (x, depth) = match event {
-                Work::Leave(id) => {
-                    if let Some(pos) = self.active.iter().position(|&item| item == id) {
-                        self.active.swap_remove(pos);
-                    }
-                    continue;
-                }
-                Work::Inline(x, depth) => (x, depth),
-            };
-            let note = if let Inline::Note(blocks) = &*x
+        for x in xs {
+            if let Inline::Note(blocks) = &*x
                 && let [Block::RawBlock(b)] = blocks.as_slice()
+                && let Some((&id, &body)) = self.notes.get_key_value(b.1.as_str())
             {
-                let (_, id) = &**b;
-                self.notes
-                    .get_key_value(id.as_str())
-                    .map(|(&id, &body)| (id, body))
-            } else {
-                None
-            };
-            if let Some((id, body)) = note {
                 if self.active.contains(&id) {
                     *x = Inline::Str(if self.format == Format::Muse {
                         weavon_core::shared::text_from(id)
@@ -563,41 +518,57 @@ impl Parser<'_> {
                     });
                     continue;
                 }
-                self.active.push(id);
                 let next = depth + 1;
                 check_depth(next, self.limit)?;
                 self.budget = self
                     .budget
                     .checked_sub(body.len().max(1))
                     .ok_or_else(|| crate::app_err("Expanded notes are too large."))?;
+                self.active.push(id);
                 let mut paragraphs = Vec::new();
-                if self.format == Format::Muse {
-                    let outer = self.anchor_depth.replace(next);
-                    let mut start = 0;
-                    let mut offset = 0;
-                    for line in body.split_inclusive('\n').chain(std::iter::once("")) {
-                        if line.trim().is_empty() {
-                            let text = body.get(start..offset).unwrap_or_default().trim_end();
-                            if !text.is_empty() {
-                                paragraphs
-                                    .push(Block::Para(self.parse_unresolved(text, next, true)?));
+                let res: Result<()> = (|| {
+                    if self.format == Format::Muse {
+                        let outer = self.anchor_depth.replace(next);
+                        let mut start = 0;
+                        let mut offset = 0;
+                        let muse_res: Result<()> = (|| {
+                            for line in body.split_inclusive('\n').chain(std::iter::once("")) {
+                                if line.trim().is_empty() {
+                                    let text =
+                                        body.get(start..offset).unwrap_or_default().trim_end();
+                                    if !text.is_empty() {
+                                        paragraphs.push(Block::Para(
+                                            self.parse_unresolved(text, next, true)?,
+                                        ));
+                                    }
+                                    start = offset + line.len();
+                                }
+                                offset += line.len();
                             }
-                            start = offset + line.len();
-                        }
-                        offset += line.len();
+                            Ok(())
+                        })();
+                        self.anchor_depth = outer;
+                        muse_res?;
+                    } else {
+                        paragraphs.push(Block::Para(self.parse_unresolved(body, next, true)?));
                     }
-                    self.anchor_depth = outer;
-                } else {
-                    paragraphs.push(Block::Para(self.parse_unresolved(body, next, true)?));
-                }
-                *x = Inline::Note(paragraphs);
-                work.push(Work::Leave(id));
-            }
-            let xs = match x {
-                Inline::Note(blocks) => {
-                    for block in blocks.iter_mut().rev() {
+                    for block in &mut paragraphs {
                         if let Block::Para(xs) = block {
-                            add_note_holders(&mut work, xs, depth + 1, limit)?;
+                            self.resolve_notes(xs, next)?;
+                        }
+                    }
+                    Ok(())
+                })();
+                self.active.pop();
+                res?;
+                *x = Inline::Note(paragraphs);
+                continue;
+            }
+            let children = match x {
+                Inline::Note(blocks) => {
+                    for block in blocks {
+                        if let Block::Para(xs) = block {
+                            self.resolve_notes(xs, depth + 1)?;
                         }
                     }
                     continue;
@@ -610,21 +581,12 @@ impl Parser<'_> {
                 | Inline::Subscript(xs)
                 | Inline::SmallCaps(xs)
                 | Inline::Quoted(_, xs) => xs,
-                Inline::Cite(b) => {
-                    let (_, xs) = &mut **b;
-                    xs
-                }
-                Inline::Span(b) => {
-                    let (_, xs) = &mut **b;
-                    xs
-                }
-                Inline::Link(b) | Inline::Image(b) => {
-                    let (_, xs, _) = &mut **b;
-                    xs
-                }
+                Inline::Cite(b) => &mut b.1,
+                Inline::Span(b) => &mut b.1,
+                Inline::Link(b) | Inline::Image(b) => &mut b.1,
                 _ => continue,
             };
-            add_note_holders(&mut work, xs, depth + 1, limit)?;
+            self.resolve_notes(children, depth + 1)?;
         }
         Ok(())
     }

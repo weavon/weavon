@@ -35,7 +35,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 || until != Until::Close && self.fast_is_latex_block_only(name))
     }
 
-    #[inline]
+    #[inline(never)]
     pub(super) fn inline_word(
         &mut self,
         tok: Tok,
@@ -86,83 +86,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 if !known_words::is_maybe_known_word_for(name.as_bytes(), parser.native_features) {
                     return parser.unknown_inline(source, out);
                 }
-                match name {
-                    "emph" | "textit" | "textsl" | "textbf" => {
-                        if parser.peek_raw().is_some_and(|t| t.is_other('*')) {
-                            parser.bump();
-                            parser.skip_word_spaces();
-                        }
-                        parser.require_text_argument()?;
-                        let mut content = parser.argument_inlines_buf()?;
-                        let wrap: fn(Vec<Inline>) -> Inline = if name == "textbf" {
-                            Inline::Strong
-                        } else {
-                            Inline::Emph
-                        };
-                        push_extracting_spaces_from(out, &mut content, wrap);
-                        parser.recycle_inlines(content);
-                        Ok(())
-                    }
-                    "texttt" => {
-                        if parser.peek_raw().is_some_and(|t| t.is_other('*')) {
-                            parser.bump();
-                            parser.skip_word_spaces();
-                        }
-                        parser.require_text_argument()?;
-                        parser.code_text += 1;
-                        let content = parser.argument_inlines_buf();
-                        parser.code_text -= 1;
-                        let mut content = content?;
-                        code_inlines_into(&mut content.0, out);
-                        parser.recycle_inlines(content);
-                        Ok(())
-                    }
-                    "url"
-                        if parser
-                            .peek_raw()
-                            .is_some_and(|t| t.literal_tag() == KindTag::Open)
-                            && parser.next_group_has_no_backslash() =>
-                    {
-                        let url = parser.argument_text()?;
-                        let url = unescape(&url, URL_ESCAPES);
-                        out.push(Inline::link(
-                            Attr::new("", vec!["uri".into_text()], vec![]),
-                            vec![Inline::Str(url.clone())],
-                            weavon_ast::Target::new(url, ""),
-                        ));
-                        Ok(())
-                    }
-                    "href"
-                        if parser
-                            .peek_raw()
-                            .is_some_and(|t| t.literal_tag() == KindTag::Open)
-                            && parser.next_group_has_no_backslash() =>
-                    {
-                        let url = parser.argument_text()?;
-                        let url = unescape(&url, URL_ESCAPES);
-                        parser.require_link_text()?;
-                        let text = parser.argument_inlines_untrimmed()?;
-                        out.push(Inline::link(
-                            Attr::default(),
-                            text,
-                            weavon_ast::Target::new(url, ""),
-                        ));
-                        Ok(())
-                    }
-                    "textless" | "textgreater" | "textbackslash" | "textasciitilde"
-                    | "textquotesingle" | "textasciigrave" => {
-                        if parser.peek_raw().is_some_and(|t| t.is_other('*')) {
-                            parser.bump();
-                            parser.skip_word_spaces();
-                        }
-                        if let Some(text) = letter_symbol(name) {
-                            parser.skip_word_spaces();
-                            out.push_str(text);
-                        }
-                        Ok(())
-                    }
-                    _ => (parser.cold.command)(parser, name, source, depth, out, until),
-                }
+                (parser.cold.command)(parser, name, source, depth, out, until)
             })?;
         }
         Ok(())
@@ -257,7 +181,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                     }
                 }
             }
-            Kind::Dollar => self.dollar_math(out)?,
+            Kind::Dollar => (self.cold.dollar_math)(self, out)?,
             Kind::Tab => {
                 if self.field.is_none() {
                     let pos = self.tok_source_pos(&tok);
@@ -342,13 +266,54 @@ pub const URL_ESCAPES: &str = "#$%&\\^_~{}";
 
 /// The text without the `\` before each character of `escaped`.
 pub fn unescape(text: &str, escaped: &str) -> Text {
-    let mut out = Text::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match chars.next_if(|next| c == '\\' && escaped.contains(*next)) {
-            Some(next) => out.push_cold(next),
-            None => out.push_cold(c),
+    unescape_impl(text, escaped, None).unwrap_or_default()
+}
+
+pub fn unescape_checked(text: &str, escaped: &str, context: &Context) -> R<Text> {
+    unescape_impl(text, escaped, Some(context))
+}
+
+#[inline(never)]
+fn unescape_impl(text: &str, escaped: &str, context: Option<&Context>) -> R<Text> {
+    let mut has_bs = false;
+    for (ci, chunk) in text.as_bytes().chunks(BYTES_PER_DEADLINE_CHECK).enumerate() {
+        if ci > 0 && context.is_some_and(|ctx| ctx.check_deadline().is_err()) {
+            return Err(Stop::Late);
+        }
+        if chunk.contains(&b'\\') {
+            has_bs = true;
+            break;
         }
     }
-    out
+    if !has_bs {
+        return Ok(Text::new(text));
+    }
+    let mut out = Text::with_capacity(text.len());
+    let mut rest = text;
+    let mut scanned = 0usize;
+    while let Some(bs) = rest.find('\\') {
+        scanned += bs + 1;
+        if scanned >= BYTES_PER_DEADLINE_CHECK {
+            scanned = 0;
+            if context.is_some_and(|ctx| ctx.check_deadline().is_err()) {
+                return Err(Stop::Late);
+            }
+        }
+        out.push_str(&rest[..bs]);
+        let after = &rest[bs + 1..];
+        if let Some(next) = after.chars().next() {
+            if escaped.contains(next) {
+                out.push_cold(next);
+                rest = &after[next.len_utf8()..];
+            } else {
+                out.push_cold('\\');
+                rest = after;
+            }
+        } else {
+            out.push_cold('\\');
+            rest = "";
+        }
+    }
+    out.push_str(rest);
+    Ok(out)
 }

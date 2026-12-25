@@ -42,6 +42,8 @@ mod layers;
 #[cfg(feature = "document")]
 mod limits;
 #[cfg(feature = "document")]
+mod map;
+#[cfg(feature = "document")]
 mod object;
 #[cfg(feature = "document")]
 mod objstm;
@@ -83,6 +85,8 @@ mod stamp_font;
 mod stream;
 #[cfg(feature = "document")]
 mod syntax;
+#[cfg(feature = "document")]
+mod tables;
 #[cfg(feature = "document")]
 mod text;
 #[cfg(feature = "document")]

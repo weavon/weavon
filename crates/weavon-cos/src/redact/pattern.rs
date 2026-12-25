@@ -40,10 +40,8 @@ fn push_folded(text: &str, ignore_case: bool, out: &mut Vec<char>) {
     }
 }
 
-pub(crate) fn find<'t>(
-    patterns: &[Pattern],
-    units: impl Iterator<Item = &'t str> + Clone,
-) -> Vec<Range<usize>> {
+#[inline(never)]
+pub(crate) fn find(patterns: &[Pattern], units: &[&str]) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     for ignore_case in [false, true] {
         if !patterns
@@ -54,7 +52,7 @@ pub(crate) fn find<'t>(
         }
         let mut chars = Vec::new();
         let mut owners = Vec::new();
-        for (index, text) in units.clone().enumerate() {
+        for (index, &text) in units.iter().enumerate() {
             push_folded(text, ignore_case, &mut chars);
             owners.resize(chars.len(), index);
         }
@@ -74,12 +72,13 @@ pub(crate) fn find<'t>(
 }
 
 pub(crate) fn contains(pattern: &Pattern, text: &str) -> bool {
-    holds_chars(pattern, text.chars())
+    holds_chars(pattern, &mut text.chars())
 }
 
 /// Matches `chars` with a window of the pattern length, so a long stream
 /// needs no copy of its text.
-fn holds_chars(pattern: &Pattern, chars: impl Iterator<Item = char>) -> bool {
+#[inline(never)]
+fn holds_chars(pattern: &Pattern, chars: &mut dyn Iterator<Item = char>) -> bool {
     let len = pattern.chars.len();
     let mut window = VecDeque::with_capacity(len);
     let mut push = |c: char| {
@@ -89,7 +88,10 @@ fn holds_chars(pattern: &Pattern, chars: impl Iterator<Item = char>) -> bool {
         window.push_back(c);
         window.len() == len && window.iter().eq(&pattern.chars)
     };
-    for c in chars.filter(|&c| !is_ignored(c)) {
+    for c in chars {
+        if is_ignored(c) {
+            continue;
+        }
         let found = match pattern.ignore_case {
             true => c.to_lowercase().any(&mut push),
             false => push(c),
@@ -101,22 +103,32 @@ fn holds_chars(pattern: &Pattern, chars: impl Iterator<Item = char>) -> bool {
     false
 }
 
-/// Matches `chars` as they are, with their XML references read, and as a
-/// reader of XML shows them.
+/// Matches `text` as it is, with its XML references read, and as a
+/// reader of XML shows it.
+#[inline(never)]
+fn holds_text_str(pattern: &Pattern, text: &str) -> bool {
+    if holds_chars(pattern, &mut text.chars()) {
+        return true;
+    }
+    text.contains(['&', '<'])
+        && (holds_chars(pattern, &mut xml_units(text).map(|(c, _)| c))
+            || holds_chars(pattern, &mut markup::shown(text).text.chars()))
+}
+
 fn holds_text(pattern: &Pattern, chars: impl Iterator<Item = char> + Clone) -> bool {
-    if holds_chars(pattern, chars.clone()) {
+    if holds_chars(pattern, &mut chars.clone()) {
         return true;
     }
     let is_xml = chars.clone().any(|c| matches!(c, '&' | '<'));
     is_xml && {
         let text: String = chars.collect();
-        holds_chars(pattern, xml_units(&text).map(|(c, _)| c))
-            || holds_chars(pattern, markup::shown(&text).text.chars())
+        holds_chars(pattern, &mut xml_units(&text).map(|(c, _)| c))
+            || holds_chars(pattern, &mut markup::shown(&text).text.chars())
     }
 }
 
 pub(crate) fn in_text(pattern: &Pattern, text: &str) -> bool {
-    holds_text(pattern, text.chars())
+    holds_text_str(pattern, text)
 }
 
 pub(crate) fn in_name(pattern: &Pattern, name: &Name) -> bool {
@@ -249,28 +261,26 @@ impl Encoding {
 }
 
 pub(crate) fn scrub(patterns: &[Pattern], text: &str) -> Option<String> {
+    let mut units = Vec::new();
     let mut rest = text;
-    scrub_units(
-        patterns,
-        std::iter::from_fn(|| {
-            let c = rest.chars().next()?;
-            let (unit, tail) = rest.split_at(c.len_utf8());
-            rest = tail;
-            Some((c, unit))
-        }),
-    )
+    while let Some(c) = rest.chars().next() {
+        let (unit, tail) = rest.split_at(c.len_utf8());
+        rest = tail;
+        units.push((c, unit));
+    }
+    scrub_units(patterns, &units)
 }
 
 pub(crate) fn scrub_xml(patterns: &[Pattern], text: &str) -> Option<String> {
-    scrub_units(patterns, xml_units(text))
+    let units: Vec<(char, &str)> = xml_units(text).collect();
+    scrub_units(patterns, &units)
 }
 
-fn scrub_units<'t>(
-    patterns: &[Pattern],
-    units: impl Iterator<Item = (char, &'t str)>,
-) -> Option<String> {
-    let units: Vec<(String, &str)> = units.map(|(c, raw)| (c.to_string(), raw)).collect();
-    let found = find(patterns, units.iter().map(|(text, _)| text.as_str()));
+#[inline(never)]
+fn scrub_units(patterns: &[Pattern], units: &[(char, &str)]) -> Option<String> {
+    let strings: Vec<String> = units.iter().map(|&(c, _)| c.to_string()).collect();
+    let slices: Vec<&str> = strings.iter().map(String::as_str).collect();
+    let found = find(patterns, &slices);
     if found.is_empty() {
         return None;
     }
@@ -283,25 +293,35 @@ fn scrub_units<'t>(
             .iter()
             .zip(gone)
             .filter(|(_, gone)| !gone)
-            .map(|((_, raw), _)| *raw)
+            .map(|(&(_, raw), _)| raw)
             .collect(),
     )
 }
 
-/// Splits XML text into characters. A character reference or a reference
-/// to a predefined entity is one character (XML 1.0, 4.1 and 4.6).
-pub(super) fn xml_units(text: &str) -> impl Iterator<Item = (char, &str)> {
-    let mut rest = text;
-    std::iter::from_fn(move || {
-        let c = rest.chars().next()?;
+pub(super) struct XmlUnits<'t> {
+    rest: &'t str,
+}
+
+impl<'t> Iterator for XmlUnits<'t> {
+    type Item = (char, &'t str);
+
+    #[inline(never)]
+    fn next(&mut self) -> Option<Self::Item> {
+        let c = self.rest.chars().next()?;
         let (c, len) = match c {
-            '&' => reference(rest).unwrap_or((c, 1)),
+            '&' => reference(self.rest).unwrap_or((c, 1)),
             _ => (c, c.len_utf8()),
         };
-        let (unit, tail) = rest.split_at(len);
-        rest = tail;
+        let (unit, tail) = self.rest.split_at(len);
+        self.rest = tail;
         Some((c, unit))
-    })
+    }
+}
+
+/// Splits XML text into characters. A character reference or a reference
+/// to a predefined entity is one character (XML 1.0, 4.1 and 4.6).
+pub(super) fn xml_units(text: &str) -> XmlUnits<'_> {
+    XmlUnits { rest: text }
 }
 
 fn reference(text: &str) -> Option<(char, usize)> {
@@ -356,14 +376,11 @@ mod tests {
     fn a_match_skips_whitespace_and_spans_units() {
         let found = find(
             &patterns(&[("John Smith", false)]),
-            ["Jo", "hn", " ", "Sm", "ith", "!"].into_iter(),
+            &["Jo", "hn", " ", "Sm", "ith", "!"],
         );
         assert_eq!(found, vec![0..5]);
-        assert!(find(&patterns(&[("john", false)]), ["John"].into_iter()).is_empty());
-        assert_eq!(
-            find(&patterns(&[("john", true)]), ["xJOHN"].into_iter()),
-            vec![0..1]
-        );
+        assert!(find(&patterns(&[("john", false)]), &["John"]).is_empty());
+        assert_eq!(find(&patterns(&[("john", true)]), &["xJOHN"]), vec![0..1]);
         assert!(Pattern::new(" \t", true).is_none());
     }
 

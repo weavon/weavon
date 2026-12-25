@@ -20,7 +20,7 @@ pub(in super::super) fn decode_jpeg(
         data,
     }) = decoded
     else {
-        return skip("the JPEG file is damaged or too large");
+        return skip(note!("the JPEG file is damaged or too large"));
     };
     let (dst_w, dst_h) = target_dimensions(width, height, channels, false, max_bytes)?;
     let (color, _) = downscale_buffers(width, height, channels, data, None, dst_w, dst_h);

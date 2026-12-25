@@ -116,6 +116,8 @@ They were written afterwards from the merge records of that time (now in the Git
   version of the NFC tables that it applies after the mapping.
   `weavon-pdf` holds the compatibility decompositions of 18.0.0 for the
   NFKC of PDF passwords, for the same reason.
+  `weavon-font` holds the grapheme cluster break classes of 16.0.0 and the
+  NFC tables of the Basic Multilingual Plane for the text of PDF files.
 - **Why.** The oracle uses different Unicode versions for different rules
   (15.1 for letter classes, 18.0 for normalization). A Rust crate has one
   Unicode version, so its results differ for new characters.
@@ -1447,15 +1449,23 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   (MIT) has a safe interface for them, but it panics on some results of the
   system (`expect` in `Acl::len`, `Acl::get_ace` and `Acl::revision_level`),
   and its last release is from 2021.
-- **Why.** `exacl` on macOS and `rustix` on Linux give each fact through a
-  safe interface, so the workspace keeps `#![forbid(unsafe_code)]`. The
+- **Why.** `exacl` on macOS and `rustix` on Linux give each fact of a path
+  through a safe interface, so `weavon-core` keeps `#![forbid(unsafe_code)]`. The
   Linux format of the extended attribute is small and stable (version 2,
   8-byte entries), and its parser has a unit test. All facts of an entry on
   Linux come from one open file, and Weavon reads its list through
-  `/proc/self/fd`. For an entry of an open folder on macOS, `exacl` reads the
-  path `/.vol/DEVICE/INODE`, which names the file itself. A second file that
-  takes the place of the entry during the check then gives no mix of the
-  facts of two files.
+  `/proc/self/fd`. For an entry of an open folder on macOS, `getattrlistat`
+  gives the list, the device and the inode number in one call that starts at
+  the open folder. A second file that takes the place of the entry during the
+  check then gives no mix of the facts of two files. The path
+  `/.vol/DEVICE/INODE` does not have this property. macOS 15 finds the path of
+  the inode first and then opens that path, so the list can come from a
+  different file. `exacl` reads only a path, and `acl_get_fd_np` needs an open
+  file, which an entry without the read permission does not give. So
+  `crates/weavon-alloc/src/macos_acl.rs` declares `getattrlistat` and
+  `mbr_uuid_to_id`, and `weavon-core` reads the buffer with safe code. The
+  tests compare each result with `exacl`, which still reads the list for
+  `NativeHost`.
 - **Licence.** `exacl` is MIT and brings `uuid` (Apache-2.0 OR MIT) on
   macOS. `rustix` and `linux-raw-sys` are Apache-2.0 WITH LLVM-exception OR
   Apache-2.0 OR MIT; Weavon uses them under MIT. No code is copied.
@@ -1570,14 +1580,19 @@ and the [local licence](../third_party/licences/typst-codex.txt).
     script sets a hook, so the limits hold under a debugger.
   - Corrections at the cause, in each mode:
     1. The Lua garbage collector owns the compiled code of an LPeg pattern.
-       The code is a userdata in user value 2 of the pattern, with a private
-       metatable. A pattern has no finalizer.
+       The code is a userdata in user value 2 of the pattern. A tag in the
+       first field of the block names its owner, and the C code checks the
+       tag before each use. A pattern has no finalizer.
     2. An internal userdata of Weavon has a metatable with
        `__metatable = false`, and its finalizer works only when the garbage
        collector calls it.
     3. The hook chain reads its record again after each call into Lua.
     4. In the promise modes, the C code of Lua refuses a finalizer for a
        table. The file metatable of the sandbox is the one exception.
+    5. The run limits, the hook of the host and the list of running LPeg
+       matches are fields of `global_State` (`src/weavon_state.c`). No Lua
+       value holds them, so a script with the `debug` library cannot
+       replace them.
   - The pool of Lua states serves only full mode. Each document runs the
     script again. The reset after a document restores the default input
     and output, closes the files of the document, restores each category
@@ -1613,13 +1628,20 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   the promise modes, `tests/lpeg.rs` and `tests/debug.rs` for each mode,
   and `tests/pool.rs` for the pool. A change to the C code of `weavon-lua`
   or to a patch of its `build.rs` needs a run of the crate tests with the
-  C address sanitizer. On macOS, set
-  `CFLAGS_aarch64_apple_darwin="-fsanitize=address"`, give `RUSTFLAGS` and
-  `RUSTDOCFLAGS` the link arguments `-fsanitize=address`, the path of
+  C address sanitizer and the undefined behaviour sanitizer. On macOS, set
+  `CFLAGS_aarch64_apple_darwin` to
+  `-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all`,
+  give `RUSTFLAGS` and `RUSTDOCFLAGS` the link arguments
+  `-fsanitize=address`, the path of
   `libclang_rt.asan_osx_dynamic.dylib` and an rpath to its folder, set
   `RUST_MIN_STACK=67108864`, and run
   `cargo test --target aarch64-apple-darwin -p weavon-lua`. The `--target`
   option keeps the runtime out of build scripts and procedural macros.
+  The tests of `tests/lpeg.rs` for a small stack run alone. Run
+  `deep_substitutions_give_a_lua_error_on_a_small_stack` with no
+  `RUST_MIN_STACK`, and run
+  `a_pattern_nested_too_deep_gives_a_lua_error_on_a_small_stack` with
+  `RUST_MIN_STACK=1048576`.
 
 ## ADR 42: Art and progress on the terminal of the native program (2026-12-11)
 

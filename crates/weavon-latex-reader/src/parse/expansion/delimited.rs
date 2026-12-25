@@ -28,7 +28,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     ) -> R<Option<DelimitedMatch>> {
         self.split_text_runs();
         let place = self.next_place();
-        let failed = self.failed_delimiters.get(&delimiters.id);
+        let failed = self
+            .failed_delimiters
+            .get(delimiters.id)
+            .and_then(|slot| slot.as_ref());
         if failed.is_some_and(|places| places.contains(&place)) && !plain_scans() {
             return Ok(None);
         }
@@ -37,8 +40,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             Err(DelimiterMiss::End(places)) => {
                 if let Some(places) = places {
                     let last = self.tokens.len().min(*places.end());
-                    self.failed_delimiters
-                        .insert(delimiters.id, *places.start()..=last);
+                    if self.failed_delimiters.len() <= delimiters.id {
+                        self.failed_delimiters.resize(delimiters.id + 1, None);
+                    }
+                    if let Some(slot) = self.failed_delimiters.get_mut(delimiters.id) {
+                        *slot = Some(*places.start()..=last);
+                    }
                 }
                 Ok(None)
             }
@@ -244,6 +251,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             .inspect(|_| examined.set(examined.get() + 1));
         let mut found = 0usize;
         while found < count {
+            if examined.get() & (DEADLINE_STEPS - 1) == 0 && self.is_late() {
+                return (false, found, examined.get());
+            }
             let Some(tok) = tokens.next() else {
                 return (false, found, examined.get());
             };
@@ -256,6 +266,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 Kind::Open => {
                     let mut nesting = 1usize;
                     while nesting > 0 {
+                        if examined.get() & (DEADLINE_STEPS - 1) == 0 && self.is_late() {
+                            return (false, found, examined.get());
+                        }
                         match tokens.next().map(Tok::literal_kind) {
                             None => return (false, found, examined.get()),
                             Some(Kind::Open) => nesting += 1,
@@ -299,8 +312,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         while arguments.len() < count {
             self.skip_blank();
             let Some(argument) = self.argument_tokens() else {
+                if self.late.get() {
+                    return Err(Stop::Late);
+                }
                 break;
             };
+            if self.late.get() {
+                return Err(Stop::Late);
+            }
             arguments.push(argument);
         }
         Ok(arguments)

@@ -3,7 +3,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use weavon_ast::slicing::SliceExt as _;
 
-use crate::regex::{self, AddressMap};
+use crate::regex;
 use crate::syntax::{Context, Re};
 
 /// The ranges of one match in the input. Rule attempts share the captures.
@@ -55,15 +55,12 @@ impl Captures<'_> {
     }
 }
 
-type DynamicCache = AddressMap<*const Re, Option<Rc<Dynamic>>>;
+pub(super) type DynamicMap = regex::AddressMap<*const Re, Option<Rc<Dynamic>>>;
 
 pub(super) struct Frame<'s, 'l> {
     pub(super) context: &'s Context,
     pub(super) captures: Captures<'l>,
-    /// The dynamic patterns of the context with these captures, by the
-    /// address of the rule pattern. Lazily allocated only when a dynamic
-    /// regex actually runs in this frame.
-    pub(super) dynamic: Option<Box<DynamicCache>>,
+    pub(super) dynamic: Option<Box<DynamicMap>>,
     /// Cached stop mask for this frame (`None` = uncomputed, `Some(mask)` = cached).
     pub(super) stop_mask: Option<Option<u128>>,
 }

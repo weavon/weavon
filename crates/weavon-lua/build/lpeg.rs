@@ -36,7 +36,6 @@ type Patches = &'static [(&'static str, &'static str)];
 
 fn patches(name: &str) -> Patches {
     match name {
-        "lptypes.h" => LPTYPES_H,
         "lptree.h" => LPTREE_H,
         "lpcode.h" => LPCODE_H,
         "lpcode.c" => LPCODE_C,
@@ -44,14 +43,10 @@ fn patches(name: &str) -> Patches {
         "lpvm.c" => LPVM_C,
         "lpcap.c" => LPCAP_C,
         "lpcap.h" => LPCAP_H,
+        "lpvm.h" => LPVM_H,
         _ => &[],
     }
 }
-
-const LPTYPES_H: Patches = &[(
-    "/* index, on Lua stack, for capture list */\n#define caplistidx(ptop)\t((ptop) + 2)\n\n/* index, on Lua stack, for pattern's ktable */\n#define ktableidx(ptop)\t\t((ptop) + 3)\n\n/* index, on Lua stack, for backtracking stack */\n#define stackidx(ptop)\t((ptop) + 4)\n",
-    "#define subscacheidx(ptop)\t((ptop) + 2)\n\n/* index, on Lua stack, for capture list */\n#define caplistidx(ptop)\t((ptop) + 3)\n\n/* index, on Lua stack, for pattern's ktable */\n#define ktableidx(ptop)\t\t((ptop) + 4)\n\n/* index, on Lua stack, for backtracking stack */\n#define stackidx(ptop)\t((ptop) + 5)\n",
-)];
 
 const LPTREE_H: Patches = &[(
     "typedef struct Pattern {\n  union Instruction *code;\n  TTree tree[1];\n} Pattern;\n",
@@ -60,13 +55,13 @@ const LPTREE_H: Patches = &[(
 
 const LPCODE_H: Patches = &[(
     "int lp_gc (lua_State *L);\nInstruction *compile (lua_State *L, Pattern *p, uint size);\nvoid freecode (lua_State *L, Pattern *p);\n",
-    "Instruction *compile (lua_State *L, Pattern *p, int idx, uint size);\nint lp_iscode (lua_State *L, int idx);\n",
+    "Instruction *compile (lua_State *L, Pattern *p, int idx, uint size);\nInstruction *lp_tocode (lua_State *L, int idx);\n",
 )];
 
 const LPCODE_C: Patches = &[
     (
         "#include <limits.h>\n",
-        "#include <limits.h>\n#include <string.h>\n",
+        "#include <limits.h>\n#include <stddef.h>\n#include <string.h>\n",
     ),
     (
         "typedef struct CompileState {\n  Pattern *p;  /* pattern being compiled */\n  int ncode;  /* next position in p->code to be filled */\n",
@@ -119,48 +114,35 @@ static void realloccode (lua_State *L, Pattern *p, int nsize) {
   finishrelcode(L, p, block, nsize);
 }
 "#,
-        r#"static const char codemetatable = 0;
+        r#"static const char codekey = 0;
 
 
-static void pushcodemt (lua_State *L) {
-  if (lua_rawgetp(L, LUA_REGISTRYINDEX, &codemetatable) != LUA_TTABLE) {
-    lua_pop(L, 1);
-    lua_createtable(L, 0, 1);
-    lua_pushboolean(L, 0);
-    lua_setfield(L, -2, "__metatable");
-    lua_pushvalue(L, -1);
-    lua_rawsetp(L, LUA_REGISTRYINDEX, &codemetatable);
-  }
-}
+typedef struct CodeBlock {
+  const void *key;  /* 'codekey', the tag of 'weavon_tagged' */
+  Instruction code[1];  /* the 'codesize' slot, then the instructions */
+} CodeBlock;
 
 
-int lp_iscode (lua_State *L, int idx) {
-  int same;
-  idx = lua_absindex(L, idx);
-  if (lua_type(L, idx) != LUA_TUSERDATA || !lua_getmetatable(L, idx))
-    return 0;
-  pushcodemt(L);
-  same = lua_rawequal(L, -1, -2);
-  lua_pop(L, 2);
-  return same;
+Instruction *lp_tocode (lua_State *L, int idx) {
+  CodeBlock *block = (CodeBlock *)weavon_tagged(L, idx, &codekey);
+  return (block != NULL) ? block->code + 1 : NULL;
 }
 
 
 static void realloccode (CompileState *compst, int nsize) {
   lua_State *L = compst->L;
-  Instruction *block = (Instruction *)lua_newuserdatauv(L,
-                         ((size_t)nsize + 1) * sizeof(Instruction), 0);
-  pushcodemt(L);
-  lua_setmetatable(L, -2);
-  block->codesize = nsize + 1;  /* add the 'codesize' slot to size */
+  CodeBlock *block = (CodeBlock *)lua_newuserdatauv(L,
+    offsetof(CodeBlock, code) + ((size_t)nsize + 1) * sizeof(Instruction), 0);
+  block->key = &codekey;
+  block->code[0].codesize = nsize + 1;  /* add the 'codesize' slot to size */
   if (compst->code != NULL) {
     int ncopy = compst->code[-1].codesize - 1;
     if (ncopy > nsize)
       ncopy = nsize;
-    memcpy(block + 1, compst->code, (size_t)ncopy * sizeof(Instruction));
+    memcpy(block->code + 1, compst->code, (size_t)ncopy * sizeof(Instruction));
   }
   lua_replace(L, compst->slot);
-  compst->code = block + 1;
+  compst->code = block->code + 1;
 }
 "#,
     ),
@@ -427,14 +409,16 @@ static TTree *newtree (lua_State *L, lua_Integer len) {
 ** uses the instructions.
 */
 static Instruction *getcode (lua_State *L, Pattern *p, int idx) {
+  Instruction *code;
   if (lua_getiuservalue(L, idx, WEAVON_LPEG_CODE_UV) == LUA_TNIL) {
     lua_pop(L, 1);
     prepcompile(L, p, idx);
     lua_getiuservalue(L, idx, WEAVON_LPEG_CODE_UV);
   }
-  if (!lp_iscode(L, -1))
+  code = lp_tocode(L, -1);
+  if (code == NULL)
     luaL_error(L, "the pattern has no valid code");
-  return (Instruction *)lua_touserdata(L, -1) + 1;
+  return code;
 }
 "#,
     ),
@@ -443,25 +427,71 @@ static Instruction *getcode (lua_State *L, Pattern *p, int idx) {
         "  getpattern(L, 1);\n  printktable(L, 1);\n  printpatt(getcode(L, getpattern(L, 1), 1));\n",
     ),
     (
-        r#"  Instruction *code = (p->code != NULL) ? p->code : prepcompile(L, p, 1);
+        r#"static int lp_match (lua_State *L) {
+  Capture capture[INITCAPSIZE];
+  const char *r;
+  size_t l;
+  Pattern *p = (getpatt(L, 1, NULL), getpattern(L, 1));
+  Instruction *code = (p->code != NULL) ? p->code : prepcompile(L, p, 1);
   const char *s = luaL_checklstring(L, SUBJIDX, &l);
   size_t i = initposition(L, l);
   int ptop = lua_gettop(L);
   luaL_argcheck(L, l < MAXINDT, SUBJIDX, "subject too long");
   lua_pushnil(L);  /* initialize subscache */
+  lua_pushlightuserdata(L, capture);  /* initialize caplistidx */
+  lua_getuservalue(L, 1);  /* initialize ktableidx */
+  r = match(L, s, s + i, s + l, code, capture, ptop);
+  if (r == NULL) {
+    lua_pushnil(L);
+    return 1;
+  }
+  return getcaptures(L, s, r, ptop);
+}
 "#,
-        r#"  Instruction *code;
-  const char *s;
-  size_t i;
+        r#"typedef struct MatchCall {
+  Instruction *code;
+  const char *s;  /* subject */
+  size_t l;  /* length of the subject */
+  size_t i;  /* initial position */
   int ptop;
+  int nresults;
+} MatchCall;
+
+static void matchcall (lua_State *L, void *ud) {
+  MatchCall *call = (MatchCall *)ud;
+  Capture capture[INITCAPSIZE];
+  const char *s = call->s;
+  const char *r;
+  weavon_lpeg_running(L)->captures.items = capture;
+  r = match(L, s, s + call->i, s + call->l, call->code, capture, call->ptop);
+  if (r == NULL) {
+    lua_pushnil(L);
+    call->nresults = 1;
+  }
+  else
+    call->nresults = getcaptures(L, s, r, call->ptop);
+}
+
+static int lp_match (lua_State *L) {
+  WeavonLpegMatch m;
+  MatchCall call;
+  Pattern *p = (getpatt(L, 1, NULL), getpattern(L, 1));
   getcode(L, p, 1);  /* LPeg compiles before it checks the other arguments */
   lua_pop(L, 1);
-  s = luaL_checklstring(L, SUBJIDX, &l);
-  i = initposition(L, l);
-  ptop = lua_gettop(L);
-  luaL_argcheck(L, l < MAXINDT, SUBJIDX, "subject too long");
-  code = getcode(L, p, 1);
+  call.s = luaL_checklstring(L, SUBJIDX, &call.l);
+  call.i = initposition(L, call.l);
+  call.ptop = lua_gettop(L);
+  luaL_argcheck(L, call.l < MAXINDT, SUBJIDX, "subject too long");
   lua_pushnil(L);  /* initialize subscache */
+  call.code = getcode(L, p, 1);  /* fills the slot 'caplistidx' */
+  if (lua_getuservalue(L, 1) != LUA_TTABLE)  /* initialize ktableidx */
+    luaL_error(L, "the pattern has no valid table of values");
+  m.code = weavon_lpeg_object(L, caplistidx(call.ptop));
+  m.subject = weavon_lpeg_object(L, SUBJIDX);
+  m.ktable = weavon_lpeg_object(L, ktableidx(call.ptop));
+  weavon_lpeg_run(L, &m, matchcall, &call);
+  return call.nresults;
+}
 "#,
     ),
     (
@@ -838,17 +868,30 @@ const LPVM_C: Patches = &[
     ),
     (
         "    newc = (Capture *)lua_newuserdata(L, newsize * sizeof(Capture));\n    memcpy(newc, capture, captop * sizeof(Capture));\n    *capsize = newsize;\n    lua_replace(L, caplistidx(ptop));\n    return newc;\n",
-        "    newc = (Capture *)weavon_lpeg_growcap(L, capture, (size_t)captop * sizeof(Capture), (size_t)newsize * sizeof(Capture), caplistidx(ptop));\n    *capsize = newsize;\n    return newc;\n",
+        "    newc = (Capture *)weavon_lpeg_grow(L, &weavon_lpeg_running(L)->captures, (size_t)captop * sizeof(Capture), (size_t)newsize * sizeof(Capture));\n    *capsize = newsize;\n    return newc;\n",
+    ),
+    (
+        "#define getstackbase(L, ptop)\t((Stack *)lua_touserdata(L, stackidx(ptop)))\n",
+        "#define getstackbase(L, ptop)\t((Stack *)weavon_lpeg_running(L)->stack.items)\n",
+    ),
+    (
+        "  newstack = (Stack *)lua_newuserdata(L, newn * sizeof(Stack));\n  memcpy(newstack, stack, n * sizeof(Stack));\n  lua_replace(L, stackidx(ptop));\n",
+        "  newstack = (Stack *)weavon_lpeg_grow(L, &weavon_lpeg_running(L)->stack, (size_t)n * sizeof(Stack), (size_t)newn * sizeof(Stack));\n",
     ),
     (
         "  lua_pushlightuserdata(L, stackbase);\n  for (;;) {\n",
-        "  lua_pushlightuserdata(L, stackbase);\n  for (;;) {\n    WEAVON_POLL(L);\n",
+        "  lua_pushlightuserdata(L, stackbase);\n  weavon_lpeg_running(L)->stack.items = stackbase;\n  for (;;) {\n    WEAVON_POLL(L);\n",
     ),
     (
         "      case ISpan: {\n        for (; s < e; s++) {\n",
         "      case ISpan: {\n        for (; s < e; s++) {\n          WEAVON_POLL(L);\n",
     ),
 ];
+
+const LPVM_H: Patches = &[(
+    "#define utf_to(inst)\t(((inst)->i.aux2.key << 8) | (inst)->i.aux1)\n",
+    "#define utf_to(inst)\t(((inst)->i.aux2.key * 256) | (inst)->i.aux1)\n",
+)];
 
 const LPCAP_H: Patches = &[(
     "  int reclevel;  /* recursion level */\n} CapState;\n",
@@ -865,8 +908,16 @@ const LPCAP_C: Patches = &[
         "#include \"lauxlib.h\"\n#include \"weavon_poll.h\"\n#include \"weavon_lpeg.h\"\n",
     ),
     (
-        "  int idx = cs->ptop + 1;  /* stack index of cache for Lua values */\n",
-        "  int idx = subscacheidx(cs->ptop);  /* stack index of cache for Lua values */\n",
+        "#define getfromktable(cs,v)\tlua_rawgeti((cs)->L, ktableidx((cs)->ptop), v)\n",
+        "#define getfromktable(cs,v)\tweavon_lpeg_getvalue((cs)->L, v)\n",
+    ),
+    (
+        "  fmt = lua_tolstring(cs->L, updatecache(cs, cs->cap->idx), &len);\n",
+        "  int idx = cs->cap->idx;\n  fmt = lua_tolstring(cs->L, updatecache(cs, idx), &len);\n",
+    ),
+    (
+        "        cs->cap = curr;  /* continue from where it stopped */\n",
+        "        cs->cap = curr;  /* continue from where it stopped */\n        /* the nested capture can run a script that frees the format */\n        fmt = lua_tolstring(cs->L, updatecache(cs, idx), &len);\n",
     ),
     (
         "  if (cs->reclevel++ > MAXRECLEVEL)\n    return luaL_error(L, \"subcapture nesting too deep\");\n",
@@ -874,7 +925,7 @@ const LPCAP_C: Patches = &[
     ),
     (
         "  Capture *capture = (Capture *)lua_touserdata(L, caplistidx(ptop));\n",
-        "  Capture *capture = (Capture *)weavon_lpeg_caplist(L, caplistidx(ptop));\n",
+        "  Capture *capture = (Capture *)weavon_lpeg_running(L)->captures.items;\n",
     ),
     (
         "  if (addextra || n == 0) {  /* need extra? */\n    lua_pushlstring(",
@@ -883,10 +934,6 @@ const LPCAP_C: Patches = &[
     (
         "      lua_pushvalue(cs->L, -(n - idx + 1));  /* get selected capture */\n",
         "      luaL_checkstack(cs->L, 1, \"too many captures\");\n      lua_pushvalue(cs->L, -(n - idx + 1));  /* get selected capture */\n",
-    ),
-    (
-        "  if (n == 0) {  /* no capture values? */\n    lua_pushinteger(L, r - s + 1);  /* return only end position */\n    n = 1;\n  }\n  return n;\n",
-        "  if (n == 0) {  /* no capture values? */\n    lua_pushinteger(L, r - s + 1);  /* return only end position */\n    n = 1;\n  }\n  weavon_lpeg_caplist_free(L, caplistidx(ptop));\n  return n;\n",
     ),
     (
         "static Capture *findopen (Capture *cap) {\n  int n = 0;  /* number of closes waiting an open */\n  for (;;) {\n    cap--;\n    if (isclosecap(cap)) n++;  /* one more open to skip */\n    else if (isopencap(cap))\n      if (n-- == 0) return cap;\n",

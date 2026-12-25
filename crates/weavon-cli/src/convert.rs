@@ -46,7 +46,8 @@ pub use resources::{
     resource_candidates,
 };
 pub(crate) use resources::{
-    caller_font_files, read_outside_as_missing, read_syntax_definition_paths,
+    caller_font_files, doc_has_classified_code, read_outside_as_missing,
+    read_syntax_definition_paths,
 };
 pub(crate) use tracks::outputs;
 pub use tracks::{OutputFile, Step};

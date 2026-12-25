@@ -97,12 +97,16 @@ fn a_random_book_identifier_on_stdout_and_in_a_written_file_is_fixed_text() {
     let fixture = Fixture::new();
     one_command(&fixture, "capture_files = { zip = [\"out.epub\"] }\n");
     let book = |identifier: &str, title: &str| {
+        let package = serde_json::to_string(&format!(
+            "<package xmlns=\"http://www.idpf.org/2007/opf\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:identifier>urn:uuid:%s</dc:identifier><dc:title>{title}</dc:title></metadata></package>"
+        ))
+        .unwrap();
         format!(
             "{VERSION}python3 -I -c '
 import io, sys, uuid, zipfile
 data = io.BytesIO()
 with zipfile.ZipFile(data, \"w\") as book:
-    for name, text in ((\"mimetype\", \"application/epub+zip\"), (\"content.opf\", \"<dc:identifier>urn:uuid:%s</dc:identifier>{title}\" % {identifier})):
+    for name, text in ((\"mimetype\", \"application/epub+zip\"), (\"content.opf\", {package} % {identifier})):
         book.writestr(zipfile.ZipInfo(name), text)
 open(\"out.epub\", \"wb\").write(data.getvalue())
 sys.stdout.buffer.write(data.getvalue())

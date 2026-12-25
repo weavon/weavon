@@ -148,7 +148,7 @@ impl W<'_> {
             Dialect::Llm | Dialect::Standard => return self.alert(callout, blocks),
         };
         let outer = std::mem::take(&mut self.callout_fence);
-        let body = self.tape(|w| w.write_blocks(blocks));
+        let body = self.tape(&mut |w| w.write_blocks(blocks));
         let inner = std::mem::replace(&mut self.callout_fence, outer);
         let body = body?;
         let kind = dialect.kind_name(&callout.kind);

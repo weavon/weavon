@@ -9,9 +9,12 @@ use std::io::{Cursor, Read, Write};
 use std::path::Path;
 
 use crate::compare::{MAX_ARCHIVE_BYTES, ZIP_MAGIC};
+use crate::xml;
 
 const UUID_LEN: usize = 36;
 const URN_PREFIX: &str = "urn:uuid:";
+const DUBLIN_CORE: &str = "http://purl.org/dc/elements/1.1/";
+const NCX: &str = "http://www.daisy.org/z3986/2005/ncx/";
 
 /// What a case gives to a program. A value in it is not random.
 pub(crate) struct Input<'a> {
@@ -125,13 +128,16 @@ struct Cell<'a> {
     id: Cow<'a, str>,
 }
 
+/// Serde refuses an object with two `nbformat` or two `cells` keys.
+#[derive(serde::Deserialize)]
+struct Format {
+    nbformat: u64,
+    #[serde(rename = "cells")]
+    _cells: Vec<serde_json::Map<String, serde_json::Value>>,
+}
+
 fn is_version_4_notebook(text: &str) -> bool {
-    serde_json::from_str(text).is_ok_and(|notebook: serde_json::Value| {
-        notebook["nbformat"] == 4
-            && notebook["cells"]
-                .as_array()
-                .is_some_and(|cells| cells.iter().all(serde_json::Value::is_object))
-    })
+    serde_json::from_str(text).is_ok_and(|format: Format| format.nbformat == 4)
 }
 
 fn fixed_notebook(output: &[u8], input: &Input<'_>) -> Option<Vec<u8>> {
@@ -174,44 +180,38 @@ fn entries(bytes: &[u8]) -> Option<impl Iterator<Item = Option<Entry>>> {
     }))
 }
 
+/// Returns the one element that `is_wanted` accepts.
+fn only<'a>(
+    document: &'a str,
+    is_wanted: impl Fn(&xml::Element<'a>) -> bool,
+) -> Option<xml::Element<'a>> {
+    let mut wanted = xml::elements(document)?.into_iter().filter(is_wanted);
+    let element = wanted.next()?;
+    wanted.next().is_none().then_some(element)
+}
+
 fn package_uuid(package: &str) -> Option<&str> {
-    let mut elements = package.split("<dc:identifier").skip(1);
-    let element = elements.next()?;
-    if elements.next().is_some() {
-        return None;
-    }
-    let (_, text) = element.split_once('>')?;
-    let (value, _) = text.split_once("</dc:identifier>")?;
-    value
+    let identifier = only(package, |element| {
+        element.namespace == DUBLIN_CORE && element.name == "identifier"
+    })?;
+    identifier
+        .text?
         .strip_prefix(URN_PREFIX)
         .filter(|uuid| is_random_uuid(uuid))
 }
 
 /// The navigation file `toc.ncx` repeats the identifier of the package file.
 fn navigation_uuid(navigation: &str) -> Option<&str> {
-    let mut tags = navigation
-        .split("<meta ")
-        .skip(1)
-        .filter_map(|rest| rest.split_once('>'))
-        .map(|(tag, _)| tag)
-        .filter(|tag| tag.contains("name=\"dtb:uid\""));
-    let tag = tags.next()?;
-    if tags.next().is_some() {
-        return None;
-    }
-    let (_, value) = tag.split_once("content=\"")?;
-    let (value, _) = value.split_once('"')?;
-    value.strip_prefix(URN_PREFIX)
+    let uid = only(navigation, |element| {
+        element.namespace == NCX
+            && element.name == "meta"
+            && element.attribute("name") == Some("dtb:uid")
+    })?;
+    uid.attribute("content")?.strip_prefix(URN_PREFIX)
 }
 
 /// Returns the new texts by entry index.
 fn fixed_entries(entries: &[Entry], input: &Input<'_>) -> Option<BTreeMap<usize, String>> {
-    let is_book = entries
-        .iter()
-        .any(|(name, contents)| name == "mimetype" && contents == b"application/epub+zip");
-    if !is_book {
-        return None;
-    }
     let with_extension = |extension: &'static str| {
         entries
             .iter()
@@ -250,6 +250,16 @@ fn fixed_book(output: &[u8], input: &Input<'_>) -> Option<Vec<u8>> {
         return None;
     }
     let entries: Vec<Entry> = entries(output)?.collect::<Option<_>>()?;
+    let (name, contents) = entries.first()?;
+    if name != "mimetype" || contents != b"application/epub+zip" {
+        return None;
+    }
+    // The central directory can give the entries in another order than the file.
+    let mimetype = archive.by_index_raw(0).ok()?;
+    if mimetype.header_start() != 0 || mimetype.compression() != zip::CompressionMethod::Stored {
+        return None;
+    }
+    drop(mimetype);
     let fixed = fixed_entries(&entries, input)?;
 
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -351,7 +361,7 @@ mod tests {
             (
                 "EPUB/content.opf",
                 format!(
-                    "<dc:identifier id=\"i\">urn:uuid:{package}</dc:identifier><dc:source>urn:uuid:{B}</dc:source>"
+                    "<package><metadata xmlns:dc=\"{DUBLIN_CORE}\"><dc:identifier id=\"i\">urn:uuid:{package}</dc:identifier><!-- </dc:identifier> --><dc:source>urn:uuid:{B}</dc:source></metadata></package>"
                 ),
             ),
             (
@@ -360,7 +370,9 @@ mod tests {
             ),
             (
                 "EPUB/toc.ncx",
-                format!("<meta name=\"dtb:uid\" content=\"urn:uuid:{navigation}\" />"),
+                format!(
+                    "<ncx xmlns=\"{NCX}\"><meta name=\"dtb:uid\" content=\"urn:uuid:{navigation}\" /></ncx>"
+                ),
             ),
         ])
     }
@@ -403,16 +415,21 @@ mod tests {
     #[test]
     fn a_book_identifier_of_the_input_and_a_different_archive_stay() {
         assert_eq!(fixed(&book(A, A), &Input::new(vec![A.as_bytes()])), None);
-        let two = "<dc:identifier>urn:uuid:".to_owned() + A + "</dc:identifier>";
+        let identifier = format!("<dc:identifier>urn:uuid:{A}</dc:identifier>");
+        let package = |identifiers: &str| {
+            format!("<package xmlns:dc=\"{DUBLIN_CORE}\">{identifiers}</package>")
+        };
+        let one = package(&identifier);
+        assert!(fixed(&epub(&[("content.opf", one.clone())]), &Input::new(vec![])).is_some());
         assert_eq!(
             fixed(
-                &epub(&[("content.opf", two.repeat(2))]),
+                &epub(&[("content.opf", package(&identifier.repeat(2)))]),
                 &Input::new(vec![])
             ),
             None
         );
         assert_eq!(
-            fixed(&epub(&[("word/document.xml", two)]), &Input::new(vec![])),
+            fixed(&epub(&[("word/document.xml", one)]), &Input::new(vec![])),
             None
         );
         assert_eq!(fixed(ZIP_MAGIC, &Input::new(vec![])), None);

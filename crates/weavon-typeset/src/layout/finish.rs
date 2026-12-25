@@ -112,9 +112,15 @@ impl<'d> Layout<'d, '_> {
             self.ctx.emit_diagnostic(
                 Diagnostic::warning(
                     "W_PDF_MATH_ALPHABET_FALLBACK",
-                    { let mut b1 = [0u8; 4]; let mut b2 = [0u8; 4]; concat_parts(&["The PDF shows some mathematical letters or digits in plain form, for example ", replacement.encode_utf8(&mut b1), " for ", original.encode_utf8(&mut b2), "."]) },
+                    message(
+                        cold_tables::MATH_ALPHABET_FALLBACK,
+                        &[&replacement.to_string(), &original.to_string()],
+                    ),
                 )
-                .with_help(cat2(install, " `pdf-font` to a local font file that has the mathematical glyphs.")),
+                .with_help(cat2(
+                    install,
+                    " `pdf-font` to a local font file that has the mathematical glyphs.",
+                )),
             );
         }
         if !self.html_ignored.is_empty() {
@@ -134,9 +140,9 @@ impl<'d> Layout<'d, '_> {
             self.ctx.emit_diagnostic(
                 Diagnostic::warning(
                     "W_PDF_RAW_HTML_IGNORED",
-                    concat_parts(&["The embedded PDF engine does not show this raw HTML: ", &shown.join(", "), more, "."]),
+                    message(cold_tables::RAW_HTML_IGNORED, &[&shown.join(", "), more]),
                 )
-                .with_help("Use Markdown, or the supported inline tags such as <sup>, <sub>, <mark> and <span style>."),
+                .with_help(cold_tables::text(cold_tables::RAW_HTML_HELP)),
             );
         }
     }

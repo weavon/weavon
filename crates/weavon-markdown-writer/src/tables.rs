@@ -315,108 +315,16 @@ enum Kind {
 /// without any hard line break (unless `breaks_as_spaces` turns breaks into
 /// spaces). Checks inline containers and note bodies recursively.
 fn is_simple_cell(cell: &Cell, breaks_as_spaces: bool) -> bool {
-    let inlines = match cell.content.as_slice() {
-        [] => return true,
-        [Block::Plain(inlines) | Block::Para(inlines)] => inlines,
-        _ => return false,
-    };
-    if breaks_as_spaces {
-        return true;
-    }
-    enum Work<'a> {
-        Inlines(&'a [Inline]),
-        Blocks(&'a [Block]),
-    }
-    let mut stack = vec![Work::Inlines(inlines)];
-    while let Some(item) = stack.pop() {
-        match item {
-            Work::Inlines(list) => {
-                for inline in list {
-                    match inline {
-                        Inline::LineBreak => return false,
-                        Inline::Emph(c)
-                        | Inline::Underline(c)
-                        | Inline::Strong(c)
-                        | Inline::Strikeout(c)
-                        | Inline::Superscript(c)
-                        | Inline::Subscript(c)
-                        | Inline::SmallCaps(c)
-                        | Inline::Quoted(_, c) => stack.push(Work::Inlines(c)),
-                        Inline::Link(b) | Inline::Image(b) => stack.push(Work::Inlines(&b.1)),
-                        Inline::Span(b) => stack.push(Work::Inlines(&b.1)),
-                        Inline::Cite(b) => {
-                            for cit in &b.0 {
-                                stack.push(Work::Inlines(&cit.prefix));
-                                stack.push(Work::Inlines(&cit.suffix));
-                            }
-                            stack.push(Work::Inlines(&b.1));
-                        }
-                        Inline::Note(blocks) => stack.push(Work::Blocks(blocks)),
-                        _ => {}
-                    }
-                }
-            }
-            Work::Blocks(blocks) => {
-                for block in blocks {
-                    match block {
-                        Block::Plain(c) | Block::Para(c) => stack.push(Work::Inlines(c)),
-                        Block::LineBlock(lines) => {
-                            for line in lines {
-                                stack.push(Work::Inlines(line));
-                            }
-                        }
-                        Block::Header(b) => stack.push(Work::Inlines(&b.2)),
-                        Block::BlockQuote(bs) => stack.push(Work::Blocks(bs)),
-                        Block::BulletList(items) => {
-                            for item in items {
-                                stack.push(Work::Blocks(item));
-                            }
-                        }
-                        Block::OrderedList(b) => {
-                            for item in &b.1 {
-                                stack.push(Work::Blocks(item));
-                            }
-                        }
-                        Block::DefinitionList(items) => {
-                            for (term, defs) in items {
-                                stack.push(Work::Inlines(term));
-                                for def in defs {
-                                    stack.push(Work::Blocks(def));
-                                }
-                            }
-                        }
-                        Block::Div(b) => stack.push(Work::Blocks(&b.1)),
-                        Block::Figure(b) => {
-                            stack.push(Work::Blocks(&b.1.long));
-                            stack.push(Work::Blocks(&b.2));
-                        }
-                        Block::Table(table) => {
-                            stack.push(Work::Blocks(&table.caption.long));
-                            for row in &table.head.rows {
-                                for c in &row.cells {
-                                    stack.push(Work::Blocks(&c.content));
-                                }
-                            }
-                            for body in &table.bodies {
-                                for row in body.head.iter().chain(&body.body) {
-                                    for c in &row.cells {
-                                        stack.push(Work::Blocks(&c.content));
-                                    }
-                                }
-                            }
-                            for row in &table.foot.rows {
-                                for c in &row.cells {
-                                    stack.push(Work::Blocks(&c.content));
-                                }
-                            }
-                        }
-                        Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => {}
-                    }
-                }
-            }
+    match cell.content.as_slice() {
+        [] => true,
+        [Block::Plain(inlines) | Block::Para(inlines)] => {
+            let is_word = |inline: &Inline| matches!(inline, Inline::Str(_) | Inline::Space);
+            breaks_as_spaces
+                || inlines.iter().all(is_word)
+                || !crate::headings_and_breaks(&cell.content).1
         }
+        _ => false,
     }
-    true
 }
 
 impl W<'_> {
@@ -495,7 +403,7 @@ impl W<'_> {
         // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes the caption before the cells, so the notes of
         // the caption come first. An HTML table also writes the caption in
         // Markdown first: its notes stay in the note list.
-        let caption = self.tape(|w| w.table_caption(table))?;
+        let caption = self.tape(&mut |w| w.table_caption(table))?;
         let Some(kind) = kind else {
             let placed = layout(table, columns);
             return self.table_fallback(block, &g, &placed, &blank, &caption, plain_ok, pipe);
@@ -603,7 +511,7 @@ impl W<'_> {
     fn table_caption(&mut self, table: &Table) -> Result<()> {
         // Pandoc escapes no list marker at the start of a caption line.
         let mut empty = false;
-        let caption = self.tape(|w| {
+        let caption = self.tape(&mut |w| {
             empty = w.caption_lines(&table.caption.long, (false, false))?;
             Ok(())
         })?;
@@ -627,7 +535,7 @@ impl W<'_> {
 
     fn cell_tape(&mut self, cell: &Cell) -> Result<Tape> {
         self.in_table = true;
-        let tape = self.tape(|w| w.write_blocks(&cell.content));
+        let tape = self.tape(&mut |w| w.write_blocks(&cell.content));
         self.in_table = false;
         let tape = tape?;
         self.cell_room = self

@@ -81,7 +81,9 @@ impl W<'_> {
         {
             return self.write_inlines(&converted, false);
         }
-        let text = self.tape(|w| w.write_inlines(content, false))?.render(None);
+        let text = self
+            .tape(&mut |w| w.write_inlines(content, false))?
+            .render(None);
         // Pandoc maps the text of other inlines with the superscript
         // characters, also in a subscript.
         let mapped: Option<String> = text
