@@ -280,5 +280,5 @@ fn dimensions(value: Option<&str>, dpi: i64) -> Option<u64> {
         _ => return None,
     };
     let pixels = size * factor;
-    (pixels.is_finite() && pixels >= 0.0).then_some(pixels.round() as u64)
+    (pixels.is_finite() && pixels >= 0.0).then_some(pixels as u64)
 }

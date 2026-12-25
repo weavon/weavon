@@ -127,25 +127,30 @@ impl Index {
         let mut bracket_stack = Vec::new();
         let mut attribute_end = None;
         let bytes = text.as_bytes();
+        let (mut scan_from, mut macro_end) = (bytes.len(), bytes.len());
         for (offset, &byte) in bytes.iter().enumerate().rev() {
             if !is(byte, DELIMITER | INDEXED) {
                 continue;
             }
             match byte {
                 b':' => {
-                    let macros = MACROS.iter().find_map(|&name| {
+                    if let Some((start, name)) = MACROS.iter().find_map(|&name| {
                         let start = (offset + 1).checked_sub(name.trim_end_matches('/').len())?;
-                        let tail = weavon_core::shared::str_from(text, start);
-                        tail.starts_with(name).then_some((start, name))
-                    });
-                    if let Some((start, name)) = macros {
+                        weavon_core::shared::str_from(text, start)
+                            .starts_with(name)
+                            .then_some((start, name))
+                    }) {
                         index.macro_or_address_starts.push(start);
-                        let tail = &bytes[offset + 1..];
-                        if let Some(rel) = tail.iter().position(|&b| {
-                            matches!(b, b' ' | b'\t' | b'\n' | b'\x0c' | b'\r' | b'[')
-                        }) && tail[rel] == b'['
+                        if let Some(slice) = bytes.get(offset + 1..scan_from)
+                            && let Some(rel) = slice.iter().position(|&b| {
+                                matches!(b, b' ' | b'\t' | b'\n' | b'\x0c' | b'\r' | b'[')
+                            })
                         {
-                            index.macros.push(start, (name, offset + 1 + rel));
+                            macro_end = offset + 1 + rel;
+                        }
+                        scan_from = offset + 1;
+                        if bytes.get(macro_end) == Some(&b'[') {
+                            index.macros.push(start, (name, macro_end));
                         }
                     }
                 }

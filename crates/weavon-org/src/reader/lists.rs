@@ -340,13 +340,7 @@ impl Parser<'_> {
                     }
                     let column = self.column(line);
                     let text = line.trim_start_matches([' ', '\t']);
-                    let addr = text.as_ptr().addr();
-                    if let Some((_, slot)) = self.moved_columns.iter_mut().find(|(k, _)| *k == addr)
-                    {
-                        *slot = column;
-                    } else {
-                        self.moved_columns.push((addr, column));
-                    }
+                    self.moved_columns.insert(text.as_ptr().addr(), column);
                     child.push(text);
                 }
                 position += count - 1;
@@ -384,12 +378,10 @@ impl Parser<'_> {
     /// being read.
     fn column(&self, line: &str) -> usize {
         let text = line.trim_start_matches([' ', '\t']);
-        let addr = text.as_ptr().addr();
         self.moved_columns
-            .iter()
-            .rev()
-            .find(|(k, _)| *k == addr)
-            .map_or(self.item_offset + line.len() - text.len(), |(_, col)| *col)
+            .get(&text.as_ptr().addr())
+            .copied()
+            .unwrap_or(self.item_offset + line.len() - text.len())
     }
 
     /// Returns the number of lines up to the `#+begin_` line and whether the

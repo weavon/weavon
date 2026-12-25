@@ -212,9 +212,7 @@ impl Parser<'_> {
                             .chars()
                             .next()
                             .unwrap_or('\n');
-                        let mut quoted = String::from("'");
-                        quoted.extend(token.escape_debug());
-                        quoted.push('\'');
+                        let quoted = quote_token(token);
                         return Err(crate::BoxError::from(
                             self.unexpected(scan.text, offset, &quoted),
                         ));
@@ -677,4 +675,31 @@ fn span(value: Option<&str>) -> Result<usize> {
     Ok(weavon_data::parse_usize(value)
         .ok_or_else(cell_error)?
         .max(1))
+}
+
+fn quote_token(token: char) -> String {
+    let mut quoted = String::with_capacity(6);
+    quoted.push('\'');
+    if token == '"' {
+        quoted.push('"');
+    } else {
+        quoted.extend(token.escape_debug());
+    }
+    quoted.push('\'');
+    quoted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quote_token;
+
+    #[test]
+    fn quote_token_matches_char_debug_for_all_unicode_scalars() {
+        for sample in ['"', '\'', '\\', '\n', '\t', 'a', 'é'] {
+            assert_eq!(quote_token(sample), format!("{sample:?}"));
+        }
+        for scalar in '\0'..=char::MAX {
+            assert_eq!(quote_token(scalar), format!("{scalar:?}"));
+        }
+    }
 }

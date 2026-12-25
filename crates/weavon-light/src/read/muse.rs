@@ -1,5 +1,6 @@
 //! Muse block helpers: white space, regions and anchor columns.
 
+use std::collections::HashMap;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText as _;
 
@@ -268,17 +269,30 @@ pub(super) fn region_line(line: &str) -> bool {
 pub(super) fn match_regions(lines: &[&str]) -> Vec<Option<usize>> {
     let raw = raw_lines(lines);
     let mut matched = vec![None; lines.len()];
-    let mut visible: Vec<(usize, BlockRegion, usize)> = Vec::new();
+    let mut visible: Vec<(usize, BlockRegion, usize, Option<usize>)> = Vec::new();
+    let mut heads: [HashMap<usize, usize>; 4] = Default::default();
     for index in (0..lines.len()).rev().filter(|&index| !raw.copy_at(index)) {
         if let Some((region, indent)) = region_close(lines.copy_at(index)) {
-            visible.push((index, region, indent));
+            let pos = visible.len();
+            let prev = heads[region as usize].insert(indent, pos);
+            visible.push((index, region, indent, prev));
         } else if let Some((region, _, indent)) = region_open(lines[index])
-            && let Some(pos) = visible
-                .iter()
-                .rposition(|&(_, r, i)| r == region && i == indent)
+            && let Some(&pos) = heads[region as usize].get(&indent)
         {
             *matched.at_mut(index) = Some(visible.copy_at(pos).0);
-            visible.truncate(pos);
+            while visible.len() > pos {
+                if let Some((_, r, i, prev)) = visible.pop() {
+                    let map = &mut heads[r as usize];
+                    match prev {
+                        Some(p) => {
+                            map.insert(i, p);
+                        }
+                        None => {
+                            map.remove(&i);
+                        }
+                    }
+                }
+            }
         }
     }
     matched
