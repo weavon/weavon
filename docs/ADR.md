@@ -116,6 +116,8 @@ They were written afterwards from the merge records of that time (now in the Git
   version of the NFC tables that it applies after the mapping.
   `weavon-pdf` holds the compatibility decompositions of 18.0.0 for the
   NFKC of PDF passwords, for the same reason.
+  `weavon-font` holds the grapheme cluster break classes of 16.0.0 and the
+  NFC tables of the Basic Multilingual Plane for the text of PDF files.
 - **Why.** The oracle uses different Unicode versions for different rules
   (15.1 for letter classes, 18.0 for normalization). A Rust crate has one
   Unicode version, so its results differ for new characters.
