@@ -341,7 +341,7 @@ mod tests {
     }
 
     #[test]
-    fn a_block_in_a_control_group_keeps_the_environment_definition_in_scope() {
+    fn a_block_in_a_control_group_scopes_its_environment_definition() {
         let input = concat!(
             "\\begin{document}\n",
             "\\begingroup\n",
@@ -350,9 +350,8 @@ mod tests {
             "\\endgroup\n",
             "\\end{document}\n",
         );
-        let error = convert(input, "latex").unwrap_err();
-        assert_eq!(error.exit_code(), 64);
-        assert!(error.to_string().contains("expecting \\end{document}"));
+        let doc = convert(input, "latex").expect("control group scopes renewenvironment");
+        assert!(doc.blocks.is_empty());
     }
 
     /// Runs `test` on a thread with a 2 MB stack, as a library user has.

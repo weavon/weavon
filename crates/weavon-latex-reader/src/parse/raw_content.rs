@@ -441,9 +441,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                             && !self.is_active_definition(name)
                             && !name.starts_with("start"))
                 }),
-            Some(Kind::Open | Kind::Close) => {
-                !self.native_features && self.peek_raw().is_some_and(Tok::is_group_word)
-            }
             _ => false,
         })
     }

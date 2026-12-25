@@ -2,13 +2,17 @@ use super::*;
 use weavon_ast::slicing::SliceExt as _;
 
 impl<'a, 'c> ColdRef<'_, 'a, 'c> {
-    /// True when the group that the next token opens holds a paragraph
-    /// break or a block at any depth. Pandoc reads such a group as blocks.
-    /// For the input, two indexes give the answer without a scan: the end
-    /// of each group and the next block token. So deep groups are linear.
-    pub(super) fn group_holds_block(&self) -> bool {
-        if self.group_word_unclosed_in_input() && self.group_close_in_expansion().is_some() {
-            return false;
+    /// Classifies how the group opened at the cursor is parsed: inline (`Span`),
+    /// block group (contains a block or unmatched `\end`), or unclosed bare `{`
+    /// with no block inside (parsed as a block group so `\end{document}` closes
+    /// it and EOF reports `unexpected ()\nexpecting \end{document}`).
+    pub(super) fn group_mode(&self) -> GroupMode {
+        let is_group_word = self.peek_raw().is_some_and(Tok::is_group_word);
+        if is_group_word
+            && self.group_word_unclosed_in_input()
+            && self.group_close_in_expansion().is_some()
+        {
+            return GroupMode::Inline;
         }
         if !self.finished && self.pending.is_empty() && self.skips.is_empty() && !plain_scans() {
             let base = self.position;
@@ -17,9 +21,10 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                 .get(base)
                 .is_some_and(|tok| tok.tag() == KindTag::Open)
             {
-                if self.next_block_tokens.get().is_none()
+                if !is_group_word
+                    && self.next_block_tokens.get().is_none()
                     && self.group_ends.get().is_none()
-                    && let Some(answer) = self.fast_group_holds_block(base)
+                    && let Some(answer) = self.fast_group_mode(base)
                 {
                     return answer;
                 }
@@ -30,17 +35,40 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     .copied()
                     .unwrap_or(u32::MAX);
                 let ends = self.group_ends();
-                return match ends.of(base) {
-                    Some(end) => (next_block as usize) < end,
-                    None if self.native_features => self.tokens_hold_block(self.ahead()),
-                    None => next_block != u32::MAX,
+                return match ends.entry(base) {
+                    Some((end, unmatched_end)) => {
+                        if (next_block as usize) < end || (!self.native_features && unmatched_end) {
+                            GroupMode::Block
+                        } else {
+                            GroupMode::Inline
+                        }
+                    }
+                    None if self.native_features => {
+                        self.tokens_group_mode(self.ahead(), is_group_word)
+                    }
+                    None if !is_group_word => {
+                        if self.group_close_in_expansion().is_some() {
+                            GroupMode::Inline
+                        } else if next_block != u32::MAX {
+                            GroupMode::Block
+                        } else {
+                            GroupMode::UnclosedNoBlock
+                        }
+                    }
+                    None => {
+                        if next_block != u32::MAX {
+                            GroupMode::Block
+                        } else {
+                            GroupMode::Inline
+                        }
+                    }
                 };
             }
         }
-        self.tokens_hold_block(self.ahead())
+        self.tokens_group_mode(self.ahead(), is_group_word)
     }
 
-    fn fast_group_holds_block(&self, base: usize) -> Option<bool> {
+    fn fast_group_mode(&self, base: usize) -> Option<GroupMode> {
         const LOCAL_LIMIT: usize = 64;
         let total_budget = (self.tokens.len() / 2).max(4096);
         let used = self.group_block_scans.get();
@@ -53,6 +81,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         }
         let end = tokens.len().min(base + 1 + LOCAL_LIMIT);
         let mut nesting = 1usize;
+        let mut env_depth = 0usize;
         let mut pos = base + 1;
         while pos < end {
             let tok = tokens[pos];
@@ -66,20 +95,30 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     nesting -= 1;
                     if nesting == 0 {
                         self.group_block_scans.set(used + (pos - base));
-                        return Some(false);
+                        return Some(GroupMode::Inline);
                     }
                 }
-                KindTag::Par => {
+                KindTag::Par if tok.span.len() > 1 || self.tok_text(&tok) != "\n" => {
                     self.group_block_scans.set(used + (pos - base));
-                    return Some(true);
+                    return Some(GroupMode::Block);
                 }
                 KindTag::Word => {
                     if let Some(word) = self.tok_word(&tok) {
-                        if self.native_features && word == "end" {
+                        if !self.native_features && matches!(word, "bgroup" | "egroup") {
                             self.group_block_scans.set(used + (pos - base));
                             return None;
                         }
-                        if word == "begin" {
+                        if word == "end" {
+                            if self.native_features {
+                                self.group_block_scans.set(used + (pos - base));
+                                return None;
+                            }
+                            if env_depth == 0 {
+                                self.group_block_scans.set(used + (pos - base));
+                                return Some(GroupMode::Block);
+                            }
+                            env_depth -= 1;
+                        } else if word == "begin" {
                             let is_block = if let Some([open, letters, close]) =
                                 tokens.get(pos + 1..pos + 4)
                                 && open.tag() == KindTag::Open
@@ -88,25 +127,28 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                                 && close.tag() == KindTag::Close
                             {
                                 let s = letters.span.byte_start();
-                                !is_inline_environment(self.input.at(s..s + letters.span.len()))
+                                !self.is_non_block_environment(
+                                    self.input.at(s..s + letters.span.len()),
+                                )
                             } else {
                                 name_in(
                                     tokens.get(pos + 1..).unwrap_or_default().iter().take(64),
                                     self.input,
                                     &self.pool,
                                 )
-                                .is_some_and(|env| !is_inline_environment(&env))
+                                .is_some_and(|env| !self.is_non_block_environment(&env))
                             };
                             if is_block {
                                 self.group_block_scans.set(used + (pos - base));
-                                return Some(true);
+                                return Some(GroupMode::Block);
                             }
+                            env_depth += 1;
                         } else if SectionUnit::from_name(word).is_some()
                             || is_meta_command(word)
                             || word == "rule"
                         {
                             self.group_block_scans.set(used + (pos - base));
-                            return Some(true);
+                            return Some(GroupMode::Block);
                         }
                     }
                 }
@@ -115,11 +157,14 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
             pos += 1;
         }
         self.group_block_scans.set(used + (pos - base));
+        if pos == tokens.len() && !self.native_features && self.macros.is_empty() {
+            return Some(GroupMode::UnclosedNoBlock);
+        }
         None
     }
 
     /// For each input token, the index of the first token at or after it
-    /// that is a block for [`Self::group_holds_block`], or `u32::MAX`.
+    /// that is a block for [`Self::group_mode`], or `u32::MAX`.
     fn next_block_tokens(&self) -> Vec<u32> {
         let mut next = vec![u32::MAX; self.tokens.len()];
         let mut after = u32::MAX;
@@ -139,11 +184,24 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         next
     }
 
-    /// True when TOK is a paragraph break or starts a block. REST are the
-    /// tokens after it.
-    fn is_block_token<'t>(&self, tok: &Tok, rest: impl Iterator<Item = &'t Tok>) -> bool {
+    /// True when an environment name is either a built-in inline environment
+    /// (math) or a user environment whose begin/end code contains no block tokens.
+    fn is_non_block_environment(&self, name: &str) -> bool {
+        if is_inline_environment(name) {
+            return true;
+        }
+        self.environments.get(name).is_some_and(|def| {
+            !def.begin.iter().enumerate().any(|(i, tok)| {
+                self.is_direct_block_token(tok, def.begin.get(i + 1..).unwrap_or_default().iter())
+            }) && !def.end.iter().enumerate().any(|(i, tok)| {
+                self.is_direct_block_token(tok, def.end.get(i + 1..).unwrap_or_default().iter())
+            })
+        })
+    }
+
+    fn is_direct_block_token<'t>(&self, tok: &Tok, rest: impl Iterator<Item = &'t Tok>) -> bool {
         match tok.kind() {
-            Kind::Par => true,
+            Kind::Par => tok.span.len() > 1 || self.tok_text(tok) != "\n",
             Kind::Word => self.tok_word(tok).is_some_and(|name| {
                 if name == "begin" {
                     name_in(rest.take(64), self.input, &self.pool)
@@ -158,26 +216,57 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         }
     }
 
-    fn tokens_hold_block<'t>(&self, mut tokens: impl Iterator<Item = &'t Tok> + Clone) -> bool {
+    /// True when TOK is a paragraph break or starts a block. REST are the
+    /// tokens after it.
+    fn is_block_token<'t>(&self, tok: &Tok, rest: impl Iterator<Item = &'t Tok>) -> bool {
+        match tok.kind() {
+            Kind::Par => tok.span.len() > 1 || self.tok_text(tok) != "\n",
+            Kind::Word => self.tok_word(tok).is_some_and(|name| {
+                if name == "begin" {
+                    name_in(rest.take(64), self.input, &self.pool)
+                        .is_some_and(|name| !self.is_non_block_environment(&name))
+                } else {
+                    SectionUnit::from_name(name).is_some()
+                        || is_meta_command(name)
+                        || name == "rule"
+                }
+            }),
+            _ => false,
+        }
+    }
+
+    fn tokens_group_mode<'t>(
+        &self,
+        mut tokens: impl Iterator<Item = &'t Tok> + Clone,
+        is_group_word: bool,
+    ) -> GroupMode {
         let mut nesting = 0usize;
+        let mut env_depth = 0usize;
         while let Some(tok) = tokens.next() {
             match self.group_kind(tok) {
                 Kind::Open => nesting += 1,
                 Kind::Close => {
                     nesting = nesting.saturating_sub(1);
                     if nesting == 0 {
-                        return false;
+                        return GroupMode::Inline;
                     }
                 }
-                _ if self.is_block_token(tok, tokens.clone()) => return true,
-                // In native mode, `\end` ends a group that is still open.
-                Kind::Word if self.native_features && self.tok_word(tok) == Some("end") => {
-                    return false;
-                }
+                _ if self.is_block_token(tok, tokens.clone()) => return GroupMode::Block,
+                Kind::Word => match self.tok_word(tok) {
+                    Some("begin") => env_depth += 1,
+                    Some("end") if self.native_features => return GroupMode::Inline,
+                    Some("end") if env_depth == 0 => return GroupMode::Block,
+                    Some("end") => env_depth -= 1,
+                    _ => {}
+                },
                 _ => {}
             }
         }
-        false
+        if !is_group_word && !self.native_features && self.group_close_in_expansion().is_none() {
+            GroupMode::UnclosedNoBlock
+        } else {
+            GroupMode::Inline
+        }
     }
 
     pub(super) fn color_holds_block(&self) -> bool {
@@ -196,6 +285,6 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         read_token_group(&mut tokens, |_| {});
         skip_option_gap(&mut tokens, usize::MAX);
         tokens.peek().is_some_and(|tok| tok.tag() == KindTag::Open)
-            && self.tokens_hold_block(tokens)
+            && self.tokens_group_mode(tokens, false) == GroupMode::Block
     }
 }

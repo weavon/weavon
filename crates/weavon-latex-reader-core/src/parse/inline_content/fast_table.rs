@@ -379,6 +379,9 @@ mod tests {
         fn unimpl_env(_: &mut Parser<'_, '_>, _: &str, _: &mut Vec<Block>) -> R<bool> {
             Ok(false)
         }
+        fn unimpl_group_mode(_: &Parser<'_, '_>) -> GroupMode {
+            GroupMode::Inline
+        }
         static HOOKS: ColdHooks = ColdHooks {
             expand_slow: unimpl_expand,
             expand_tokens: unimpl_expand_tokens,
@@ -390,7 +393,7 @@ mod tests {
             is_active_definition: unimpl_active,
             field_definition_name: unimpl_field_name,
             consume_field_definition: unimpl_field_consume,
-            group_holds_block: unimpl_bool,
+            group_mode: unimpl_group_mode,
             color_holds_block: unimpl_bool,
             raw_inline_suffix: unimpl_raw,
             expands_raw_token: unimpl_expands_raw,

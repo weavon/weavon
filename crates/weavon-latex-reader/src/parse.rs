@@ -32,7 +32,8 @@ pub(crate) use weavon_latex_reader_core::parse::{
     Ahead, BASE_SPECULATIVE_ROUNDS, BYTES_PER_DEADLINE_CHECK, Body, BodyFacts, Branch, ColdHooks,
     CondMark, ConditionalMarks, Conditionals, DEADLINE_STEPS, Delimiter, Delimiters,
     EXPANDED_PER_INPUT_TOKEN, End, EnvironmentMacro, EnvironmentMarks, FOOTNOTE_MARK, FiProfile,
-    Float, MAX_EXPANSION_DEPTH, MAX_OPTION_TOKENS, Macro, MacroState, NBSP, NO_LIST, Nesting,
+    Float, GroupMode, MAX_EXPANSION_DEPTH, MAX_OPTION_TOKENS, Macro, MacroState, NBSP, NO_LIST,
+    Nesting,
     NumberMark, Origin, Parameter, ParameterKind, Parser, Processor, R, RecordMark, Role, Rounds,
     SPECULATIVE_ROUNDS_PER_TOKEN, SectionUnit, Sectioning, Series, Signature, Stop,
     TheoremDefinition, TheoremStyle, TokenPattern, URL_ESCAPES, Until, after_document,
@@ -177,10 +178,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     pub(crate) fn document(&mut self) -> R<Vec<Block>> {
         self.math_mode = Some(false);
-        let blocks = self.blocks(End::Input);
-        // A group word outside each paragraph ends its try here.
-        self.end_group_trials();
-        let mut blocks = blocks?;
+        let mut blocks = self.blocks(End::Input)?;
         if !self.footnote_text.is_empty() {
             fn resolve_footnotes(
                 inlines: &mut [Inline],
@@ -260,7 +258,7 @@ pub(crate) static COLD_HOOKS: ColdHooks = ColdHooks {
     is_active_definition: |p, name| ColdRef(p).is_active_definition(name),
     field_definition_name: |p| ColdRef(p).field_definition_name(),
     consume_field_definition: |p, name| Cold(p).consume_field_definition(name),
-    group_holds_block: |p| ColdRef(p).group_holds_block(),
+    group_mode: |p| ColdRef(p).group_mode(),
     color_holds_block: |p| ColdRef(p).color_holds_block(),
     raw_inline_suffix: |p| Cold(p).raw_inline_suffix(),
     expands_raw_token: |p, tok| ColdRef(p).expands_raw_token(tok),

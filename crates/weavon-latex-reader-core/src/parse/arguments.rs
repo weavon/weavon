@@ -85,14 +85,25 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     /// True when the next token is a group word and no token of the input
-    /// or of a pending expansion closes its group.
+    /// or of a pending expansion closes its group cleanly before an unmatched `\end`.
     pub fn group_word_unclosed_in_input(&self) -> bool {
         if !self.peek_raw().is_some_and(Tok::is_group_word) {
             return false;
         }
-        if self.pending.is_empty() && self.skips.is_empty() && !plain_scans() {
-            let ends = self.group_ends();
-            return ends.of(self.raw_position()).is_none();
+        if self.skips.is_empty() && !plain_scans() {
+            if self.pending.is_empty() {
+                return !self.group_ends().closes_cleanly(self.raw_position());
+            }
+            if self.pending.len() == 1
+                && self.pending[0].is_group_word()
+                && self.position > 0
+                && self
+                    .tokens
+                    .get(self.position - 1)
+                    .is_some_and(|tok| self.is_word(tok, "bgroup"))
+            {
+                return !self.group_ends().closes_cleanly(self.position - 1);
+            }
         }
         let indexed = !plain_scans();
         let scanned = if indexed {
@@ -101,21 +112,53 @@ impl<'a, 'c> Parser<'a, 'c> {
             usize::MAX
         };
         let mut nesting = 0usize;
+        let mut env_depth = 0usize;
         for tok in self.ahead().take(scanned) {
             match self.group_kind(tok) {
                 Kind::Open => nesting += 1,
                 Kind::Close if nesting == 1 => return false,
                 Kind::Close => nesting = nesting.saturating_sub(1),
+                Kind::Word if !self.native_features && nesting > 0 => match self.tok_word(tok) {
+                    Some("begin") => env_depth += 1,
+                    Some("end") if env_depth == 0 => return true,
+                    Some("end") => env_depth -= 1,
+                    _ => {}
+                },
                 _ => {}
             }
         }
-        !indexed
-            || !self
-                .group_depths
-                .get_or_init(|| {
-                    GroupDepths::new(self.scan_tokens().map(|(_, tok)| self.group_kind(tok)))
-                })
-                .closes(self.raw_position(), nesting)
+        if !indexed {
+            return true;
+        }
+        let depths = self.group_depths.get_or_init(|| {
+            GroupDepths::new_with_ends(self.scan_tokens().map(|(_, tok)| {
+                (
+                    self.group_kind(tok),
+                    tok.tag() == KindTag::Word && self.is_word(tok, "end"),
+                )
+            }))
+        });
+        if !depths.closes(self.raw_position(), nesting) {
+            return true;
+        }
+        if !self.native_features && depths.has_end_from(self.raw_position()) {
+            for tok in self.ahead().skip(scanned) {
+                match self.group_kind(tok) {
+                    Kind::Open => nesting += 1,
+                    Kind::Close if nesting == 1 => return false,
+                    Kind::Close => nesting = nesting.saturating_sub(1),
+                    Kind::Word if nesting > 0 => match self.tok_word(tok) {
+                        Some("begin") => env_depth += 1,
+                        Some("end") if env_depth == 0 => return true,
+                        Some("end") => env_depth -= 1,
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+            return true;
+        }
+        false
     }
 
     #[inline]

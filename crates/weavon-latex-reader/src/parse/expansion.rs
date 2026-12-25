@@ -666,8 +666,18 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 end.push(self.group_word(false)?);
                 self.push_called(&name, depth, end, end_origin)?;
             }
+            let body_starts_with_space =
+                body.first().is_some_and(|tok| tok.tag() == KindTag::Space);
+            let begin_ends_with_word = begin
+                .iter()
+                .rev()
+                .find(|tok| tok.tag() != KindTag::Space)
+                .is_some_and(|tok| tok.tag() == KindTag::Word);
             self.push_called(&name, depth, body, Some(body_origin))?;
             open.extend(begin);
+            if body_starts_with_space && begin_ends_with_word {
+                open.push(self.synthetic(Kind::Comment, "")?);
+            }
             self.push_called(&name, depth, open, begin_origin)?;
             return Ok(true);
         }

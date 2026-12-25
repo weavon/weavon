@@ -374,29 +374,32 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     pub(super) fn stray_end(&mut self, end: End) -> Stop {
         match end {
-            End::Environment(name) | End::Item(name) => {
-                self.bump();
-                let expecting = weavon_ast::join_text!("expecting \\end{", name, "}");
-                self.skip_spaces();
-                match self.peek_raw() {
-                    Some(tok) if tok.tag() != KindTag::Open => self.error_at(
-                        tok,
-                        &weavon_ast::join_text!(
-                            "unexpected ",
-                            self.tok_first_text(tok),
-                            "\n",
-                            expecting
-                        ),
-                    ),
-                    _ => {
-                        self.argument_tokens();
-                        let SourcePos { line, column, .. } = self.position_of_next();
-                        self.error_at_position(line, column, &expecting)
-                    }
-                }
-            }
+            End::Environment(name) | End::Item(name) => self.expecting_end(name),
+            End::BlockGroup => self.expecting_end("document"),
             End::Input if self.copies == 0 => self.unexpected(),
             End::Input | End::Close => self.unexpected_word(),
+        }
+    }
+
+    fn expecting_end(&mut self, name: &str) -> Stop {
+        self.bump();
+        let expecting = weavon_ast::join_text!("expecting \\end{", name, "}");
+        self.skip_spaces();
+        match self.peek_raw() {
+            Some(tok) if tok.tag() != KindTag::Open => self.error_at(
+                tok,
+                &weavon_ast::join_text!(
+                    "unexpected ",
+                    self.tok_first_text(tok),
+                    "\n",
+                    expecting
+                ),
+            ),
+            _ => {
+                self.argument_tokens();
+                let SourcePos { line, column, .. } = self.position_of_next();
+                self.error_at_position(line, column, &expecting)
+            }
         }
     }
 }

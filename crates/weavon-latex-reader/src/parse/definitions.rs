@@ -268,6 +268,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             level,
             global,
         );
+        self.next_block_tokens.take();
         Ok(())
     }
 

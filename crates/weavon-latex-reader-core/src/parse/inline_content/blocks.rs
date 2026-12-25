@@ -79,21 +79,13 @@ impl<'a, 'c> Parser<'a, 'c> {
                 KindTag::Par | KindTag::Space | KindTag::Newline | KindTag::Comment => {
                     self.bump();
                 }
-                // Pandoc reads a group word such as `\bgroup` at the start of
-                // a block as a command, and not as a group.
-                KindTag::Open | KindTag::Close
-                    if !self.native_features
-                        && (tag == KindTag::Open || end != End::Close)
-                        && self.peek_raw().is_some_and(Tok::is_group_word) =>
-                {
-                    if !(self.cold.raw_block_command)(self, blocks)? {
-                        self.paragraph(blocks)?;
-                    }
-                }
                 KindTag::Close => match end {
-                    End::Close => break,
-                    // LaTeX goes on after a `}` that closes no group.
-                    _ if self.native_features => {
+                    End::Close | End::BlockGroup => break,
+                    // LaTeX goes on after a `}` that closes no group; group
+                    // words (`\egroup`, `\endgroup`) are skipped when stray.
+                    _ if self.native_features
+                        || self.peek_raw().is_some_and(Tok::is_group_word) =>
+                    {
                         self.bump();
                     }
                     End::Environment(name) | End::Item(name) => {
@@ -105,9 +97,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                                 self.error_at(tok, &message)
                             }));
                     }
-                    _ if self.depth == self.top_depth
-                        && !self.peek_raw().is_some_and(Tok::is_group_word) =>
-                    {
+                    _ if self.depth == self.top_depth => {
                         return Err(self.unexpected());
                     }
                     _ => {
@@ -117,17 +107,41 @@ impl<'a, 'c> Parser<'a, 'c> {
                 KindTag::Open if self.unclosed_group_word_ahead() => {
                     self.bump();
                 }
-                KindTag::Open if (self.cold.group_holds_block)(self) => {
-                    let control_group = self
-                        .bump()
-                        .is_some_and(|tok| self.tok_text(&tok).starts_with("\\begingroup"));
-                    let inner = if control_group {
-                        self.nested(|parser| parser.blocks(End::Close))?
+                KindTag::Open => {
+                    let mode = (self.cold.group_mode)(self);
+                    if mode == GroupMode::Inline {
+                        self.paragraph(blocks)?;
                     } else {
-                        self.group(|parser| parser.blocks(End::Close))?
-                    };
-                    self.close_group()?;
-                    blocks.extend(inner);
+                        let is_group_word = self.bump().is_some_and(|tok| tok.is_group_word());
+                        let inner_end = if is_group_word {
+                            End::Close
+                        } else {
+                            End::BlockGroup
+                        };
+                        let inner = self.group(|parser| parser.blocks(inner_end))?;
+                        if inner_end == End::BlockGroup {
+                            match self.peek_raw() {
+                                Some(tok) if tok.tag() == KindTag::Close => {
+                                    self.bump();
+                                }
+                                Some(tok)
+                                    if self.is_word(tok, "end")
+                                        && self.is_env_name_ahead("document") => {}
+                                None => {
+                                    let message = if mode == GroupMode::UnclosedNoBlock {
+                                        "unexpected ()\nexpecting \\end{document}"
+                                    } else {
+                                        "unexpected end of input\nexpecting \\end{document}"
+                                    };
+                                    self.ends_inside(message)?;
+                                }
+                                Some(_) => {}
+                            }
+                        } else {
+                            self.close_group()?;
+                        }
+                        blocks.extend(inner);
+                    }
                 }
                 _ => self.paragraph(blocks)?,
             }
@@ -153,11 +167,17 @@ impl<'a, 'c> Parser<'a, 'c> {
             if matches!(end, End::Environment(n) | End::Item(n) if Some(n) == ahead.as_deref()) {
                 return Ok(LoopStep::Break);
             }
+            if end == End::BlockGroup && !self.native_features && ahead.as_deref() == Some("document")
+            {
+                return Ok(LoopStep::Break);
+            }
             if self.native_features {
                 // In native mode, `\end` closes each open group, and
                 // `\end{document}` each open environment. Other `\end`
                 // commands that close no environment are skipped.
-                if end == End::Close || end != End::Input && ahead.as_deref() == Some("document") {
+                if matches!(end, End::Close | End::BlockGroup)
+                    || end != End::Input && ahead.as_deref() == Some("document")
+                {
                     return Ok(LoopStep::Break);
                 }
                 self.bump();

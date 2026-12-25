@@ -146,8 +146,17 @@ pub fn plain_scans() -> bool {
 pub enum End<'a> {
     Input,
     Close,
+    BlockGroup,
     Environment(&'a str),
     Item(&'a str),
+}
+
+/// How an opening group token (`{`, `\bgroup`, `\begingroup`) is parsed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupMode {
+    Inline,
+    Block,
+    UnclosedNoBlock,
 }
 
 /// Where a sequence of inlines ends.
@@ -417,7 +426,7 @@ pub struct ColdHooks {
     pub is_active_definition: for<'a, 'c> fn(&Parser<'a, 'c>, &str) -> bool,
     pub field_definition_name: for<'a, 'c> fn(&Parser<'a, 'c>) -> Option<Text>,
     pub consume_field_definition: for<'a, 'c> fn(&mut Parser<'a, 'c>, &str) -> R<()>,
-    pub group_holds_block: for<'a, 'c> fn(&Parser<'a, 'c>) -> bool,
+    pub group_mode: for<'a, 'c> fn(&Parser<'a, 'c>) -> GroupMode,
     pub color_holds_block: for<'a, 'c> fn(&Parser<'a, 'c>) -> bool,
     pub raw_inline_suffix: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> R<()>,
     pub expands_raw_token: for<'a, 'c> fn(&Parser<'a, 'c>, &Tok) -> bool,
@@ -482,10 +491,6 @@ pub struct Parser<'a, 'c> {
     pub overlay_end: usize,
     /// The spaces between a control word and the overlay after it.
     pub overlay_spaces: Text,
-    /// For each group word of the paragraph that Pandoc first tries to read
-    /// as a group, the messages of the word itself. A message hold of the
-    /// context collects the messages after it.
-    pub group_trials: Vec<Vec<LogMessage>>,
     pub fi_profile: FiProfile,
     pub macros: Scoped<Macro>,
     pub environments: Scoped<EnvironmentMacro>,
@@ -646,7 +651,6 @@ impl<'a, 'c> Parser<'a, 'c> {
             block_start: false,
             overlay_end: usize::MAX,
             overlay_spaces: Text::default(),
-            group_trials: Vec::new(),
             fi_profile: FiProfile::default(),
             macros: Scoped::default(),
             environments: Scoped::default(),

@@ -119,7 +119,9 @@ impl<'a, 'c> Parser<'a, 'c> {
                 return Err(self.unexpected());
             }
         }
-        let unclosed_group_word = self.unclosed_group_word_ahead();
+        let unclosed_group_word = (matches!(until, Until::Paragraph | Until::Quote(_))
+            || self.native_features)
+            && self.unclosed_group_word_ahead();
         let Some(tok) = self.bump() else {
             return Ok(());
         };
@@ -175,10 +177,6 @@ impl<'a, 'c> Parser<'a, 'c> {
                     }
                 } else {
                     self.recycle_inlines(inner_buf);
-                    if self.tok_text(&tok).starts_with("\\begingroup") {
-                        self.star();
-                        (self.cold.raw_inline_suffix)(self)?;
-                    }
                 }
             }
             Kind::Dollar => (self.cold.dollar_math)(self, out)?,

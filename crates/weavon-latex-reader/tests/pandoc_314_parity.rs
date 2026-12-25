@@ -1496,9 +1496,12 @@ mod tests {
                 "[ Para [ Str \"c\" ] ]\n",
             ),
             ("\\begingroup x\n", "[ Para [ Str \"x\" ] ]\n"),
-            ("a\\begingroup b\n", "[ Para [ Str \"ab\" ] ]\n"),
-            ("a\\begingroup\\def\\x{B}\\x\n", "[ Para [ Str \"aB\" ] ]\n"),
-            ("x\\endgroup y\n", "[ Para [ Str \"xy\" ] ]\n"),
+            ("a\\begingroup b\n", "[ Para [ Str \"a\" ] , Para [ Str \"b\" ] ]\n"),
+            (
+                "a\\begingroup\\def\\x{B}\\x\n",
+                "[ Para [ Str \"a\" ] , Para [ Str \"B\" ] ]\n",
+            ),
+            ("x\\endgroup y\n", "[ Para [ Str \"x\" ] , Para [ Str \"y\" ] ]\n"),
             (
                 "\\textbf\\begingroup x\\endgroup y\n",
                 "[ Para [ Strong [ Str \"x\" ] , Str \"y\" ] ]\n",
