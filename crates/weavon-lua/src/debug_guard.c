@@ -64,13 +64,26 @@ static void weavon_host_hook (lua_State *L, lua_Debug *ar) {
 }
 
 
+static void weavon_add_host_hook (lua_State *L1, int steps) {
+  int chained = (lua_gethook(L1) == weavon_chain_hook);
+  lua_sethook(L1, chained ? weavon_chain_hook : weavon_host_hook,
+              (chained ? lua_gethookmask(L1) : 0) | LUA_MASKCOUNT, steps);
+}
+
+
 /*
-** Charges 'steps' steps to the limits after each 'steps' instructions. The
-** hook of a script calls this hook too ('weavon_chain_hook').
+** Charges 'steps' steps to the limits after each 'steps' instructions of each
+** thread. A later thread copies the hook of its creator ('lua_newthread').
+** The hook of a script calls this hook too ('weavon_chain_hook').
 */
 void weavon_set_host_hook (lua_State *L, int steps) {
-  G(L)->weavon_host_steps = steps;
-  lua_sethook(L, weavon_host_hook, LUA_MASKCOUNT, steps);
+  global_State *g = G(L);
+  GCObject *o;
+  g->weavon_host_steps = steps;
+  weavon_add_host_hook(g->mainthread, steps);
+  for (o = g->allgc; o != NULL; o = o->next)
+    if (o->tt == LUA_VTHREAD)
+      weavon_add_host_hook(gco2th(o), steps);
 }
 
 
@@ -176,7 +189,6 @@ static void weavon_chain_hook (lua_State *L, lua_Debug *ar) {
               ? weavon_full_script_counts(stored, steps) : 1;
   }
   lua_settop(L, top);
-  /* 'lua_sethook' starts the count again. */
   for (; calls > 0; calls--) {
     stored = weavon_hook_record(L, L, 0);
     if (stored == NULL || stored->sets != sets)

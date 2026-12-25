@@ -204,8 +204,9 @@ pub(crate) extern "C" fn weavon_ctrl_drop_rs(ctrl: *mut c_void) {
 }
 
 /// Gives `control` to the Lua state, so instrumented C loops in Lua and LPeg
-/// can poll deadlines, cancellation tokens, and instruction budgets. A state
-/// gets one control.
+/// can poll deadlines, cancellation tokens, and instruction budgets.
+/// `LuaRuntime::build` calls this function one time for each state, because a
+/// second call does not release the first control.
 #[allow(
     unsafe_code,
     reason = "calls the C function `weavon_install_ctrl` in `exec_raw`"
@@ -222,15 +223,16 @@ pub(crate) fn install_control(lua: &Lua, control: Rc<VmControl>) -> Peek<()> {
     Ok(())
 }
 
-/// Sets the hook that charges `steps` steps after each `steps` instructions.
+/// Gives each thread of the state the hook that charges `steps` steps after
+/// each `steps` instructions.
 #[allow(
     unsafe_code,
     reason = "calls the C function `weavon_set_host_hook` in `exec_raw`"
 )]
 pub(crate) fn set_host_hook(lua: &Lua, steps: std::ffi::c_int) -> Peek<()> {
     // SAFETY: `weavon_set_host_hook` stores `steps` in a field of the state
-    // and calls `lua_sethook`. These calls raise no error and change no stack
-    // slot.
+    // and calls `lua_sethook` for each thread that the collector owns. These
+    // calls allocate no memory, raise no error and change no stack slot.
     unsafe { lua.exec_raw::<()>((), |state| ffi::weavon_set_host_hook(state, steps)) }?;
     Ok(())
 }

@@ -124,7 +124,9 @@ changes the copy. The files in `lua-5.4.8/` stay unchanged. The comments of
 - `global_State` has fields for the limits of the state, for the hook that
   counts instructions and for the running matches of LPeg. The collector
   marks the values of these matches, and `lua_close` releases the limits
-  (`lstate.h`, `lstate.c`, `lgc.c`, `src/weavon_state.c`).
+  (`lstate.h`, `lstate.c`, `lgc.c`, `src/weavon_state.c`). The hook that
+  counts instructions goes to each thread of the state (`ldblib.c`,
+  `src/debug_guard.c`).
 - The pool of `src/pool.rs` closes each file that a script opened
   (`liolib.c`). A change of the locale marks the state, so the pool does
   not use it again (`loslib.c`).
