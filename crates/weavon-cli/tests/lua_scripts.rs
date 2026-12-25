@@ -238,6 +238,54 @@ fn a_custom_writer_has_one_state_a_template_and_extensions() {
     );
 }
 
+#[test]
+fn the_template_of_a_writer_script_takes_partials_from_the_data_folder_only() {
+    let folder = Folder::new("lua-writer-partials");
+    let write = |name: &str, text: &str| std::fs::write(folder.0.join(name), text).unwrap();
+    std::fs::create_dir_all(folder.0.join("data/templates")).unwrap();
+    write(
+        "partial.lua",
+        "Template = '${p.txt()}$body$'\n\
+         function Writer(doc, opts) return pandoc.write(doc, 'plain', opts) end\n",
+    );
+    write("p.txt", "NEAR\n");
+    assert_eq!(
+        folder.run(&["-s", "-t", "partial.lua"], "a\n"),
+        (
+            97,
+            String::new(),
+            "Could not find data file 'templates/p.txt'\n".to_owned()
+        )
+    );
+    write("data/templates/p.txt", "DATA\n");
+    assert_eq!(
+        folder.run(&["-s", "--data-dir=data", "-t", "partial.lua"], "a\n"),
+        ok("DATAa\n")
+    );
+}
+
+#[test]
+fn a_filter_sees_no_extra_extension_of_a_lua_format() {
+    let folder = Folder::new("lua-format-extensions");
+    let write = |name: &str, text: &str| std::fs::write(folder.0.join(name), text).unwrap();
+    write(
+        "reader.lua",
+        "function Reader(input) return pandoc.read(tostring(input), 'markdown') end\n",
+    );
+    write(
+        "seen.lua",
+        "function Pandoc(doc)\n\
+         local function names(options) return table.concat(options.extensions, ',') end\n\
+         return pandoc.Pandoc{pandoc.Plain('R=' .. names(PANDOC_READER_OPTIONS) .. \
+         ' W=' .. names(PANDOC_WRITER_OPTIONS))}\nend\n",
+    );
+    let run =
+        |from: &str, input: &str| folder.run(&["-f", from, "-t", "w.lua", "-L", "seen.lua"], input);
+    assert_eq!(run("reader.lua", "a\n"), ok("W:R= W=:72\n"));
+    let empty = r#"{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[]}"#;
+    assert_eq!(run("json", empty), ok("W:R=auto_identifiers W=:72\n"));
+}
+
 /// A binary reader reads each input in one state; the metadata of a later
 /// input wins, also without `--file-scope`.
 #[test]
