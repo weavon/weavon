@@ -25,6 +25,14 @@ pub(super) fn walk_xml_elements(root: &XmlElement, mut visit: impl FnMut(&XmlEle
 /// attribute values from a parsed XML DOM, inserting newlines at block boundaries
 /// while joining inline text runs seamlessly.
 pub(super) fn collect_xml_dom_text_and_attrs(root: &XmlElement) -> String {
+    collect_xml_dom(root, true)
+}
+
+pub(super) fn collect_xmp_dom_text_and_attrs(root: &XmlElement) -> String {
+    collect_xml_dom(root, false)
+}
+
+fn collect_xml_dom(root: &XmlElement, break_on_line_breaks: bool) -> String {
     enum Step<'a> {
         Enter(&'a XmlElement),
         Text(&'a str),
@@ -33,19 +41,8 @@ pub(super) fn collect_xml_dom_text_and_attrs(root: &XmlElement) -> String {
     let is_block = |local: &str| {
         weavon::ast::is_name!(
             local,
-            "p" | "tr"
-                | "tc"
-                | "br"
-                | "cr"
-                | "div"
-                | "li"
-                | "h1"
-                | "h2"
-                | "h3"
-                | "h4"
-                | "h5"
-                | "h6"
-        )
+            "p" | "tr" | "tc" | "div" | "li" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+        ) || (break_on_line_breaks && weavon::ast::is_name!(local, "br" | "cr"))
     };
     let mut out = String::new();
     let mut attrs_out = String::new();

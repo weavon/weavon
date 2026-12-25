@@ -1,8 +1,9 @@
 //! The check that a redacted output keeps no sensitive text.
 
 use super::markup::{
-    collect_xml_dom_text_and_attrs, decode_html_and_xml_entities, extract_markup_text_and_attrs,
-    extract_xml_comments, unescape_markdown_punctuation, unwrap_cdata_markers, walk_xml_elements,
+    collect_xml_dom_text_and_attrs, collect_xmp_dom_text_and_attrs, decode_html_and_xml_entities,
+    extract_markup_text_and_attrs, extract_xml_comments, unescape_markdown_punctuation,
+    unwrap_cdata_markers, walk_xml_elements,
 };
 use super::*;
 use weavon::ast::slicing::SliceExt as _;
@@ -216,7 +217,7 @@ fn scan_xmp_metadata(
         verifier.scan_metadata_text(&weavon_data::concat2(loc, ":comment"), &comment, leaks);
     }
     if let Ok(doc) = xml::parse(xmp, &XmlLimits::default(), XmlOptions::default()) {
-        let dom_text = collect_xml_dom_text_and_attrs(&doc.root);
+        let dom_text = collect_xmp_dom_text_and_attrs(&doc.root);
         verifier.scan_metadata_text(loc, &dom_text, leaks);
         if verifier.scrubs_metadata() {
             for name in ["creator", "title"] {
