@@ -502,12 +502,6 @@
         "reason": "a file name extension, not a format name"
       },
       {
-        "path": "crates/weavon-highlight/src/xml.rs",
-        "fn": "namespace",
-        "name": "xml",
-        "reason": "the reserved XML namespace prefix xml, not a format name"
-      },
-      {
         "path": "crates/weavon-html-reader-cold/src/readability.rs",
         "fn": "bonus",
         "name": "html",
