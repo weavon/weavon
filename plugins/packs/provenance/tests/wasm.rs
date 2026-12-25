@@ -251,6 +251,23 @@ fn files_with_many_namespaces_end_with_a_status_in_each_limit() {
 }
 
 #[test]
+fn files_with_many_uris_for_one_prefix_end_with_a_status_in_each_limit() {
+    check_no_host_error(provenance(), &namespaces::reused_prefix());
+}
+
+#[test]
+fn files_with_many_attributes_that_have_a_prefix_end_with_a_status_in_each_limit() {
+    check_no_host_error(provenance(), &namespaces::attributes());
+}
+
+#[test]
+fn file_with_small_entities_fits_the_restricted_limits() {
+    let outline = convert(provenance(), &namespaces::small_entities());
+    let events = outline.lines().filter(|&line| line == "td: fixity check");
+    assert_eq!(events.count(), 11, "{outline}");
+}
+
+#[test]
 fn files_end_with_a_status_in_a_host_with_little_fuel() {
     let files = complete_files().into_iter();
     let mut files: Vec<_> = files.map(|(name, file)| (name.to_owned(), file)).collect();

@@ -3,12 +3,16 @@
 
 mod fixtures;
 
+use std::io;
+
+use weavon_core::byte_source::{ByteSource, SliceSource};
+use weavon_core::{Context, PureHost};
 use weavon_plugin_kit::testing::{
     Module, canonical_outline, check_low_fuel, check_no_host_error, check_pack, check_statuses,
     convert, module, returned, run, status, usual_limits,
 };
 use weavon_plugin_sdk::Failure;
-use weavon_wasm_filter::PluginError;
+use weavon_wasm_filter::{PluginError, PluginLimits, run_plugin_to_writer_with_context};
 
 use fixtures::hwp::{self, COMPRESSED, DISTRIBUTION, para};
 use fixtures::ofd::{self, Content, text};
@@ -184,6 +188,59 @@ fn files_end_with_a_status_in_a_host_with_little_fuel() {
     let equations = equations.filter(|(name, ..)| name.contains("equation"));
     files.extend(equations.map(|(name, file, _)| (name.to_owned(), file)));
     check_low_fuel(regional(), &files);
+}
+
+#[test]
+fn compound_file_with_large_sectors_ends_with_limit_until_the_fuel_is_sufficient() {
+    const LIMIT: i32 = Failure::Limit.status();
+    let file = fixtures::cfb_with_large_sectors();
+    let statuses = (300_500..=340_000).step_by(250).map(|fuel| {
+        let mut limits = PluginLimits::restricted();
+        limits.max_fuel = fuel;
+        status(regional(), &file, &limits).0
+    });
+    let mut statuses: Vec<_> = statuses.collect();
+    statuses.dedup();
+    assert_eq!(statuses, [LIMIT, Failure::UnknownFormat.status()]);
+}
+
+/// A file whose host refuses each read after the first `readable` bytes.
+struct Refused {
+    file: Vec<u8>,
+    readable: u64,
+}
+
+impl ByteSource for Refused {
+    fn len(&self) -> u64 {
+        self.file.len() as u64
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+        if offset >= self.readable {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        SliceSource(&self.file).read_at(offset, buf)
+    }
+}
+
+#[test]
+fn read_that_the_host_refuses_ends_with_the_status_of_the_input() {
+    let source = Refused {
+        file: fixtures::cfb_with_large_sectors(),
+        readable: 4_096,
+    };
+    let result = run_plugin_to_writer_with_context(
+        &regional().bytes,
+        &source,
+        &mut Vec::new(),
+        &PluginLimits::restricted(),
+        &Context::new(Box::new(PureHost::sandboxed())),
+    );
+    let input = Failure::Input.status();
+    assert!(
+        matches!(result, Err(PluginError::PluginReturned(status)) if status == input),
+        "{result:?}"
+    );
 }
 
 #[test]
