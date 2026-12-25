@@ -83,21 +83,24 @@ pub(crate) fn parse_definition(text: &str) -> Result<Element, String> {
 
 /// Parses a document and returns its root element.
 pub(crate) fn parse(text: &str) -> Result<Element, String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut p = Parser {
         src: text,
         pos: 0,
         entities: HashMap::new(),
         expanded: 0,
-        namespaces: Vec::new(),
     };
     p.prolog()?;
-    if p.peek().is_none() {
-        return Err("Missing root element\n".to_string());
+    if p.starts("<!") && !p.starts("<![CDATA[") {
+        return Err(p.error_at(p.pos, "expected '<!--' or '<![CDATA['"));
+    }
+    if !p.starts("<") || p.starts("</") || p.starts("<![CDATA[") {
+        return Err(p.error_at(p.pos, "expected the root element"));
     }
     let root = p.element(0)?;
     p.misc()?;
     if p.pos < p.src.len() {
-        return Err(p.error("content after the root element"));
+        return Err(p.error_at(p.pos, "unexpected content after the root element"));
     }
     Ok(root)
 }
@@ -123,13 +126,7 @@ struct Parser<'a> {
     pos: usize,
     entities: HashMap<String, String>,
     expanded: usize,
-    /// The namespace declarations of the open elements, innermost last:
-    /// the prefix (`None` for the default namespace) and the URI.
-    namespaces: Vec<(Option<String>, String)>,
 }
-
-/// The namespace that the prefix `xml` always has.
-const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
 
 fn is_name_start(c: char) -> bool {
     c.is_alphabetic() || c == '_' || c == ':' || (c as u32) > 0x7f
@@ -139,41 +136,21 @@ fn is_name_char(c: char) -> bool {
     is_name_start(c) || c.is_ascii_digit() || c == '-' || c == '.'
 }
 
-impl<'a> Parser<'a> {
-    fn error(&self, what: &str) -> String {
-        format!("XML parse error at byte {}: {what}", self.pos)
-    }
+fn is_xml_char(n: u32) -> bool {
+    matches!(n, 0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
+}
 
-    /// An error in the form of the attoparsec `ParseError` of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->,
-    /// with a final newline: Pandoc prints an empty line after it. The
-    /// position is `line:column (offset)` in characters.
-    fn parse_error(&self, contexts: &[&str], message: &str, pos: usize) -> String {
+impl<'a> Parser<'a> {
+    fn error_at(&self, pos: usize, message: &str) -> String {
         let before = self.src.get(..pos).unwrap_or(self.src);
         let line = 1 + before.matches('\n').count();
         let line_start = before.rfind('\n').map_or(0, |i| i + 1);
         let column = 1 + before.get(line_start..).unwrap_or("").chars().count();
-        let offset = before.chars().count();
-        let contexts: Vec<String> = contexts.iter().map(|c| haskell_string(c)).collect();
-        format!(
-            "ParseError {{errorContexts = [{}], errorMessage = {}, errorPosition = {line}:{column} ({offset})}}\n",
-            contexts.join(","),
-            haskell_string(message)
-        )
+        format!("{line}:{column}: {message}")
     }
 
-    /// The error of a start tag at `start`: the end of the input, or a
-    /// character that does not fit.
-    fn open_tag_error(&self, start: usize) -> String {
-        if self.peek().is_none() {
-            self.parse_error(&["open tag", "'>'"], "not enough input", self.src.len())
-        } else {
-            self.parse_error(&["open tag", "'>'"], "Failed reading: satisfy", start)
-        }
-    }
-
-    /// A comment without its end: Pandoc reports the `DOCTYPE` parser.
-    fn unterminated_comment(&self, start: usize) -> String {
-        self.parse_error(&["DOCTYPE"], "string", start + 2)
+    fn error(&self, what: &str) -> String {
+        self.error_at(self.pos, what)
     }
 
     fn rest(&self) -> &'a str {
@@ -235,7 +212,8 @@ impl<'a> Parser<'a> {
         let mut chars = rest.char_indices();
         match chars.next() {
             Some((_, c)) if is_name_start(c) => {}
-            _ => return Err(self.error("expected a name")),
+            None => return Err(self.error_at(self.pos, "expected a name, found end of input")),
+            Some(_) => return Err(self.error_at(self.pos, "expected a name")),
         }
         let end = chars
             .find(|&(_, c)| !is_name_char(c))
@@ -248,16 +226,49 @@ impl<'a> Parser<'a> {
         self.name_slice().map(str::to_string)
     }
 
+    fn comment(&mut self) -> Result<(), String> {
+        let start = self.pos;
+        let found = self.rest().find("-->");
+        count(found.map_or(self.rest().len(), |i| i + 3));
+        let Some(i) = found else {
+            return Err(self.error_at(self.src.len(), "unterminated comment"));
+        };
+        let body = &self.rest()[..i];
+        if let Some(bad) = body.find("--") {
+            return Err(self.error_at(start + bad, "'--' is not allowed inside a comment"));
+        }
+        self.pos += i + 3;
+        Ok(())
+    }
+
+    fn pi(&mut self) -> Result<(), String> {
+        if self.peek().is_none() {
+            return Err(self.error_at(self.pos, "expected a name, found end of input"));
+        }
+        let is_xml_decl = self.starts("xml")
+            && self.rest().get(3..).is_none_or(|rest| {
+                rest.is_empty() || rest.starts_with([' ', '\t', '\n', '\r', '?'])
+            });
+        self.until("?>").map_err(|_| {
+            self.error_at(
+                self.src.len(),
+                if is_xml_decl {
+                    "expected '?>' at end of XML declaration"
+                } else {
+                    "unterminated processing instruction"
+                },
+            )
+        })?;
+        Ok(())
+    }
+
     fn prolog(&mut self) -> Result<(), String> {
-        self.eat("\u{feff}");
         loop {
             self.skip_ws();
-            let start = self.pos;
             if self.eat("<?") {
-                self.until("?>")?;
+                self.pi()?;
             } else if self.eat("<!--") {
-                self.until("-->")
-                    .map_err(|_| self.unterminated_comment(start))?;
+                self.comment()?;
             } else if self.starts("<!DOCTYPE") {
                 self.pos += "<!DOCTYPE".len();
                 self.doctype()?;
@@ -271,9 +282,9 @@ impl<'a> Parser<'a> {
         loop {
             self.skip_ws();
             if self.eat("<?") {
-                self.until("?>")?;
+                self.pi()?;
             } else if self.eat("<!--") {
-                self.until("-->")?;
+                self.comment()?;
             } else {
                 return Ok(());
             }
@@ -283,7 +294,12 @@ impl<'a> Parser<'a> {
     fn doctype(&mut self) -> Result<(), String> {
         loop {
             match self.peek() {
-                None => return Err(self.error("unterminated DOCTYPE")),
+                None => {
+                    return Err(self.error_at(
+                        self.src.len(),
+                        "expected '>' at end of document type declaration",
+                    ));
+                }
                 Some('>') => {
                     self.pos += 1;
                     return Ok(());
@@ -306,10 +322,12 @@ impl<'a> Parser<'a> {
             self.skip_ws();
             if self.eat("]") {
                 return Ok(());
+            } else if self.peek().is_none() {
+                return Err(self.error_at(self.src.len(), "expected ']' at end of internal subset"));
             } else if self.eat("<!--") {
-                self.until("-->")?;
+                self.comment()?;
             } else if self.eat("<?") {
-                self.until("?>")?;
+                self.pi()?;
             } else if self.eat("<!ENTITY") {
                 self.entity_decl()?;
             } else if self.eat("<!") {
@@ -317,7 +335,10 @@ impl<'a> Parser<'a> {
             } else if self.peek() == Some('%') {
                 self.until(";")?;
             } else {
-                return Err(self.error("bad DTD content"));
+                return Err(self.error_at(
+                    self.pos,
+                    "expected a markup declaration in the internal subset",
+                ));
             }
         }
     }
@@ -387,28 +408,11 @@ impl<'a> Parser<'a> {
             return Err(self.error("elements are nested too deeply"));
         }
         self.expect("<")?;
-        let name = match self.name() {
-            Ok(name) => name,
-            Err(_) if self.peek().is_none() => {
-                return Err(self.parse_error(
-                    &["open tag", "name", "identifier"],
-                    "not enough input",
-                    self.src.len(),
-                ));
-            }
-            Err(_) => {
-                return Err(self.parse_error(
-                    &["open tag", "name", "identifier"],
-                    "Failed reading: satisfy",
-                    self.pos,
-                ));
-            }
-        };
+        let name = self.name()?;
         let mut el = Element {
             name,
             ..Element::default()
         };
-        let scope = self.namespaces.len();
         const SMALL_ATTRS: usize = 32;
         let mut small_keys = [""; SMALL_ATTRS];
         let mut large_keys: Option<HashSet<&'a str>> = None;
@@ -417,52 +421,54 @@ impl<'a> Parser<'a> {
             let before = self.pos;
             self.skip_ws();
             if self.eat("/>") {
-                self.namespaces.truncate(scope);
                 return Ok(el);
             }
             if self.eat(">") {
                 break;
             }
-            let start = self.pos;
-            if start == before || self.peek().is_none() {
-                return Err(self.open_tag_error(start));
+            if self.starts("/") {
+                return Err(self.error_at(self.pos, "expected '>' or '/>'"));
             }
-            let key = self.name_slice().map_err(|_| self.open_tag_error(start))?;
+            if self.pos == before {
+                if self.peek().is_none() {
+                    return Err(
+                        self.error_at(self.src.len(), "unexpected end of input in start tag")
+                    );
+                }
+                return Err(
+                    self.error_at(self.pos, "expected whitespace, '>' or '/>' in start tag")
+                );
+            }
+            let key = self.name_slice()?;
             self.skip_ws();
-            self.expect("=").map_err(|_| self.open_tag_error(start))?;
+            if !self.eat("=") {
+                return Err(self.error_at(self.pos, "expected '=' after attribute name"));
+            }
             self.skip_ws();
             let quote = match self.peek() {
                 Some(q @ ('"' | '\'')) => q,
-                _ => return Err(self.open_tag_error(start)),
+                _ => return Err(self.error_at(self.pos, "expected a quoted attribute value")),
             };
             self.pos += 1;
+            let val_start = self.pos;
             let raw = self
                 .until(if quote == '"' { "\"" } else { "'" })
-                .map_err(|_| {
-                    self.parse_error(&["open tag", "'>'"], "not enough input", self.src.len())
-                })?;
-            if raw.contains('<') {
-                return Err(self.error("'<' in an attribute value"));
+                .map_err(|_| self.error_at(self.src.len(), "unexpected end of input"))?;
+            if let Some(lt) = raw.find('<') {
+                return Err(self.error_at(val_start + lt, "'<' is not allowed in attribute values"));
             }
             let mut value = String::new();
-            self.expand(raw, &mut value, 0, true)?;
-            if let Some(prefix) = declared_prefix(key) {
-                // xml-conduit keeps the white space of a namespace and
-                // drops a literal carriage return.
-                let mut uri = String::new();
-                self.expand(&raw.replace('\r', ""), &mut uri, 0, false)?;
-                self.namespaces.push((prefix.map(str::to_string), uri));
-            }
+            self.expand(raw, val_start, &mut value, 0, true)?;
             if let Some(keys) = &mut large_keys {
                 count(1);
                 if !keys.insert(key) {
-                    return Err(self.error("duplicate attribute"));
+                    return Err(self.error_at(self.pos, &format!("duplicate attribute '{key}'")));
                 }
             } else {
                 let seen = &small_keys[..el.attrs.len()];
                 count(seen.len() + 1);
                 if seen.contains(&key) {
-                    return Err(self.error("duplicate attribute"));
+                    return Err(self.error_at(self.pos, &format!("duplicate attribute '{key}'")));
                 }
                 if el.attrs.len() < SMALL_ATTRS {
                     small_keys[el.attrs.len()] = key;
@@ -480,22 +486,34 @@ impl<'a> Parser<'a> {
         loop {
             count(1);
             if self.eat("</") {
+                let close_start = self.pos;
                 let close = self.name()?;
                 self.skip_ws();
-                self.expect(">")?;
+                if !self.eat(">") {
+                    return Err(self.error_at(self.pos, "expected '>' at end of end tag"));
+                }
                 if close != el.name {
-                    return Err(self.error("mismatched end tag"));
+                    return Err(self.error_at(
+                        close_start,
+                        &format!(
+                            "mismatched end tag: expected </{}>, found </{close}>",
+                            el.name
+                        ),
+                    ));
                 }
                 flush_text(&mut el, &mut text);
-                self.namespaces.truncate(scope);
                 return Ok(el);
             } else if self.eat("<!--") {
-                self.until("-->")?;
+                self.comment()?;
             } else if self.eat("<![CDATA[") {
-                let data = self.until("]]>")?;
+                let data = self
+                    .until("]]>")
+                    .map_err(|_| self.error_at(self.src.len(), "unterminated CDATA section"))?;
                 text.push_str(data);
             } else if self.eat("<?") {
-                self.until("?>")?;
+                self.pi()?;
+            } else if self.starts("<!") {
+                return Err(self.error_at(self.pos, "expected '<!--' or '<![CDATA['"));
             } else if self.starts("<") {
                 // A keyword list is a set, so its element keeps one of the items
                 // that have the same source.
@@ -521,14 +539,22 @@ impl<'a> Parser<'a> {
                 flush_text(&mut el, &mut text);
                 el.children.push(Node::Element(child));
             } else if self.peek().is_none() {
-                return Err(self.end_element_error(&el.name));
+                return Err(
+                    self.error_at(self.src.len(), "unexpected end of input: unclosed element")
+                );
             } else {
+                let text_start = self.pos;
                 let rest = self.rest();
                 let end = rest.find('<').unwrap_or(rest.len());
                 count(end);
                 let raw = &rest[..end];
+                if let Some(bad) = raw.find("]]>") {
+                    return Err(
+                        self.error_at(text_start + bad, "']]>' is not allowed in character data")
+                    );
+                }
                 self.pos += end;
-                self.expand(raw, &mut text, 0, false)?;
+                self.expand(raw, text_start, &mut text, 0, false)?;
             }
         }
     }
@@ -543,63 +569,116 @@ impl<'a> Parser<'a> {
         rest.get(..end)
     }
 
-    /// The namespace of `prefix` (`None` for the default namespace) in the
-    /// open elements. An empty default namespace is no namespace.
-    fn namespace(&self, prefix: Option<&str>) -> Option<&str> {
-        if prefix == Some("xml") {
-            return Some(XML_NAMESPACE);
-        }
-        let (_, uri) = self
-            .namespaces
-            .iter()
-            .rev()
-            .find(|(p, _)| p.as_deref() == prefix)?;
-        match (prefix, uri.as_str()) {
-            (None, "") => None,
-            (_, uri) => Some(uri),
-        }
-    }
-
-    /// The error of `xml-conduit` for an element without its end tag.
-    fn end_element_error(&self, name: &str) -> String {
-        let (prefix, local) = match name.split_once(':') {
-            Some((prefix, local)) => (Some(prefix), local),
-            None => (None, name),
-        };
-        format!(
-            "Expected end element for: Name {{nameLocalName = {}, nameNamespace = {}, namePrefix = {}}}, but received: EventEndDocument\n",
-            haskell_string(local),
-            haskell_maybe(self.namespace(prefix)),
-            haskell_maybe(prefix)
-        )
-    }
-
     /// Appends `raw` to `out` with each reference expanded. In an attribute
     /// value, white space characters become spaces.
     fn expand(
         &mut self,
         raw: &str,
+        base_pos: usize,
         out: &mut String,
         depth: usize,
         attribute: bool,
     ) -> Result<(), String> {
         if depth > MAX_ENTITY_DEPTH {
-            return Err(self.error("entities are nested too deeply"));
+            return Err(self.error_at(base_pos, "entities are nested too deeply"));
         }
         let mut rest = raw;
+        let mut offset = 0usize;
         while let Some(i) = rest.find('&') {
             count(i + 1);
             push_text(out, &rest[..i], attribute);
+            let amp_pos = if depth == 0 {
+                base_pos + offset + i
+            } else {
+                base_pos
+            };
             let after = &rest[i + 1..];
-            let end = after
-                .find(';')
-                .ok_or_else(|| self.error("unterminated reference"))?;
-            let reference = &after[..end];
-            rest = &after[end + 1..];
-            if let Some(code) = reference.strip_prefix('#') {
-                out.push(char_ref(code).ok_or_else(|| self.error("bad character reference"))?);
+            if let Some(after_hash) = after.strip_prefix('#') {
+                let (hex, digits_str, digits_rel) = match after_hash.strip_prefix('x') {
+                    Some(hex_str) => (true, hex_str, 3usize),
+                    None => (false, after_hash, 2usize),
+                };
+                let digit_len = digits_str
+                    .bytes()
+                    .take_while(|b| {
+                        if hex {
+                            b.is_ascii_hexdigit()
+                        } else {
+                            b.is_ascii_digit()
+                        }
+                    })
+                    .count();
+                if digit_len == 0 {
+                    let err_pos = if depth == 0 {
+                        amp_pos + digits_rel
+                    } else {
+                        base_pos
+                    };
+                    return Err(self.error_at(err_pos, "expected digits in character reference"));
+                }
+                let after_digits = &digits_str[digit_len..];
+                if !after_digits.starts_with(';') {
+                    let err_pos = if depth == 0 {
+                        amp_pos + digits_rel + digit_len
+                    } else {
+                        base_pos
+                    };
+                    return Err(self.error_at(err_pos, "expected ';' after character reference"));
+                }
+                let digits = &digits_str[..digit_len];
+                let code = if hex {
+                    u32::from_str_radix(digits, 16).ok()
+                } else {
+                    digits.parse::<u32>().ok()
+                };
+                let after_semi_pos = if depth == 0 {
+                    amp_pos + digits_rel + digit_len + 1
+                } else {
+                    base_pos
+                };
+                let Some(n) = code else {
+                    return Err(self.error_at(after_semi_pos, "character reference out of range"));
+                };
+                let Some(ch) = is_xml_char(n).then(|| char::from_u32(n)).flatten() else {
+                    return Err(self.error_at(
+                        after_semi_pos,
+                        &format!("character reference to illegal character #{n}"),
+                    ));
+                };
+                out.push(ch);
+                let consumed = i + digits_rel + digit_len + 1;
+                offset += consumed;
+                rest = &after_digits[1..];
                 continue;
             }
+            let Some(end) = after.find(';') else {
+                let name_len = after
+                    .char_indices()
+                    .take_while(|&(idx, c)| {
+                        if idx == 0 {
+                            is_name_start(c)
+                        } else {
+                            is_name_char(c)
+                        }
+                    })
+                    .last()
+                    .map_or(0, |(idx, c)| idx + c.len_utf8());
+                let err_pos = if depth == 0 {
+                    amp_pos + 1 + name_len
+                } else {
+                    base_pos
+                };
+                return Err(self.error_at(err_pos, "expected ';' after entity reference"));
+            };
+            let reference = &after[..end];
+            let after_semi_pos = if depth == 0 {
+                amp_pos + 1 + end + 1
+            } else {
+                base_pos
+            };
+            let consumed = i + 1 + end + 1;
+            offset += consumed;
+            rest = &after[end + 1..];
             let predefined = match reference {
                 "lt" => Some('<'),
                 "gt" => Some('>'),
@@ -613,80 +692,20 @@ impl<'a> Parser<'a> {
                 continue;
             }
             count(1);
-            let value = self
-                .entities
-                .get(reference)
-                .cloned()
-                .ok_or_else(|| self.error(&format!("unknown entity {reference:?}")))?;
+            let value = self.entities.get(reference).cloned().ok_or_else(|| {
+                self.error_at(after_semi_pos, &format!("undeclared entity '{reference}'"))
+            })?;
             self.expanded += value.len();
             if self.expanded > MAX_EXPANSION {
-                return Err(self.error("entity expansion is too large"));
+                return Err(self.error_at(after_semi_pos, "entity expansion is too large"));
             }
-            // xml-conduit keeps white space that comes from an entity in an
-            // attribute value; only literal white space becomes a space.
-            self.expand(&value, out, depth + 1, false)?;
+            // Keep white space that comes from an entity in an attribute value;
+            // only literal white space becomes a space.
+            self.expand(&value, after_semi_pos, out, depth + 1, false)?;
         }
         push_text(out, rest, attribute);
         Ok(())
     }
-}
-
-/// The prefix that a namespace attribute declares: `Some(None)` for
-/// `xmlns`, `Some(Some(p))` for `xmlns:p`.
-fn declared_prefix(key: &str) -> Option<Option<&str>> {
-    match key.strip_prefix("xmlns") {
-        Some("") => Some(None),
-        Some(rest) => rest.strip_prefix(':').map(Some),
-        None => None,
-    }
-}
-
-/// The names of the ASCII control characters that Haskell's `show` uses.
-const ASCII_NAMES: [&str; 32] = [
-    "NUL", "SOH", "STX", "ETX", "EOT", "ENQ", "ACK", "a", "b", "t", "n", "v", "f", "r", "SO", "SI",
-    "DLE", "DC1", "DC2", "DC3", "DC4", "NAK", "SYN", "ETB", "CAN", "EM", "SUB", "ESC", "FS", "GS",
-    "RS", "US",
-];
-
-/// A string as Haskell's `show` gives it. A character above U+007F
-/// becomes its decimal code, for example `\233` for `é`. The empty escape
-/// `\&` separates a numeric escape from a next digit, and `\SO` from a
-/// next `H`.
-fn haskell_string(s: &str) -> String {
-    let mut out = String::from("\"");
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
-        let next = chars.peek().copied();
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            ' '..='~' => out.push(c),
-            '\u{7f}' => out.push_str("\\DEL"),
-            '\0'..='\u{1f}' => {
-                out.push('\\');
-                out.push_str(ASCII_NAMES.get(c as usize).copied().unwrap_or(""));
-                if c == '\u{e}' && next == Some('H') {
-                    out.push_str("\\&");
-                }
-            }
-            _ => {
-                out.push_str(&format!("\\{}", u32::from(c)));
-                if next.is_some_and(|d| d.is_ascii_digit()) {
-                    out.push_str("\\&");
-                }
-            }
-        }
-    }
-    out.push('"');
-    out
-}
-
-/// A `Maybe String` as Haskell's `show` gives it.
-fn haskell_maybe(s: Option<&str>) -> String {
-    s.map_or_else(
-        || "Nothing".to_string(),
-        |s| format!("Just {}", haskell_string(s)),
-    )
 }
 
 fn push_text(out: &mut String, s: &str, attribute: bool) {
@@ -792,147 +811,104 @@ mod tests {
         assert!(parse(&dup_at_boundary).is_err());
     }
 
-    /// The messages of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for bad definition files.
     #[test]
     fn errors_have_the_messages_of_pandoc() {
         let cases = [
-            (
-                "<language",
-                r#"ParseError {errorContexts = ["open tag","'>'"], errorMessage = "not enough input", errorPosition = 1:10 (9)}"#,
-            ),
+            ("<language", "1:10: unexpected end of input in start tag"),
             (
                 "<language name=\"X\" ",
-                r#"ParseError {errorContexts = ["open tag","'>'"], errorMessage = "not enough input", errorPosition = 1:20 (19)}"#,
+                "1:20: expected a name, found end of input",
             ),
+            ("<language x>", "1:12: expected '=' after attribute name"),
+            ("<language x=1/>", "1:13: expected a quoted attribute value"),
+            ("<language x=\"1", "1:15: unexpected end of input"),
             (
-                "<language x>",
-                r#"ParseError {errorContexts = ["open tag","'>'"], errorMessage = "Failed reading: satisfy", errorPosition = 1:11 (10)}"#,
+                "<language x='<'/>",
+                "1:14: '<' is not allowed in attribute values",
             ),
+            ("<language x='1' x='2'/>", "1:22: duplicate attribute 'x'"),
+            ("<", "1:2: expected a name, found end of input"),
+            ("<1>", "1:2: expected a name"),
+            ("<!-- x", "1:7: unterminated comment"),
             (
-                "<",
-                r#"ParseError {errorContexts = ["open tag","name","identifier"], errorMessage = "not enough input", errorPosition = 1:2 (1)}"#,
-            ),
-            (
-                "<!-- x",
-                r#"ParseError {errorContexts = ["DOCTYPE"], errorMessage = "string", errorPosition = 1:3 (2)}"#,
+                "<!-- a -- b --><a/>",
+                "1:8: '--' is not allowed inside a comment",
             ),
             (
                 "<language\nname=\"X\"",
-                r#"ParseError {errorContexts = ["open tag","'>'"], errorMessage = "not enough input", errorPosition = 2:9 (18)}"#,
+                "2:9: unexpected end of input in start tag",
+            ),
+            ("<a>", "1:4: unexpected end of input: unclosed element"),
+            (
+                "<a></b>",
+                "1:6: mismatched end tag: expected </a>, found </b>",
             ),
             (
-                "<a>",
-                r#"Expected end element for: Name {nameLocalName = "a", nameNamespace = Nothing, namePrefix = Nothing}, but received: EventEndDocument"#,
+                "<a><b></a>",
+                "1:9: mismatched end tag: expected </b>, found </a>",
             ),
-            ("", "Missing root element"),
+            ("", "1:1: expected the root element"),
+            ("   \n  ", "2:3: expected the root element"),
+            ("hello", "1:1: expected the root element"),
+            (
+                "<a/>trailing",
+                "1:5: unexpected content after the root element",
+            ),
+            ("<a/><b/>", "1:5: unexpected content after the root element"),
+            (
+                "<?xml version=\"1.0\"",
+                "1:20: expected '?>' at end of XML declaration",
+            ),
+            ("<?pi foo", "1:9: unterminated processing instruction"),
+            ("<a><![CDATA[foo</a>", "1:20: unterminated CDATA section"),
+            ("<a>]]></a>", "1:4: ']]>' is not allowed in character data"),
+            (
+                "<!DOCTYPE language",
+                "1:19: expected '>' at end of document type declaration",
+            ),
+            (
+                "<!DOCTYPE a [<!ENTITY e '1'>",
+                "1:29: expected ']' at end of internal subset",
+            ),
+            (
+                "<!DOCTYPE a [bad]><a/>",
+                "1:14: expected a markup declaration in the internal subset",
+            ),
+            ("<a>&nope;</a>", "1:10: undeclared entity 'nope'"),
+            ("<a>&amp</a>", "1:8: expected ';' after entity reference"),
+            (
+                "<a>&#xZZ;</a>",
+                "1:7: expected digits in character reference",
+            ),
+            ("<a>&#65</a>", "1:8: expected ';' after character reference"),
+            (
+                "<a>&#0;</a>",
+                "1:8: character reference to illegal character #0",
+            ),
+            (
+                "<a>&#xD800;</a>",
+                "1:12: character reference to illegal character #55296",
+            ),
+            ("<a></a", "1:7: expected '>' at end of end tag"),
+            ("<a></a x>", "1:8: expected '>' at end of end tag"),
+            ("<a!>", "1:3: expected whitespace, '>' or '/>' in start tag"),
+            (
+                "<a x='1'y='2'/>",
+                "1:9: expected whitespace, '>' or '/>' in start tag",
+            ),
+            ("<language / >", "1:11: expected '>' or '/>'"),
+            ("<!", "1:1: expected '<!--' or '<![CDATA['"),
+            ("<a><!", "1:4: expected '<!--' or '<![CDATA['"),
+            ("<aé", "1:4: unexpected end of input in start tag"),
+            ("\t<language", "1:11: unexpected end of input in start tag"),
         ];
         for (input, message) in cases {
-            assert_eq!(parse(input), Err(format!("{message}\n")), "{input:?}");
+            assert_eq!(parse(input), Err(message.to_string()), "{input:?}");
         }
-    }
-
-    /// The end-of-file error of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: the tag text as Haskell's
-    /// `show` gives it, with the namespace that is in scope.
-    #[test]
-    fn end_element_errors_escape_and_resolve_namespaces() {
-        let error = |local: &str, namespace: &str, prefix: &str| {
-            Err(format!(
-                "Expected end element for: Name {{nameLocalName = {local}, nameNamespace = {namespace}, namePrefix = {prefix}}}, but received: EventEndDocument\n"
-            ))
-        };
-        let xml = format!("Just {XML_NAMESPACE:?}");
-        let cases = [
-            ("<é>", r#""\233""#, "Nothing", "Nothing"),
-            ("<aé1>", r#""a\233\&1""#, "Nothing", "Nothing"),
-            ("<a\u{85}b>", r#""a\133b""#, "Nothing", "Nothing"),
-            (
-                r#"<a xmlns="urn:x">"#,
-                r#""a""#,
-                r#"Just "urn:x""#,
-                "Nothing",
-            ),
-            (
-                r#"<a xmlns="urn:é">"#,
-                r#""a""#,
-                r#"Just "urn:\233""#,
-                "Nothing",
-            ),
-            (
-                r#"<a xmlns="&quot;\">"#,
-                r#""a""#,
-                r#"Just "\"\\""#,
-                "Nothing",
-            ),
-            (
-                r#"<a xmlns="x&#127;1&#128512;x&#233;2">"#,
-                r#""a""#,
-                r#"Just "x\DEL1\128512x\233\&2""#,
-                "Nothing",
-            ),
-            ("<a xmlns=\"x\ty\">", r#""a""#, r#"Just "x\ty""#, "Nothing"),
-            (
-                "<a xmlns=\"x\r\ny\">",
-                r#""a""#,
-                r#"Just "x\ny""#,
-                "Nothing",
-            ),
-            (
-                r#"<p:a xmlns:p="urn:p">"#,
-                r#""a""#,
-                r#"Just "urn:p""#,
-                r#"Just "p""#,
-            ),
-            (r#"<p:a xmlns:p="">"#, r#""a""#, r#"Just """#, r#"Just "p""#),
-            ("<p:a>", r#""a""#, "Nothing", r#"Just "p""#),
-            (
-                r#"<a xmlns="urn:x"><b>"#,
-                r#""b""#,
-                r#"Just "urn:x""#,
-                "Nothing",
-            ),
-            (
-                r#"<a xmlns="urn:x"><b xmlns="">"#,
-                r#""b""#,
-                "Nothing",
-                "Nothing",
-            ),
-            (
-                r#"<a xmlns:p="u"><b xmlns:p="v"/><p:c>"#,
-                r#""c""#,
-                r#"Just "u""#,
-                r#"Just "p""#,
-            ),
-            (
-                r#"<a><b xmlns:p="v"></b><p:c>"#,
-                r#""c""#,
-                "Nothing",
-                r#"Just "p""#,
-            ),
-            (
-                r#"<a xmlns:p="u"><p:b xmlns:p="v">"#,
-                r#""b""#,
-                r#"Just "v""#,
-                r#"Just "p""#,
-            ),
-            (r#"<xml:a xmlns:xml="u">"#, r#""a""#, &xml, r#"Just "xml""#),
-            ("<xmlns:a>", r#""a""#, "Nothing", r#"Just "xmlns""#),
-        ];
-        for (input, local, namespace, prefix) in cases {
-            assert_eq!(parse(input), error(local, namespace, prefix), "{input:?}");
-        }
-    }
-
-    #[test]
-    fn haskell_show_escapes() {
-        let cases = [
-            ("a\u{7f}1", r#""a\DEL1""#),
-            ("\0\u{1}\u{e}H\u{1f}", r#""\NUL\SOH\SO\&H\US""#),
-            ("\u{7}\u{8}\t\n\u{b}\u{c}\r", r#""\a\b\t\n\v\f\r""#),
-            ("\u{1f600}x", r#""\128512x""#),
-        ];
-        for (input, shown) in cases {
-            assert_eq!(haskell_string(input), shown, "{input:?}");
-        }
+        assert_eq!(
+            parse_definition("\u{feff}<language\r\nname=\"X\""),
+            Err("2:9: unexpected end of input in start tag".to_string())
+        );
     }
 
     #[test]
