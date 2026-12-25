@@ -325,3 +325,52 @@ fn writer_oracle() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn zimwiki_truncates_fractional_image_dimensions() {
+    use weavon_ast::{Attr, Block, Inline, Meta, Target};
+    use weavon_core::CompatMode;
+
+    let img_px = Pandoc {
+        meta: Meta::default(),
+        blocks: vec![Block::Para(vec![Inline::image(
+            Attr::new(
+                "",
+                vec![],
+                vec![
+                    ("width".into(), "150.5".into()),
+                    ("height".into(), "0.7".into()),
+                ],
+            ),
+            vec![Inline::Str("a".into())],
+            Target::new("i.png", ""),
+        )])],
+    };
+    let img_in = Pandoc {
+        meta: Meta::default(),
+        blocks: vec![Block::Para(vec![
+            Inline::Str("a".into()),
+            Inline::Space,
+            Inline::image(
+                Attr::new("", vec![], vec![("width".into(), "1.3in".into())]),
+                vec![Inline::Str("a".into())],
+                Target::new("i.png", ""),
+            ),
+            Inline::Space,
+            Inline::Str("b".into()),
+        ])],
+    };
+
+    for compat in [CompatMode::Pandoc3_14, CompatMode::Native] {
+        let mut context = Context::pure();
+        context.set_compat_mode(compat);
+        assert_eq!(
+            write("zimwiki", &img_px, false, &mut context).expect("Write zimwiki px image"),
+            "{{i.png?150x0|a}}\n"
+        );
+        assert_eq!(
+            write("zimwiki", &img_in, false, &mut context).expect("Write zimwiki inch image"),
+            "a {{i.png?124|a}} b\n"
+        );
+    }
+}
