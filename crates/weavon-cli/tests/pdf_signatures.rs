@@ -532,6 +532,23 @@ fn each_key_form_signs() {
 }
 
 #[test]
+fn a_certificate_with_a_compressed_public_key_signs() {
+    let work = Work::new("compressed-key");
+    let own = certificate("p384-compressed");
+    work.sign("contract.pdf", "p384.key", "p384-compressed", &[]);
+    let (code, report) = work.check("contract.signed.pdf", &["--trust", &own]);
+    assert_eq!(code, 0, "{report}");
+    let signature = &report["signatures"][0];
+    assert_eq!(signature["algorithm"], "ECDSA P-384 with SHA-384");
+
+    let other = ["pdf", "sign", "contract.pdf", "--key", "p256.key", "--cert"];
+    let (code, _, stderr) = work.run(&[&other[..], &[&own, "-o", "other.pdf"]].concat());
+    assert_eq!(code, 4, "{stderr}");
+    assert!(stderr.contains("belongs to the key"), "{stderr}");
+    assert!(!work.exists("other.pdf"));
+}
+
+#[test]
 fn a_key_or_certificate_that_cannot_sign_gives_an_error_and_no_file() {
     let work = Work::new("key-errors");
     let locked =
@@ -545,7 +562,6 @@ fn a_key_or_certificate_that_cannot_sign_gives_an_error_and_no_file() {
     work.write("empty.key", "");
     let own = certificate("p384");
     let other = certificate("p256");
-    let compressed = certificate("p384-compressed");
     let expired = certificate("p384-expired");
     for (key, certificate, problem) in [
         (
@@ -570,11 +586,6 @@ fn a_key_or_certificate_that_cannot_sign_gives_an_error_and_no_file() {
         ),
         ("p384.key", None, "The file p384.key has no certificate"),
         ("p384.key", Some(&other), "belongs to the key"),
-        (
-            "p384.key",
-            Some(&compressed),
-            "has the compressed form of the public key",
-        ),
         ("p384.key", Some(&expired), "is not valid at the time"),
     ] {
         let mut args = vec!["pdf", "sign", "contract.pdf", "--key", key];
