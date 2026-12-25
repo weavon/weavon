@@ -181,7 +181,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                     }
                 }
             }
-            Kind::Dollar => self.dollar_math(out)?,
+            Kind::Dollar => (self.cold.dollar_math)(self, out)?,
             Kind::Tab => {
                 if self.field.is_none() {
                     let pos = self.tok_source_pos(&tok);

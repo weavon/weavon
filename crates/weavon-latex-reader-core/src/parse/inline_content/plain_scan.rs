@@ -186,7 +186,7 @@ pub(super) fn try_fast_inline_cmd(
 }
 
 #[inline(never)]
-pub(super) fn scan_plain_group_inlines(
+pub fn scan_plain_group_inlines(
     tokens: &[Tok],
     input: &str,
     start_pos: usize,
@@ -261,7 +261,7 @@ pub fn plain_cell_inlines(
 /// one for each token. The last text can end up to [`MAX_FAST_SCAN_TOKENS`] tokens after
 /// `range`.
 #[inline(never)]
-pub(super) fn scan_plain_inlines(
+pub fn scan_plain_inlines(
     tokens: &[Tok],
     input: &str,
     range: Range<usize>,
@@ -402,7 +402,7 @@ fn scan_plain_url_arg<'a>(
 }
 
 #[inline(never)]
-pub(super) fn scan_plain_source_group<'a>(
+pub fn scan_plain_source_group<'a>(
     tokens: &[Tok],
     input: &'a str,
     start_pos: usize,

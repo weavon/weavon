@@ -1,20 +1,80 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
+use weavon_latex_reader_core::parse::raw_fast::{may_start_raw_dimension, raw_options_end};
+use weavon_latex_reader_core::parse::{MAX_FAST_SCAN_TOKENS, scan_plain_inlines};
 
-/// The `\end{NAME}` that ends an environment that failed.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum RawEnd {
-    /// The first one outside a macro, as in Pandoc.
+pub(crate) enum RawEnd {
     First,
-    /// The one that matches the `\begin{NAME}`, with macros expanded.
     Own,
+}
+
+#[derive(Clone, Copy)]
+enum FastStep {
+    Continue,
+    Break,
+    Fallback,
 }
 
 type DefinitionItems = Vec<(Vec<Inline>, Vec<Vec<Block>>)>;
 
-impl<'a, 'c> Parser<'a, 'c> {
-    #[inline(never)]
-    pub(super) fn rollback_fast_env(
+impl<'a, 'c> Cold<'_, 'a, 'c> {
+    pub(super) fn begin_environment_entry(
+        &mut self,
+        environment: &str,
+        blocks: &mut Vec<Block>,
+    ) -> R<bool> {
+        if matches!(environment, "tabular" | "longtable")
+            && self.try_fast_table(environment, blocks)?
+        {
+            return Ok(false);
+        }
+        let plain_env = !self.raw_tex()
+            && !self.environments.contains_key(environment)
+            && !self.theorems.contains(environment)
+            && self.pending.is_empty()
+            && self.recorders.is_empty()
+            && self.skips.is_empty()
+            && self.spans.is_none()
+            && !self.finished;
+        if plain_env {
+            match environment {
+                "description" if !plain_scans() && !self.in_list => {
+                    if self.fast_description(blocks)? {
+                        return Ok(false);
+                    }
+                }
+                "quote" | "quotation" if !plain_scans() => {
+                    if self.fast_quote(environment, blocks)? {
+                        return Ok(false);
+                    }
+                }
+                "enumerate" | "itemize" => {
+                    if self.fast_list_env(environment, blocks)? {
+                        return Ok(false);
+                    }
+                }
+                "Shaded" | "Highlighting" => {
+                    self.fast_shaded_env(environment, blocks)?;
+                    return Ok(false);
+                }
+                _ => {}
+            }
+        }
+        let class = self.classify_environment(environment);
+        if class.kind == EnvironmentKind::Math {
+            return Ok(true);
+        }
+        let prev_len = blocks.len();
+        if let Err(err) = self.group(|parser| parser.environment(environment, class, blocks)) {
+            blocks.truncate(prev_len);
+            return Err(err);
+        }
+        Ok(false)
+    }
+
+    fn rollback_fast_env(
         &mut self,
         saved_pos: usize,
         saved_bumps: Option<usize>,
@@ -36,7 +96,114 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.restore_numbers(numbers);
     }
 
-    pub(super) fn fast_list(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<bool> {
+    fn fast_list_env(&mut self, environment: &str, blocks: &mut Vec<Block>) -> R<bool> {
+        let saved_pos = self.position;
+        let saved_bumps = self.bumps;
+        let saved_quotes = self.quote_kinds.len();
+        let numbers = self.number_mark();
+        let prev_len = blocks.len();
+        let res = self.group(|parser| match parser.fast_list(environment, blocks) {
+            Ok(handled) => Ok(handled),
+            Err(Stop::Unexpected(_)) => {
+                blocks.truncate(prev_len);
+                parser.rollback_fast_env(saved_pos, None, saved_quotes, numbers);
+                if parser.native_features {
+                    parser.skip_raw_environment(environment, RawEnd::Own)?;
+                    return Ok(true);
+                }
+                if let Some(position) = parser.source_position() {
+                    parser.div_rule.failed.insert(position, ());
+                }
+                Ok(false)
+            }
+            Err(err) => Err(err),
+        });
+        match res {
+            Ok(true) => Ok(true),
+            Ok(false) => {
+                blocks.truncate(prev_len);
+                self.rollback_fast_env(saved_pos, Some(saved_bumps), saved_quotes, numbers);
+                Ok(false)
+            }
+            Err(err) => {
+                blocks.truncate(prev_len);
+                Err(err)
+            }
+        }
+    }
+
+    fn fast_shaded_env(&mut self, environment: &str, blocks: &mut Vec<Block>) -> R<()> {
+        let saved_pos = self.position;
+        let saved_quotes = self.quote_kinds.len();
+        let numbers = self.number_mark();
+        let prev_len = blocks.len();
+        let res = self.group(|parser| {
+            let body_res: R<()> = (|| {
+                parser.bump();
+                parser.skip_argument_tokens();
+                parser.skip_options()?;
+                let inner = parser.blocks(End::Environment(environment))?;
+                blocks.push(class_div(environment, inner));
+                if parser.peek_raw().is_none() {
+                    parser.unclosed_env(environment)?;
+                }
+                parser.end_environment();
+                Ok(())
+            })();
+            match body_res {
+                Ok(()) => Ok(()),
+                Err(Stop::Unexpected(_)) => {
+                    blocks.truncate(prev_len);
+                    parser.rollback_fast_env(saved_pos, None, saved_quotes, numbers);
+                    let end = if parser.native_features {
+                        RawEnd::Own
+                    } else {
+                        RawEnd::First
+                    };
+                    parser.skip_raw_environment(environment, end)
+                }
+                Err(err) => Err(err),
+            }
+        });
+        if let Err(err) = res {
+            blocks.truncate(prev_len);
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    fn fast_quote(&mut self, environment: &str, blocks: &mut Vec<Block>) -> R<bool> {
+        let saved_pos = self.position;
+        let saved_bumps = self.bumps;
+        let saved_quotes = self.quote_kinds.len();
+        let numbers = self.number_mark();
+        let prev_len = blocks.len();
+        let res = self.group(|parser| {
+            parser.bump();
+            parser.skip_argument_tokens();
+            let inner = parser.blocks(End::Environment(environment))?;
+            if parser.peek_raw().is_none() {
+                parser.unclosed_env(environment)?;
+            }
+            parser.end_environment();
+            blocks.push(Block::BlockQuote(inner));
+            Ok(())
+        });
+        match res {
+            Ok(()) => Ok(true),
+            Err(Stop::Unexpected(_)) => {
+                blocks.truncate(prev_len);
+                self.rollback_fast_env(saved_pos, Some(saved_bumps), saved_quotes, numbers);
+                Ok(false)
+            }
+            Err(err) => {
+                blocks.truncate(prev_len);
+                Err(err)
+            }
+        }
+    }
+
+    fn fast_list(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<bool> {
         self.bump();
         self.skip_argument_tokens();
         let opened = self.bumps;
@@ -91,7 +258,6 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
-    #[inline(never)]
     fn fast_list_body(&mut self, name: &str, opened: usize) -> R<Block> {
         self.skip_blank();
         let bare = if name == "enumerate" {
@@ -107,9 +273,9 @@ impl<'a, 'c> Parser<'a, 'c> {
             self.round(&mut rounds)?;
             self.skip_blank();
             match self.fast_list_step(name, &mut items)? {
-                LoopStep::Continue => continue,
-                LoopStep::Break => break,
-                LoopStep::Fallback => {}
+                FastStep::Continue => continue,
+                FastStep::Break => break,
+                FastStep::Fallback => {}
             }
             let Some(tag) = self.peek_tag()? else {
                 break;
@@ -136,30 +302,27 @@ impl<'a, 'c> Parser<'a, 'c> {
             self.bump();
             self.skip_word_spaces();
             self.skip_overlay(false);
-            // Pandoc keeps no definition from the label of a list item.
             let _ = self.scope(|parser| parser.bracket_inlines())?;
             self.skip_options()?;
             let content = self.blocks(End::Item(name))?;
             items.push(content);
         }
         Ok(if items.is_empty() && !(bare && self.bumps == counted) {
-            Block::div(Attr::new("", vec![text_from(name)], vec![]), lead)
+            class_div(name, lead)
         } else if name == "itemize" {
             Block::BulletList(items)
         } else {
             Block::ordered_list(
-                weavon_ast::ListAttributes {
+                ListAttributes {
                     start: 1,
-                    style: weavon_ast::ListNumberStyle::DefaultStyle,
-                    delim: weavon_ast::ListNumberDelim::DefaultDelim,
+                    style: ListNumberStyle::DefaultStyle,
+                    delim: ListNumberDelim::DefaultDelim,
                 },
                 items,
             )
         })
     }
 
-    #[cold]
-    #[inline(never)]
     fn skip_environment_body(&mut self, name: &str) -> R<bool> {
         let mut nesting = 0usize;
         let mut rounds = Rounds::default();
@@ -187,9 +350,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(false)
     }
 
-    #[cold]
-    #[inline(never)]
-    pub fn skip_raw_environment(&mut self, name: &str, end: RawEnd) -> R<()> {
+    pub(super) fn skip_raw_environment(&mut self, name: &str, end: RawEnd) -> R<()> {
         self.bump();
         self.skip_argument_tokens();
         let mut nesting = 0usize;
@@ -224,8 +385,6 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.unclosed_env(name)
     }
 
-    /// Moves to the next literal `\end{NAME}`, or to the end of the input. It
-    /// stops at the next jump, and it does nothing in a macro or in a record.
     fn pass_to_end(&mut self, name: &str) {
         if self.finished || !self.pending.is_empty() || !self.recorders.is_empty() {
             return;
@@ -235,34 +394,38 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.position = end.min(self.skips.next_from(self.position));
     }
 
-    fn fast_list_step(&mut self, name: &str, items: &mut Vec<Vec<Block>>) -> R<LoopStep> {
+    fn fast_list_step(&mut self, name: &str, items: &mut Vec<Vec<Block>>) -> R<FastStep> {
         if self.finished
             || !self.pending.is_empty()
             || !self.skips.is_empty()
             || !self.recorders.is_empty()
         {
-            return Ok(LoopStep::Fallback);
+            return Ok(FastStep::Fallback);
         }
         let Some(&tok) = self.tokens.get(self.position) else {
-            return Ok(LoopStep::Fallback);
+            return Ok(FastStep::Fallback);
         };
         if tok.tag() != KindTag::Word || !tok.span.is_source() || tok.frozen {
-            return Ok(LoopStep::Fallback);
+            return Ok(FastStep::Fallback);
         }
         let start = tok.span.byte_start();
         let src = self.input.at(start..start + tok.span.len());
         if !self.word_bytes_cannot_expand(src.as_bytes()) {
-            return Ok(LoopStep::Fallback);
+            return Ok(FastStep::Fallback);
         }
         let w = src.strip_prefix('\\').unwrap_or(src);
         if w == "end" {
-            return Ok(LoopStep::Break);
+            return Ok(FastStep::Break);
         }
         if w == "item" {
             return self.fast_item(name, items);
         }
         if w == "def" && self.extensions.contains(Extension::LatexMacros) && !self.global {
-            return self.fast_def();
+            return Ok(if self.fast_def()? {
+                FastStep::Continue
+            } else {
+                FastStep::Fallback
+            });
         }
         if self.flags.is_empty()
             && self.copies == 0
@@ -270,10 +433,9 @@ impl<'a, 'c> Parser<'a, 'c> {
         {
             return self.fast_list_word(tok, w);
         }
-        Ok(LoopStep::Fallback)
+        Ok(FastStep::Fallback)
     }
 
-    #[inline(never)]
     fn finish_fast_item(&mut self, name: &str) -> R<Vec<Block>> {
         let mut inlines = self.take_inlines();
         let read = self.inlines_into_trimmed(&mut inlines, Until::Paragraph);
@@ -314,7 +476,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(content)
     }
 
-    fn fast_item(&mut self, name: &str, items: &mut Vec<Vec<Block>>) -> R<LoopStep> {
+    fn fast_item(&mut self, name: &str, items: &mut Vec<Vec<Block>>) -> R<FastStep> {
         let mut look = self.position + 1;
         while self
             .tokens
@@ -328,7 +490,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             .get(look)
             .is_some_and(|t| t.tag() == KindTag::Other && t.raw_payload() == u32::from(b'<'))
         {
-            return Ok(LoopStep::Fallback);
+            return Ok(FastStep::Fallback);
         }
         let tokens = self.scan_window();
         while tokens.get(look).is_some_and(|t| is_option_space(t.tag())) {
@@ -341,18 +503,17 @@ impl<'a, 'c> Parser<'a, 'c> {
             ) || (t.tag() == KindTag::Other && t.raw_payload() != u32::from(b'['))
         });
         if !has_plain_body {
-            return Ok(LoopStep::Fallback);
+            return Ok(FastStep::Fallback);
         }
         self.bumps += look - self.position;
         self.position = look;
         self.expansion_call = None;
         let content = self.finish_fast_item(name)?;
         items.push(content);
-        Ok(LoopStep::Continue)
+        Ok(FastStep::Continue)
     }
 
-    #[inline(never)]
-    pub(super) fn fast_description(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
+    fn fast_description(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
         let start_pos = self.position;
         let start_bumps = self.bumps;
         let saved_quotes = self.quote_kinds.len();
@@ -452,7 +613,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             let term_start = look + 1;
             let mut term_buf = Inlines(Vec::with_capacity(4));
             let end = self.tokens.len().min(term_start + MAX_FAST_SCAN_TOKENS);
-            let (after_term, term_extra) = plain_scan::scan_plain_inlines(
+            let (after_term, term_extra) = scan_plain_inlines(
                 &self.tokens,
                 self.input,
                 term_start..end,
@@ -486,77 +647,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
-    #[inline(never)]
-    pub(super) fn fast_def(&mut self) -> R<LoopStep> {
-        let mut scan = self.position + 1;
-        while self
-            .tokens
-            .get(scan)
-            .is_some_and(|t| t.tag() == KindTag::Space)
-        {
-            scan += 1;
-        }
-        if let Some(&name_tok) = self.tokens.get(scan)
-            && name_tok.tag() == KindTag::Word
-            && let Some(def_name) = self.tok_word(&name_tok)
-            && !weavon_ast::is_name!(
-                def_name,
-                "pandocbounded" | "pandocfootnotemark" | "pandocfootnotetext"
-            )
-            && self
-                .tokens
-                .get(scan + 1)
-                .is_some_and(|t| t.tag() == KindTag::Open)
-        {
-            let def_name = text_from(def_name);
-            let body_start = scan + 2;
-            let mut idx = body_start;
-            let mut nesting = 0usize;
-            let mut close_pos = None;
-            let mut has_cond = false;
-            let tokens = self.scan_window();
-            while let Some(&t) = tokens.get(idx) {
-                match t.literal_tag() {
-                    KindTag::TextRun => break,
-                    KindTag::Open => nesting += 1,
-                    KindTag::Close if nesting == 0 => {
-                        close_pos = Some(idx);
-                        break;
-                    }
-                    KindTag::Close => nesting -= 1,
-                    KindTag::Word if !has_cond => {
-                        has_cond = self.conditional_word(&t).is_some();
-                    }
-                    _ => {}
-                }
-                idx += 1;
-            }
-            if let Some(end_idx) = close_pos {
-                self.define_macro(
-                    def_name,
-                    Macro {
-                        parameters: 0,
-                        default: None,
-                        signature: None,
-                        body: std::sync::Arc::from(self.tokens.at(body_start..end_idx)),
-                        delimiters: None,
-                        from_package: self.package_end.is_some(),
-                        facts: BodyFacts::with_conditional_word(has_cond),
-                    },
-                    self.group_level,
-                    false,
-                )?;
-                self.bumps += end_idx + 1 - self.position;
-                self.position = end_idx + 1;
-                self.expansion_call = None;
-                return Ok(LoopStep::Continue);
-            }
-        }
-        Ok(LoopStep::Fallback)
-    }
-
-    #[inline(never)]
-    fn fast_list_word(&mut self, tok: Tok, w: &str) -> R<LoopStep> {
+    fn fast_list_word(&mut self, tok: Tok, w: &str) -> R<FastStep> {
         let start = tok.span.byte_start();
         let mut scan = self.position + 1;
         if w.as_bytes()
@@ -574,9 +665,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         if let Some(&next) = self.tokens.get(scan)
             && next.span.is_source()
             && next.tag() != KindTag::Open
-            && raw_fast::raw_options_end(&self.tokens, scan, self.option_source(), &mut 0)?
-                == Some(scan)
-            && !raw_fast::may_start_raw_dimension(&self.tokens, scan, self.input, &self.pool)
+            && raw_options_end(&self.tokens, scan, self.option_source(), &mut 0)? == Some(scan)
+            && !may_start_raw_dimension(&self.tokens, scan, self.input, &self.pool)
         {
             let suffix_end = if scan == self.position + 1 {
                 start + tok.span.len()
@@ -589,110 +679,23 @@ impl<'a, 'c> Parser<'a, 'c> {
                 {
                     last_suffix.span.byte_start() + last_suffix.span.len()
                 } else {
-                    return Ok(LoopStep::Fallback);
+                    return Ok(FastStep::Fallback);
                 }
             };
             if self.context.records_info() {
                 let raw = text_from(self.input.at(start..suffix_end));
                 let (line, column) = self.offset_line_column(next.span.byte_start());
+                let source_name = self.source_name.clone();
                 self.context.report(LogMessage::SkippedContent(
                     raw,
-                    SourcePos::new(self.source_name.clone(), line, column),
+                    SourcePos::new(source_name, line, column),
                 ));
             }
             self.bumps += scan - self.position;
             self.position = scan;
             self.expansion_call = None;
-            return Ok(LoopStep::Continue);
+            return Ok(FastStep::Continue);
         }
-        Ok(LoopStep::Fallback)
-    }
-
-    #[inline(never)]
-    pub fn heading_fast(
-        &mut self,
-        level: i64,
-        section: Option<Sectioning>,
-        title: Vec<Inline>,
-        blocks: &mut Vec<Block>,
-    ) -> R<()> {
-        let mut attr = Attr::default();
-        if section.is_none_or(|section| section.star) {
-            attr.classes.push("unnumbered".into());
-        }
-        let number = section.and_then(|section| self.sections.count(section));
-        if !plain_scans()
-            && self.pending.is_empty()
-            && self.skips.is_empty()
-            && self.recorders.is_empty()
-            && self.spans.is_none()
-            && !self.finished
-        {
-            let mut pos = self.position;
-            let tokens = self.scan_window();
-            while tokens.get(pos).is_some_and(|t| {
-                matches!(
-                    t.tag(),
-                    KindTag::Space | KindTag::Newline | KindTag::Comment | KindTag::Par
-                )
-            }) {
-                pos += 1;
-            }
-            if pos > self.position {
-                self.bumps += pos - self.position;
-                self.position = pos;
-                self.expansion_call = None;
-            }
-            if let Some(&tok) = self.tokens.get(self.position)
-                && tok.tag() == KindTag::Word
-                && tok.span.is_source()
-                && !tok.frozen
-                && self
-                    .input
-                    .at(tok.span.byte_start()..tok.span.byte_start() + tok.span.len())
-                    == "\\label"
-                && self
-                    .tokens
-                    .get(self.position + 1)
-                    .is_some_and(|t| t.tag() == KindTag::Open && t.span.len() == 1)
-                && let Some((close_pos, inner_extra, label_slice)) =
-                    plain_scan::scan_plain_source_group(
-                        &self.tokens,
-                        self.input,
-                        self.position + 2,
-                        false,
-                    )
-            {
-                let next_pos = close_pos + 1;
-                self.bumps += (next_pos - self.position) + inner_extra;
-                self.position = next_pos;
-                self.expansion_call = None;
-                attr.id = text_from(label_slice);
-                self.identifiers.register(&attr.id);
-                if let Some(number) = number {
-                    self.section_numbers.push((attr.id.clone(), number));
-                }
-                blocks.push(Block::header(level, attr, title));
-                return Ok(());
-            }
-        }
-        self.skip_blank();
-        if self
-            .peek_raw()
-            .is_some_and(|tok| self.is_word(tok, "label"))
-        {
-            self.bump();
-            attr.id = self.argument_text()?;
-            self.identifiers.register(&attr.id);
-            if let Some(number) = number {
-                self.section_numbers.push((attr.id.clone(), number));
-            }
-        }
-        if attr.id.is_empty() && self.extensions.contains(Extension::AutoIdentifiers) {
-            let raw_id = self.auto_identifier_checked(&title)?;
-            attr.id = self.identifiers.unique(&raw_id);
-        }
-        blocks.push(Block::header(level, attr, title));
-        Ok(())
+        Ok(FastStep::Fallback)
     }
 }

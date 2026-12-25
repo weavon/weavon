@@ -7,6 +7,8 @@ mod classify;
 mod glue;
 mod language;
 
+use accents::code_inlines_into;
+pub(crate) use accents::letter_symbol;
 use classify::is_size_or_fill;
 pub(crate) use classify::{is_block_only, is_unknown_command};
 pub(super) use classify::{
@@ -14,6 +16,10 @@ pub(super) use classify::{
 };
 use language::language_command;
 pub(super) use language::{babel_language, dir_attr, language_attr};
+
+fn push_raw_latex_inline(out: &mut Inlines, raw: Text) {
+    out.push(Inline::raw_inline(Format::new("latex"), raw));
+}
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(super) fn command(
@@ -50,27 +56,22 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         weavon_ast::match_name! { name,
             "em" | "it" | "itshape" | "sl" | "slshape" => {
-                self.declaration(until, out, Inline::Emph)
+                return self.declaration(until, out, Inline::Emph);
             },
-            "bf" | "bfseries" => self.declaration(until, out, Inline::Strong),
-            "scshape" => self.declaration(until, out, Inline::SmallCaps),
-            "small" | "footnotesize" | "large" | "Large" | "tiny" | "scriptsize" | "normalsize"
-            | "huge" | "LARGE" | "Huge" | "rm" | "hfill" | "vfill" | "tt" | "ttfamily"
-            | "textup" | "textmd" | "textnormal" | "vbox" | "texttt" | "mbox" | "hbox"
-            | "newline" | "NeedsTeXFormat" | "nohyphens" | "textnhtt" | "nhttfamily" => {
-                self.text_command(name, source, out, until)
+            "bf" | "bfseries" => return self.declaration(until, out, Inline::Strong),
+            "scshape" => return self.declaration(until, out, Inline::SmallCaps),
+            "enquote" | "foreignquote" | "hyphenquote" => {
+                return self.quoted_argument(name, out);
             },
-            "url" | "nolinkurl" | "hyperlink" | "hypertarget" | "hyperref" | "href" | "label"
-            | "ref" | "vref" | "eqref" | "autoref" | "cref" | "Cref" | "includegraphics" => {
-                self.reference_command(name, source, out)
-            },
-            "enquote" | "foreignquote" | "hyphenquote" => self.quoted_argument(name, out),
-            "textcolor" | "colorbox" | "MakeUppercase" | "uppercase" | "MakeLowercase"
-            | "lowercase" | "MakeTitlecase" | "NoCaseChange" | "SI" | "qty" | "si" | "unit"
-            | "num" | "ang" | "SIlist" | "SIrange" | "qtylist" | "qtyrange" | "numlist"
-            | "numrange" | "ensuremath" => self.semantic_command(name, out),
-            _ => self.command_with_own_locals(name, source, depth, out),
+            _ => {}
         }
+        if self.try_text_command(name, source, out, until)?
+            || self.try_reference_command(name, source, out)?
+            || self.try_semantic_command(name, out)?
+        {
+            return Ok(());
+        }
+        self.command_with_own_locals(name, source, depth, out)
     }
 
     fn span_class_command(&mut self, class: &str, require_arg: bool, out: &mut Inlines) -> R<()> {
@@ -160,9 +161,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     out.push(Inline::span(language_attr(language), text));
                     return Ok(());
                 }
-                if acronym_form(name).is_some() {
-                    return self.semantic_command(name, out);
-                }
                 self.other_inline_command(name, source, depth, out)
             }
         }
@@ -186,20 +184,24 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(())
     }
 
-    fn text_command(&mut self, name: &str, source: &str, out: &mut Inlines, until: Until) -> R<()> {
+    #[inline(never)]
+    fn try_text_command(
+        &mut self,
+        name: &str,
+        source: &str,
+        out: &mut Inlines,
+        until: Until,
+    ) -> R<bool> {
         if is_size_or_fill(name) {
             if self.raw_tex() && name != "rm" {
                 self.start_record();
                 self.skip_word_spaces();
                 let gap = self.stop_record();
-                out.push(Inline::raw_inline(
-                    Format::new("latex"),
-                    weavon_ast::join_text!(source, gap).into(),
-                ));
+                push_raw_latex_inline(out, weavon_ast::join_text!(source, gap).into());
             } else {
                 self.skip_word_spaces();
             }
-            return Ok(());
+            return Ok(true);
         }
         weavon_ast::match_name! { name,
             "tt" | "ttfamily" => {
@@ -276,18 +278,19 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     self.unknown_inline(source, out)?;
                 } else {
                     let argument = self.argument_source_text();
-                    out.push(Inline::raw_inline(
-                        Format::new("latex"),
+                    push_raw_latex_inline(
+                        out,
                         weavon_ast::join_text!(source, "{", argument, "}").into(),
-                    ));
+                    );
                 }
             },
-            _ => return Err(self.stuck("has no text command handler")),
+            _ => return Ok(false),
         }
-        Ok(())
+        Ok(true)
     }
 
-    fn semantic_command(&mut self, name: &str, out: &mut Inlines) -> R<()> {
+    #[inline(never)]
+    fn try_semantic_command(&mut self, name: &str, out: &mut Inlines) -> R<bool> {
         if let Some(form) = acronym_form(name) {
             let label = self.argument_text()?;
             let display = if form.starts_with("plural") {
@@ -306,7 +309,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 ],
             );
             out.push(Inline::span(attr, vec![Inline::Str(display)]));
-            return Ok(());
+            return Ok(true);
         }
         weavon_ast::match_name! { name,
             "textcolor" | "colorbox" => {
@@ -378,9 +381,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 let text = self.argument_text()?;
                 out.push(Inline::Math(MathType::InlineMath, text.trim().into_text()));
             },
-            _ => return Err(self.stuck("has no semantic command handler")),
+            _ => return Ok(false),
         }
-        Ok(())
+        Ok(true)
     }
 
     fn other_inline_command(
@@ -594,7 +597,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let mut raw = Text::with_capacity(source.len() + rest.len());
         raw.push_str(source);
         raw.push_str(&rest);
-        out.push(Inline::raw_inline(Format::new("latex"), raw));
+        push_raw_latex_inline(out, raw);
         Ok(())
     }
 
@@ -615,7 +618,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 break;
             }
         }
-        out.push(Inline::raw_inline(Format::new("latex"), raw));
+        push_raw_latex_inline(out, raw);
         Ok(())
     }
 
@@ -773,7 +776,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             let mut raw = Text::with_capacity(source.len() + captured.len());
             raw.push_str(source);
             raw.push_str(&captured);
-            out.push(Inline::raw_inline(Format::new("latex"), raw));
+            push_raw_latex_inline(out, raw);
         }
         Ok(())
     }

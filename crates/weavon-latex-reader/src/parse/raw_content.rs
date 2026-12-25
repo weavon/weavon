@@ -362,6 +362,100 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         })
     }
 
+    fn raw_dimension_tokens(&self) -> Option<usize> {
+        let mut iter = self.ahead();
+        let mut count = 0usize;
+        while iter.next_if(|tok| tok.tag() == KindTag::Space).is_some() {
+            count += 1;
+        }
+        if iter.next_if(|tok| tok.tag() == KindTag::Newline).is_some() {
+            count += 1;
+            while iter.next_if(|tok| tok.tag() == KindTag::Space).is_some() {
+                count += 1;
+            }
+        }
+        let mut dim = 0usize;
+        if iter.next_if(|tok| tok.is_other('=')).is_some() {
+            dim += 1;
+        }
+        if iter.next_if(|tok| tok.is_other('-')).is_some() {
+            dim += 1;
+        }
+        let first = iter.next()?;
+        match first.kind() {
+            Kind::Other('.') => {
+                let frac = iter.next()?;
+                if frac.kind() != Kind::Letters {
+                    return None;
+                }
+                let text = self.tok_first_text(frac);
+                if !text.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+                    return None;
+                }
+                let unit = text.trim_start_matches(|c: char| c.is_ascii_digit());
+                if !unit.is_empty() && !is_raw_dimension_unit(unit) {
+                    return None;
+                }
+                dim += 2;
+            }
+            Kind::Letters => {
+                let text = self.tok_first_text(first);
+                if !text.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+                    return None;
+                }
+                let unit = text.trim_start_matches(|c: char| c.is_ascii_digit());
+                if !unit.is_empty() {
+                    if !is_raw_dimension_unit(unit) {
+                        return None;
+                    }
+                    dim += 1;
+                } else {
+                    dim += 1;
+                    if first.tag() != KindTag::TextRun
+                        && iter.peek().is_some_and(|tok| tok.is_other('.'))
+                    {
+                        iter.next();
+                        if let Some(after) = iter.peek()
+                            && after.kind() == Kind::Letters
+                        {
+                            let after_text = self.tok_first_text(after);
+                            if after_text
+                                .as_bytes()
+                                .first()
+                                .is_some_and(u8::is_ascii_digit)
+                            {
+                                let after_unit =
+                                    after_text.trim_start_matches(|c: char| c.is_ascii_digit());
+                                if !after_unit.is_empty() && !is_raw_dimension_unit(after_unit) {
+                                    return None;
+                                }
+                                dim += 2;
+                            } else if after_text.chars().next().is_some_and(char::is_alphabetic) {
+                                return None;
+                            }
+                        }
+                    }
+                }
+            }
+            _ => return None,
+        }
+        Some(count + dim)
+    }
+
+    fn consume_raw_dimension(&mut self, mut consumed: Option<&mut Vec<Tok>>) -> bool {
+        let Some(count) = self.raw_dimension_tokens() else {
+            return false;
+        };
+        for _ in 0..count {
+            if let Some(tok) = self.bump()
+                && let Some(out) = consumed.as_deref_mut()
+            {
+                out.push(tok);
+            }
+        }
+        true
+    }
+
     /// True when Pandoc's attempt to read raw blocks succeeds: a line end
     /// follows after spaces, or a command such as `\startdata`, or a block
     /// command.
@@ -376,6 +470,13 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             _ => false,
         })
     }
+}
+
+fn is_raw_dimension_unit(unit: &str) -> bool {
+    matches!(
+        unit,
+        "pt" | "pc" | "in" | "bp" | "cm" | "mm" | "dd" | "cc" | "sp" | "em" | "ex" | "mu" | "px"
+    )
 }
 
 /// The options of `lstlisting` (`[language=X]`) and of `minted` (`{X}`) at

@@ -1,80 +1,4 @@
 use super::*;
-use weavon_core::shared::text_from;
-
-pub fn letter_symbol(name: &str) -> Option<&'static str> {
-    let bytes = name.as_bytes();
-    let &b0 = bytes.first()?;
-    if b0 == b't' && bytes.len() < 8 {
-        return None;
-    }
-    if !matches!(
-        b0,
-        b'a' | b'A'
-            | b'b'
-            | b'c'
-            | b'd'
-            | b'e'
-            | b'f'
-            | b'g'
-            | b'h'
-            | b'i'
-            | b'j'
-            | b'l'
-            | b'L'
-            | b'o'
-            | b'O'
-            | b'p'
-            | b'P'
-            | b's'
-            | b'S'
-            | b't'
-    ) {
-        return None;
-    }
-    Some(weavon_ast::match_name! { name,
-        "ss" => "\u{df}",
-        "o" => "\u{f8}",
-        "O" => "\u{d8}",
-        "ae" => "\u{e6}",
-        "AE" => "\u{c6}",
-        "oe" => "\u{153}",
-        "OE" => "\u{152}",
-        "aa" => "\u{e5}",
-        "AA" => "\u{c5}",
-        "l" => "\u{142}",
-        "L" => "\u{141}",
-        "i" => "\u{131}",
-        "j" => "\u{237}",
-        "textbackslash" => "\\",
-        "copyright" | "textcopyright" => "\u{a9}",
-        "textregistered" => "®",
-        "textdegree" => "°",
-        "textasciitilde" => "~",
-        "textasciicircum" => "^",
-        "textless" => "<",
-        "textgreater" => ">",
-        "textquoteleft" => "‘",
-        "textquoteright" => "’",
-        "textquotedblleft" => "“",
-        "textquotedblright" => "”",
-        "guillemotleft" => "«",
-        "guillemotright" => "»",
-        "S" => "§",
-        "P" => "¶",
-        "pounds" => "£",
-        "euro" => "€",
-        "hyp" => "-",
-        "bshyp" => "\\\u{00ad}",
-        "fshyp" => "/\u{00ad}",
-        "dothyp" => ".\u{00ad}",
-        "colonhyp" => ":\u{00ad}",
-        "textbullet" => "•",
-        "bar" => "|",
-        "slash" => "/",
-        "sep" => ",",
-        _ => return None,
-    })
-}
 
 impl<'a, 'c> Parser<'a, 'c> {
     #[inline]
@@ -154,8 +78,18 @@ impl<'a, 'c> Parser<'a, 'c> {
                 }
                 out.push(Inline::LineBreak);
             }
-            '(' => out.push(self.math_until(Kind::Symbol(')'), MathType::InlineMath, None)?),
-            '[' => out.push(self.math_until(Kind::Symbol(']'), MathType::DisplayMath, None)?),
+            '(' => out.push((self.cold.math_until)(
+                self,
+                Kind::Symbol(')'),
+                MathType::InlineMath,
+                None,
+            )?),
+            '[' => out.push((self.cold.math_until)(
+                self,
+                Kind::Symbol(']'),
+                MathType::DisplayMath,
+                None,
+            )?),
             '^' | '~'
                 if self.code_text > 0
                     && self
@@ -183,86 +117,6 @@ impl<'a, 'c> Parser<'a, 'c> {
         blank
     }
 
-    #[inline(never)]
-    pub(super) fn dollar_math(&mut self, out: &mut Inlines) -> R<()> {
-        let in_body = self.body.is_some_and(|body| self.depth <= body.depth);
-        if in_body {
-            self.commit_body();
-        }
-        let previous = self.math_mode.replace(true);
-        let result = self.dollar_math_in_mode();
-        self.math_mode = previous;
-        self.math_failed = matches!(result, Err(Stop::Unexpected(_)));
-        if in_body
-            && self.math_failed
-            && let Some(body) = &mut self.body
-        {
-            body.committed = !body.figure;
-        }
-        out.push(result?);
-        Ok(())
-    }
-
-    fn dollar_math_in_mode(&mut self) -> R<Inline> {
-        let start = self.peek_raw().map(|tok| self.tok_origin(tok));
-        if !self.take_dollar()? {
-            return self.math_until(Kind::Dollar, MathType::InlineMath, start);
-        }
-        let ends = match self.dollar_ahead() {
-            Some(ends) => ends,
-            None => (self.cold.math_ends_in_expansion)(self)?,
-        };
-        // Pandoc reads two dollars without an end as empty math.
-        if !ends {
-            return Ok(Inline::Math(MathType::InlineMath, Text::default()));
-        }
-        let start = self.peek_raw().map(|tok| self.tok_origin(tok));
-        let math = self.math_until(Kind::Dollar, MathType::DisplayMath, start)?;
-        if !self.take_dollar()? {
-            return Err(self.unexpected_word());
-        }
-        Ok(math)
-    }
-
-    fn take_dollar(&mut self) -> R<bool> {
-        self.expand()?;
-        let dollar = self
-            .peek_raw()
-            .is_some_and(|tok| tok.tag() == KindTag::Dollar);
-        if dollar {
-            self.bump();
-        }
-        Ok(dollar)
-    }
-
-    /// True when a `$` outside each group ends the math that starts at the
-    /// next token, and false when the group around the math or the input ends
-    /// first. `None` when a token before that can expand.
-    fn dollar_ahead(&self) -> Option<bool> {
-        let mut place = self.next_place();
-        let mut groups = 0usize;
-        while let Some(tok) = self.tok_at(place) {
-            if self.must_stop_at(self.scanned.get()) {
-                return None;
-            }
-            let read_groups = self.count_math_scan();
-            match tok.literal_kind() {
-                Kind::Dollar if groups == 0 => return Some(true),
-                Kind::Close if groups == 0 => return Some(false),
-                Kind::Close => groups -= 1,
-                Kind::Open if read_groups => groups += 1,
-                Kind::Open => match self.group_close(place) {
-                    Some(close) => place = close,
-                    None => return Some(false),
-                },
-                _ if self.can_expand(tok) => return None,
-                _ => {}
-            }
-            place = self.place_after(place);
-        }
-        Some(false)
-    }
-
     /// False when the lookaheads for the end of math used their budget. They
     /// then pass over a whole group in one step, and do not see a conditional
     /// in it that has a brace of the group in one branch only.
@@ -280,64 +134,6 @@ impl<'a, 'c> Parser<'a, 'c> {
     pub fn may_rescan(&self) -> bool {
         let tokens = self.input_tokens + self.expanded;
         plain_scans() || self.rescans.get() <= RESCANS_PER_TOKEN * tokens + BASE_RESCANS
-    }
-
-    /// `start` is the position of the first token after the opening `$` or
-    /// `$$`. Pandoc reports a `}` without a `{` there.
-    fn math_until(&mut self, close: Kind, math: MathType, start: Option<Origin>) -> R<Inline> {
-        let previous = self.math_mode.replace(true);
-        let result = self.math_tokens_until(close, start);
-        self.math_mode = previous;
-        Ok(Inline::Math(math, result?))
-    }
-
-    #[inline(never)]
-    fn math_tokens_until(&mut self, close: Kind, start: Option<Origin>) -> R<Text> {
-        self.expand()?;
-        let first = self.peek_raw().copied();
-        let second = self.ahead().nth(1).copied();
-        let mut text = Text::default();
-        let mut previous_word = false;
-        let mut escaped_space_end = 0;
-        let mut groups = 0usize;
-        let mut rounds = Rounds::default();
-        loop {
-            self.round(&mut rounds)?;
-            self.expand()?;
-            let Some(tok) = self.bump() else {
-                if self.field.is_some() {
-                    return Err(self.unexpected());
-                }
-                self.ends_inside("unexpected end of input")?;
-                break;
-            };
-            if groups == 0 && tok.kind() == close {
-                break;
-            }
-            match tok.literal_kind() {
-                // Only the braces of `$` math must be in pairs.
-                Kind::Open if start.is_some() => groups += 1,
-                Kind::Close if groups > 0 => groups -= 1,
-                Kind::Close if !self.native_features => {
-                    if let (Some(start), Some(first)) = (start, first) {
-                        let spelling = self.diagnostic_spelling(&first, second.as_ref());
-                        let message = weavon_ast::join_text!("unexpected ", spelling);
-                        return Err(self.error_at_origin(start, &message));
-                    }
-                }
-                _ => {}
-            }
-            if previous_word && tok.kind() == Kind::Letters {
-                text.push(' ');
-            }
-            previous_word = tok.depth > 0 && tok.tag() == KindTag::Word;
-            text.push_str(self.tok_text(&tok));
-            if matches!(tok.kind(), Kind::Symbol(' ' | '\n' | '\t')) {
-                escaped_space_end = text.len();
-            }
-        }
-        text.truncate(text.trim_end().len().max(escaped_space_end));
-        Ok(text_from(text.trim_start()))
     }
 
     #[cold]

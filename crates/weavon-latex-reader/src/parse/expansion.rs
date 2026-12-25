@@ -342,7 +342,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 .then(|| self.macros.get(name_str).cloned())
                 .flatten()
             else {
-                if is_document_helper_candidate(name_str) {
+                if matches!(
+                    name_str.as_bytes().first(),
+                    Some(
+                        b'I' | b'S' | b'B' | b'U' | b'E' | b'P' | b'i' | b'f' | b'd' | b's' | b'e'
+                    )
+                ) {
                     let owned = name_str.to_owned();
                     if self.expand_document_helper(&owned, depth)? {
                         expanded_any = true;
@@ -404,6 +409,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     /// Expands the token after the next token, then puts the next token back.
+    #[inline(never)]
     fn expand_after(&mut self, depth: u32) -> R<()> {
         let Some(mut next) = self.bump() else {
             return Ok(());
@@ -545,6 +551,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     /// Puts the tokens of an expansion into the input.
+    #[inline(never)]
     pub(super) fn push_tokens(&mut self, name: &str, depth: u32, mut out: Vec<Tok>) -> R<()> {
         if depth + 1 > MAX_EXPANSION_DEPTH {
             // This stop is not a budget stop, so the flag follows the last stop.
@@ -586,6 +593,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     /// Expands the start or end of an environment that the input defines.
     /// Returns false when NAME is not such an environment.
+    #[inline(never)]
     fn expand_environment(&mut self, begin: bool) -> R<bool> {
         let Some(name) = self.environment_name_ahead() else {
             return Ok(false);
@@ -775,37 +783,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         self.tokens_text_checked(&expanded)
     }
-}
-
-#[inline]
-fn is_document_helper_candidate(name: &str) -> bool {
-    weavon_ast::is_name!(
-        name,
-        "IfNoValueTF"
-            | "IfNoValueT"
-            | "IfNoValueF"
-            | "IfValueTF"
-            | "IfValueT"
-            | "IfValueF"
-            | "IfBooleanTF"
-            | "IfBooleanT"
-            | "IfBooleanF"
-            | "IfBlankTF"
-            | "IfBlankT"
-            | "IfBlankF"
-            | "ShowCommand"
-            | "ifstrequal"
-            | "BooleanTrue"
-            | "BooleanFalse"
-            | "UseName"
-            | "ExpandArgs"
-            | "ProcessList"
-            | "inteval"
-            | "fpeval"
-            | "dimeval"
-            | "skipeval"
-            | "expandableinput"
-    )
 }
 
 /// The tokens of a macro body with its parameters replaced by arguments.

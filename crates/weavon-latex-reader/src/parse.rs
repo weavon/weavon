@@ -13,7 +13,11 @@ mod enumerate;
 mod environments;
 mod eval;
 mod expansion;
+mod fast_block;
+mod fast_env;
+mod fast_table;
 mod inline_commands;
+mod math;
 mod options;
 mod preamble;
 mod quantities;
@@ -27,15 +31,14 @@ mod xparse;
 pub(crate) use weavon_latex_reader_core::parse::{
     Ahead, BASE_SPECULATIVE_ROUNDS, BYTES_PER_DEADLINE_CHECK, Body, BodyFacts, Branch, ColdHooks,
     CondMark, ConditionalMarks, Conditionals, DEADLINE_STEPS, Delimiter, Delimiters,
-    EXPANDED_PER_INPUT_TOKEN, End, EnvironmentMacro, FOOTNOTE_MARK, FiProfile, Float,
-    MAX_EXPANSION_DEPTH, MAX_OPTION_TOKENS, Macro, MacroState, NBSP, NO_LIST, Nesting, NumberMark,
-    Origin, Parameter, ParameterKind, Parser, Processor, R, RawEnd, RecordMark, Role, Rounds,
+    EXPANDED_PER_INPUT_TOKEN, End, EnvironmentMacro, EnvironmentMarks, FOOTNOTE_MARK, FiProfile,
+    Float, MAX_EXPANSION_DEPTH, MAX_OPTION_TOKENS, Macro, MacroState, NBSP, NO_LIST, Nesting,
+    NumberMark, Origin, Parameter, ParameterKind, Parser, Processor, R, RecordMark, Role, Rounds,
     SPECULATIVE_ROUNDS_PER_TOKEN, SectionUnit, Sectioning, Series, Signature, Stop,
     TheoremDefinition, TheoremStyle, TokenPattern, URL_ESCAPES, Until, after_document,
-    code_inlines_into, is_declaration, is_option_space, is_stream_noop, is_tex_conditional,
-    known_words, letter_symbol, name_in, parameter_count, plain_cell_inlines, plain_scans,
-    push_extracting_spaces_from, skip_option_gap, tokens_text_in, unescape_checked,
-    without_comments,
+    is_declaration, is_option_space, is_stream_noop, is_tex_conditional, known_words, name_in,
+    parameter_count, plain_cell_inlines, plain_scans, push_extracting_spaces_from,
+    scan_plain_group_inlines, skip_option_gap, tokens_text_in, unescape_checked, without_comments,
 };
 #[cfg(test)]
 pub(crate) use weavon_latex_reader_core::parse::{BASE_ROUNDS, PLAIN_SCANS, ROUNDS_PER_TOKEN};
@@ -47,11 +50,12 @@ use document_commands::{class_div, push_raw_latex, trim_number};
 pub(crate) use environments::ENVIRONMENTS;
 pub(crate) use environments::{EnvironmentKind, environment_class, is_inline_environment};
 use expansion::{substitute, token_cost_checked};
+use fast_env::RawEnd;
 use inline_commands::{
     babel_language, dir_attr, is_latex_block_only, is_latex_unknown_command, is_meta_command,
     is_unknown_to_pandoc, language_attr,
 };
-pub(crate) use inline_commands::{is_block_only, is_unknown_command};
+pub(crate) use inline_commands::{is_block_only, is_unknown_command, letter_symbol};
 use raw_content::{code_attributes, listing_extension};
 use references::{
     Star, citation_mode, citation_star, key_group, multi_citation_mode, section_reference,
@@ -260,7 +264,10 @@ pub(crate) static COLD_HOOKS: ColdHooks = ColdHooks {
     color_holds_block: |p| ColdRef(p).color_holds_block(),
     raw_inline_suffix: |p| Cold(p).raw_inline_suffix(),
     expands_raw_token: |p, tok| ColdRef(p).expands_raw_token(tok),
-    math_ends_in_expansion: |p| Cold(p).math_ends_in_expansion(),
+    dollar_math: |p, out| Cold(p).dollar_math(out),
+    math_until: |p, close, math, start| Cold(p).math_until(close, math, start),
+    stray_end: |p, end| Cold(p).stray_end(end),
+    match_environments: |p| ColdRef(p).match_environments(),
     evaluated_condition: |p, name| ColdRef(p).evaluated_condition(name),
     after_conditional_word: |p, index| ColdRef(p).after_conditional_word(index),
     read_changed_words: |p| ColdRef(p).read_changed_words(),
@@ -269,19 +276,7 @@ pub(crate) static COLD_HOOKS: ColdHooks = ColdHooks {
     is_latex_block_only,
     block_command: |p, name, blocks| Cold(p).block_command(name, blocks),
     raw_block_command: |p, blocks| Cold(p).unknown_block_command(blocks),
-    begin_environment: |p, env, blocks| {
-        let mut c = Cold(p);
-        let class = c.classify_environment(env);
-        if class.kind == EnvironmentKind::Math {
-            return Ok(true);
-        }
-        let prev_len = blocks.len();
-        if let Err(err) = c.group(|parser| parser.environment(env, class, blocks)) {
-            blocks.truncate(prev_len);
-            return Err(err);
-        }
-        Ok(false)
-    },
+    begin_environment: |p, env, blocks| Cold(p).begin_environment_entry(env, blocks),
 };
 
 pub(crate) fn new_parser<'a, 'c>(

@@ -110,44 +110,51 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 if is_meta_command(name) {
                     self.meta_command(name)
                 } else if self.is_active_definition(name) {
+                    if !plain_scans()
+                        && name == "def"
+                        && self.extensions.contains(Extension::LatexMacros)
+                        && !self.global
+                        && self.pending.is_empty()
+                        && self.skips.is_empty()
+                        && self.recorders.is_empty()
+                        && self.spans.is_none()
+                        && !self.finished
+                        && self.field.is_none()
+                        && self.fast_def()?
+                    {
+                        return Ok(true);
+                    }
                     self.active_definition_command(name)
                 } else if is_definition(name) {
                     self.definition_command(blocks)
                 } else if !self.in_preamble && is_latex_unknown_command(name, self.native_features)
                 {
+                    if !plain_scans()
+                        && !self.raw_tex()
+                        && !self.context.records_info()
+                        && self.flags.is_empty()
+                        && self.toggles.is_empty()
+                        && self.pending.is_empty()
+                        && self.skips.is_empty()
+                        && self.recorders.is_empty()
+                        && self.spans.is_none()
+                        && self.field.is_none()
+                        && !self.finished
+                        && self.copies == 0
+                        && !known_words::is_maybe_known_word_for(
+                            name.as_bytes(),
+                            self.native_features,
+                        )
+                        && let Some(consumed_block) = self.try_fast_unknown_block_command()?
+                    {
+                        return Ok(consumed_block);
+                    }
                     self.unknown_block_command(blocks)
                 } else {
                     Ok(false)
                 }
             }
         }
-    }
-
-    fn section_command(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<bool> {
-        if name == "minisec" {
-            self.bump();
-            self.skip_word_spaces();
-            self.star();
-            self.skip_options()?;
-            let title = self.argument_inlines_untrimmed()?;
-            self.heading_fast(6, None, title, blocks)?;
-            if let Some(Block::Header(b)) = blocks.last_mut() {
-                b.1.classes.push("unlisted".into_text());
-            }
-            return Ok(true);
-        }
-        if let Some(unit) = SectionUnit::from_name(name) {
-            self.bump();
-            self.skip_overlay(true);
-            self.skip_word_spaces();
-            let star = self.star();
-            self.skip_options()?;
-            let title = self.argument_inlines_untrimmed()?;
-            let level = unit.header_level() + self.level_offset;
-            self.heading_fast(level, Some(Sectioning { unit, star }), title, blocks)?;
-            return Ok(true);
-        }
-        Ok(false)
     }
 
     fn rule_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
@@ -291,6 +298,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(true)
     }
 
+    #[inline(never)]
     fn bibliography_command(&mut self) -> R<bool> {
         self.start_command_options()?;
         let names = self.argument_text()?;
@@ -350,6 +358,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(true)
     }
 
+    #[inline(never)]
     fn skip_command(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<bool> {
         if name == "kern" && !self.has_tex_length_ahead(1, true) {
             self.start_record();
@@ -416,6 +425,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(true)
     }
 
+    #[inline(never)]
     fn lstinputlisting_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
         self.bump();
         let options = match self.bracket_tokens()? {
@@ -456,6 +466,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(true)
     }
 
+    #[inline(never)]
     fn graphicspath_command(&mut self) -> R<bool> {
         self.bump();
         self.expand()?;
@@ -569,6 +580,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(true)
     }
 
+    #[inline(never)]
     fn blockquote_command(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<bool> {
         self.bump();
         self.skip_word_spaces();
@@ -650,6 +662,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(true)
     }
 
+    #[inline(never)]
     fn author_meta_value(&mut self) -> R<MetaValue> {
         self.skip_spaces();
         if !self

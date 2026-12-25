@@ -380,7 +380,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     #[inline]
-    pub(super) fn scan_window(&self) -> &[Tok] {
+    pub fn scan_window(&self) -> &[Tok] {
         let end = self.position + MAX_FAST_SCAN_TOKENS;
         self.tokens.at(..end.min(self.tokens.len()))
     }
@@ -503,47 +503,9 @@ impl<'a, 'c> Parser<'a, 'c> {
         None
     }
 
-    fn match_environments(&self) -> EnvironmentMarks {
-        let mut marks = EnvironmentMarks {
-            closed: vec![false; self.tokens.len()],
-            ..EnvironmentMarks::default()
-        };
-        for (index, tok) in self.scan_tokens() {
-            let begins = self.is_word(tok, "begin");
-            if !begins && !self.is_word(tok, "end") {
-                continue;
-            }
-            let after = self.tokens.at(index + 1..).iter().take(64);
-            let Some(name) = name_in(after, self.input, &self.pool) else {
-                continue;
-            };
-            let id = match marks.names.get(&name) {
-                Some(&id) => id,
-                None => {
-                    marks.names.insert(name, marks.named.len());
-                    marks.named.push(NamedMarks::default());
-                    marks.named.len() - 1
-                }
-            };
-            let Some(named) = marks.named.get_mut(id) else {
-                continue;
-            };
-            if begins {
-                named.open_begins.push(index);
-                continue;
-            }
-            let begin = named.open_begins.pop();
-            if let Some(closed) = begin.and_then(|begin| marks.closed.get_mut(begin)) {
-                *closed = true;
-            }
-            named.ends.push(index);
-        }
-        marks
-    }
-
     pub fn environment_marks(&self) -> &EnvironmentMarks {
         self.environment_marks
-            .get_or_init(|| self.match_environments())
+            .get_or_init(|| (self.cold.match_environments)(self))
     }
 
     /// The position of the next input token after the jumps of `skips`.
@@ -780,6 +742,36 @@ struct NamedMarks {
 }
 
 impl EnvironmentMarks {
+    pub fn with_len(len: usize) -> Self {
+        Self {
+            closed: vec![false; len],
+            ..Self::default()
+        }
+    }
+
+    pub fn record(&mut self, name: Text, begins: bool, index: usize) {
+        let id = match self.names.get(&name) {
+            Some(&id) => id,
+            None => {
+                self.names.insert(name, self.named.len());
+                self.named.push(NamedMarks::default());
+                self.named.len() - 1
+            }
+        };
+        let Some(named) = self.named.get_mut(id) else {
+            return;
+        };
+        if begins {
+            named.open_begins.push(index);
+            return;
+        }
+        let begin = named.open_begins.pop();
+        if let Some(closed) = begin.and_then(|begin| self.closed.get_mut(begin)) {
+            *closed = true;
+        }
+        named.ends.push(index);
+    }
+
     /// The first `\end{NAME}` from `index` on.
     pub fn next_end(&self, name: &str, index: usize) -> Option<usize> {
         let ends = &self.named.get(*self.names.get(name)?)?.ends;

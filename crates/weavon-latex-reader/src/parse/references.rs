@@ -2,12 +2,13 @@ use super::*;
 use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
-    pub(super) fn reference_command(
+    #[inline(never)]
+    pub(super) fn try_reference_command(
         &mut self,
         name: &str,
         source: &str,
         out: &mut Inlines,
-    ) -> R<()> {
+    ) -> R<bool> {
         weavon_ast::match_name! { name,
             "url" => {
                 let url = self.argument_text()?;
@@ -162,9 +163,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 let alt = vec![Inline::Str(alt)];
                 out.push(Inline::image(attr, alt, Target::new(path, "")));
             },
-            _ => return Err(self.stuck("has no reference command handler")),
+            _ => return Ok(false),
         }
-        Ok(())
+        Ok(true)
     }
 
     pub(super) fn quoted_argument(&mut self, name: &str, out: &mut Inlines) -> R<()> {

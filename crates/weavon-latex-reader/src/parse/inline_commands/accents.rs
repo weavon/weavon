@@ -1,5 +1,166 @@
 use super::*;
-use weavon_core::shared::nfc;
+use weavon_core::shared::{PushCold as _, nfc};
+
+pub(crate) fn letter_symbol(name: &str) -> Option<&'static str> {
+    let bytes = name.as_bytes();
+    let &b0 = bytes.first()?;
+    if b0 == b't' && bytes.len() < 8 {
+        return None;
+    }
+    if !matches!(
+        b0,
+        b'a' | b'A'
+            | b'b'
+            | b'c'
+            | b'd'
+            | b'e'
+            | b'f'
+            | b'g'
+            | b'h'
+            | b'i'
+            | b'j'
+            | b'l'
+            | b'L'
+            | b'o'
+            | b'O'
+            | b'p'
+            | b'P'
+            | b's'
+            | b'S'
+            | b't'
+    ) {
+        return None;
+    }
+    Some(weavon_ast::match_name! { name,
+        "ss" => "\u{df}",
+        "o" => "\u{f8}",
+        "O" => "\u{d8}",
+        "ae" => "\u{e6}",
+        "AE" => "\u{c6}",
+        "oe" => "\u{153}",
+        "OE" => "\u{152}",
+        "aa" => "\u{e5}",
+        "AA" => "\u{c5}",
+        "l" => "\u{142}",
+        "L" => "\u{141}",
+        "i" => "\u{131}",
+        "j" => "\u{237}",
+        "textbackslash" => "\\",
+        "copyright" | "textcopyright" => "\u{a9}",
+        "textregistered" => "®",
+        "textdegree" => "°",
+        "textasciitilde" => "~",
+        "textasciicircum" => "^",
+        "textless" => "<",
+        "textgreater" => ">",
+        "textquoteleft" => "‘",
+        "textquoteright" => "’",
+        "textquotedblleft" => "“",
+        "textquotedblright" => "”",
+        "guillemotleft" => "«",
+        "guillemotright" => "»",
+        "S" => "§",
+        "P" => "¶",
+        "pounds" => "£",
+        "euro" => "€",
+        "hyp" => "-",
+        "bshyp" => "\\\u{00ad}",
+        "fshyp" => "/\u{00ad}",
+        "dothyp" => ".\u{00ad}",
+        "colonhyp" => ":\u{00ad}",
+        "textbullet" => "•",
+        "bar" => "|",
+        "slash" => "/",
+        "sep" => ",",
+        _ => return None,
+    })
+}
+
+pub(super) fn code_inlines_into(content: &mut Vec<Inline>, out: &mut Inlines) {
+    if content.len() == 1 && matches!(content.first(), Some(Inline::Str(_))) {
+        if let Some(Inline::Str(text)) = content.pop()
+            && !text.is_empty()
+        {
+            out.push(Inline::code(Attr::default(), text));
+        }
+        return;
+    }
+    let mut code = Text::default();
+    code_into(content, &mut code, out);
+    flush_code(&mut code, out);
+}
+
+fn code_inlines(mut content: Vec<Inline>) -> Vec<Inline> {
+    let mut out = Inlines::default();
+    let mut code = Text::default();
+    code_into(&mut content, &mut code, &mut out);
+    flush_code(&mut code, &mut out);
+    out.0
+}
+
+fn flush_code(code: &mut Text, out: &mut Inlines) {
+    if !code.is_empty() {
+        out.push(Inline::code(Attr::default(), std::mem::take(code)));
+    }
+}
+
+fn code_into(content: &mut Vec<Inline>, code: &mut Text, out: &mut Inlines) {
+    for inline in content.drain(..) {
+        let converted = match inline {
+            Inline::Str(text) => {
+                code.push_str_cold(&text);
+                continue;
+            }
+            Inline::Space | Inline::SoftBreak => {
+                code.push_cold(' ');
+                continue;
+            }
+            Inline::Quoted(kind, mut inner) => {
+                let (open, close) = match kind {
+                    QuoteType::DoubleQuote => ('\u{201c}', '\u{201d}'),
+                    QuoteType::SingleQuote => ('\u{2018}', '\u{2019}'),
+                };
+                code.push_cold(open);
+                code_into(&mut inner, code, out);
+                code.push_cold(close);
+                continue;
+            }
+            Inline::Emph(inner) => Inline::Emph(code_inlines(inner)),
+            Inline::Strong(inner) => Inline::Strong(code_inlines(inner)),
+            Inline::SmallCaps(inner) => Inline::SmallCaps(code_inlines(inner)),
+            Inline::Underline(inner) => Inline::Underline(code_inlines(inner)),
+            Inline::Strikeout(inner) => Inline::Strikeout(code_inlines(inner)),
+            Inline::Superscript(inner) => Inline::Superscript(code_inlines(inner)),
+            Inline::Subscript(inner) => Inline::Subscript(code_inlines(inner)),
+            Inline::Span(b) => {
+                let (attr, inner) = *b;
+                Inline::span(attr, code_inlines(inner))
+            }
+            Inline::Link(b) => {
+                let (attr, inner, target) = *b;
+                Inline::link(attr, code_inlines(inner), target)
+            }
+            Inline::Image(b) => {
+                let (attr, inner, target) = *b;
+                Inline::image(attr, code_inlines(inner), target)
+            }
+            Inline::Note(blocks) => {
+                let blocks = blocks
+                    .into_iter()
+                    .map(|block| match block {
+                        Block::Para(inner) => Block::Para(code_inlines(inner)),
+                        Block::Plain(inner) => Block::Plain(code_inlines(inner)),
+                        other => other,
+                    })
+                    .collect();
+                Inline::Note(blocks)
+            }
+            other => other,
+        };
+        flush_code(code, out);
+        out.push(converted);
+    }
+}
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(in super::super) fn accent(&mut self, accent: char, out: &mut Inlines) -> R<()> {

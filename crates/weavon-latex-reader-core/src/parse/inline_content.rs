@@ -2,18 +2,19 @@ use super::*;
 use weavon_ast::slicing::SliceExt as _;
 
 mod blocks;
-mod fast_list;
 mod fast_run;
 mod fast_table;
 mod plain_scan;
 mod symbols;
 mod words;
 
-pub use fast_list::RawEnd;
 use fast_run::{FastRun, LastInline};
+pub use fast_table::{is_env_word, skip_table_ws};
 use plain_scan::{coalesce_plain_text, is_plain_other_payload, try_fast_inline_cmd};
-pub use plain_scan::{plain_cell_inlines, push_extracting_spaces_from};
-pub use symbols::letter_symbol;
+pub use plain_scan::{
+    plain_cell_inlines, push_extracting_spaces_from, scan_plain_group_inlines, scan_plain_inlines,
+    scan_plain_source_group,
+};
 pub use words::{URL_ESCAPES, unescape, unescape_checked};
 
 /// No character has this code, so it closes no inlines.
@@ -72,6 +73,8 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// Pandoc first tries to read a group word as a group up to the end of
     /// the paragraph. The failed try keeps its messages, so the messages
     /// after the word come one more time before the messages of the word.
+    #[cold]
+    #[inline(never)]
     pub fn end_group_trials(&mut self) {
         while let Some(word) = self.group_trials.pop() {
             let after = self.context.release_messages();
@@ -81,6 +84,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn flush_open_quotes(
         &mut self,
         out: &mut Inlines,
@@ -380,7 +385,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(LoopStep::Fallback)
     }
 
-    #[inline(always)]
+    #[inline(never)]
     fn close_open_quote(
         &mut self,
         root_out: &mut Inlines,
@@ -474,6 +479,8 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// command in a paragraph. Each close is such a word. An open is such a
     /// word when its group does not close, holds a block, or holds a
     /// declaration such as `\bf`.
+    #[cold]
+    #[inline(never)]
     pub fn raw_group_word_ahead(&self) -> bool {
         let Some(tok) = self.peek_raw().filter(|tok| tok.is_group_word()) else {
             return false;
@@ -495,6 +502,8 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// is true when the group holds a declaration such as `\bf`. The scan
     /// reads the body of each macro in place of its name, and the arguments
     /// after it as input.
+    #[cold]
+    #[inline(never)]
     pub fn group_close_in_expansion(&self) -> Option<bool> {
         if self.macros.is_empty() || !self.extensions.contains(Extension::LatexMacros) {
             return None;
@@ -550,6 +559,8 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// True when the group that the next token opens holds a declaration
     /// such as `\bf` outside its inner groups. In Pandoc, the declaration
     /// reads on past the group word that closes the group.
+    #[cold]
+    #[inline(never)]
     fn group_holds_declaration(&self) -> bool {
         let mut nesting = 0usize;
         for tok in self.ahead_from(1) {
@@ -582,6 +593,8 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     /// Reads a group word as an unknown command, as Pandoc does when the
     /// word opens or closes no group of the paragraph.
+    #[cold]
+    #[inline(never)]
     pub fn raw_group_word(&mut self, out: &mut Inlines) -> R<()> {
         let Some(tok) = self.bump() else {
             return Ok(());

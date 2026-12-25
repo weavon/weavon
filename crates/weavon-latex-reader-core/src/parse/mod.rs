@@ -20,8 +20,9 @@ pub use arguments::{
 pub use conditional_marks::{BranchEnd, CondMark, ConditionalMarks, FiProfile, Nesting, Role};
 pub use groups::{GroupDepths, GroupEnds};
 pub use inline_content::{
-    RawEnd, URL_ESCAPES, is_declaration, letter_symbol, plain_cell_inlines,
-    push_extracting_spaces_from, unescape, unescape_checked,
+    URL_ESCAPES, is_declaration, is_env_word, plain_cell_inlines, push_extracting_spaces_from,
+    scan_plain_group_inlines, scan_plain_inlines, scan_plain_source_group, skip_table_ws, unescape,
+    unescape_checked,
 };
 pub use known_words::is_maybe_known_word;
 pub use macros::{BodyFacts, Macro};
@@ -29,7 +30,7 @@ pub use options::{flag_word, is_tex_conditional};
 pub use places::{
     Ahead, ByIndex, Closes, ClosesTables, ConditionalState, Conditionals, DivRule, NO_LIST, Skips,
 };
-pub use raw_fast::{code_inlines_into, is_option_space};
+pub use raw_fast::is_option_space;
 pub use recorders::{RecordMark, Recorders};
 pub use sections::{
     Identifiers, NumberMark, SectionCounter, SectionUnit, Sectioning, Series, SeriesCounts,
@@ -56,7 +57,7 @@ use crate::tokens::{
 /// The deepest macro expansion chain Pandoc 3.14 permits before reporting a loop.
 pub const MAX_EXPANSION_DEPTH: u32 = 20;
 pub const MAX_OPTION_TOKENS: usize = 256;
-const MAX_FAST_SCAN_TOKENS: usize = 1024;
+pub const MAX_FAST_SCAN_TOKENS: usize = 1024;
 /// Macro expansion token budget per input token.
 pub const EXPANDED_PER_INPUT_TOKEN: usize = 20;
 /// Step budget per token.
@@ -420,7 +421,11 @@ pub struct ColdHooks {
     pub color_holds_block: for<'a, 'c> fn(&Parser<'a, 'c>) -> bool,
     pub raw_inline_suffix: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> R<()>,
     pub expands_raw_token: for<'a, 'c> fn(&Parser<'a, 'c>, &Tok) -> bool,
-    pub math_ends_in_expansion: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> R<bool>,
+    pub dollar_math: for<'a, 'c> fn(&mut Parser<'a, 'c>, &mut Inlines) -> R<()>,
+    pub math_until:
+        for<'a, 'c> fn(&mut Parser<'a, 'c>, Kind, MathType, Option<Origin>) -> R<Inline>,
+    pub stray_end: for<'a, 'c> fn(&mut Parser<'a, 'c>, End<'_>) -> Stop,
+    pub match_environments: for<'a, 'c> fn(&Parser<'a, 'c>) -> EnvironmentMarks,
     pub evaluated_condition: for<'a, 'c> fn(&Parser<'a, 'c>, &str) -> Option<bool>,
     pub after_conditional_word: for<'a, 'c> fn(&Parser<'a, 'c>, usize) -> Option<usize>,
     pub read_changed_words: for<'a, 'c> fn(&Parser<'a, 'c>),
