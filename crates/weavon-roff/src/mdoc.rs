@@ -232,11 +232,7 @@ impl<'a, 'text> InlineTokens<'a, 'text> {
 impl<'a> Parser<'a> {
     fn prologue(&mut self) -> Result<Meta> {
         let mut meta = Meta::default();
-        while self
-            .lines
-            .get(self.i)
-            .is_some_and(|line| line.text.is_empty())
-        {
+        while self.lines.get(self.i).is_some_and(|l| l.text.is_empty()) {
             self.i += 1;
         }
         if let Some([dd, dt, os]) = self.lines.get(self.i..self.i + 3)
