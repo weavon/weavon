@@ -2,7 +2,7 @@
 
 mod arguments;
 mod columns;
-mod commands;
+pub(crate) mod commands;
 mod failure;
 mod groups;
 mod hspace;
@@ -17,7 +17,7 @@ use weavon_ast::Text;
 use self::commands::sym;
 use self::failure::{Braces, Expect, Follow, Lead, ParseFailure, Parsed, expecting};
 use self::groups::word_at;
-use self::operators::{classed, compound_operator};
+use self::operators::classed;
 use crate::macros;
 use crate::tree::{Class, Exp};
 
@@ -52,10 +52,14 @@ enum Stop {
     },
     /// The end of the body of `equation`: `&`, `\\` or `\end`.
     Equation,
-    /// The `$` that ends math in text.
+    /// The `$` that ends inline math in text.
     Dollar,
-    /// The `\)` that ends math in text.
+    /// The `$$` that ends display math in text.
+    DoubleDollar,
+    /// The `\)` that ends inline math in text.
     MathClose,
+    /// The `\]` that ends display math in text.
+    BracketMathClose,
     /// The `\rVert` that closes `\lVert`.
     Bars,
     /// The `}` that closes the argument of `\operatorname`.
@@ -375,7 +379,7 @@ impl Parser<'_> {
             .take_while(|byte| byte.is_ascii_alphabetic())
             .count();
         if len == 0 {
-            return !rest.is_empty() && !rest.starts_with(['\\', ')']);
+            return !rest.is_empty() && !rest.starts_with(['\\', ')', ']']);
         }
         let name = rest.get(..len).unwrap_or_default();
         !(weavon_ast::is_name!(
@@ -456,7 +460,9 @@ impl Parser<'_> {
         match self.peek() {
             None | Some('}' | '&') => true,
             Some(']') => stop == Stop::Bracket,
-            Some('$') => stop == Stop::Dollar,
+            Some('$') => {
+                stop == Stop::Dollar || (stop == Stop::DoubleDollar && self.peek_at(1) == Some('$'))
+            }
             Some('\\') => {
                 self.infix().is_some()
                     || (matches!(stop, Stop::Cell { .. } | Stop::Equation)
@@ -464,6 +470,7 @@ impl Parser<'_> {
                     || (matches!(stop, Stop::Right { .. })
                         && (self.at_word("right") || self.at_word("middle")))
                     || (stop == Stop::MathClose && self.peek_at(1) == Some(')'))
+                    || (stop == Stop::BracketMathClose && self.peek_at(1) == Some(']'))
                     || (stop == Stop::Bars && self.at_word("rVert"))
             }
             Some(_) => false,
@@ -506,6 +513,10 @@ impl Parser<'_> {
                     self.pos += 1;
                     break;
                 }
+                Some('$') if stop == Stop::DoubleDollar && self.peek_at(1) == Some('$') => {
+                    self.pos += 2;
+                    break;
+                }
                 Some('&') if matches!(stop, Stop::Cell { .. } | Stop::Equation) => break,
                 // The oracle closes a `\left` with no `\right` at the end of
                 // the list around it.
@@ -530,6 +541,10 @@ impl Parser<'_> {
                         break;
                     }
                     if stop == Stop::MathClose && self.peek_at(1) == Some(')') {
+                        self.pos += 2;
+                        break;
+                    }
+                    if stop == Stop::BracketMathClose && self.peek_at(1) == Some(']') {
                         self.pos += 2;
                         break;
                     }
@@ -641,6 +656,14 @@ impl Parser<'_> {
                 &weavon_ast::join_text!("unexpected ", quoted(c)),
                 Expect::Dollar,
             ),
+            Stop::DoubleDollar => self.fail_expect(
+                &weavon_ast::join_text!("unexpected ", quoted(c)),
+                Expect::DoubleDollar,
+            ),
+            Stop::BracketMathClose => self.fail_expect(
+                &weavon_ast::join_text!("unexpected ", quoted(c)),
+                Expect::BracketMathClose,
+            ),
             Stop::Brace | Stop::OperatorName => self.fail_expect(
                 &weavon_ast::join_text!("unexpected ", quoted(c)),
                 self.braced(stop, start, before),
@@ -727,7 +750,7 @@ impl Parser<'_> {
                 base => base?,
             }
         };
-        let result = self.scripts_with(base, Self::cell_script);
+        let result = self.scripts_on(base);
         self.depth -= 1;
         result
     }

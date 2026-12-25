@@ -235,13 +235,18 @@ impl<'a> Layout<'a> {
             }
             Exp::Space(space) => Ok(LayoutBox::space(space_width(&space.width) * ctx.s())),
             Exp::Text(style, text) => self.text(*style, text, ctx),
-            Exp::Styled(alphabet, items) => self.list(
-                items,
-                Ctx {
-                    alphabet: Some(alphabet),
-                    ..ctx
-                },
-            ),
+            Exp::Styled(alphabet, items) => {
+                let effective = ctx.alphabet.map_or(*alphabet, |outer| {
+                    crate::render::compose_style(outer, alphabet)
+                });
+                self.list(
+                    items,
+                    Ctx {
+                        alphabet: Some(effective),
+                        ..ctx
+                    },
+                )
+            }
             Exp::Limits(base) => self.exp(base, class, ctx),
             Exp::Sized(percent, delimiter) => self.sized(percent, delimiter, ctx),
             Exp::Display(on, body) => {

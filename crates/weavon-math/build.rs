@@ -124,13 +124,8 @@ fn main() -> io::Result<()> {
         &mut raw,
         table::ACCENT_SYMBOLS.iter().map(|&span| text(span)),
     )?;
-    // `is_delimiter` answers for both lists.
-    if table::DELIMITERS != table::SIZED {
-        return Err(io::Error::other(
-            "the size commands have their own delimiters",
-        ));
-    }
     write_words(&mut raw, table::DELIMITERS.iter().map(|&span| text(span)))?;
+    write_words(&mut raw, table::SIZED.iter().map(|&span| text(span)))?;
 
     let ranges = unprintable::UNPRINTABLE.iter();
     write_numbers(&mut raw, ranges.flat_map(|&(start, end)| [start, end]))?;

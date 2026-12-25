@@ -51,11 +51,11 @@ fn starts_tight(value: &str) -> bool {
 
 fn ends_tight(value: &str) -> bool {
     let mut chars = value.chars().rev();
-    matches!(chars.next(), Some(c) if "()[]|,;/$#_^\\".contains(c)) && chars.next() == Some('\\')
+    matches!(chars.next(), Some(c) if "()[]|,;/$#_^\\&".contains(c)) && chars.next() == Some('\\')
 }
 
 fn escaped_tight(value: &str) -> bool {
-    value.starts_with(|c| "()[]|,;/$#_^\\".contains(c))
+    value.starts_with(|c| "()[]|,;/$#_^\\&".contains(c))
 }
 
 fn ends_in_prime(item: &Exp) -> bool {
@@ -116,7 +116,10 @@ fn expression(exp: &Exp) -> String {
             weavon_ast::join_text!("mid(", delimiter, ")")
         }
         Exp::Accent { body, mark } => accent(body, mark.mathml),
-        Exp::Stack { base, under, over } => scripts(base, under.as_deref(), over.as_deref(), None),
+        Exp::Stack { base, under, over } => {
+            let base_text = weavon_ast::join_text!("limits(", expression(base), ")");
+            scripts(base, under.as_deref(), over.as_deref(), Some(&base_text))
+        }
         Exp::Space(space) => weavon_ast::match_name! { space.width.as_str(),
             "0.167em" => "thin".into(),
             "0.222em" => "med".into(),
@@ -136,11 +139,7 @@ fn expression(exp: &Exp) -> String {
         }
         Exp::Styled(style, items) => {
             let body = list(items);
-            if style.upright_bold {
-                weavon_ast::join_text!("upright(bold(", body, "))")
-            } else {
-                styled(style.other, &body)
-            }
+            styled(style.other, &body)
         }
         Exp::Limits(body) | Exp::Display(_, body) => expression(body),
         Exp::Sized(size, body) => [
@@ -254,13 +253,7 @@ fn accent(body: &Exp, mark: &str) -> String {
         _ => "",
     };
     let value = expression(body);
-    if name.is_empty()
-        || (compound(body)
-            && !weavon_ast::is_name!(
-                name,
-                "overline" | "underline" | "overbrace" | "underbrace" | "overbracket"
-            ))
-    {
+    if name.is_empty() {
         format!("accent({value}, {})", accent_char(mark))
     } else {
         weavon_ast::join_text!(name, "(", value, ")")
@@ -378,8 +371,7 @@ fn symbol(text: &str) -> String {
         return "'".repeat(primes);
     }
     weavon_ast::match_name! { text,
-        // `\setminus` is a backslash: <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> escapes it with no spaces.
-        "(" | ")" | "[" | "]" | "|" | "," | ";" | "/" | "$" | "#" | "_" | "^" | "\\" => {
+        "(" | ")" | "[" | "]" | "|" | "," | ";" | "/" | "$" | "#" | "_" | "^" | "\\" | "&" => {
             weavon_ast::join_text!("\\", text)
         },
         _ => crate::typst_symbols::name(text).unwrap_or(text).into(),

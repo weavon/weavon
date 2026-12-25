@@ -1,7 +1,7 @@
 //! Office Math Markup Language output for the DOCX writer.
 
 use crate::{
-    render::{Unsupported, accent_char, column_alignment, has_limits},
+    render::{Unsupported, accent_char, column_alignment, compose_style, has_limits},
     tree::{Aligns, Alphabet, Class, Exp, Row},
 };
 use weavon_ast::slicing::SliceExt as _;
@@ -200,7 +200,10 @@ impl Omml {
                 self.run(text, style.map(|style| style.other), style.is_none(), false)
             }
             Exp::Styled(style, items) => {
-                let previous = self.style.replace(style);
+                let effective = self
+                    .style
+                    .map_or(*style, |outer| compose_style(outer, style));
+                let previous = self.style.replace(effective);
                 if items.is_empty() {
                     self.unstyled_run("\u{200b}");
                 } else {

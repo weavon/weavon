@@ -108,16 +108,12 @@ impl Eqn {
             }
             Exp::Styled(style, items) => {
                 let body = group(&self.list(items));
-                let (open, close) = if style.upright_bold {
-                    ("roman {bold ", "}")
-                } else {
-                    weavon_ast::match_name! { style.other,
-                        "bold" => ("bold ", ""),
-                        "italic" => ("italic ", ""),
-                        "bold-italic" => ("bold italic ", ""),
-                        "normal" => ("roman ", ""),
-                        _ => return body,
-                    }
+                let (open, close) = weavon_ast::match_name! { style.other,
+                    "bold" => ("bold ", ""),
+                    "italic" => ("italic ", ""),
+                    "bold-italic" => ("bold italic ", ""),
+                    "normal" => ("roman ", ""),
+                    _ => return body,
                 };
                 [open, &body, close].concat()
             }
@@ -140,12 +136,10 @@ impl Eqn {
             Exp::Sym(..) | Exp::Num(..) | Exp::Space(..) if !value.is_empty() => value,
             Exp::Group(..) => value,
             Exp::Styled(style, items)
-                if !style.upright_bold
-                    && !weavon_ast::is_name!(
-                        style.other,
-                        "normal" | "bold" | "italic" | "bold-italic"
-                    )
-                    && empty_or_one_atom(items) =>
+                if !weavon_ast::is_name!(
+                    style.other,
+                    "normal" | "bold" | "italic" | "bold-italic"
+                ) && empty_or_one_atom(items) =>
             {
                 value
             }

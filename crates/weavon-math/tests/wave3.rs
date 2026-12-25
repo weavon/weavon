@@ -180,7 +180,7 @@ fn typst_formats_cases_and_upright_bold() {
     let tex = r#"\begin{cases}\mathbf{x}&\text{if }x>0\\0&\text{otherwise}\end{cases}"#;
     assert_eq!(
         to_typst(DisplayMath, tex, 128),
-        Ok(r#"cases(delim: "{", upright(bold(x)) & upright("if ") x > 0, 0 & upright("otherwise"))"#.into())
+        Ok(r#"cases(delim: "{", bold(upright(x)) & upright("if ") x > 0, 0 & upright("otherwise"))"#.into())
     );
 }
 

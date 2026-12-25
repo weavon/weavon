@@ -52,10 +52,14 @@ pub(crate) fn is_accent_symbol(symbol: &str) -> bool {
     table().accents.binary_search(&symbol).is_ok()
 }
 
-/// Returns `true` when `\left`, `\right`, `\middle` or a size command such as
-/// `\big` accepts `name`.
+/// Returns `true` when `\left`, `\right`, or `\middle` accepts `name`.
 pub(crate) fn is_delimiter(name: &str) -> bool {
     table().delimiters.binary_search(&name).is_ok()
+}
+
+/// Returns `true` when a size command such as `\big` accepts `name`.
+pub(crate) fn is_sized_delimiter(name: &str) -> bool {
+    table().sized.binary_search(&name).is_ok()
 }
 
 /// Returns `true` when `code` is in the MathML unprintable range table.
@@ -161,6 +165,7 @@ struct Table {
     negations: WordMap,
     accents: Words,
     delimiters: Words,
+    sized: Words,
     /// The first and the last character of each range.
     unprintable: Vec<u32>,
     typst: WordMap,
@@ -205,6 +210,7 @@ impl Table {
             negations: WordMap::read(input)?,
             accents: words(input)?,
             delimiters: words(input)?,
+            sized: words(input)?,
             unprintable: numbers(input)?,
             typst: WordMap::read(input)?,
             eqn: WordMap::read(input)?,
@@ -377,7 +383,7 @@ mod tests {
             feed_bytes(&mut fp, m.as_bytes());
             feed_bytes(&mut fp, i.as_bytes());
         }
-        assert_eq!(fp, 0x9985_48cd_156e_c7b3);
+        assert_eq!(fp, 0x8e82_1cc6_7ca5_0a03);
 
         assert!(VARIANTS.windows(2).all(|w| text(w[0].0) < text(w[1].0)));
         let mut fp = 0xcbf2_9ce4_8422_2325_u64;
@@ -395,7 +401,7 @@ mod tests {
                 feed_bytes(&mut fp, &u32::from(b).to_le_bytes());
             }
         }
-        assert_eq!(fp, 0xd136_3427_080d_8071);
+        assert_eq!(fp, 0x3672_ed07_e0c2_1f0e);
         assert!(variant_chars("unknown").is_empty());
 
         assert!(NEGATIONS.windows(2).all(|w| text(w[0].0) < text(w[1].0)));
@@ -429,7 +435,7 @@ mod tests {
             assert!(!lookup("not-in-table"));
         };
         check_list(&ACCENT_SYMBOLS, is_accent_symbol, 0x2894_87ca_ec15_bf81);
-        check_list(&DELIMITERS, is_delimiter, 0x8fcb_7c0d_c23a_db57);
-        check_list(&SIZED, is_delimiter, 0x8fcb_7c0d_c23a_db57);
+        check_list(&DELIMITERS, is_delimiter, 0xe2d8_9b29_0076_baa0);
+        check_list(&SIZED, is_sized_delimiter, 0x8fcb_7c0d_c23a_db57);
     }
 }
