@@ -79,7 +79,7 @@ The host stops a plugin that uses more fuel than its limit, and the result is `P
 | Format | Fuel for each segment | Restricted limit, 25 million | Library default, 50 million |
 | --- | --- | --- | --- |
 | XLIFF | approximately 46,000 | 540 segments | 1,080 segments |
-| PO | approximately 25,000 | 990 messages | 1,980 messages |
+| PO | approximately 26,000 | 910 messages | 1,820 messages |
 | TMX | approximately 47,000 | 520 segments | 1,050 segments |
 
 Approximately half of the fuel of an XML file is for the XML parse. The release profile builds this module and the shared crates for speed (`opt-level = 3`).

@@ -2,6 +2,8 @@
 //! box `jumd` that has a type and a label, and then has content boxes and
 //! other superboxes.
 
+use std::mem::ManuallyDrop;
+
 use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
@@ -158,7 +160,8 @@ pub fn parse(bytes: &[u8]) -> Result<Boxes<'_>, Failure> {
 }
 
 pub(super) fn parse_with<'b>(bytes: &'b [u8], work: &Work) -> Result<Boxes<'b>, Failure> {
-    let mut found = Boxes::default();
+    // After a failure the run ends, so it uses no fuel to release the boxes.
+    let mut found = ManuallyDrop::new(Boxes::default());
     let mut rest = bytes;
     while !is_padding(rest) {
         work.spend(1, UNITS_PER_BOX)?;
@@ -171,7 +174,7 @@ pub(super) fn parse_with<'b>(bytes: &'b [u8], work: &Work) -> Result<Boxes<'b>, 
             found.content.push((next.name, next.bytes));
         }
     }
-    Ok(found)
+    Ok(ManuallyDrop::into_inner(found))
 }
 
 fn superbox<'b>(bytes: &'b [u8], depth: usize, work: &Work) -> Result<Superbox<'b>, Failure> {
@@ -183,7 +186,7 @@ fn superbox<'b>(bytes: &'b [u8], depth: usize, work: &Work) -> Result<Superbox<'
         return Err(Failure::Malformed);
     }
     let description = description(first.bytes, work)?;
-    let mut found = Superbox {
+    let mut found = ManuallyDrop::new(Superbox {
         kind: description.kind,
         label: description.label,
         bytes,
@@ -191,7 +194,7 @@ fn superbox<'b>(bytes: &'b [u8], depth: usize, work: &Work) -> Result<Superbox<'
         content: Vec::new(),
         has_id_or_digest: description.has_id_or_digest,
         has_salt: description.has_salt,
-    };
+    });
     if description.has_other_data {
         found.content.push((first.name, first.bytes));
     }
@@ -206,7 +209,7 @@ fn superbox<'b>(bytes: &'b [u8], depth: usize, work: &Work) -> Result<Superbox<'
             found.content.push((next.name, next.bytes));
         }
     }
-    Ok(found)
+    Ok(ManuallyDrop::into_inner(found))
 }
 
 impl<'b> Superbox<'b> {

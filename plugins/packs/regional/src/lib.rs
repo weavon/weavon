@@ -29,7 +29,7 @@ mod ofd;
 mod rules;
 mod summary;
 
-use weavon_plugin_kit::work::Work;
+use weavon_plugin_kit::work::{Work, check_fuel};
 use weavon_plugin_kit::zip;
 use weavon_plugin_sdk::{Failure, Input, Output};
 
@@ -87,7 +87,7 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
     if input.read_exact_at(0, &mut magic).is_ok() && magic == *zip::LOCAL {
         return ofd::write(input, output);
     }
-    let source = PluginSource(input);
+    let source = PluginSource::new(input);
     let container = Container::open(&source)?;
     if container.has(hwp::HEADER) {
         hwp::write(&container, output)
@@ -97,6 +97,11 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
         Err(Failure::UnknownFormat)
     }
 }
+
+/// The parts of the document that a reader collects. A failure ends the run, so the
+/// reader then does not release them. The release of many parts uses more fuel than the
+/// run keeps.
+type Kept<T> = std::mem::ManuallyDrop<T>;
 
 struct Budget {
     work: Work,
@@ -112,6 +117,13 @@ fn spend(left: &mut usize, count: usize) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Asks the host for the fuel to decode `chars` characters. The parts that make the
+/// inlines and write them ask for their own fuel.
+fn check_text(chars: usize) -> Result<(), Failure> {
+    const UNITS_PER_CHAR: u64 = 200;
+    check_fuel(chars as u64 * UNITS_PER_CHAR)
+}
+
 impl Budget {
     fn new(work: &Work) -> Self {
         Budget {
@@ -124,7 +136,9 @@ impl Budget {
         }
     }
 
+    /// Takes the characters of a text that the plugin reads next.
     fn spend_text(&mut self, chars: usize) -> Result<(), Failure> {
+        check_text(chars)?;
         spend(&mut self.chars, chars)
     }
 

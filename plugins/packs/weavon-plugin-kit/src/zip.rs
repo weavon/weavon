@@ -8,7 +8,7 @@ use weavon_plugin_sdk::{Failure, Input, MAX_READ};
 use crate::charset::cp437;
 use crate::deflate;
 use crate::inflate::Inflater;
-use crate::work::Work;
+use crate::work::{Work, check_fuel};
 use crate::{compare, read, read_failure};
 
 /// The signature of a local file header, the first bytes of a ZIP archive.
@@ -44,6 +44,8 @@ const UNITS_PER_EXTRA_BYTE: u64 = 40;
 const UNITS_PER_INPUT_BYTE: u64 = 1;
 /// The measured fuel to check one byte of the content of an entry.
 const UNITS_PER_CONTENT_BYTE: u64 = 11;
+/// The measured fuel for the checksum of one byte.
+const UNITS_PER_CHECKED_BYTE: u64 = 8;
 /// The measured fuel to skip a header, and one of its bytes.
 const UNITS_PER_SKIPPED_HEADER: u64 = 200;
 const UNITS_PER_SKIPPED_BYTE: u64 = 2;
@@ -603,6 +605,7 @@ impl<'i> Archive<'i> {
         } else {
             inflate(self.input, start, end, location.size, &self.work)?
         };
+        check_fuel(location.size.saturating_mul(UNITS_PER_CHECKED_BYTE))?;
         let mut crc = Crc::new();
         crc.update(&data);
         if crc.sum() != location.crc {

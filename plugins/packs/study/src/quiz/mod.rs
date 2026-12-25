@@ -9,10 +9,11 @@ mod parse;
 mod score;
 
 use std::fmt;
+use std::mem::ManuallyDrop;
 
 use weavon_core::decode_text;
 use weavon_plugin_kit::read_all;
-use weavon_plugin_kit::work::Work;
+use weavon_plugin_kit::work::{Work, check_fuel};
 use weavon_plugin_sdk::{Failure, Input, Output};
 
 pub use score::{Outcome, Reading, Score, Thresholds};
@@ -171,12 +172,9 @@ impl Quiz {
 /// The alias budget of [`Quiz::from_yaml`], which has no limit of fuel.
 const ALIAS_BUDGET: usize = 100_000;
 
-/// The budget to read a quiz, before the plugin writes it.
-const UNITS: u64 = 18_000_000;
-
 pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let bytes = read_all(input, MAX_QUIZ_BYTES)?;
-    let work = Work::new(UNITS);
+    let work = Work::of(input);
     let len = bytes.len();
     work.spend(len, fuel::UNITS_PER_READ_BYTE)?;
     let text = decode_text(bytes).map_err(|_| Failure::UnknownFormat)?.text;
@@ -186,14 +184,17 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let tag_lines = fuel::units_to_compare_tags(&text);
     work.spend(1, marks.price + tag_lines)?;
     let mut units = marks.units + tag_lines;
+    let counted = text.len() as u64 * fuel::UNITS_PER_COUNTED_BYTE;
+    check_fuel(units.saturating_sub(counted))?;
+    // The run ends after the quiz, so it uses no fuel to release the tree and the quiz.
     let tree = if fuel::has_alias(&text, &work)? {
-        let tree = parse::tree(&text, fuel::alias_budget(&text, &work)?)?;
+        let tree = ManuallyDrop::new(parse::tree(&text, fuel::alias_budget(&text, &work)?)?);
         units += fuel::units_of_tree(&tree);
         tree
     } else {
-        parse::tree(&text, 0)?
+        ManuallyDrop::new(parse::tree(&text, 0)?)
     };
-    let quiz = parse::quiz(&tree)?;
-    fuel::check(&quiz, units)?;
+    let quiz = ManuallyDrop::new(parse::quiz(&tree)?);
+    fuel::check(&quiz, units, input)?;
     page::write(&quiz, output)
 }

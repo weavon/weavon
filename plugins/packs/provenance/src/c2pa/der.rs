@@ -116,11 +116,16 @@ fn each_part_of_name<'b>(
     })
 }
 
+/// Reads a name. A common name or an organization that is not a text is an error, also
+/// in a name that the output does not show.
 fn name<'b>(names: &mut Elements<'b>) -> Result<&'b [u8], Failure> {
     let name = names.take(SEQUENCE)?;
     check(name.len() <= MAX_VALUE)?;
     whole(name, names.work, |sets| {
-        each_part_of_name(sets, |_, _| Ok(()))
+        each_part_of_name(sets, |id, value| {
+            let is_shown = [COMMON_NAME, ORGANIZATION].iter().any(|known| id == known);
+            check(!is_shown || value.is_text())
+        })
     })?;
     Ok(name)
 }

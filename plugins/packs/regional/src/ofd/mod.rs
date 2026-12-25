@@ -12,12 +12,14 @@ use weavon_archive::xml::XmlElement;
 use weavon_ast::{Meta, MetaValue, Text};
 use weavon_plugin_kit::compare;
 use weavon_plugin_kit::doc::{DocumentWriter, meta_text};
-use weavon_plugin_kit::work::Work;
+use weavon_plugin_kit::work::{Work, check_fuel};
 use weavon_plugin_kit::xml::{self, attr};
 use weavon_plugin_kit::zip::{Archive, Entry, Limits};
 use weavon_plugin_sdk::{Failure, Input, Output};
 
-use crate::{Budget, MAX_ENTRIES, MAX_INPUT_BYTES, MAX_PAGES, MAX_STREAM_BYTES, MAX_TOTAL_BYTES};
+use crate::{
+    Budget, Kept, MAX_ENTRIES, MAX_INPUT_BYTES, MAX_PAGES, MAX_STREAM_BYTES, MAX_TOTAL_BYTES,
+};
 use elements::Elements;
 use page::{Drawing, Page};
 
@@ -41,6 +43,8 @@ const UNITS_PER_PATH_BYTE: u64 = 60;
 /// compare one byte of the path with a different warning.
 const UNITS_PER_WARNING: u64 = 19_000;
 const UNITS_PER_COMPARED_BYTE: u64 = 5;
+/// The measured fuel to write one byte of a warning.
+const UNITS_PER_WARNING_BYTE: u64 = 60;
 
 const LIMITS: Limits = Limits {
     entries: MAX_ENTRIES,
@@ -60,7 +64,7 @@ struct Package<'i> {
 
 impl<'i> Package<'i> {
     fn open(input: &'i Input) -> Result<Self, Failure> {
-        let work = Work::default();
+        let work = Work::of(input);
         let archive = Archive::open_with(input, LIMITS, &work)?;
         let entries = archive.entries();
         work.spend(entries.len(), UNITS_PER_ENTRY)?;
@@ -207,7 +211,7 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
         }
     }
     let mut meta = Meta::default();
-    let mut blocks = Vec::new();
+    let mut blocks = Kept::new(Vec::new());
     let mut bodies = root.children_local("DocBody").peekable();
     if bodies.peek().is_none() {
         return Err(Failure::Malformed);
@@ -226,13 +230,13 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
         }
     }
     if !package.warnings.is_empty() {
+        let bytes: usize = package.warnings.iter().map(String::len).sum();
+        check_fuel(bytes as u64 * UNITS_PER_WARNING_BYTE)?;
         let warnings = package.warnings.iter().filter_map(|text| meta_text(text));
         meta.insert("ofd-warnings", MetaValue::MetaList(warnings.collect()));
     }
     let mut doc = DocumentWriter::start(output, &meta)?;
-    for block in &blocks {
-        doc.block(block)?;
-    }
+    doc.blocks(Kept::into_inner(blocks))?;
     doc.finish()
 }
 

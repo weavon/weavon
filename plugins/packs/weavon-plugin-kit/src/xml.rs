@@ -15,9 +15,12 @@ pub const MAX_DEPTH: usize = 48;
 /// The number of first bytes that [`root_name`] reads.
 pub const SNIFF_BYTES: u64 = 64 << 10;
 
+/// The largest number of bytes that [`parse`] puts in place of the entities of a document.
+pub const MAX_ENTITY_BYTES: usize = 1 << 20;
+
 const LIMITS: XmlLimits = XmlLimits {
     max_depth: MAX_DEPTH,
-    max_entity_bytes: 1 << 20,
+    max_entity_bytes: MAX_ENTITY_BYTES,
     max_entities: 1_024,
     max_attr_bytes: 1 << 20,
     max_nodes: 1 << 20,
@@ -85,12 +88,29 @@ pub fn parse(bytes: &[u8], html_entities: bool) -> Result<Document, Failure> {
     if bytes.len() as u64 > MAX_XML_BYTES {
         return Err(Failure::Limit);
     }
-    let text = decode(bytes)?;
+    parse_text(&decode(bytes)?, html_entities, MAX_ENTITY_BYTES)
+}
+
+/// Parses the text of an XML document, as [`parse`] does. The entities of the document
+/// can give at most `max_entity_bytes` bytes.
+///
+/// # Errors
+///
+/// The errors of [`parse`].
+pub fn parse_text(
+    text: &str,
+    html_entities: bool,
+    max_entity_bytes: usize,
+) -> Result<Document, Failure> {
+    let limits = XmlLimits {
+        max_entity_bytes,
+        ..LIMITS
+    };
     let options = XmlOptions {
         html_entities,
         ..XmlOptions::default()
     };
-    let doc = xml::parse(&text, &LIMITS, options).map_err(|error| match error {
+    let doc = xml::parse(text, &limits, options).map_err(|error| match error {
         XmlError::Depth(_) | XmlError::EntityBudget | XmlError::DomBudget => Failure::Limit,
         _ => Failure::Malformed,
     })?;

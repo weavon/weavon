@@ -1,9 +1,10 @@
 //! The files of the archive of a bag.
 
 use std::collections::BTreeSet;
+use std::mem::ManuallyDrop;
 
 use weavon_plugin_kit::gzip;
-use weavon_plugin_kit::work::Work;
+use weavon_plugin_kit::work::{Work, check_fuel};
 use weavon_plugin_kit::zip::{self, Archive, OtherName};
 use weavon_plugin_kit::{compare, read, read_all};
 use weavon_plugin_sdk::{Failure, Input};
@@ -28,6 +29,15 @@ pub(super) const UNITS_PER_PATH_BYTE: u64 = 130;
 /// The measured fuel to read a small entry of a ZIP archive. The digest of a
 /// file has this fuel in its padding ([`Budget::take`]).
 const UNITS_PER_READ: u64 = 20_000;
+/// The measured fuel to get and to check one byte of a file.
+const UNITS_PER_BYTE: u64 = 12;
+/// The measured fuel of the first block of a small file, and of each byte. A
+/// small file uses more fuel for this block than for its digest.
+const UNITS_OF_FIRST_BLOCK: u64 = 95_000;
+const UNITS_PER_SMALL_BYTE: u64 = 90;
+/// The measured fuel for one byte of a text file of a bag, with its output. No text
+/// file needs less.
+const UNITS_PER_TEXT_BYTE_WITH_OUTPUT: u64 = 100;
 /// The measured fuel to read one byte of a tag file.
 const UNITS_PER_TEXT_BYTE: u64 = 25;
 const UNITS_PER_TRAILING_BYTE: u64 = 16;
@@ -422,6 +432,12 @@ fn clashing_headers(places: &[Placed]) -> BTreeSet<u64> {
         Reading::Header(header) => header.cut == Some(Cut::TooLong),
         _ => false,
     };
+    // The header of a file can end at its folder, because the name of the file does
+    // not fit. The other files of the folder are then correct.
+    let is_own_folder = |placed: &Placed| match &placed.reading {
+        Reading::Header(header) => is_too_long(placed) && header.is_folder_of_full_path,
+        _ => false,
+    };
     let mut clashing = BTreeSet::new();
     let mut file: Option<&str> = None;
     let mut groups = in_header.chunk_by(|a, b| a.place == b.place).peekable();
@@ -443,7 +459,7 @@ fn clashing_headers(places: &[Placed]) -> BTreeSet<u64> {
                 (true, Some(Cut::TooLong)) => has_file_that_fits,
                 (true, _) => has_file,
                 (false, Some(Cut::TooLong)) => {
-                    has_inside || (has_folder_that_fits && !header.is_folder_of_full_path)
+                    !header.is_folder_of_full_path && (has_inside || has_folder_that_fits)
                 }
                 (false, Some(Cut::NotAscii)) => has_inside || has_folder,
                 (false, None) => has_inside || group.len() > 1,
@@ -452,7 +468,8 @@ fn clashing_headers(places: &[Placed]) -> BTreeSet<u64> {
                 clashing.insert(placed.item.at);
             }
         }
-        if !is_in_file && has_file && !place.is_empty() {
+        let is_file = |placed: &&Placed| !is_folder(placed) && !is_own_folder(placed);
+        if !is_in_file && !place.is_empty() && group.iter().any(is_file) {
             file = Some(place);
         }
     }
@@ -568,7 +585,7 @@ impl<'i> Source<'i> {
     ) -> Result<Self, Failure> {
         let work = budget.work().clone();
         let mut is_tar_repeated = false;
-        let (container, mut items, units_per_header) = if head.starts_with(zip::LOCAL) {
+        let (container, items, units_per_header) = if head.starts_with(zip::LOCAL) {
             let left = work.left();
             let archive = Archive::open_with(input, ZIP, &work)?;
             let entries = archive.entries();
@@ -609,7 +626,10 @@ impl<'i> Source<'i> {
             let items = tar::items(&bytes, &work)?;
             (Container::Tar(bytes), items, tar::UNITS_PER_HEADER)
         };
-        for item in &mut items {
+        // After a failure the run ends, so it uses no fuel to release the entries.
+        let container = ManuallyDrop::new(container);
+        let mut items = ManuallyDrop::new(items);
+        for item in items.iter_mut() {
             // The folder of an archive is `.` or `./`.
             if item.path == "." && item.kind == Kind::Folder {
                 item.path.clear();
@@ -624,9 +644,11 @@ impl<'i> Source<'i> {
         }
         let base = base(&items).ok_or(Failure::UnknownFormat)?;
         let is_file = |item: &Item| item.kind == Kind::File && item.path.starts_with(&base);
-        for item in &items {
+        let mut checks = 0;
+        for item in items.iter() {
             let path = item.path.len() as u64 * UNITS_PER_PATH_BYTE;
             let units = UNITS_PER_ITEM + path + text_units(&item.path);
+            checks += units;
             if is_file(item) && !is_tar_repeated {
                 budget.gave_output(units_per_header);
                 budget.spend_output(units)?;
@@ -634,9 +656,10 @@ impl<'i> Source<'i> {
                 work.spend(1, units)?;
             }
         }
+        check_fuel(checks)?;
         check_entries(&items, &base, findings);
         items.retain(is_file);
-        for item in &mut items {
+        for item in items.iter_mut() {
             item.path.drain(..base.len());
         }
         // The last one of two files with the same path is the file that a
@@ -650,8 +673,8 @@ impl<'i> Source<'i> {
             is_same
         });
         Ok(Source {
-            container,
-            files: items,
+            container: ManuallyDrop::into_inner(container),
+            files: ManuallyDrop::into_inner(items),
             is_repeated: is_tar_repeated,
         })
     }
@@ -672,13 +695,23 @@ impl<'i> Source<'i> {
             .ok()
     }
 
+    /// The measured fuel to get the file `index` from the archive.
+    pub(super) fn read_units(&self, index: usize) -> u64 {
+        const SMALL_BYTES: u64 = 4 << 10;
+        // The fuel to decompress one byte, in addition to the fuel of the first block.
+        const UNITS_PER_INFLATED_BYTE: u64 = 8;
+        let len = self.files.get(index).map_or(0, |item| item.len);
+        let units = UNITS_PER_READ + len * UNITS_PER_BYTE;
+        match &self.container {
+            Container::Zip(_) => {
+                let small = len.min(SMALL_BYTES) * UNITS_PER_SMALL_BYTE;
+                units + UNITS_OF_FIRST_BLOCK + small + len * UNITS_PER_INFLATED_BYTE
+            }
+            Container::Tar(_) => units,
+        }
+    }
+
     pub(super) fn read(&mut self, index: usize) -> Result<Vec<u8>, Failure> {
-        // The fuel to get and to check one byte of an entry.
-        const UNITS_PER_BYTE: u64 = 12;
-        // The fuel of the first block of a small file, and of each byte. A
-        // small file uses more fuel for this block than for its digest.
-        const UNITS_OF_FIRST_BLOCK: u64 = 95_000;
-        const UNITS_PER_SMALL_BYTE: u64 = 90;
         let item = self.files.get(index).ok_or(Failure::Malformed)?;
         match &mut self.container {
             Container::Zip(archive) => {
@@ -732,6 +765,7 @@ impl<'i> Source<'i> {
             text: String::new(),
             is_repeated,
         };
+        check_fuel(len * UNITS_PER_TEXT_BYTE_WITH_OUTPUT)?;
         budget.work().spend(1, UNITS_PER_READ)?;
         text.spend(budget, len * UNITS_PER_TEXT_BYTE)?;
         let bytes = self.read(index)?;

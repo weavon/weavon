@@ -352,19 +352,19 @@ impl<'d, 'w> Chat<'d, 'w> {
     ) -> Result<(), Failure> {
         self.day.clear();
         let attr = Attr::new(id, vec![], vec![]);
-        self.doc.block(&Block::header(1, attr, words(name)))?;
+        self.doc.block(Block::header(1, attr, words(name)))?;
         if about.trim().is_empty() {
             return Ok(());
         }
         self.doc
-            .block(&Block::Para(self.syntax.inlines(about, &Names::new())))
+            .block(Block::Para(self.syntax.inlines(about, &Names::new())))
     }
 
     pub(crate) fn message(&mut self, message: &Message<'_>, names: &Names) -> Result<(), Failure> {
         if message.day != self.day {
             self.day = message.day.to_owned();
             self.doc
-                .block(&Block::header(2, Attr::default(), words(message.day)))?;
+                .block(Block::header(2, Attr::default(), words(message.day)))?;
         }
         let mut head = Vec::new();
         if !message.author.is_empty() {
@@ -385,7 +385,7 @@ impl<'d, 'w> Chat<'d, 'w> {
         }
         let time = format!("{} {}", message.day, message.time);
         let attr = Attr::new("", classes, vec![("time".into(), time.into())]);
-        self.doc.block(&Block::div(attr, blocks))
+        self.doc.block(Block::div(attr, blocks))
     }
 }
 

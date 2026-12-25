@@ -202,10 +202,10 @@ fn edrm_file_gives_its_documents_tags_and_folders() {
 #[test]
 fn edrm_writer_keeps_each_field() {
     let document = weavon_plugin_kit::xml::parse(EDRM, false).expect("the file reads");
-    let package = Package::parse(document.root());
+    let package = Package::parse(document.root()).expect("the host has fuel");
     let written = package.to_xml();
     let copy = weavon_plugin_kit::xml::parse(written.as_bytes(), false).expect("the copy reads");
-    assert_eq!(Package::parse(copy.root()), package);
+    assert_eq!(Package::parse(copy.root()), Ok(package));
 }
 
 #[test]

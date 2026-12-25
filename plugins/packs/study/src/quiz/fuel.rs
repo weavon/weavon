@@ -1,15 +1,15 @@
 //! The fuel to read and to write a quiz. The plugin checks the total before it
 //! writes.
 //!
-//! A quiz with many usual questions can use more fuel than the restricted limit
-//! of a host, and it fits the default limit. A different quiz must fit the
-//! restricted limit.
+//! The fuel here is that of the largest text of each type. A quiz with many usual
+//! questions uses less, so it can have more units than the limit of the host. The
+//! writer of the output also asks the host for the fuel that is left.
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use weavon_plugin_kit::work::Work;
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_sdk::{Failure, Input};
 use weavon_yaml::{Kind, Node};
 
 use crate::entity;
@@ -17,8 +17,8 @@ use crate::entity;
 use super::markdown::is_plain;
 use super::{Question, Quiz};
 
-/// The fuel of a run that fits the restricted limit, and of a run that fits the
-/// default limit.
+/// The units of a quiz, and of a quiz with usual questions, that a host with the
+/// restricted limit can read. The numbers scale with the fuel of the host.
 const MAX_UNITS: u64 = 23_500_000;
 const MAX_UNITS_OF_USUAL_QUIZ: u64 = 50_000_000;
 /// The fuel that a usual quiz has for its titles, fields, and instructions
@@ -51,8 +51,11 @@ const UNITS_PER_STAR: u64 = 900;
 /// text.
 const UNITS_PER_VALUE: u64 = 1_300;
 const UNITS_PER_VALUE_BYTE: u64 = 12;
-/// The measured fuel to read a byte that is not a space.
-const UNITS_PER_READ_LETTER: u64 = 300;
+/// The measured fuel to read a letter and a space.
+const UNITS_PER_READ_LETTER: u64 = 230;
+const UNITS_PER_READ_SPACE: u64 = 300;
+/// The part of these units that a byte takes before the parse, to decode and to count it.
+pub(super) const UNITS_PER_COUNTED_BYTE: u64 = 65;
 
 /// The measured fuel of the parts of the output with no text.
 const UNITS_PER_ROW: u64 = 5_000;
@@ -128,7 +131,7 @@ impl Marks {
                 _ => 0,
             };
             match byte {
-                b' ' => units -= UNITS_PER_READ_LETTER,
+                b' ' => units += UNITS_PER_READ_SPACE - UNITS_PER_READ_LETTER,
                 b'[' | b'{' => has_list = true,
                 b':' | b',' | b'\n' | b'\r' => {
                     price += units_of_long_text(at - start);
@@ -234,6 +237,14 @@ fn units_of_text(text: &str, needs_table: &Cell<bool>) -> u64 {
     text.len() as u64 * UNITS_PER_BYTE + words as u64 * UNITS_PER_WORD
 }
 
+/// The fuel to read and to write `text`, with the fuel of the table of names when the
+/// text can be the first one to need it.
+pub(super) fn units_to_read(text: &str) -> u64 {
+    let needs_table = Cell::new(false);
+    let units = units_of_text(text, &needs_table);
+    units + u64::from(needs_table.get()) * entity::UNITS_PER_TABLE
+}
+
 fn units_of_markdown(text: &str, needs_table: &Cell<bool>) -> u64 {
     let len = text.len() as u64;
     let mut units = UNITS_PER_MARKDOWN + len * UNITS_PER_MARKDOWN_BYTE;
@@ -317,7 +328,7 @@ impl Units {
 
 /// Gives [`Failure::Limit`] for a quiz that needs too much fuel. `read` is the
 /// measured fuel to read it.
-pub(super) fn check(quiz: &Quiz, read: u64) -> Result<(), Failure> {
+pub(super) fn check(quiz: &Quiz, read: u64, input: &Input) -> Result<(), Failure> {
     let mut units = Units {
         usual: read,
         ..Units::default()
@@ -345,6 +356,6 @@ pub(super) fn check(quiz: &Quiz, read: u64) -> Result<(), Failure> {
     } else {
         MAX_UNITS
     };
-    let fits = units.usual + units.unusual <= cap;
+    let fits = units.usual + units.unusual <= input.scale(cap);
     fits.then_some(()).ok_or(Failure::Limit)
 }

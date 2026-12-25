@@ -55,14 +55,14 @@ impl<'a> Page<'a> {
     }
 
     pub(crate) fn heading(&mut self, text: Vec<Inline>) -> Result<(), Failure> {
-        self.doc.block(&Block::header(1, Attr::default(), text))
+        self.doc.block(Block::header(1, Attr::default(), text))
     }
 
     pub(crate) fn para(&mut self, inlines: Vec<Inline>) -> Result<(), Failure> {
         if inlines.is_empty() {
             return Ok(());
         }
-        self.doc.block(&Block::Para(inlines))
+        self.doc.block(Block::Para(inlines))
     }
 
     pub(crate) fn facts<'n>(
@@ -77,7 +77,7 @@ impl<'a> Page<'a> {
         if entries.is_empty() {
             return Ok(());
         }
-        self.doc.block(&Block::DefinitionList(entries))
+        self.doc.block(Block::DefinitionList(entries))
     }
 
     pub(crate) fn table(&mut self, head: &[&str], rows: Vec<Vec<Cell>>) -> Result<(), Failure> {
@@ -102,6 +102,6 @@ impl<'a> Page<'a> {
         };
         let head = keep(head.iter().map(|name| cell(words(name))).collect());
         self.doc
-            .block(&doc::table(head, rows.into_iter().map(keep).collect()))
+            .block(doc::table(head, rows.into_iter().map(keep).collect()))
     }
 }

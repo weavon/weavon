@@ -37,6 +37,11 @@ use std::io;
 /// `weavon-wasm-filter`, so a read never fails for its size.
 pub const MAX_READ: usize = 64 << 10;
 
+/// The fuel limit of `PluginLimits::restricted` of `weavon-wasm-filter`, which
+/// `weavon --sandbox` uses. A run has this fuel when the host does not tell the
+/// fuel, and when [`run_on_bytes`] runs the entry.
+pub const RESTRICTED_FUEL: u64 = 25_000_000;
+
 const OUTPUT_BUFFER: usize = 32 << 10;
 
 /// The entry function of a plugin.
@@ -133,6 +138,44 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// The fuel of the host at the start of the run.
+#[cfg(target_arch = "wasm32")]
+static START_FUEL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Tells whether the host still has `units` of fuel for the run, and the fuel to
+/// release the memory of the run after a failure. The host ends a run that has no
+/// fuel, and the user then gets no status of the plugin. So a plugin asks before a
+/// large step. The answer is `true` when the host does not tell the fuel, and
+/// outside WebAssembly.
+pub fn has_fuel(units: u64) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let start = START_FUEL.load(std::sync::atomic::Ordering::Relaxed);
+        known_fuel(abi::remaining_fuel()).is_none_or(|fuel| is_sufficient(start, fuel, units))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = units;
+        true
+    }
+}
+
+/// Tells whether `fuel` is sufficient for `units` in a run that had `start` at its
+/// start.
+#[cfg(any(target_arch = "wasm32", test))]
+fn is_sufficient(start: u64, fuel: u64, units: u64) -> bool {
+    /// To release memory uses less than one part in 25 of the fuel of the run.
+    const PART_TO_RELEASE: u64 = 25;
+    let used = start.saturating_sub(fuel);
+    fuel >= units.saturating_add(used / PART_TO_RELEASE)
+}
+
+/// The fuel that the host gives in `answer`, or `None` for 0 or a negative number.
+#[cfg(any(target_arch = "wasm32", test))]
+fn known_fuel(answer: i64) -> Option<u64> {
+    u64::try_from(answer).ok().filter(|&fuel| fuel > 0)
+}
+
 impl From<Error> for io::Error {
     fn from(error: Error) -> Self {
         let kind = match error {
@@ -148,6 +191,7 @@ impl From<Error> for io::Error {
 #[derive(Debug)]
 pub struct Input {
     len: u64,
+    fuel: u64,
     #[cfg(not(target_arch = "wasm32"))]
     bytes: Vec<u8>,
 }
@@ -155,17 +199,29 @@ pub struct Input {
 impl Input {
     #[cfg(target_arch = "wasm32")]
     fn from_host() -> Self {
+        let fuel = known_fuel(abi::remaining_fuel()).unwrap_or(RESTRICTED_FUEL);
+        START_FUEL.store(fuel, std::sync::atomic::Ordering::Relaxed);
         Input {
             len: u64::try_from(abi::input_size()).unwrap_or(0),
+            fuel,
         }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn from_bytes(bytes: Vec<u8>) -> Self {
+    fn from_bytes(bytes: Vec<u8>, fuel: u64) -> Self {
         Input {
             len: bytes.len() as u64,
+            fuel,
             bytes,
         }
+    }
+
+    /// Scales `units`, a budget that fits [`RESTRICTED_FUEL`], to the fuel that
+    /// the host had for the run at its start. So a budget below
+    /// `RESTRICTED_FUEL` stays below the limit of each host.
+    pub fn scale(&self, units: u64) -> u64 {
+        let units = u128::from(units) * u128::from(self.fuel) / u128::from(RESTRICTED_FUEL);
+        u64::try_from(units).unwrap_or(u64::MAX)
     }
 
     /// Returns the size of the input in bytes.
@@ -331,7 +387,13 @@ fn run_with(entry: Entry, input: &Input, output: &mut Output) -> i32 {
 #[doc(hidden)]
 #[cfg(target_arch = "wasm32")]
 pub fn __run(entry: Entry) -> i32 {
-    run_with(entry, &Input::from_host(), &mut Output::default())
+    /// The fuel that a plugin can use before it asks the host for the first time.
+    const UNITS_TO_START: u64 = 300_000;
+    let input = Input::from_host();
+    if !has_fuel(UNITS_TO_START) {
+        return Failure::Limit.status();
+    }
+    run_with(entry, &input, &mut Output::default())
 }
 
 /// Exports `entry`, a function of type [`Entry`], as `weavon_plugin_run`
@@ -363,11 +425,20 @@ pub struct HostRun {
 }
 
 /// Runs `entry` on `input` in memory, with the status rules of
-/// `weavon_plugin_run`.
+/// `weavon_plugin_run` and the budgets of [`RESTRICTED_FUEL`].
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_on_bytes(entry: Entry, input: &[u8]) -> HostRun {
+    run_on_bytes_with_fuel(entry, input, RESTRICTED_FUEL)
+}
+
+/// Runs `entry` on `input` as [`run_on_bytes`] does, with the budgets of a host
+/// that has `fuel` at the start of the run. The run does not count the fuel that
+/// it uses.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_on_bytes_with_fuel(entry: Entry, input: &[u8], fuel: u64) -> HostRun {
+    let input = Input::from_bytes(input.to_vec(), fuel);
     let mut output = Output::default();
-    let status = run_with(entry, &Input::from_bytes(input.to_vec()), &mut output);
+    let status = run_with(entry, &input, &mut output);
     HostRun {
         status,
         output: output.sink,
