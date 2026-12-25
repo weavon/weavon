@@ -118,19 +118,16 @@ struct Run {
 }
 
 #[test]
-fn parity_i_cli_39_bom_json_defaults_parses_as_yaml() {
+fn parity_i_cli_39_json_defaults_parse_as_yaml() {
     let work = Work::new("i-cli-39");
-    let mut bom = vec![0xef, 0xbb, 0xbf];
-    bom.extend_from_slice(br#"{"columns":2,"columns":3}"#);
-    work.write("bom.yaml", &bom);
-    work.write("plain.yaml", br#"{"columns":2,"columns":3}"#);
-
-    let r_bom = work.run_compat(&["-d", "bom.yaml", "-t", "html"], "hi\n");
-    assert_eq!(r_bom.code, 64, "stderr={}", r_bom.stderr);
-    assert!(r_bom.stderr.contains("duplicate key"), "{}", r_bom.stderr);
-
-    let r_plain = work.run_compat(&["-d", "plain.yaml", "-t", "html"], "hi\n");
-    assert_eq!(r_plain.code, 0, "stderr={}", r_plain.stderr);
+    let json = br#"{"columns":2,"columns":3}"#;
+    work.write("bom.yaml", [b"\xef\xbb\xbf".as_slice(), json].concat());
+    work.write("plain.yaml", json);
+    for file in ["bom.yaml", "plain.yaml"] {
+        let run = work.run_compat(&["-d", file, "-t", "html"], "hi\n");
+        assert_eq!(run.code, 64, "stderr={}", run.stderr);
+        assert!(run.stderr.contains("duplicate key"), "{}", run.stderr);
+    }
 }
 
 #[test]

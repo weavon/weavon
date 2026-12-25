@@ -1,12 +1,11 @@
 //! The JSON view of a YAML node from `weavon-yaml`, as Pandoc decodes a
-//! defaults file or a metadata file through Aeson, and a JSON reader that
-//! gives the same nodes.
+//! defaults file or a metadata file through Aeson.
 
 use crate::lists::CollectVec as _;
 use weavon::ast::sort::SortCold;
 
 use weavon::ast::json::JsonWriter;
-use weavon_yaml::{Kind, Mark, Node, Style, Value, YamlError};
+use weavon_yaml::{Mark, Node, Value, YamlError};
 
 use crate::settings::VarJson;
 
@@ -171,57 +170,6 @@ fn write_node_json(node: &Node, writer: &mut JsonWriter) {
     }
 }
 
-const START: Mark = Mark { line: 1, column: 1 };
-
-fn scalar(text: String, style: Style) -> Node {
-    Node {
-        mark: START,
-        tag: None,
-        kind: Kind::Scalar { text, style },
-    }
-}
-
-fn json_value_to_node(value: weavon::ast::json::JsonValue<'_>) -> Node {
-    use weavon::ast::json::JsonKind;
-    match value.kind() {
-        JsonKind::Null => scalar("null".to_owned(), Style::Plain),
-        JsonKind::Bool(b) => scalar(b.to_string(), Style::Plain),
-        JsonKind::Number(text) => scalar(text.to_owned(), Style::Plain),
-        JsonKind::String(text) => scalar(text.to_owned(), Style::DoubleQuoted),
-        JsonKind::Array => Node {
-            mark: START,
-            tag: None,
-            kind: Kind::Sequence(value.items().map(json_value_to_node).collect_vec()),
-        },
-        JsonKind::Object => {
-            let mut entries: Vec<(Node, Node)> = Vec::new();
-            let mut seen = std::collections::HashSet::new();
-            for (key, item) in value.entries() {
-                if seen.insert(key) {
-                    entries.push((
-                        scalar(key.to_owned(), Style::DoubleQuoted),
-                        json_value_to_node(item),
-                    ));
-                }
-            }
-            Node {
-                mark: START,
-                tag: None,
-                kind: Kind::Mapping(entries),
-            }
-        }
-    }
-}
-
-/// Parses a JSON text into a node: keys stay in source order, the first of
-/// two equal keys wins, and number lexemes keep full precision. Syntax errors
-/// use the Aeson text.
-pub(crate) fn parse_json(text: &str) -> Result<Node, String> {
-    use weavon::ast::json::{DEFAULT_MAX_DEPTH, parse_value};
-    let tape = parse_value(text, DEFAULT_MAX_DEPTH).map_err(|error| error.to_string())?;
-    Ok(json_value_to_node(tape.root()))
-}
-
 /// Returns the text of a YAML file in the encoding that its first bytes
 /// give, as the YAML specification (section 5.2) detects it: UTF-32 and
 /// UTF-16 in both byte orders, with or without a byte order mark, else UTF-8
@@ -288,39 +236,12 @@ pub(crate) fn utf8_text(bytes: &[u8]) -> Result<&str, YamlError> {
 
 #[cfg(test)]
 mod tests {
+    use weavon_yaml::Kind;
+
     use super::*;
 
     fn yaml(text: &str) -> Node {
         weavon_yaml::parse_single(text, weavon_yaml::Limits::default()).unwrap()
-    }
-
-    #[test]
-    fn json_keeps_the_first_of_two_equal_keys_and_the_order() {
-        let node = parse_json(r#"{"b":1,"a":{"x":1,"x":2},"b":2,"c":"1.5","d":2.5}"#).unwrap();
-        let Kind::Mapping(entries) = &node.kind else {
-            panic!("not a map")
-        };
-        let keys: Vec<_> = entries.iter().filter_map(|(k, _)| k.as_str()).collect();
-        assert_eq!(keys, ["b", "a", "c", "d"]);
-        assert_eq!(entries[0].1.resolve(), Value::Integer(1));
-        assert_eq!(entries[2].1.type_name(), "String");
-        assert_eq!(entries[3].1.type_name(), "Number");
-        let json = node.to_json();
-        let tape = weavon::ast::json::parse_value(&json, 16).unwrap();
-        assert_eq!(
-            tape.root()
-                .lookup("a")
-                .unwrap()
-                .lookup("x")
-                .unwrap()
-                .as_i64(),
-            Some(1)
-        );
-        assert_eq!(
-            parse_json("{").unwrap_err(),
-            "Unexpected end-of-input, expecting record key literal or }"
-        );
-        assert!(parse_json("{} x").is_err());
     }
 
     #[test]
