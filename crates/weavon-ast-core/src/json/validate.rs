@@ -169,7 +169,12 @@ const META_VALUE: &[(&str, Part)] = &[
 /// and no bytes after the document. When a newline can follow the document,
 /// remove the newline before the call.
 pub fn is_canonical_pandoc_json(bytes: &[u8], max_depth: usize) -> bool {
-    let mut validator = Validator { bytes, high: 0 };
+    let mut validator = Validator {
+        bytes,
+        high: 0,
+        word: *br#"{"t":"Str","c":""#,
+        space: *br#""},{"t":"Space"}"#,
+    };
     let room = max_depth.min(MAX_DEPTH);
     validator.document(room) == Some(bytes.len())
         && (validator.high & HIGHS == 0 || std::str::from_utf8(bytes).is_ok())
@@ -183,6 +188,11 @@ struct Validator<'a> {
     /// The bits of all words that hold a part of a string. A bit of [`HIGHS`]
     /// shows that the document possibly has a byte that is not ASCII.
     high: u64,
+    /// The text before a word, and the text between a word and the comma after
+    /// a space. A comparison with a constant needs four times the instructions
+    /// of a comparison with these fields.
+    word: [u8; 16],
+    space: [u8; 16],
 }
 
 impl<'a> Validator<'a> {
@@ -355,10 +365,10 @@ impl<'a> Validator<'a> {
         let mut high = 0;
         loop {
             let tail = bytes.get(pos..)?;
-            if starts_with_16(tail, br#"{"t":"Str","c":""#) {
+            if starts_with_16(tail, &self.word) {
                 let end = plain_end(bytes, pos + 16, &mut high);
                 let after = bytes.get(end..)?;
-                pos = if starts_with_16(after, br#""},{"t":"Space"}"#) {
+                pos = if starts_with_16(after, &self.space) {
                     end + 16
                 } else if after.starts_with(b"\"}") {
                     end + 2
