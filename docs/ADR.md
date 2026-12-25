@@ -1572,14 +1572,19 @@ and the [local licence](../third_party/licences/typst-codex.txt).
     script sets a hook, so the limits hold under a debugger.
   - Corrections at the cause, in each mode:
     1. The Lua garbage collector owns the compiled code of an LPeg pattern.
-       The code is a userdata in user value 2 of the pattern, with a private
-       metatable. A pattern has no finalizer.
+       The code is a userdata in user value 2 of the pattern. A tag in the
+       first field of the block names its owner, and the C code checks the
+       tag before each use. A pattern has no finalizer.
     2. An internal userdata of Weavon has a metatable with
        `__metatable = false`, and its finalizer works only when the garbage
        collector calls it.
     3. The hook chain reads its record again after each call into Lua.
     4. In the promise modes, the C code of Lua refuses a finalizer for a
        table. The file metatable of the sandbox is the one exception.
+    5. The run limits, the hook of the host and the list of running LPeg
+       matches are fields of `global_State` (`src/weavon_state.c`). No Lua
+       value holds them, so a script with the `debug` library cannot
+       replace them.
   - The pool of Lua states serves only full mode. Each document runs the
     script again. The reset after a document restores the default input
     and output, closes the files of the document, restores each category
@@ -1615,13 +1620,20 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   the promise modes, `tests/lpeg.rs` and `tests/debug.rs` for each mode,
   and `tests/pool.rs` for the pool. A change to the C code of `weavon-lua`
   or to a patch of its `build.rs` needs a run of the crate tests with the
-  C address sanitizer. On macOS, set
-  `CFLAGS_aarch64_apple_darwin="-fsanitize=address"`, give `RUSTFLAGS` and
-  `RUSTDOCFLAGS` the link arguments `-fsanitize=address`, the path of
+  C address sanitizer and the undefined behaviour sanitizer. On macOS, set
+  `CFLAGS_aarch64_apple_darwin` to
+  `-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all`,
+  give `RUSTFLAGS` and `RUSTDOCFLAGS` the link arguments
+  `-fsanitize=address`, the path of
   `libclang_rt.asan_osx_dynamic.dylib` and an rpath to its folder, set
   `RUST_MIN_STACK=67108864`, and run
   `cargo test --target aarch64-apple-darwin -p weavon-lua`. The `--target`
   option keeps the runtime out of build scripts and procedural macros.
+  Two tests of `tests/lpeg.rs` need a small stack and run alone. Run
+  `deep_substitutions_give_a_lua_error_on_a_small_stack` with no
+  `RUST_MIN_STACK`, and run
+  `a_pattern_nested_too_deep_gives_a_lua_error_on_a_small_stack` with
+  `RUST_MIN_STACK=1048576`.
 
 ## ADR 42: Art and progress on the terminal of the native program (2026-12-11)
 
