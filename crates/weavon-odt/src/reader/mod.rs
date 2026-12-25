@@ -464,6 +464,31 @@ mod tests {
     }
 
     #[test]
+    fn code_keeps_the_base_word_separate_from_its_reading() -> Result<()> {
+        let styles = r#"<style:style style:name="Preformatted_20_Text" style:family="paragraph"/><style:style style:name="Source_20_Text" style:family="text"/>"#;
+        let ruby = "<text:ruby><text:ruby-base>7 </text:ruby-base>\
+                    <text:ruby-text>R</text:ruby-text></text:ruby>";
+        let body = format!(
+            r#"<text:p text:style-name="Preformatted_20_Text">{ruby}x</text:p><text:p><text:span text:style-name="Source_20_Text">{ruby}x</text:span></text:p>"#
+        );
+        let mut context = Context::pure();
+        for (mode, expected) in [
+            (weavon_core::CompatMode::Pandoc3_14, "7 x"),
+            (weavon_core::CompatMode::Native, "7 (R)x"),
+        ] {
+            context.set_compat_mode(mode);
+            assert_eq!(
+                flat(styles, &body, &mut context)?.blocks,
+                vec![
+                    Block::code_block(Default::default(), expected.into()),
+                    Block::Para(vec![Inline::code(Default::default(), expected.into())]),
+                ]
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn native_text_spans_keep_their_declared_language() -> Result<()> {
         let styles = r#"<style:style style:name="FrenchCanada" style:family="text">
              <style:text-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
