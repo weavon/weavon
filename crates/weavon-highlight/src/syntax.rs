@@ -135,27 +135,18 @@ fn split_context(t: &str) -> (String, String) {
     }
 }
 
-fn get_item_data(highlighting: &Element) -> Vec<(String, TokenType)> {
-    let mut table = Vec::new();
+fn get_item_data<'a>(highlighting: &'a Element) -> HashMap<&'a str, TokenType> {
+    let mut table = HashMap::new();
     for item_datas in highlighting.children_named("itemDatas") {
         for item in item_datas.children_named("itemData") {
-            let name = item.attr("name");
-            let tt = to_token_type(item.attr("defStyleNum"));
-            if let Some((_, slot)) = table.iter_mut().find(|(k, _)| k == name) {
-                *slot = tt;
-            } else {
-                table.push((name.to_string(), tt));
-            }
+            table.insert(item.attr("name"), to_token_type(item.attr("defStyleNum")));
         }
     }
     table
 }
 
-fn item_data_of(table: &[(String, TokenType)], name: &str) -> TokenType {
-    table
-        .iter()
-        .find(|(k, _)| k == name)
-        .map_or(TokenType::Normal, |&(_, tt)| tt)
+fn item_data_of(table: &HashMap<&str, TokenType>, name: &str) -> TokenType {
+    table.get(name).copied().unwrap_or(TokenType::Normal)
 }
 
 fn get_keyword_attrs(case_sensitive: bool, root: &Element) -> KeywordAttr {
@@ -185,7 +176,7 @@ fn get_keyword_attrs(case_sensitive: bool, root: &Element) -> KeywordAttr {
 #[inline(never)]
 fn get_context(
     syntax_name: &str,
-    item_datas: &[(String, TokenType)],
+    item_datas: &HashMap<&str, TokenType>,
     kwattr: &KeywordAttr,
     el: &Element,
 ) -> Result<Context, String> {
@@ -216,7 +207,7 @@ fn get_context(
 
 fn get_rule(
     syntax_name: &str,
-    item_datas: &[(String, TokenType)],
+    item_datas: &HashMap<&str, TokenType>,
     kwattr: &KeywordAttr,
     context_attribute: &str,
     el: &Element,
@@ -1495,5 +1486,39 @@ mod tests {
         let sets = resolve_lists(&names, lists);
         assert!(sets[0].contains("l0"));
         assert!(sets[199].is_empty());
+    }
+
+    #[test]
+    fn many_item_data_and_non_ascii_any_char_parse_and_round_trip() {
+        let items: String = (0..20_000)
+            .map(|i| {
+                let style = if i % 2 == 0 { "dsKeyword" } else { "dsString" };
+                format!("<itemData name=\"i{i:05}\" defStyleNum=\"{style}\"/>")
+            })
+            .collect();
+        let non_ascii: String = (0..50_000u32)
+            .rev()
+            .filter_map(|i| char::from_u32(0x100 + i))
+            .collect();
+        let text = format!(
+            "<language name=\"T\" extensions=\"*.t\"><highlighting>\
+             <contexts><context name=\"N\" attribute=\"i00000\">\
+             <AnyChar String=\"{non_ascii}\" attribute=\"i19999\"/>\
+             </context></contexts><itemDatas>{items}</itemDatas></highlighting></language>"
+        );
+        let syntax = parse(&text).expect("large itemData and AnyChar syntax parses");
+        let ctx = &syntax.contexts["N"];
+        assert_eq!(ctx.attribute, TokenType::Keyword);
+        assert_eq!(ctx.rules[0].attribute, TokenType::String);
+        let Matcher::AnyChar(set) = &ctx.rules[0].matcher else {
+            panic!("expected AnyChar");
+        };
+        assert!(set.has_non_ascii());
+        assert!(set.contains('\u{100}'));
+        assert!(set.contains('\u{c44f}'));
+        assert!(!set.contains('a'));
+        let collected: Vec<char> = set.iter().collect();
+        assert_eq!(collected.len(), 50_000);
+        assert!(collected.windows(2).all(|w| w[0] < w[1]));
     }
 }

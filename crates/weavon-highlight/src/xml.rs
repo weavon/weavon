@@ -6,7 +6,7 @@
 //! not trusted: the parser limits the element depth and the size of entity
 //! expansion, and it never panics.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// The deepest element nesting that the parser accepts.
 const MAX_DEPTH: usize = 256;
@@ -86,7 +86,7 @@ pub(crate) fn parse(text: &str) -> Result<Element, String> {
     let mut p = Parser {
         src: text,
         pos: 0,
-        entities: Vec::new(),
+        entities: HashMap::new(),
         expanded: 0,
         namespaces: Vec::new(),
     };
@@ -121,7 +121,7 @@ fn count(_: usize) {}
 struct Parser<'a> {
     src: &'a str,
     pos: usize,
-    entities: Vec<(String, String)>,
+    entities: HashMap<String, String>,
     expanded: usize,
     /// The namespace declarations of the open elements, innermost last:
     /// the prefix (`None` for the default namespace) and the URI.
@@ -230,7 +230,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn name(&mut self) -> Result<String, String> {
+    fn name_slice(&mut self) -> Result<&'a str, String> {
         let rest = self.rest();
         let mut chars = rest.char_indices();
         match chars.next() {
@@ -241,7 +241,11 @@ impl<'a> Parser<'a> {
             .find(|&(_, c)| !is_name_char(c))
             .map_or(rest.len(), |(i, _)| i);
         self.pos += end;
-        Ok(rest[..end].to_string())
+        Ok(&rest[..end])
+    }
+
+    fn name(&mut self) -> Result<String, String> {
+        self.name_slice().map(str::to_string)
     }
 
     fn prolog(&mut self) -> Result<(), String> {
@@ -352,10 +356,10 @@ impl<'a> Parser<'a> {
         self.skip_markup_decl()?;
         if let Some(value) = value
             && !parameter
-            && !self.entities.iter().any(|(k, _)| k == &name)
         {
+            count(1);
             // The first declaration of an entity is binding.
-            self.entities.push((name, value));
+            self.entities.entry(name).or_insert(value);
         }
         Ok(())
     }
@@ -405,6 +409,9 @@ impl<'a> Parser<'a> {
             ..Element::default()
         };
         let scope = self.namespaces.len();
+        const SMALL_ATTRS: usize = 32;
+        let mut small_keys = [""; SMALL_ATTRS];
+        let mut large_keys: Option<HashSet<&'a str>> = None;
         loop {
             count(1);
             let before = self.pos;
@@ -420,7 +427,7 @@ impl<'a> Parser<'a> {
             if start == before || self.peek().is_none() {
                 return Err(self.open_tag_error(start));
             }
-            let key = self.name().map_err(|_| self.open_tag_error(start))?;
+            let key = self.name_slice().map_err(|_| self.open_tag_error(start))?;
             self.skip_ws();
             self.expect("=").map_err(|_| self.open_tag_error(start))?;
             self.skip_ws();
@@ -439,17 +446,34 @@ impl<'a> Parser<'a> {
             }
             let mut value = String::new();
             self.expand(raw, &mut value, 0, true)?;
-            if let Some(prefix) = declared_prefix(&key) {
+            if let Some(prefix) = declared_prefix(key) {
                 // xml-conduit keeps the white space of a namespace and
                 // drops a literal carriage return.
                 let mut uri = String::new();
                 self.expand(&raw.replace('\r', ""), &mut uri, 0, false)?;
                 self.namespaces.push((prefix.map(str::to_string), uri));
             }
-            if el.attrs.iter().any(|(k, _)| k == &key) {
-                return Err(self.error("duplicate attribute"));
+            if let Some(keys) = &mut large_keys {
+                count(1);
+                if !keys.insert(key) {
+                    return Err(self.error("duplicate attribute"));
+                }
+            } else {
+                let seen = &small_keys[..el.attrs.len()];
+                count(seen.len() + 1);
+                if seen.contains(&key) {
+                    return Err(self.error("duplicate attribute"));
+                }
+                if el.attrs.len() < SMALL_ATTRS {
+                    small_keys[el.attrs.len()] = key;
+                } else {
+                    let mut set = HashSet::with_capacity(SMALL_ATTRS * 2);
+                    set.extend(seen.iter().copied());
+                    set.insert(key);
+                    large_keys = Some(set);
+                }
             }
-            el.attrs.push((key, value));
+            el.attrs.push((key.to_string(), value));
         }
         let mut text = String::new();
         let mut items = HashSet::new();
@@ -588,11 +612,11 @@ impl<'a> Parser<'a> {
                 out.push(c);
                 continue;
             }
+            count(1);
             let value = self
                 .entities
-                .iter()
-                .find(|(k, _)| k == reference)
-                .map(|(_, v)| v.clone())
+                .get(reference)
+                .cloned()
                 .ok_or_else(|| self.error(&format!("unknown entity {reference:?}")))?;
             self.expanded += value.len();
             if self.expanded > MAX_EXPANSION {
@@ -761,6 +785,11 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }
+        let many: Vec<String> = (0..40).map(|i| format!("k{i}='v'")).collect();
+        let dup_over_threshold = format!("<a {} k5='dup'/>", many.join(" "));
+        assert!(parse(&dup_over_threshold).is_err());
+        let dup_at_boundary = format!("<a {} k31='dup'/>", many[..32].join(" "));
+        assert!(parse(&dup_at_boundary).is_err());
     }
 
     /// The messages of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for bad definition files.
@@ -967,7 +996,7 @@ mod tests {
 
     #[test]
     fn repeated_constructs_take_linear_work() {
-        let constructs: [fn(usize) -> String; 10] = [
+        let constructs: [fn(usize) -> String; 12] = [
             |n| {
                 let attrs: Vec<String> = (0..n).map(|i| format!("k{i}='v'")).collect();
                 format!("<a {}/>", attrs.join(" "))
@@ -986,6 +1015,15 @@ mod tests {
             |n| {
                 let (open, close) = ("<list>".repeat(200), "</list>".repeat(200));
                 format!("{open}<item>{}</item>{close}", "a".repeat(n))
+            },
+            |n| {
+                let ents: String = (0..n).map(|i| format!("<!ENTITY e{i:05} 'x'>")).collect();
+                format!("<!DOCTYPE a [{ents}]><a/>")
+            },
+            |n| {
+                let ents: String = (0..n).map(|i| format!("<!ENTITY e{i:05} 'x'>")).collect();
+                let refs: String = (0..n).map(|i| format!("&e{i:05};")).collect();
+                format!("<!DOCTYPE a [{ents}]><a>{refs}</a>")
             },
         ];
         for (index, make) in constructs.into_iter().enumerate() {
