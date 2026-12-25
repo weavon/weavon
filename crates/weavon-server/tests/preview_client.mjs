@@ -665,3 +665,85 @@ test('in-place patch preserves untouched math and svg nodes and patches math/svg
   });
   assert.deepEqual(tab.loads, ['/content?v=4']);
 });
+
+test('in-place patch above a tall viewport-spanning block preserves browser scroll anchoring', () => {
+  const page = '<p data-source-line="1" data-source-line-end="1" data-h="100">intro</p>\n'
+    + '<pre data-source-line="3" data-source-line-end="3" data-h="2000">tall code block</pre>\n'
+    + '<p data-source-line="5" data-source-line-end="5" data-h="100">after</p>';
+  const tab = open({ page });
+  const doc = tab.frame.contentDocument;
+  const win = tab.frame.contentWindow;
+  win.scrollTo(0, 600);
+  win.scrollCalls.length = 0;
+  const tall = doc.body.children[1];
+  const topBefore = tall.getBoundingClientRect().top;
+  assert.equal(topBefore, -500);
+
+  const origInsertBefore = doc.body.insertBefore.bind(doc.body);
+  doc.body.insertBefore = (node, before) => {
+    origInsertBefore(node, before);
+    win.scrollY += 272;
+    doc._scrollY = win.scrollY;
+  };
+
+  tab.receive({
+    type: 'patch',
+    version: 2,
+    from: 1,
+    until: 3,
+    delta: 0,
+    html: '<p data-source-line="1" data-source-line-end="1" data-h="372">intro with added paragraphs</p>\n',
+  });
+  assert.deepEqual(tab.loads, []);
+  assert.equal(win.scrollY, 872);
+  assert.equal(tall.getBoundingClientRect().top, topBefore);
+  assert.deepEqual(win.scrollCalls, []);
+});
+
+test('in-place patch clears selection when text at saved offsets changed and keeps unrelated selection', () => {
+  const page = '<p data-source-line="1" data-source-line-end="1">alpha beta gamma target delta</p>\n'
+    + '<p data-source-line="3" data-source-line-end="3">unrelated target block</p>';
+  const tab = open({ page });
+  const doc = tab.frame.contentDocument;
+  const win = tab.frame.contentWindow;
+  const sel = win.getSelection();
+
+  const firstText = doc.body.children[0].childNodes[0];
+  const idx = firstText.text.indexOf('target');
+  const r1 = doc.createRange();
+  r1.setStart(firstText, idx);
+  r1.setEnd(firstText, idx + 'target'.length);
+  sel.addRange(r1);
+
+  tab.receive({
+    type: 'patch',
+    version: 2,
+    from: 1,
+    until: 3,
+    delta: 0,
+    html: '<p data-source-line="1" data-source-line-end="1">alpha NEW beta gamma target delta</p>\n',
+  });
+  assert.deepEqual(tab.loads, []);
+  assert.equal(sel.rangeCount, 0);
+
+  const secondText = doc.body.children[1].childNodes[0];
+  const idx2 = secondText.text.indexOf('target');
+  const r2 = doc.createRange();
+  r2.setStart(secondText, idx2);
+  r2.setEnd(secondText, idx2 + 'target'.length);
+  sel.addRange(r2);
+
+  tab.receive({
+    type: 'patch',
+    version: 3,
+    from: 1,
+    until: 3,
+    delta: 0,
+    html: '<p data-source-line="1" data-source-line-end="1">completely rewritten first block</p>\n',
+  });
+  assert.deepEqual(tab.loads, []);
+  assert.equal(sel.rangeCount, 1);
+  const kept = sel.getRangeAt(0);
+  assert.equal(kept.startContainer, secondText);
+  assert.equal(kept.startContainer.text.slice(kept.startOffset, kept.endOffset), 'target');
+});

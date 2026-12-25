@@ -656,4 +656,62 @@ mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn writer_error_precedence_matches_pandoc_for_invalid_field_pairs() {
+        let parse_err = |json: &str| {
+            let tape = weavon_ast::json::parse_value(json, 128).unwrap();
+            Params::parse(tape.root(), "$").err().unwrap()
+        };
+        let bad_val = |key: &str| {
+            if key == "reference-doc" {
+                r#"{"q":1}"#
+            } else {
+                r#""q""#
+            }
+        };
+        let five = [
+            "setext-headers",
+            "reference-doc",
+            "dpi",
+            "figure-caption-position",
+            "table-caption-position",
+        ];
+        for other in five {
+            let a = bad_val("list-tables");
+            let b = bad_val(other);
+            for body in [
+                format!(r#"{{"text":"a","list-tables":{a},"{other}":{b}}}"#),
+                format!(r#"{{"text":"a","{other}":{b},"list-tables":{a}}}"#),
+            ] {
+                let err = parse_err(&body);
+                assert!(
+                    err.contains(other),
+                    "list-tables + {other} expected {other}, got: {err}"
+                );
+            }
+            for body in [
+                format!(r#"{{"text":"a","link-images":{a},"{other}":{b}}}"#),
+                format!(r#"{{"text":"a","{other}":{b},"link-images":{a}}}"#),
+            ] {
+                let err = parse_err(&body);
+                assert!(
+                    err.contains("link-images"),
+                    "link-images + {other} expected link-images, got: {err}"
+                );
+            }
+        }
+        for caption in ["figure-caption-position", "table-caption-position"] {
+            for body in [
+                format!(r#"{{"text":"a","toc-depth":"q","{caption}":"q"}}"#),
+                format!(r#"{{"text":"a","{caption}":"q","toc-depth":"q"}}"#),
+            ] {
+                let err = parse_err(&body);
+                assert!(
+                    err.contains("toc-depth"),
+                    "toc-depth + {caption} expected toc-depth, got: {err}"
+                );
+            }
+        }
+    }
 }

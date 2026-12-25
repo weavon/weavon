@@ -1346,6 +1346,13 @@ mod tests {
             );
         }
 
+        let both_bad = post_json(addr, "/cursor", r#"{"file":1,"line":2,"source":1}"#);
+        assert!(
+            both_bad.starts_with("HTTP/1.1 400")
+                && both_bad.contains("field 'source' must be a string"),
+            "expected invalid source before invalid file, got: {both_bad}"
+        );
+
         handle.shutdown();
     }
 
