@@ -107,7 +107,7 @@ pub(super) fn convert_targets(
         target.native.outputs.clear();
         target.native.map = output.map.clone();
         target.output_file = Some(output.path.clone());
-        if target.from.is_none() {
+        if target.from.is_none() && target.native.join.is_none() {
             target.from.clone_from(&shared.from);
         }
         shared.last = index + 1 == outputs.len();
