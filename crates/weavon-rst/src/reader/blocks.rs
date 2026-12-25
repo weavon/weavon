@@ -355,7 +355,6 @@ impl Parser<'_> {
         Ok(out)
     }
 
-    #[inline(always)]
     fn heading_block(
         &mut self,
         style: (char, bool),
@@ -387,7 +386,6 @@ impl Parser<'_> {
         Block::header(level as i64 + 1, attr(id, &[]), label)
     }
 
-    #[inline(always)]
     fn line_block(&mut self, input: &[Line<'_>], start: usize) -> (Block, usize) {
         let mut i = start;
         let mut rows = Vec::new();
@@ -415,7 +413,6 @@ impl Parser<'_> {
         (Block::LineBlock(rows), i)
     }
 
-    #[inline(always)]
     fn field_list_block(
         &mut self,
         input: &[Line<'_>],
@@ -452,7 +449,6 @@ impl Parser<'_> {
         Ok((block, i))
     }
 
-    #[inline(always)]
     fn definition_block(
         &mut self,
         input: &[Line<'_>],
@@ -488,7 +484,6 @@ impl Parser<'_> {
         Ok((Block::DefinitionList(items), i))
     }
 
-    #[inline(always)]
     fn paragraph_block(
         &mut self,
         input: &[Line<'_>],
@@ -712,18 +707,19 @@ fn bird_track_end(input: &[Line<'_>], start: usize, run_end: &mut usize) -> Opti
         .then_some(*run_end)
 }
 
-#[inline(always)]
 fn bird_tracks(content: &[Line<'_>]) -> Block {
     let margin = usize::from(
         content
             .iter()
             .all(|l| l.text.len() == 1 || l.text.starts_with("> ")),
     );
-    let body = content
-        .iter()
-        .map(|l| l.text.get(1 + margin..).unwrap_or_default())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let mut body = String::new();
+    for (index, line) in content.iter().enumerate() {
+        if index > 0 {
+            body.push('\n');
+        }
+        body.push_str(line.text.get(1 + margin..).unwrap_or_default());
+    }
     Block::code_block(
         attr("", &["haskell", "literate"]),
         weavon_core::shared::text_owned(body),

@@ -268,7 +268,10 @@ impl Parser<'_> {
         let index = self.references.len();
         self.references
             .push((Some(reference), self.end_pos.clone()));
-        Inline::span(attr(index.to_string(), &["\0rst-reference"]), Vec::new())
+        Inline::span(
+            attr(crate::u64_str(index as u64), &["\0rst-reference"]),
+            Vec::new(),
+        )
     }
 }
 
