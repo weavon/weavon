@@ -3,8 +3,9 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
 fn main() -> io::Result<()> {
@@ -38,14 +39,18 @@ fn main() -> io::Result<()> {
     let mut index = String::new();
     let mut slots = String::new();
     let mut next_id = 0usize;
+    let omml_tex = read_text(&dir.join("omml_tex.txt"))?;
 
     for name in &names {
         let stem = name.strip_suffix(".txt").unwrap_or(name);
         let const_name = stem.to_ascii_uppercase();
-        let mut text = fs::read_to_string(dir.join(name))?.replace("\r\n", "\n");
-        if stem == "omml_tex" {
-            text = omit_next_keys(&text);
-        }
+        let text = read_text(&dir.join(name))?;
+        let text = match stem {
+            "omml_tex" => omit_next_keys(&text),
+            "mathml_mo" => omit_omml_tex(&text, 1, &omml_tex)?,
+            "mathml_tex" => omit_omml_tex(&text, 0, &omml_tex)?,
+            _ => text,
+        };
         let start = raw.len();
         raw.extend_from_slice(text.as_bytes());
         let end = raw.len();
@@ -55,8 +60,8 @@ fn main() -> io::Result<()> {
     }
 
     let table = fs::read_to_string(manifest.join("data/mime.tsv"))?;
-    let mut mime_out = String::new();
     let mut previous = "";
+    let mut kinds: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for line in table.lines().filter(|line| !line.starts_with('#')) {
         let (ext, mime) = line
             .split_once('\t')
@@ -65,12 +70,15 @@ fn main() -> io::Result<()> {
                 io::Error::other(format!("data/mime.tsv: bad or unsorted row {line:?}"))
             })?;
         previous = ext;
-        mime_out.push_str(ext);
-        mime_out.push('\t');
-        mime_out.push_str(mime);
-        mime_out.push('\n');
+        // An empty extension is the last part of the type.
+        let own = mime.rsplit(['/', '.', '-']).next() == Some(ext);
+        let extensions = kinds.entry(mime).or_default();
+        extensions.push(if own { "" } else { ext });
     }
-    let _ = u16::try_from(mime_out.len()).map_err(io::Error::other)?;
+    let mut mime_out = String::new();
+    for (mime, extensions) in kinds {
+        let _ = writeln!(mime_out, "{mime}\t{}", extensions.join("\t"));
+    }
     let start = raw.len();
     raw.extend_from_slice(mime_out.as_bytes());
     let end = raw.len();
@@ -84,6 +92,37 @@ fn main() -> io::Result<()> {
     fs::write(out.join("cold-tables.zlib"), &compressed)?;
     fs::write(out.join("cold-tables.rs"), &index)?;
     Ok(())
+}
+
+fn read_text(path: &Path) -> io::Result<String> {
+    Ok(fs::read_to_string(path)?.replace("\r\n", "\n"))
+}
+
+/// Sorts the pairs of a key and a value, and empties the TeX of each value that
+/// is the TeX of the key in a run of `omml`. The TeX starts after `prefix` bytes.
+fn omit_omml_tex(text: &str, prefix: usize, omml: &str) -> io::Result<String> {
+    let fields: Vec<&str> = omml.split('\0').collect();
+    let runs: BTreeMap<&str, &str> = fields
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|r| (r[0], r[1]))
+        .collect();
+    let fields: Vec<&str> = text.split('\0').collect();
+    let mut rows = Vec::new();
+    for &[key, value] in fields.as_chunks::<2>().0 {
+        let (class, tex) = value
+            .split_at_checked(prefix)
+            .filter(|(_, tex)| !tex.is_empty())
+            .ok_or_else(|| io::Error::other(format!("no TeX for {key:?}")))?;
+        let own = runs.get(key) == Some(&tex);
+        rows.push([key, class, if own { "" } else { tex }]);
+    }
+    rows.sort_unstable();
+    let rows = rows
+        .iter()
+        .map(|[key, class, tex]| format!("{key}\0{class}{tex}"));
+    Ok(rows.collect::<Vec<_>>().join("\0"))
 }
 
 /// Empties each key that is the character after the key of the row before. The

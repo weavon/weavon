@@ -2,18 +2,18 @@
 
 use std::ops::Range;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::shared::{IntoText, text_from};
+use weavon_core::shared::text_from;
 
 use weavon_ast::Text;
 use weavon_core::shared::xml_scan;
 
-use super::Parser;
-use crate::xml::{ENTITY_BYTES, ExternalEntities, XmlError, XmlPos};
+use super::{Parsed, Parser};
+use crate::xml::{ENTITY_BYTES, ExternalEntities, XmlError};
 
 impl<'a, 'pi> Parser<'a, 'pi> {
     /// Parses internal DTD subset `[ ... ]` for `<!ENTITY name "value">`
     /// declarations while ignoring external `PUBLIC`/`SYSTEM` identifiers.
-    pub(super) fn parse_doctype(&mut self, raw: &str, span: Range<usize>) -> Result<(), XmlError> {
+    pub(super) fn parse_doctype(&mut self, raw: &str, span: Range<usize>) -> Parsed<()> {
         // Locate internal subset `[ ... ]` outside quotes.
         let bytes = raw.as_bytes();
         let mut i = 0usize;
@@ -40,7 +40,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         };
         // Find matching closing `]` scanning from the end.
         let Some(rel_end) = raw.at(start..).rfind(']') else {
-            return Err(self.syntax_span(span, "unclosed DOCTYPE internal subset"));
+            return Err(self.fault(&span, "unclosed DOCTYPE internal subset"));
         };
         let subset = raw.at(start..start + rel_end);
         let mut cur = subset;
@@ -52,7 +52,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             }
             cur = cur.at(at..);
             let Some(length) = xml_scan::dtd_markup_len(cur.as_bytes()) else {
-                return Err(self.syntax_span(span, "unclosed markup in DTD"));
+                return Err(self.fault(&span, "unclosed markup in DTD"));
             };
             let (markup, next) = cur.split_at(length);
             cur = next;
@@ -90,7 +90,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
 
     /// Binds the parameter entity of the declaration text after `%`. The
     /// first declaration of a name binds it.
-    fn declare_parameter(&mut self, declaration: &str) -> Result<(), XmlError> {
+    fn declare_parameter(&mut self, declaration: &str) -> Parsed<()> {
         let (name, after_name) = xml_scan::split_name(declaration.trim_start());
         let after_name = after_name.trim_start();
         let system_id = if after_name.starts_with(['"', '\'']) {
@@ -107,9 +107,9 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         let declared =
             self.entities.len() + self.external_system_ids.len() + self.parameter_entities.len();
         if declared >= self.limits.max_entities {
-            return Err(XmlError::EntityBudget);
+            return Err(XmlError::EntityBudget.into());
         }
-        self.dom.charge_nodes(
+        self.charge(
             1,
             ENTITY_BYTES + name.len().saturating_add(system_id.map_or(0, str::len)),
         )?;
@@ -122,16 +122,12 @@ impl<'a, 'pi> Parser<'a, 'pi> {
     /// which is between the declarations of the internal subset, references
     /// the external parameter entity `name`. The parse reports it as an
     /// [`XmlParseError::ExternalEntity`](crate::xml::XmlParseError::ExternalEntity).
-    fn check_parameter_references(&self, text: &str, span: &Range<usize>) -> Result<(), XmlError> {
+    fn check_parameter_references(&self, text: &str, span: &Range<usize>) -> Parsed<()> {
         for rest in text.split('%').skip(1) {
             if let Some((name, _)) = rest.split_once(';')
                 && let Some(Some(_)) = self.parameter_entities.get(name)
             {
-                return Err(XmlError::UnknownEntity {
-                    start: XmlPos::at(self.root_input, span.start),
-                    end: XmlPos::at(self.root_input, span.end),
-                    name: weavon_ast::join_text!("%", name).into_text(),
-                });
+                return Err(self.unknown_entity(span, &weavon_ast::join_text!("%", name)));
             }
         }
         Ok(())
@@ -140,15 +136,14 @@ impl<'a, 'pi> Parser<'a, 'pi> {
     /// Binds `name` to an internal value or to the system identifier of an
     /// external declaration. XML 1.0 section 4.2 binds the first declaration
     /// of a name.
-    fn declare(&mut self, name: &str, value: &str, external: bool) -> Result<(), XmlError> {
+    fn declare(&mut self, name: &str, value: &str, external: bool) -> Parsed<()> {
         if self.entities.contains_key(name) || self.external_system_ids.contains_key(name) {
             return Ok(());
         }
         if self.entities.len() + self.external_system_ids.len() >= self.limits.max_entities {
-            return Err(XmlError::EntityBudget);
+            return Err(XmlError::EntityBudget.into());
         }
-        self.dom
-            .charge_nodes(1, ENTITY_BYTES + name.len().saturating_add(value.len()))?;
+        self.charge(1, ENTITY_BYTES + name.len().saturating_add(value.len()))?;
         let table = if external {
             &mut self.external_system_ids
         } else {

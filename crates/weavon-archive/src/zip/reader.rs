@@ -41,6 +41,17 @@ pub struct Archive<'a> {
     inflater: Option<Inflater>,
 }
 
+/// Maps the name of each addressable entry to its first place.
+fn name_index<'a>(entries: &[Entry<'a>]) -> HashMap<&'a str, usize> {
+    let mut index = HashMap::with_capacity(entries.len());
+    for (idx, entry) in entries.iter().enumerate() {
+        if let Some(name) = entry.name {
+            index.entry(name).or_insert(idx);
+        }
+    }
+    index
+}
+
 impl<'a> Archive<'a> {
     /// Opens a ZIP archive from `bytes`, validating input size, entry count,
     /// duplicate entry names, encryption, and UTF-8 addressability.
@@ -81,18 +92,12 @@ impl<'a> Archive<'a> {
         let mut inflater = None;
         if !mode.is_native() {
             let (entries, eocd) = sequential::entries(bytes, &limits, &mut inflater)?;
-            let mut index = HashMap::with_capacity(entries.len());
-            for (idx, entry) in entries.iter().enumerate() {
-                if let Some(name) = entry.name {
-                    index.entry(name).or_insert(idx);
-                }
-            }
             return Ok(Self {
                 bytes,
                 budget: Budget::new(limits),
                 layout: Layout::Sequential,
+                index: name_index(&entries),
                 entries,
-                index,
                 eocd,
                 inflater,
             });
@@ -155,17 +160,12 @@ impl<'a> Archive<'a> {
             return Err(corrupt(&name, "encrypted entries are not supported").into());
         }
         set_entry_ends(&mut entries, start);
-        let index = entries
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, entry)| Some((entry.name?, idx)))
-            .collect();
         Ok(Self {
             bytes,
             budget: Budget::new(limits),
             layout: Layout::Directory,
+            index: name_index(&entries),
             entries,
-            index,
             eocd,
             inflater,
         })
