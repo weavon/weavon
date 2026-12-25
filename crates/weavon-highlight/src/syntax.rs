@@ -791,11 +791,19 @@ impl KeywordBudget {
             read: MAX_TOTAL_DEFINITION_BYTES,
         }
     }
+
+    pub(crate) fn from_parts(words: usize, read: usize) -> Self {
+        Self { words, read }
+    }
+
+    pub(crate) fn into_parts(self) -> (usize, usize) {
+        (self.words, self.read)
+    }
 }
 
 /// The largest byte length of resolved keyword strings (32 MiB). It stops
 /// byte amplification when many lists include a list with huge words.
-const MAX_RESOLVED_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_RESOLVED_BYTES: usize = 32 * 1024 * 1024;
 
 /// What a word costs in addition to its text: the length of its tags.
 const WORD_COST: usize = "<item></item>".len();

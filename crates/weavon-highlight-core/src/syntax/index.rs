@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use super::{
     CharSet, Context, KW_GROUP_PROMOTE_HITS, Rule, WordSet, first_bit, length_bit, word_hash,
@@ -270,6 +270,9 @@ pub struct LazySyntax {
     pub list_raws: Box<[&'static str]>,
     pub list_flags: Box<[u8]>,
     pub list_cache: Box<[LazyListCache]>,
+    /// Shared per-syntax `(word_budget, resolved_bytes, read_bytes)` remaining
+    /// across fallback keyword resolutions.
+    pub list_budget: Mutex<(usize, usize, usize)>,
     pub contexts: Option<LazyContexts>,
 }
 
@@ -285,12 +288,18 @@ impl Clone for LazySyntax {
         let list_cache = (0..self.list_names.len())
             .map(|_| LazyListCache::new())
             .collect();
+        let budget = self
+            .list_budget
+            .lock()
+            .map(|guard| *guard)
+            .unwrap_or((0, 0, 0));
         Self {
             delims: self.delims.clone(),
             list_names: self.list_names.clone(),
             list_raws: self.list_raws.clone(),
             list_flags: self.list_flags.clone(),
             list_cache,
+            list_budget: Mutex::new(budget),
             contexts: self.contexts.clone(),
         }
     }

@@ -164,9 +164,41 @@ pub(crate) fn decode_lazy<'a>(
             list_raws: list_raws.into_boxed_slice(),
             list_flags: list_flags.into_boxed_slice(),
             list_cache,
+            list_budget: std::sync::Mutex::new((
+                crate::syntax::MAX_RESOLVED_WORDS,
+                crate::syntax::MAX_RESOLVED_BYTES,
+                crate::registry::MAX_TOTAL_DEFINITION_BYTES,
+            )),
             contexts: lazy_contexts,
         })),
     })
+}
+
+pub(crate) fn find_packed_list(
+    [mut words, mut text, mut code, _, _]: [&'static str; STREAMS],
+    target: &str,
+) -> Option<&'static str> {
+    let header_flags = take_number(&mut code)?;
+    if header_flags & 1 != 0 {
+        take_text(&mut text)?;
+        take_text(&mut text)?;
+        take_text(&mut text)?;
+    }
+    take_text(&mut text)?;
+    take_text(&mut text)?;
+    let list_count = take_number(&mut code)?;
+    if list_count > words.len() {
+        return None;
+    }
+    for _ in 0..list_count {
+        let name = take_text(&mut text)?;
+        let _flags = take_number(&mut code)?;
+        let raw = take_text(&mut words)?;
+        if name == target {
+            return Some(raw);
+        }
+    }
+    None
 }
 
 #[inline(never)]

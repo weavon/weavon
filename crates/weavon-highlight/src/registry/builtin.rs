@@ -144,6 +144,10 @@ pub(super) fn parse_builtin_lazy(meta: &BuiltinMeta) -> Option<Syntax> {
     )
 }
 
+pub(super) fn builtin_list_raw(meta: &BuiltinMeta, list: &str) -> Option<&'static str> {
+    clean::find_packed_list(streams(group_text(meta.group), meta.position)?, list)
+}
+
 pub(super) fn cross_include_mask(syntax: &str, context: &str) -> Option<(u128, bool)> {
     let syn_idx = u8::try_from(
         builtins()

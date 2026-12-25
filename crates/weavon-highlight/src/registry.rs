@@ -338,16 +338,32 @@ impl Registry {
     }
 
     fn resolve_builtin(&self, idx: usize) -> Option<&Syntax> {
+        let mut inflight = [0u64; 4];
+        self.resolve_builtin_guarded(idx, &mut inflight)
+    }
+
+    fn resolve_builtin_guarded(&self, idx: usize, inflight: &mut [u64; 4]) -> Option<&Syntax> {
         let slots = self.builtin.as_ref()?.as_slice();
         let slot = slots.get(idx)?;
         if let Some(cached) = slot.get() {
             return cached.as_deref();
+        }
+        let word = idx / 64;
+        let bit = 1u64 << (idx % 64);
+        if let Some(entry) = inflight.get(word)
+            && (*entry & bit) != 0
+        {
+            return None;
+        }
+        if let Some(entry) = inflight.get_mut(word) {
+            *entry |= bit;
         }
         let meta = builtins().get(idx)?;
         let resolved = parse_builtin_lazy(meta).map(|mut syntax| {
             if let Some(lazy) = syntax.lazy.as_deref()
                 && lazy.contexts.is_none()
             {
+                let mut shared = (MAX_RESOLVED_WORDS, KeywordBudget::new());
                 for context in syntax.contexts.values_mut() {
                     for rule in &mut context.rules {
                         let syntax::Matcher::Keyword(attr, list) = &mut rule.matcher else {
@@ -363,6 +379,8 @@ impl Registry {
                                 list_idx,
                                 attr.case_sensitive,
                                 0,
+                                Some(&mut shared),
+                                inflight,
                             )
                         {
                             *list = syntax::KeywordList::Resolved(words);
@@ -372,6 +390,9 @@ impl Registry {
             }
             Box::new(syntax)
         });
+        if let Some(entry) = inflight.get_mut(word) {
+            *entry &= !bit;
+        }
         let _ = slot.set(resolved);
         slot.get()?.as_deref()
     }
@@ -408,15 +429,25 @@ impl Registry {
         if let Some(cached) = slot.get() {
             return cached.as_deref();
         }
+        let mut inflight = [0u64; 4];
+        if let Ok(syn_idx) = builtins().binary_search_by_key(&syntax.name.as_str(), |m| m.name())
+            && let Some(entry) = inflight.get_mut(syn_idx / 64)
+        {
+            *entry |= 1u64 << (syn_idx % 64);
+        }
         let decoded =
             clean::decode_lazy_context(&syntax.name, lazy, lazy_ctxs, idx, &mut |list_idx, cs| {
-                self.resolve_lazy_list(&syntax.name, lazy, list_idx, cs, 0)
+                self.resolve_lazy_list(&syntax.name, lazy, list_idx, cs, 0, None, &mut inflight)
             })
             .map(Box::new);
         let _ = slot.set(decoded);
         slot.get()?.as_deref()
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "passes recursion depth, per-syntax budget, and active built-in cycle guard"
+    )]
     fn resolve_lazy_list(
         &self,
         syntax_name: &str,
@@ -424,6 +455,8 @@ impl Registry {
         list_idx: usize,
         case_sensitive: bool,
         depth: usize,
+        mut shared_budget: Option<&mut (usize, KeywordBudget)>,
+        inflight: &mut [u64; 4],
     ) -> Option<Arc<WordSet>> {
         let slot = lazy.list_cache.get(list_idx)?.slot(case_sensitive);
         if let Some(cached) = slot.get() {
@@ -451,20 +484,28 @@ impl Registry {
                             other_idx,
                             case_sensitive,
                             depth + 1,
+                            shared_budget.as_deref_mut(),
+                            inflight,
                         )
                     })
-            } else if !self.overlays.contains_key(target_syn) {
-                self.get(target_syn).and_then(|other| {
-                    let other_lazy = other.lazy.as_deref()?;
-                    let other_idx = other_lazy.find_list(target_list)?;
-                    self.resolve_lazy_list(
-                        target_syn,
-                        other_lazy,
-                        other_idx,
-                        case_sensitive,
-                        depth + 1,
-                    )
-                })
+            } else if self.overlays.is_empty()
+                && let Ok(other_syn_idx) =
+                    builtins().binary_search_by_key(&target_syn, |m| m.name())
+            {
+                self.resolve_builtin_guarded(other_syn_idx, inflight)
+                    .and_then(|other| {
+                        let other_lazy = other.lazy.as_deref()?;
+                        let other_idx = other_lazy.find_list(target_list)?;
+                        self.resolve_lazy_list(
+                            target_syn,
+                            other_lazy,
+                            other_idx,
+                            case_sensitive,
+                            depth + 1,
+                            None,
+                            inflight,
+                        )
+                    })
             } else {
                 None
             }
@@ -472,24 +513,43 @@ impl Registry {
             shared
         } else {
             let list_name = *lazy.list_names.get(list_idx)?;
-            let mut word_budget = MAX_RESOLVED_WORDS;
-            let mut budget = KeywordBudget::new();
-            syntax::build_resolved_word_set(
-                syntax_name,
-                list_name,
-                &|syn, lst| {
-                    if syn == syntax_name {
-                        lazy.find_list(lst)
-                            .and_then(|i| lazy.list_raws.get(i).copied())
-                            .map(ListSource::Packed)
-                    } else {
-                        self.list_source(syn, lst)
-                    }
-                },
-                case_sensitive,
-                &mut word_budget,
-                &mut budget,
-            )
+            let lookup = |syn: &str, lst: &str| {
+                if syn == syntax_name {
+                    lazy.find_list(lst)
+                        .and_then(|i| lazy.list_raws.get(i).copied())
+                        .map(ListSource::Packed)
+                } else {
+                    self.list_source(syn, lst)
+                }
+            };
+            if let Some((word_budget, budget)) = shared_budget {
+                syntax::build_resolved_word_set(
+                    syntax_name,
+                    list_name,
+                    &lookup,
+                    case_sensitive,
+                    word_budget,
+                    budget,
+                )
+            } else {
+                let mut guard = lazy
+                    .list_budget
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let (mut word_budget, words_bytes, read_bytes) = *guard;
+                let mut budget = KeywordBudget::from_parts(words_bytes, read_bytes);
+                let set = syntax::build_resolved_word_set(
+                    syntax_name,
+                    list_name,
+                    &lookup,
+                    case_sensitive,
+                    &mut word_budget,
+                    &mut budget,
+                );
+                let (words_bytes, read_bytes) = budget.into_parts();
+                *guard = (word_budget, words_bytes, read_bytes);
+                set
+            }
         };
         let _ = slot.set(resolved);
         slot.get().map(Arc::clone)
@@ -503,20 +563,25 @@ impl Registry {
                 .get(list)
                 .map(|v| ListSource::Items(v.as_slice()));
         }
-        if self.builtin.is_some()
+        if let Some(slots) = self.builtin.as_ref().map(BuiltinSlots::as_slice)
             && let Ok(idx) = builtins().binary_search_by_key(&name, |m| m.name())
         {
-            let syntax = self.resolve_builtin(idx)?;
-            if let Some(lazy) = syntax.lazy.as_deref() {
-                return lazy
-                    .find_list(list)
-                    .and_then(|i| lazy.list_raws.get(i).copied())
-                    .map(ListSource::Packed);
+            if let Some(Some(syntax)) = slots.get(idx).and_then(OnceLock::get) {
+                if let Some(lazy) = syntax.lazy.as_deref() {
+                    return lazy
+                        .find_list(list)
+                        .and_then(|i| lazy.list_raws.get(i).copied())
+                        .map(ListSource::Packed);
+                }
+                return syntax
+                    .lists
+                    .get(list)
+                    .map(|v| ListSource::Items(v.as_slice()));
             }
-            return syntax
-                .lists
-                .get(list)
-                .map(|v| ListSource::Items(v.as_slice()));
+            return builtins()
+                .get(idx)
+                .and_then(|meta| builtin::builtin_list_raw(meta, list))
+                .map(ListSource::Packed);
         }
         None
     }
@@ -1192,6 +1257,103 @@ mod tests {
         assert_ne!(
             kind_of(embedded, "sass", code, "probe"),
             Some(TokenType::Keyword)
+        );
+    }
+
+    #[test]
+    fn cyclic_overlay_keyword_includes_terminate() {
+        const SCSS: &str = r##"<language name="SCSS" extensions="*.zz"><highlighting><list name="properties"><item>foo</item><include>unixcommands##Zsh</include></list><contexts><context name="N" attribute="N"><keyword String="properties" attribute="N" context="#stay"/></context></contexts><itemDatas><itemData name="N" defStyleNum="dsKeyword"/></itemDatas></highlighting></language>"##;
+        const BASH: &str = r##"<language name="Bash" extensions="*.zz"><highlighting><list name="unixcommands"><item>foo</item><include>properties##SASS</include></list><contexts><context name="N" attribute="N"><keyword String="unixcommands" attribute="N" context="#stay"/></context></contexts><itemDatas><itemData name="N" defStyleNum="dsKeyword"/></itemDatas></highlighting></language>"##;
+        let mut custom = Registry::embedded().clone();
+        assert_eq!(
+            custom.add_definitions([("scss.xml", SCSS.as_bytes()), ("bash.xml", BASH.as_bytes()),]),
+            Ok(())
+        );
+        assert_eq!(
+            kind_of(&custom, "sass", "a\n  foo: bar\n", "foo"),
+            Some(TokenType::Keyword)
+        );
+        assert_eq!(
+            kind_of(Registry::embedded(), "zsh", "foo bar", "foo"),
+            Some(TokenType::Extension)
+        );
+        assert_eq!(
+            kind_of(&custom, "zsh", "foo bar", "foo"),
+            Some(TokenType::Function)
+        );
+    }
+
+    #[test]
+    fn custom_cpp_overlay_preserves_iso_cpp_keywords() {
+        const CPP: &str = r###"<?xml version="1.0" encoding="UTF-8"?>
+<language name="C++" section="Sources" extensions="*.cpp;*.h" casesensitive="1"><highlighting>
+<list name="MyQt"><item>QString</item><item>Q_OBJECT</item></list>
+<contexts><context name="Main" attribute="Normal Text" lineEndContext="#stay">
+<keyword attribute="Qt" context="#stay" String="MyQt"/>
+<IncludeRules context="##ISO C++"/></context></contexts>
+<itemDatas><itemData name="Normal Text" defStyleNum="dsNormal"/><itemData name="Qt" defStyleNum="dsExtension"/></itemDatas></highlighting></language>"###;
+        let mut custom = Registry::embedded().clone();
+        assert_eq!(custom.add_definition("cpp.xml", CPP), Ok(()));
+        let code = "int main() { return QString; }";
+        assert_eq!(
+            kind_of(&custom, "cpp", code, "int"),
+            Some(TokenType::DataType)
+        );
+        assert_eq!(
+            kind_of(&custom, "cpp", code, "return"),
+            Some(TokenType::ControlFlow)
+        );
+        assert_eq!(
+            kind_of(&custom, "cpp", code, "QString"),
+            Some(TokenType::Extension)
+        );
+    }
+
+    #[test]
+    fn builtin_keyword_lists_share_one_budget_per_syntax() {
+        let big = "w".repeat(4 * 1024 * 1024);
+        let list_names = [
+            "properties",
+            "sub-properties",
+            "special values",
+            "value keywords",
+            "values",
+            "colors",
+            "functions",
+            "media types",
+            "media features",
+            "pseudo-elements",
+            "pseudo-classes",
+            "@page pseudo-classes",
+            "at-rules",
+            "media operators",
+            "operators",
+            "annotations",
+        ];
+        let includes: String = list_names
+            .iter()
+            .map(|name| format!("<list name=\"{name}\"><include>big##SCSS</include></list>"))
+            .collect();
+        let scss = format!(
+            r#"<language name="SCSS" extensions="*.zz"><highlighting><list name="big"><item>{big}</item></list>{includes}<contexts><context name="N" attribute="N"/></contexts><itemDatas><itemData name="N" defStyleNum="dsKeyword"/></itemDatas></highlighting></language>"#
+        );
+        let mut custom = Registry::embedded().clone();
+        assert_eq!(custom.add_definition("scss.xml", &scss), Ok(()));
+        let sass = custom.get("SASS").expect("SASS resolves");
+        let populated = custom
+            .all_contexts(sass)
+            .into_iter()
+            .flat_map(|ctx| &ctx.rules)
+            .filter(|rule| match &rule.matcher {
+                syntax::Matcher::Keyword(_, syntax::KeywordList::Resolved(words)) => {
+                    words.contains(&big)
+                }
+                _ => false,
+            })
+            .count();
+        assert!(
+            populated <= 8,
+            "SASS resolved {populated} copies of a 4 MiB word, exceeding the 32 MiB per-syntax budget"
         );
     }
 
