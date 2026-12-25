@@ -75,6 +75,7 @@ The host gives each run a fuel limit, and it stops a run that uses all of its fu
 
 - `Input::scale` changes a budget that fits the restricted limit to the fuel at the start of the run. A run with more fuel can thus read a larger file. A run in `weavon --sandbox` keeps the budget for the restricted limit.
 - `check_fuel` in `weavon-plugin-kit/src/work.rs` asks for the fuel that is left before a large step. When the fuel is not sufficient, the plugin ends with the failure `Limit`.
+- A plugin that has less than 300,000 fuel at its start ends with `Limit` before it reads the input.
 
 A plugin can only read the fuel. It cannot get more fuel than the limit of the host. When the host answers 0 or a negative number, the plugin uses the budget for the restricted limit. A Weavon that does not have the import refuses the module before the run, because each import of a WebAssembly module is necessary.
 

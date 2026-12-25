@@ -192,27 +192,29 @@ The host stops a plugin that uses more fuel than its limit, and the result is `P
 
 | Content | Fuel | `weavon --sandbox`, 25 million | `weavon`, 500 million |
 | --- | --- | --- | --- |
-| Concordance document with 8 fields | approximately 38,000 | 600 | 13,000 |
-| Concordance document with 20 fields | approximately 110,000 | 200 | 4,500 |
-| Opticon page image | approximately 19,000 | 1,150 | 26,000 |
-| EDRM document with 3 tags and 2 files | approximately 175,000 | 130 | 2,800 |
-| PREMIS event with an outcome and no detail | approximately 53,000 | 430 | 8,300 |
-| METS file with a page | approximately 57,000 | 400 | 8,600 |
-| Audit trail event | approximately 34,000 | 680 | 14,000 |
-| File of a bag with one manifest, without the digest | approximately 40,000 | 600 | 11,800 |
+| Concordance document with 8 fields | approximately 40,000 | 590 | 12,900 |
+| Concordance document with 20 fields | approximately 120,000 | 195 | 4,300 |
+| Opticon page image | approximately 21,000 | 1,100 | 25,000 |
+| EDRM document with 3 tags and 2 files | approximately 220,000 | 105 | 2,300 |
+| PREMIS event with an outcome and no detail | approximately 64,000 | 370 | 8,000 |
+| METS file with a page | approximately 75,000 | 310 | 6,900 |
+| Audit trail event | approximately 36,000 | 650 | 14,000 |
+| File of a bag with one manifest, without the digest | approximately 41,000 | 590 | 11,700 |
 | File of a bag with approximately 2,000 letters and a SHA-256 digest | approximately 305,000 | 65 | 1,300 |
 | C2PA manifest with its signature and no assertion | approximately 110,000 | 190 | 1,100 |
 | C2PA assertion that the claim does not name | approximately 19,000 | 650 | 11,000 |
 | One byte of a SHA-512 or SHA-384 digest | approximately 85 | 215,000 | 4,100,000 |
 | One byte of a SHA-256 digest | approximately 130 | 150,000 | 3,000,000 |
 | One byte of text in a tar archive with gzip compression, before the compression | approximately 16 | 1,300,000 | 4,100,000 |
-| One byte of a PDF file, to find the manifest store | approximately 2 | 10,000,000 | 180,000,000 |
+| One byte of a PDF file, to find the manifest store | approximately 2 | 9,000,000 | 180,000,000 |
 
 Each number is the largest input that converts, and all its parts have the same simple content. The number for a digest is the length of one file of a bag whose digests have all their checks. A tar archive with gzip compression also has the cap `MAX_TAR_IN_MEMORY_BYTES`.
 
 The plugin reads the fuel limit of the host at the start of the run, and the budget of the run (`Budget::plugin` in `src/digest.rs`) scales with this limit. A digest that does not fit in the budget, or in the fuel that is left, gets the result `not checked`.
 
 The steps of a bag that give no output also use the budget. Examples are a folder, a line that a manifest repeats, and the decompression of a tar archive. The run ends with `Limit` when a step does not fit. The plugin also asks the host for the fuel that is left before it reads a file, a record, or an XML document, and before it writes a row. So a file that is too large ends with `Limit`.
+
+The plugin counts the fuel of an XML document before the parse, from its tags, attributes, and namespace declarations. The parser compares a prefix with all prefixes of the document, so a file with thousands of different prefixes can end with `Limit`.
 
 A file with Content Credentials has a different budget (`Budget::credentials`). It has the measured fuel of each box, value, key, certificate, manifest, assertion, and result. The run ends with `Limit` when these steps do not fit. The digest of a short assertion has priority over the digest of a picture.
 

@@ -123,15 +123,15 @@ These caps do not end the run. An equation with more groups in each other than `
 
 ## Fuel and memory
 
-The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. A plugin that uses more memory than its limit gives `PluginError::MemoryLimit`. With `PluginLimits::restricted()`, a large stream can need more memory than the limit before it passes `MAX_STREAM_BYTES`. The result is then `Limit`.
+The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. A plugin that uses more memory than its limit gives `PluginError::MemoryLimit`. With `PluginLimits::restricted()`, a large stream can need more memory than the limit before it passes `MAX_STREAM_BYTES`. The result is then `Limit`. A Hangul document with too many paragraphs in one list, table, or note for the memory also ends with `Limit`.
 
-The plugin reads the fuel limit of the host at the start of the run. The steps that can give no text have a budget that scales with this limit (`Work` in `weavon-plugin-kit/src/work.rs`). Examples of these steps are a stream, a record, an entry of a ZIP archive, a block of compressed data, and the decryption of a distribution document. Each step takes its measured fuel from the budget. The plugin also asks the host for the fuel that is left before it writes a block. A file that needs more fuel ends with `Limit`.
+The plugin reads the fuel limit of the host at the start of the run. The steps that can give no text have a budget that scales with this limit (`Work` in `weavon-plugin-kit/src/work.rs`). Examples of these steps are a stream, a record, an entry of a ZIP archive, a block of compressed data, and the decryption of a distribution document. Each step takes its measured fuel from the budget. The plugin also asks the host for the fuel that is left before it makes the next part of a paragraph, and before it writes a block. A file that needs more fuel ends with `Limit`.
 
 | Content | Fuel | `weavon --sandbox`, 25 million | `weavon`, 500 million |
 | --- | --- | --- | --- |
-| One word of a Hangul document with simple paragraphs | approximately 1,100 | 21,000 words | 440,000 words |
-| One word of an Ichitaro document with simple paragraphs | approximately 1,450 | 16,000 words | 320,000 words |
-| One cell of a Hangul table with one short word | approximately 6,200 | 3,700 cells | 32,000 cells |
+| One word of a Hangul document with simple paragraphs | approximately 1,100 | 20,700 words | 425,000 words |
+| One word of an Ichitaro document with simple paragraphs | approximately 1,500 | 15,700 words | 319,000 words |
+| One cell of a Hangul table with one short word | approximately 6,400 | 3,500 cells | 32,000 cells |
 | One byte of the compressed text of a distribution document | approximately 180 | 90,000 | 1,800,000 |
 | One OFD page with 40 lines of 20 characters | approximately 1.5 million | 15 pages | 320 pages |
 
