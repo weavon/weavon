@@ -397,8 +397,8 @@ impl Collator {
         }
     }
 
-    /// `sortKey`: the weights of the four levels, with a zero between levels.
-    pub fn sort_key(&self, text: &str) -> Vec<u16> {
+    /// The code points that give the weights of a text.
+    pub(crate) fn code_points(&self, text: &str) -> Vec<u32> {
         let mut cps = if self.normalize {
             nfd(text)
         } else {
@@ -407,12 +407,27 @@ impl Collator {
         if self.ignores_kana {
             remove_kana(&mut cps);
         }
+        cps
+    }
+
+    /// The last part of the root table that a text needs.
+    pub(crate) fn part(&self, cps: &[u32]) -> usize {
         // The parts of a text that is not normalized can be in a later part.
-        let part = if self.normalize {
+        if self.normalize {
             cps.iter().map(|&cp| implicit::part(cp)).max().unwrap_or(0)
         } else {
             implicit::PARTS - 1
-        };
+        }
+    }
+
+    /// `sortKey`: the weights of the four levels, with a zero between levels.
+    pub fn sort_key(&self, text: &str) -> Vec<u16> {
+        let cps = self.code_points(text);
+        self.key(self.part(&cps), cps)
+    }
+
+    /// The sort key of a text that needs the parts up to `part` or fewer.
+    pub(crate) fn key(&self, part: usize, cps: Vec<u32>) -> Vec<u16> {
         let mut elements = table(self.tailoring, part).collation_elements(cps);
         if self.ignores_kana {
             for element in elements.iter_mut().filter(|e| e.l3 == WIDE) {

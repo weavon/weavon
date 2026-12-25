@@ -19,7 +19,7 @@ use crate::eval::{self, DisambiguationData, EvalError, ItemContext};
 use crate::item_cache::ItemCache;
 use crate::output::{self, Output, RenderOptions, Tag};
 use crate::reference::{self, Reference, Val};
-use crate::sort::{self, SortKeyValue};
+use crate::sort::{self, SortKeyValue, SortWords};
 use crate::types::{
     Formatting, ItemType, Layout, Locale, NameOptions, Position, SortDirection, SortKey, Style,
 };
@@ -248,10 +248,12 @@ fn evaluate_with_budget(input: Input, budget: eval::EvalBudget) -> Result<Evalua
 
     let mut bib_sort_keys = SortKeys::default();
     if let Some(layout) = &style.bibliography {
+        let mut words = Vec::with_capacity(ref_count + 1);
         for r in 0..ref_count {
-            bib_sort_keys.0.push(engine.sort_keys(layout, Some(r))?);
+            words.push(engine.sort_words(layout, Some(r))?);
         }
-        bib_sort_keys.0.push(Vec::new());
+        words.push(Vec::new());
+        bib_sort_keys.0 = sort::collate(&engine.collator, words);
         if !layout.sort_keys.is_empty() {
             order = (0..ref_count).collect();
             order.sort_cold_by(|&x, &y| bib_sort_keys.compare(Some(x), Some(y)));
@@ -267,19 +269,19 @@ fn evaluate_with_budget(input: Input, budget: eval::EvalBudget) -> Result<Evalua
     }
 
     // The keys of an unknown item come last.
-    let mut cite_sort_keys = SortKeys::default();
+    let mut words = Vec::with_capacity(ref_count + 1);
     for r in 0..ref_count {
         let is_cited = first_cite(&r) != Some(usize::MAX);
-        cite_sort_keys.0.push(if is_cited {
-            engine.sort_keys(&style.citation, Some(r))?
+        words.push(if is_cited {
+            engine.sort_words(&style.citation, Some(r))?
         } else {
             Vec::new()
         });
     }
     if has_missing_cite {
-        let keys = engine.sort_keys(&style.citation, None)?;
-        cite_sort_keys.0.push(keys);
+        words.push(engine.sort_words(&style.citation, None)?);
     }
+    let cite_sort_keys = SortKeys(sort::collate(&engine.collator, words));
     let sorted: Vec<Citation> = citations
         .iter()
         .map(|citation| sort_citation_items(citation, &engine.index, &cite_sort_keys))
@@ -434,25 +436,25 @@ impl<'a> Engine<'a> {
 
     /// `evalSortKeys`: the keys of a layout for one item, with the name
     /// options of the layout alone.
-    fn sort_keys(
+    fn sort_words(
         &mut self,
         layout: &Layout,
         reference: Option<usize>,
-    ) -> Result<Vec<SortKeyValue>, EvalError> {
+    ) -> Result<Vec<SortWords>, EvalError> {
         let mut out = Vec::with_capacity(layout.sort_keys.len());
         for key in &layout.sort_keys {
-            out.push(self.sort_key(layout, key, reference)?);
+            out.push(self.sort_key_words(layout, key, reference)?);
         }
         Ok(out)
     }
 
     /// `evalSortKey`.
-    fn sort_key(
+    fn sort_key_words(
         &mut self,
         layout: &Layout,
         key: &SortKey,
         reference: Option<usize>,
-    ) -> Result<SortKeyValue, EvalError> {
+    ) -> Result<SortWords, EvalError> {
         let reference = reference.and_then(|r| Some((self.refs.get(r)?, self.disamb.get(r))));
         let (direction, words) = match key {
             SortKey::Macro(direction, name_format, name) => {
@@ -465,7 +467,10 @@ impl<'a> Engine<'a> {
                     }
                 };
                 let Some((reference, disamb)) = reference else {
-                    return Ok(SortKeyValue::new(&self.collator, *direction, None));
+                    return Ok(SortWords {
+                        direction: *direction,
+                        words: None,
+                    });
                 };
                 let context = ItemContext {
                     style: self.style,
@@ -519,7 +524,11 @@ impl<'a> Engine<'a> {
                 (*direction, words)
             }
         };
-        Ok(SortKeyValue::new(&self.collator, direction, words))
+        let code_points = |word: String| self.collator.code_points(&word);
+        Ok(SortWords {
+            direction,
+            words: words.map(|words| words.into_iter().map(code_points).collect()),
+        })
     }
 
     /// `getPosition` outside the bibliography.
