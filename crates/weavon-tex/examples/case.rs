@@ -11,7 +11,7 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 use weavon_core::{Host, NativeHost, PureHost, Timestamp};
-use weavon_tex::{Config, Encoding, Engine, FormatError, Graphic, Item, Page};
+use weavon_tex::{Config, Encoding, Engine, FormatError, Graphic, Halt, Item, Page};
 
 struct FolderHost(PathBuf);
 
@@ -21,7 +21,14 @@ impl Host for FolderHost {
         path: &str,
         max_bytes: Option<usize>,
     ) -> std::io::Result<Vec<u8>> {
-        let path = self.0.join(path);
+        let mut path = self.0.join(path);
+        // The cases of the PDF mode use the fonts of the other cases.
+        if path.extension() == Some("tfm".as_ref()) {
+            path = self
+                .0
+                .with_file_name("cases")
+                .join(path.file_name().unwrap_or_default());
+        }
         NativeHost.read_regular_file(&path.to_string_lossy(), max_bytes)
     }
 
@@ -101,27 +108,46 @@ fn config() -> Config {
     }
 }
 
+fn page_texts(engine: &mut Engine) -> Result<String, Halt> {
+    let mut pages = String::new();
+    while let Some(page) = engine.next_page()? {
+        pages.push_str(&page_text(engine, &page));
+    }
+    Ok(pages)
+}
+
 pub(crate) fn result_of(folder: &Path, name: &str) -> Result<String, FormatError> {
+    result_with(folder, name, page_texts)
+}
+
+/// Runs a case with a function that writes its pages.
+pub(crate) fn result_with(
+    folder: &Path,
+    name: &str,
+    pages: impl Fn(&mut Engine) -> Result<String, Halt>,
+) -> Result<String, FormatError> {
     let mut host = FolderHost(folder.to_owned());
     let mut engine = Engine::new(&mut host, config())?;
     let Ok(text) = std::fs::read(folder.join(format!("{name}.ini"))) else {
-        return run(&mut engine, folder, name);
+        return run(&mut engine, folder, name, pages);
     };
     engine.start_job(name, &text)?;
     engine.run_text()?;
     let format = engine.save_format()?;
     let mut host = FolderHost(folder.to_owned());
     let mut engine = Engine::load_format(&mut host, config(), &format)?;
-    run(&mut engine, folder, name)
+    run(&mut engine, folder, name, pages)
 }
 
-fn run(engine: &mut Engine, folder: &Path, name: &str) -> Result<String, FormatError> {
+fn run(
+    engine: &mut Engine,
+    folder: &Path,
+    name: &str,
+    pages: impl Fn(&mut Engine) -> Result<String, Halt>,
+) -> Result<String, FormatError> {
     let text = std::fs::read(folder.join(format!("{name}.tex"))).unwrap_or_default();
     engine.start_job(name, &text)?;
-    let mut pages = String::new();
-    while let Some(page) = engine.next_page()? {
-        pages.push_str(&page_text(engine, &page));
-    }
+    let pages = pages(engine)?;
     let problems = engine.diagnostics().len();
     engine.finish()?;
     let mut result: String = engine

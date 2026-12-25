@@ -1,0 +1,12 @@
+\input setup.inc
+\shipout\hbox{A\pdfliteral{q 2 0 0 2 0 0 cm}B\pdfliteral{Q}C\pdfliteral direct{1 0 0 rg}D\pdfliteral page{0 0 5 5 re f}E\pdfliteral direct{0 0 6 6 re f}\vrule width 3pt height 4pt depth 1pt F\pdfliteral direct{0 0 7 7 re f}}
+\shipout\hbox{a\pdfliteral{0 0 m 10 5 l 3 w 0 1 0 RG S}\pdfliteral{0 0 1 1 k 0 0 m 1 2 3 4 5 6 c h 7 7 l B*}\kern5pt b\pdfliteral{0 0 9 9 re W n .5 g}c\vrule height 2pt width 1pt}
+\shipout\hbox{a\special{pdf:0 0 4 4 re f}b\special{pdf:direct:0 0 5 5 re f}\special{pdf:page:1 1 6 6 re f}c\special{PDF:direct:1 0 0 rg}d\special{other text}e}
+\count1=3 \setbox1\hbox{x\pdfliteral shipout{\number\count1 0 0 9 9 re f}y\special shipout{pdf:\number\count1 1 2 3 4 re f}\pdfliteral{\number\count1 0 0 9 9 re f}}
+\count1=7 \showbox1 \shipout\box1
+\shipout\hbox{a\pdfliteral{q 1 0 0 1 3 4 cm q .5 0 0 .5 0 0 cm 0 0 2 2 re f Q}b\kern 4pt\pdfliteral{0 0 2 2 re f Q}c\raise3pt\hbox{d}}
+\shipout\hbox{a\pdfliteral{/Name gs /Two sh}b}
+\shipout\hbox{x\pdfliteral{0 0 1 1 re f}\pdfliteral page{0 0 2 2 re f}\pdfliteral direct{0 0 3 3 re f}\kern2pt\pdfliteral page{0 0 4 4 re f}y\pdfliteral page{0 0 5 5 re f}\pdfliteral{0 0 6 6 re f}\kern5pt\pdfliteral page{0 0 7 7 re f}\special{pdf:page:0 0 8 8 re f}}
+\pdfpagewidth=0pt \pdfpageheight=0pt \hoffset=3pt \voffset=-4pt
+\shipout\vtop{\hbox{one page}\hrule\hbox{two}\vrule}
+\end

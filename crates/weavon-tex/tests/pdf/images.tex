@@ -1,0 +1,20 @@
+\input setup.inc
+\def\t#1{\immediate\pdfximage #1\setbox0\hbox{\pdfrefximage\pdflastximage}\say{\the\wd0,\the\ht0,\the\dp0 : \the\pdflastximagepages,\the\pdflastximagecolordepth : \pdfximagebbox\pdflastximage1 \pdfximagebbox\pdflastximage4 }}
+\t{{bitmap.png}}\t{{resolution.png}}\t{{photo.jpg}}\t{{pages.pdf}}\t{{inherited.pdf}}\t{{packed.pdf}}
+\t{width 60pt{bitmap.png}}\t{height 60pt{bitmap.png}}\t{depth 5pt{bitmap.png}}
+\t{height 60pt depth 5pt{bitmap.png}}\t{width 60pt depth 5pt{bitmap.png}}\t{width 60pt height 10pt depth 3pt{bitmap.png}}
+\t{width 1pt width 2pt{bitmap.png}}\t{width 0pt{bitmap.png}}\t{width -5pt{bitmap.png}}
+\t{width 61.7pt{photo.jpg}}\t{height 61.7pt{pages.pdf}}\t{width 61.7pt page 2{pages.pdf}}
+\t{page 2{pages.pdf}}\t{page 3{pages.pdf}}\t{page 2{inherited.pdf}}
+\t{mediabox{pages.pdf}}\t{cropbox{pages.pdf}}\t{bleedbox{pages.pdf}}\t{trimbox{pages.pdf}}\t{artbox{pages.pdf}}
+\pdfpagebox=1 \t{{pages.pdf}}\pdfpagebox=5 \t{{pages.pdf}}\pdfpagebox=0
+\pdfimageresolution=300 \t{{bitmap.png}}\t{{resolution.png}}\t{{photo.jpg}}
+\pdfimageresolution=0 \t{{bitmap.png}}\pdfpxdimen=1pt \t{{bitmap.png}}
+\pdfximage width 30pt height 20pt depth 4pt{bitmap.png}
+\setbox1\hbox{x\pdfrefximage\pdflastximage y}\showbox1
+\setbox2\vbox{\pdfrefximage\pdflastximage\hrule\pdfrefximage\pdflastximage}\showbox2
+\shipout\vbox{\box1\box2}
+\pdfximage page 2{pages.pdf}\count1=\pdflastximage
+\shipout\hbox{a\pdfliteral{1 0 0 rg}\vrule width 3pt height 4pt\pdfliteral direct{0 0 5 5 re f}\kern3pt\pdfliteral{0 1 0 rg}\pdfrefximage\count1\pdfliteral direct{0 0 6 6 re f}b\pdfsave\pdfsetmatrix{0 1 -1 0}\pdfrefximage\count1\kern-10.53937pt\pdfrestore}
+\noindent\pdfrefximage\count1 text after a picture that is on the first line of a paragraph\par\pdfrefximage\count1 \vfil\penalty-10000
+\end

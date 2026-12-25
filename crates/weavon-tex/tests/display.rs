@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use weavon_core::{Host, PureHost, Timestamp};
 use weavon_tex::{
-    Area, Border, Color, Config, Destination, DisplayItem, DisplayPage, Encoding, Engine, Graphic,
-    Halt, Limit, Limits, Link, Paper, Point, Scaled, Target,
+    Area, Border, BorderLine, Color, Config, Destination, DisplayItem, DisplayPage, Encoding,
+    Engine, Graphic, Halt, Limit, Limits, Link, Paper, Point, Scaled, Target, View,
 };
 
 #[path = "../examples/support/display.rs"]
@@ -229,6 +229,7 @@ fn a_link_of_hyperref_in_the_text_has_the_height_of_the_line() -> Tested<()> {
         border: Some(Border {
             width: 1.0,
             color: Color::Rgb([0.0, 1.0, 0.0]),
+            line: BorderLine::Solid,
         }),
     };
     assert_eq!(page.links, [expected]);
@@ -245,6 +246,7 @@ fn a_destination_of_hyperref_starts_at_the_first_corner() -> Tested<()> {
         let expected = Destination {
             name: "sec.1".into(),
             at: point(5.0, y),
+            view: View::Place { zoom: None },
         };
         assert_eq!(page.destinations, [expected]);
         assert_eq!(page.items, []);
@@ -309,8 +311,13 @@ fn a_transformation_moves_the_area_of_a_link() -> Tested<()> {
     let red = Border {
         width: 1.0,
         color: Color::Rgb([1.0, 0.0, 0.0]),
+        line: BorderLine::Solid,
     };
-    assert!(page.links.iter().all(|link| link.border == Some(red)));
+    assert!(
+        page.links
+            .iter()
+            .all(|link| link.border.as_ref() == Some(&red))
+    );
     Ok(())
 }
 

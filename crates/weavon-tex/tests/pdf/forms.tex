@@ -1,0 +1,22 @@
+\input setup.inc
+\setbox1\hbox{A\lower3pt\hbox{B}\pdfliteral page{0 0 9 9 re f}\write16{>>form \the\count1}\pdfliteral{2 0 0 2 0 0 cm}C}
+\pdfxform attr{/Foo 1} resources{/Bar << >>} 1 \count1=\pdflastxform \say{\the\wd1}
+\setbox2\hbox{x\pdfrefxform\count1 y\pdfrefxform\count1 z}
+\say{\the\wd2,\the\ht2,\the\dp2}
+\pdfxform2 \count2=\pdflastxform \say{\pdfxformname\count2}
+\setbox2\hbox{x\pdfrefxform\count2}\showbox2
+\shipout\hbox{C\pdfrefxform\count2 D\write16{>>page}}
+\say{after page}
+\setbox2\hbox{never\write16{>>never}}\pdfxform2
+\setbox2\vbox{\hbox{now}\hbox{and}\write16{>>now}\hrule}\immediate\pdfxform2 \count3=\pdflastxform
+\shipout\vbox{\hbox{a}\pdfrefxform\count3 \hbox{b\pdfsave\pdfsetmatrix{0 1 -1 0}\hbox to0pt{\pdfrefxform\count1\hskip0pt minus1fil}\pdfrestore c}}
+\pdfcolorstack0 push{1 0 0 rg}
+\setbox2\hbox{k\pdfcolorstack0 push{0 1 0 rg}l\pdfcolorstack0 pop m}\pdfxform2
+\shipout\hbox{a\pdfcolorstack0 push{0 0 1 rg}b\pdfrefxform\pdflastxform c\pdfrefxform\pdflastxform}
+\def\f{\setbox1\hbox{A\lower3pt\hbox{B}\pdfliteral page{0 0 1 1 re f}\pdfliteral direct{0 0 2 2 re f}C\pdfliteral direct{0 0 3 3 re f}\pdfliteral{0 0 4 4 re f}\kern 3pt\pdfliteral direct{0 0 5 5 re f}\vrule width 1pt height 1pt\pdfsavepos}}
+\pdfpageheight=0pt \shipout\hbox{x}\f\immediate\pdfxform1 \count2=\pdflastxform \say{\the\pdflastxpos,\the\pdflastypos}
+\pdfpageheight=200bp \f\pdfxform1 \count3=\pdflastxform
+\shipout\hbox{x\pdfrefxform\count2 y\pdfrefxform\count3}
+\setbox1\hbox{\pdfliteral page{0 0 1 1 re f}\pdfliteral direct{0 0 2 2 re f}\pdfliteral{0 0 3 3 re f}}\ht1=5pt \pdfxform1
+\shipout\hbox{x\pdfrefxform\pdflastxform}
+\end

@@ -107,7 +107,7 @@ fn run(engine: &mut Engine, program: &[u8]) -> Result<(), Halt> {
         let page = page?;
         check_graphics(page.items.iter().filter_map(|item| match item {
             DisplayItem::Graphic(graphic) => Some(graphic),
-            DisplayItem::Text(_) | DisplayItem::Special { .. } => None,
+            _ => None,
         }));
         for area in page.links.iter().flat_map(|link| &link.areas) {
             assert!(area.width.0 >= 0 && area.height.0 >= 0);

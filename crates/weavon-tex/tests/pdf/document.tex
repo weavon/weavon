@@ -1,0 +1,11 @@
+\input setup.inc
+\pdfinfo{/Title (A \string\(first\string\) title) /Author (One)}\pdfinfo{/Subject (Two)}
+\pdfcatalog{/PageMode /UseOutlines} openaction goto page 2 {/Fit}
+\pdfoutline goto name{foo} count 2 {One}\pdfoutline attr{/C [1 0 0]} goto name{bar} {Two}\pdfoutline user{<< /S /URI /URI (u) >>} count -1 {Three}\pdfoutline goto page 1 {/Fit} {Four} \pdfoutline goto name{foo} {\string\376\string\377\string\000F\string\000\string\351}
+\pdfpageattr{/Rotate 90}
+\shipout\hbox{a\pdfdest name{foo} xyz}
+\pdfpageattr{}\pdfpagewidth=0pt \pdfpageheight=100pt \hoffset=5pt
+\shipout\hbox{b\pdfdest name{bar} fith}
+\pdfpagewidth=200bp \pdfhorigin=0pt \pdfvorigin=1in \voffset=3pt
+\shipout\hbox{c\pdfsavepos}\say{\the\pdflastxpos,\the\pdflastypos}
+\end

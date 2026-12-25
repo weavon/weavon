@@ -7,6 +7,7 @@ use crate::node::{
     BoxKind, BoxNode, GlueKind, GlueSet, Glyph, KernKind, LeaderItem, LeaderKind, List, Margin,
     MathEdge, Node, RUNNING, Rule, Unset, Whatsit,
 };
+use crate::pdf::Late;
 use crate::primitives::IntParam;
 use crate::scaled::{Glue, Order, Scaled, write_scaled};
 use crate::text::LimitedText;
@@ -35,6 +36,11 @@ fn rule_size(size: Scaled) -> String {
     }
 }
 
+pub(crate) fn rule_sizes(rule: Rule) -> String {
+    let [height, depth, width] = [rule.height, rule.depth, rule.width].map(rule_size);
+    format!("({height}+{depth})x{width}")
+}
+
 fn component(size: Scaled, order: Order) -> String {
     let unit = match order {
         Order::Normal => "",
@@ -45,7 +51,7 @@ fn component(size: Scaled, order: Order) -> String {
     sized(size) + unit
 }
 
-fn glue_text(glue: Glue, unit: &str) -> String {
+pub(crate) fn glue_text(glue: Glue, unit: &str) -> String {
     let mut text = String::new();
     glue.write(&mut text, unit);
     text
@@ -128,7 +134,7 @@ impl Engine<'_> {
             }
             Node::Mark(mark) => self.show_tokens(shown, mark.text.tokens()),
             Node::Whatsit(whatsit) => match &**whatsit {
-                Whatsit::Special(text) | Whatsit::Write(_, text) => {
+                Whatsit::Special(Late { text, .. }) | Whatsit::Write(_, text) => {
                     self.show_tokens(shown, text.tokens())
                 }
                 _ => Ok(()),
@@ -212,9 +218,8 @@ impl Engine<'_> {
     }
 
     fn write_rule(&self, out: &mut LimitedText, rule: Rule) -> fmt::Result {
-        self.write_command(out, "rule(")?;
-        let [height, depth, width] = [rule.height, rule.depth, rule.width].map(rule_size);
-        write!(out, "{height}+{depth})x{width}")
+        self.write_command(out, "rule")?;
+        out.write_str(&rule_sizes(rule))
     }
 
     fn write_stream(&self, out: &mut LimitedText, name: &str, stream: i32) -> fmt::Result {
@@ -330,7 +335,10 @@ impl Engine<'_> {
             }
             Node::Adjust(_) => self.write_command(out, "vadjust"),
             Node::Whatsit(whatsit) => match &**whatsit {
-                Whatsit::Special(_) => self.write_command(out, "special"),
+                Whatsit::Special(late) => {
+                    self.write_command(out, "special")?;
+                    out.write_str(if late.at_ship_out { " shipout" } else { "" })
+                }
                 Whatsit::SavePosition => self.write_command(out, "pdfsavepos"),
                 Whatsit::Write(stream, _) => self.write_stream(out, "write", *stream),
                 Whatsit::OpenOut(stream, name) => {
@@ -343,6 +351,7 @@ impl Engine<'_> {
                     let (left, right) = (language.left_min, language.right_min);
                     write!(out, "{} (hyphenmin {left},{right})", language.number)
                 }
+                Whatsit::Pdf(node) => self.write_pdf_node(out, node),
             },
             Node::Math(edge, width) => {
                 self.write_command(

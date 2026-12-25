@@ -9,9 +9,10 @@
 //! come first. `--texmf` finds the files of `\input` by name in a directory
 //! tree, as the file search of a TeX installation does. `--pages` writes the
 //! positions of each page in the form of `tools/dvi.py`. `--display` writes the
-//! display pages in a similar form, with their links. With `--display`, the
-//! options `--pages` and `--svg` get no pages. `--svg` writes the first page as
-//! SVG. `--written` puts the files of `\write` in a directory, so a second run
+//! display pages in a similar form, with their links. `--svg` writes the first
+//! page as SVG, or each page when the sign `%` in the name takes the number of
+//! the page. With `--display` or `--svg`, the option `--pages` gets no pages.
+//! `--written` puts the files of `\write` in a directory, so a second run
 //! can read them. `--dump` saves the state after the last file, and `--load`
 //! starts with a saved state. `SOURCE_DATE_EPOCH` gives the time of the run, in
 //! seconds.
@@ -131,23 +132,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let steps = engine.steps();
         engine.start_job(&stem, &text)?;
         let result = loop {
-            if display_file.is_some() {
+            if display_file.is_some() || svg_file.is_some() {
+                let mut svg_pages = Vec::new();
                 let result = engine.display_pages().try_for_each(|page| {
-                    display_pages.push_str(&display::display_text(&page?));
+                    let page = page?;
+                    display_pages.push_str(&display::display_text(&page));
+                    svg_pages.push(svg::page_svg(&page, US_LETTER.0, US_LETTER.1));
                     Ok(())
                 });
+                display_pages.push_str(&display::document_text(engine.document()));
+                if let Some(name) = &svg_file {
+                    let count = if name.contains('%') {
+                        svg_pages.len()
+                    } else {
+                        1
+                    };
+                    for (index, page) in svg_pages.iter().enumerate().take(count) {
+                        std::fs::write(name.replace('%', &(index + 1).to_string()), page)?;
+                    }
+                }
                 break result.and_then(|()| engine.finish());
             }
             match engine.next_page() {
-                Ok(Some(page)) => {
-                    pages.push_str(&case::page_text(&engine, &page));
-                    if let Some(file) = svg_file.take() {
-                        std::fs::write(
-                            file,
-                            svg::page_svg(&engine, &page, US_LETTER.0, US_LETTER.1),
-                        )?;
-                    }
-                }
+                Ok(Some(page)) => pages.push_str(&case::page_text(&engine, &page)),
                 Ok(None) => break engine.finish(),
                 Err(halt) => break Err(halt),
             }

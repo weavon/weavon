@@ -8,17 +8,19 @@
 
 use std::rc::Rc;
 
-use crate::budget::MeteredVec;
+use crate::budget::{Meter, MeteredVec};
 use crate::canvas::Canvas;
-use crate::drawing::Graphic;
+use crate::drawing::{Graphic, Matrix};
 use crate::engine::{Engine, Run};
 use crate::error::Problem;
 use crate::node::{
     BoxKind, BoxNode, BoxRef, GlueSet, LeaderItem, LeaderKind, Leaders, Node, RUNNING, Rule,
     Whatsit,
 };
-use crate::primitives::{DimenParam, IntParam, PageInt};
+use crate::pdf::{Image, LiteralMode, PageMark, size_of_box};
+use crate::primitives::{DimenParam, IntParam, PageInt, ToksParam};
 use crate::scaled::{Glue, MAX_DIMEN, Scaled, within};
+use crate::special::Paper;
 use crate::store::Scalars;
 
 /// A position on a page. The point (0, 0) is one inch from the left edge and
@@ -54,6 +56,32 @@ pub enum Item {
     },
     /// A part that has no TeX font.
     Graphic(Graphic),
+    /// The operators of a `\pdfliteral` that the engine does not know.
+    Literal {
+        /// The point (0, 0) of the operators.
+        at: Point,
+        /// The operators and their operands, in the language of PDF. The unit
+        /// is 1/72 inch, and a larger `y` is further up.
+        text: Rc<str>,
+    },
+    /// A picture of `\pdfrefximage`.
+    Image {
+        /// The file.
+        image: Rc<Image>,
+        /// The lower left corner.
+        at: Point,
+        /// The size to the right.
+        width: Scaled,
+        /// The size up.
+        height: Scaled,
+    },
+    /// A form of `\pdfrefxform`. [`Engine::display_pages`] gives its parts.
+    Form {
+        /// The number that `\pdflastxform` gave.
+        number: i32,
+        /// The reference point.
+        at: Point,
+    },
 }
 
 impl Item {
@@ -77,7 +105,14 @@ pub struct Page {
     pub magnification: i32,
     /// The values of `\count0` to `\count9`.
     pub counts: [i32; 10],
+    /// The size of the paper in the PDF mode, and `None` in the DVI mode.
+    pub paper: Option<Paper>,
+    /// The entries of `\pdfpageattr` for the dictionary of the page.
+    pub attributes: Rc<str>,
+    /// The entries of `\pdfpageresources`, for example `/ExtGState`.
+    pub resources: Rc<str>,
     pub(crate) items: MeteredVec<Item>,
+    pub(crate) marks: MeteredVec<PageMark>,
 }
 
 impl Page {
@@ -123,12 +158,66 @@ pub(crate) fn rounded(size: f64) -> Scaled {
 /// of the page.
 const INCH: Scaled = Scaled(4_736_286);
 
+/// The same distance in the PDF mode, where the default of `\pdfhorigin` is the
+/// value of `1in`.
+const PDF_INCH: i64 = 4_736_287;
+
+/// What the engine makes from a box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Medium {
+    DviPage,
+    PdfPage,
+    PdfForm,
+}
+
 #[derive(Debug)]
-struct Shipper {
-    canvas: Canvas,
-    at: Point,
+pub(crate) struct Shipper {
+    pub(crate) canvas: Canvas,
+    pub(crate) medium: Medium,
+    pub(crate) at: Point,
+    /// The lower left corner of the paper or of the form.
+    pub(crate) corner: Point,
+    /// The number of boxes around the current point.
+    pub(crate) level: usize,
+    /// The product of the `\pdfsetmatrix` in the open scopes. It moves only the
+    /// parts that do not have paint, because the canvas has the matrix too.
+    pub(crate) map: Option<Matrix>,
+    pub(crate) maps: MeteredVec<Option<Matrix>>,
+    pub(crate) marks: MeteredVec<PageMark>,
     in_leaders: bool,
-    height: Scaled,
+}
+
+impl Shipper {
+    pub(crate) fn new(
+        medium: Medium,
+        at: Point,
+        corner: Point,
+        resources: Rc<str>,
+        meter: &Meter,
+    ) -> Self {
+        Shipper {
+            canvas: match medium {
+                Medium::DviPage => Canvas::new(meter),
+                _ => Canvas::for_pdf(meter, corner, resources),
+            },
+            medium,
+            at,
+            corner,
+            level: 0,
+            map: None,
+            maps: MeteredVec::new(meter),
+            marks: MeteredVec::new(meter),
+            in_leaders: false,
+        }
+    }
+}
+
+/// The box around a node, whose sizes replace the running sizes of the node.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Around {
+    /// The reference point.
+    pub(crate) at: Point,
+    pub(crate) size: Rule,
 }
 
 struct Copies {
@@ -183,6 +272,24 @@ impl Iterator for Copies {
     }
 }
 
+/// Reads a `\special` of the PDF mode, where the prefix `pdf:` starts a literal.
+fn literal_of_special(text: &str) -> Option<(LiteralMode, &str)> {
+    let after = |text: &str, prefix: &str| {
+        let start = text.get(..prefix.len())?;
+        start.eq_ignore_ascii_case(prefix).then_some(prefix.len())
+    };
+    let text = &text[after(text, "pdf:")?..];
+    for (prefix, mode) in [
+        ("direct:", LiteralMode::Direct),
+        ("page:", LiteralMode::Page),
+    ] {
+        if let Some(start) = after(text, prefix) {
+            return Some((mode, &text[start..]));
+        }
+    }
+    Some((LiteralMode::Here, text))
+}
+
 fn or_running(size: Scaled, around: Scaled) -> Scaled {
     if size == RUNNING { around } else { size }
 }
@@ -207,44 +314,101 @@ impl Engine<'_> {
         if sizes.any(|size| within(*size, MAX_DIMEN).is_none()) {
             return self.report(Problem::HugePage, "");
         }
-        let magnification = self.fixed_mag()? as i32;
-        let mut ship = Shipper {
-            canvas: Canvas::new(&self.meter),
-            at: Point {
-                x: h_offset,
-                y: boxed.height + v_offset,
-            },
-            in_leaders: false,
-            height: match self.vars.size(DimenParam::PdfPageHeight) {
-                Scaled::ZERO => boxed.height + boxed.depth + (v_offset + INCH).times(2),
-                height => height,
-            },
+        let magnification = self.fixed_mag()?;
+        let makes_pdf = self.fix_output()?;
+        let mut at = Point {
+            x: h_offset,
+            y: boxed.height + v_offset,
         };
+        let paper_size = |param: DimenParam, size: Scaled, margin: Scaled| {
+            let asked = self.vars.size(param);
+            if asked == Scaled::ZERO {
+                size + margin.times(2)
+            } else {
+                asked
+            }
+        };
+        let total = boxed.height + boxed.depth;
+        let mut paper = None;
+        let mut corner = Point {
+            x: -INCH,
+            y: paper_size(DimenParam::PdfPageHeight, total, v_offset + INCH) - INCH,
+        };
+        let mut resources: Rc<str> = "".into();
+        let mut attributes = resources.clone();
+        if makes_pdf {
+            let left = self.vars.size(DimenParam::PdfHOrigin);
+            let top = self.vars.size(DimenParam::PdfVOrigin);
+            // The point (0, 0) of a page is one inch from the edges after the
+            // magnification.
+            let inch = Scaled((PDF_INCH * 1000 / magnification).min(i64::from(MAX_DIMEN)) as i32);
+            at.x += left - inch;
+            at.y += top - inch;
+            let width = paper_size(DimenParam::PdfPageWidth, boxed.width, h_offset + left);
+            let height = paper_size(DimenParam::PdfPageHeight, total, v_offset + top);
+            corner = Point {
+                x: -inch,
+                y: height - inch,
+            };
+            let magnified = |size: Scaled| size.thousandths(magnification as i32);
+            paper = Some(Paper {
+                width: magnified(width),
+                height: magnified(height),
+            });
+            self.pdf.page_height = height;
+            resources = self.host_text(&self.vars.toks(ToksParam::PdfPageResources))?;
+            attributes = self.host_text(&self.vars.toks(ToksParam::PdfPageAttr))?;
+            self.add_output(resources.len() + attributes.len())?;
+        }
+        let medium = if makes_pdf {
+            Medium::PdfPage
+        } else {
+            Medium::DviPage
+        };
+        let mut ship = Shipper::new(medium, at, corner, resources.clone(), &self.meter);
+        if makes_pdf {
+            self.ship_page_colors(&mut ship)?;
+        }
         self.ship_box(&mut ship, boxed)?;
         self.finish_canvas(&mut ship.canvas)?;
         let counts = std::array::from_fn(|index| self.vars.scalar(Scalars::Count, index as u32));
         self.shipped.push_back(Page {
             width: boxed.width,
-            height: boxed.height + boxed.depth,
-            magnification,
+            height: total,
+            magnification: magnification as i32,
             counts,
+            paper,
+            attributes,
+            resources,
             items: ship.canvas.items,
+            marks: ship.marks,
         });
-        Ok(())
+        self.ship_forms()
     }
 
-    fn ship_box(&mut self, ship: &mut Shipper, boxed: &BoxNode) -> Run<()> {
+    pub(crate) fn ship_box(&mut self, ship: &mut Shipper, boxed: &BoxNode) -> Run<()> {
+        let around = Around {
+            at: ship.at,
+            size: size_of_box(boxed),
+        };
+        ship.level += 1;
         match boxed.kind {
-            BoxKind::Horizontal => self.ship_hbox(ship, boxed),
-            BoxKind::Vertical => self.ship_vbox(ship, boxed),
+            BoxKind::Horizontal => {
+                self.start_line_of_links(ship)?;
+                self.ship_hbox(ship, boxed, around)?;
+                self.end_line_of_links(ship, around)?;
+            }
+            BoxKind::Vertical => self.ship_vbox(ship, boxed, around)?,
         }
+        ship.level -= 1;
+        Ok(())
     }
 
     fn ship_glyph(&mut self, ship: &mut Shipper, font: u16, code: u8) -> Run<()> {
         let mut at = ship.at;
         at.x += self.font(font).spacing.half();
         let glyph = Item::Glyph { font, code, at };
-        ship.canvas.add_text(glyph, self.text_color.current)
+        ship.canvas.add_glyph(glyph, self.text_color.current)
     }
 
     fn ship_rule(&mut self, ship: &mut Shipper, at: Point, size: (Scaled, Scaled)) -> Run<()> {
@@ -256,7 +420,7 @@ impl Engine<'_> {
         Ok(())
     }
 
-    fn ship_hbox(&mut self, ship: &mut Shipper, boxed: &BoxNode) -> Run<()> {
+    fn ship_hbox(&mut self, ship: &mut Shipper, boxed: &BoxNode, around: Around) -> Run<()> {
         let start = ship.at;
         let mut sum = GlueSum::default();
         let rule_at = |x: Scaled, rule: Rule| {
@@ -307,8 +471,8 @@ impl Engine<'_> {
                 }
                 Node::Kern(width, _) | Node::Math(_, width) => *width,
                 Node::Whatsit(whatsit) => {
-                    self.ship_whatsit(ship, whatsit)?;
-                    Scaled::ZERO
+                    self.ship_whatsit(ship, whatsit, around)?;
+                    whatsit.size().map_or(Scaled::ZERO, |size| size.width)
                 }
                 _ => Scaled::ZERO,
             };
@@ -320,7 +484,7 @@ impl Engine<'_> {
         Ok(())
     }
 
-    fn ship_vbox(&mut self, ship: &mut Shipper, boxed: &BoxNode) -> Run<()> {
+    fn ship_vbox(&mut self, ship: &mut Shipper, boxed: &BoxNode, around: Around) -> Run<()> {
         let start = Point {
             x: ship.at.x,
             y: ship.at.y - boxed.height,
@@ -369,8 +533,12 @@ impl Engine<'_> {
                 }
                 Node::Kern(size, _) => *size,
                 Node::Whatsit(whatsit) => {
-                    self.ship_whatsit(ship, whatsit)?;
-                    Scaled::ZERO
+                    let size = whatsit.size();
+                    if let Some(size) = size {
+                        ship.at.y = y + size.height;
+                    }
+                    self.ship_whatsit(ship, whatsit, around)?;
+                    size.map_or(Scaled::ZERO, |size| size.height + size.depth)
                 }
                 _ => Scaled::ZERO,
             };
@@ -415,24 +583,27 @@ impl Engine<'_> {
         Ok(())
     }
 
-    fn ship_whatsit(&mut self, ship: &mut Shipper, whatsit: &Whatsit) -> Run<()> {
+    fn ship_whatsit(&mut self, ship: &mut Shipper, whatsit: &Whatsit, around: Around) -> Run<()> {
         match whatsit {
-            Whatsit::Special(text) => {
-                let text = self.text_of(text.tokens())?;
-                let text = self.config.encoding.to_host_text(text);
+            Whatsit::Special(late) => {
+                let text = self.late_text(late)?;
                 self.add_output(text.len())?;
+                if ship.medium != Medium::DviPage
+                    && let Some((mode, text)) = literal_of_special(&text)
+                {
+                    return self.ship_literal(ship, mode, text);
+                }
                 if self.draw_special(&mut ship.canvas, ship.at, &text)? {
                     return Ok(());
                 }
-                ship.canvas.items.push(Item::Special {
-                    at: ship.at,
-                    text: text.into(),
-                })
+                let at = ship.at;
+                ship.canvas.items.push(Item::Special { at, text })
             }
+            Whatsit::Pdf(node) => self.ship_pdf_node(ship, node, around),
             Whatsit::SavePosition => {
                 self.last_position = Point {
-                    x: ship.at.x + INCH,
-                    y: ship.height - (ship.at.y + INCH),
+                    x: ship.at.x - ship.corner.x,
+                    y: ship.corner.y - ship.at.y,
                 };
                 Ok(())
             }

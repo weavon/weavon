@@ -1,10 +1,10 @@
 //! The lines of a paragraph after the search for its breaks.
 
 use crate::engine::{Engine, Run};
-use crate::node::{GlueKind, KernKind, List, Node, Nodes};
+use crate::node::{BoxNode, GlueKind, KernKind, List, Node, Nodes};
 use crate::pack::BoxSpec;
 use crate::paragraph::{Broken, LineShape};
-use crate::primitives::{GlueParam, IntParam, Shape};
+use crate::primitives::{DimenParam, GlueParam, IntParam, Shape};
 use crate::scaled::Scaled;
 use crate::token::Shared;
 
@@ -134,6 +134,7 @@ impl Engine<'_> {
             let mut moved = self.nodes();
             let mut boxed = self.hpack_start_line(line, BoxSpec::To(width), &mut moved)?;
             boxed.shift = indent;
+            self.set_line_size(&mut boxed, number == first, number + 1 == count);
             let boxed = self.boxed(boxed)?;
             self.last_line = Some(boxed.clone());
             self.append_line(boxed)?;
@@ -146,6 +147,22 @@ impl Engine<'_> {
         self.list.prev_graf = count - 1;
         self.pack_start_line = None;
         Ok(())
+    }
+
+    /// Gives a line the height and the depth that the program asks for. The
+    /// parameters of the first and of the last line are stronger.
+    fn set_line_size(&self, line: &mut BoxNode, is_first: bool, is_last: bool) {
+        let ignored = self.vars.size(DimenParam::PdfIgnoredDimen);
+        let asked = |param, applies: bool| {
+            let size = self.vars.size(param);
+            (applies && size != ignored).then_some(size)
+        };
+        let height = asked(DimenParam::PdfFirstLineHeight, is_first)
+            .or_else(|| asked(DimenParam::PdfEachLineHeight, true));
+        let depth = asked(DimenParam::PdfLastLineDepth, is_last)
+            .or_else(|| asked(DimenParam::PdfEachLineDepth, true));
+        line.height = height.unwrap_or(line.height);
+        line.depth = depth.unwrap_or(line.depth);
     }
 
     fn line_penalties(&self, before_display: bool) -> LinePenalties {

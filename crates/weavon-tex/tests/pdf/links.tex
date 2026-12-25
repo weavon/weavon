@@ -1,0 +1,21 @@
+\input setup.inc
+\noindent Some text \pdfstartlink attr{/Border [ 0 0 1 ] /C [ 1 0 0 ]} goto name{foo}that is a long link over two or three lines of text\pdfendlink\ and more \pdfdest name{foo} xyz\relax ok
+\pdfstartlink height 7pt depth 2pt user{/Subtype /Link /Border [ 0 0 0 ] /A << /S /URI /URI (http://example.org/a\string\(b) >>}abc\pdfendlink{} x
+\pdfstartlink width 20pt goto page 1 {/Fit}abc\pdfendlink{} x
+\pdfstartlink goto num 3 abc\pdfendlink{} x
+\pdfstartlink goto file{other.pdf} name{zz} newwindow abc\pdfendlink{} x
+\pdfstartlink goto file{other.pdf} page 3 {/FitH 20} nonewwindow abc\pdfendlink{} x
+\pdflinkmargin=2pt
+\pdfstartlink goto name{bar} a\hbox{\pdfstartlink goto name{in}bc\pdfendlink}\pdfendlink{} x
+\par \pdfdest num 3 xyz zoom 1500 \pdfdest name{d4} fit \pdfdest name{d5} fitb \pdfdest name{d6} fith \pdfdest name{d7} fitv \pdfdest name{d8} fitbh \pdfdest name{d9} fitbv
+\hbox{x\pdfdest name{rr} fitr width 10pt height 5pt depth 1pt yy\pdfdest name{rs} fitr width 4pt\pdfdest name{bar} fit\pdfdest name{in} fit}
+\pdfdestmargin=3pt \hbox{x\pdfdest name{rq} fitr height 1pt yy\pdfdest name{rx} xyz\pdfdest name{rx} xyz}
+\hbox{xxxx\pdfstartlink goto name{foo}\hskip-12pt\pdfendlink\pdfstartlink width-9pt height-5pt goto name{foo}\pdfendlink\pdfdest name{negative} fitr width-9pt height-5pt depth0pt}
+\pdfannot width 10pt height 4pt depth 3pt {/Subtype /Text /Contents (hi)}
+\vfil\penalty-10000
+\noindent A page with a link \pdfstartlink goto name{foo}that starts here, and goes on for many lines, and for more lines, and
+for still more lines, until it is on the next page, where it has some more lines and then \pdfrunninglinkoff the end of
+the link comes, but not \pdfrunninglinkon in this place, and the text goes on\pdfendlink. End.
+\par\vfil\penalty-10000
+\setbox1\hbox{\pdfstartlink attr{/X 1} goto name{foo}\pdfendlink\pdfstartlink width 3pt user{/Y}\pdfendlink\pdfdest num 4 xyz\pdfdest name{q} fitr width 1pt\pdfannot width 3pt{/Subtype /Text}}\showbox1
+\end

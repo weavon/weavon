@@ -20,6 +20,7 @@ use crate::mouth::{Encoding, Lexed, Origin, Source};
 use crate::node::{BoxRef, Nodes};
 use crate::pack::BadBox;
 use crate::page::PageBuilder;
+use crate::pdf::PdfState;
 use crate::primitives::{
     Action, Command, Expand, IntParam, PageInt, Primitive, Shape, Test, ToksParam,
 };
@@ -185,6 +186,7 @@ pub struct Engine<'h> {
     pub(crate) page: PageBuilder,
     pub(crate) shipped: VecDeque<Page>,
     pub(crate) text_color: TextColor,
+    pub(crate) pdf: PdfState,
     pub(crate) last_match: LastMatch,
     /// The place of the last `\pdfsavepos`, from the lower left corner of the
     /// page.
@@ -236,6 +238,7 @@ impl<'h> Engine<'h> {
             hyphenation: Hyphenation::new(&meter),
             page: PageBuilder::new(&meter),
             text_color: TextColor::new(&meter),
+            pdf: PdfState::new(&meter)?,
             last_match: LastMatch::none(&meter),
             last_position: Point::default(),
             meter,
@@ -280,6 +283,16 @@ impl<'h> Engine<'h> {
             let name = engine.names.intern(name)?;
             engine.define(name, Cmd::Primitive(primitive), true)
         })?;
+        for (name, param) in [
+            ("pdfoptionpdfminorversion", IntParam::PdfMinorVersion),
+            (
+                "pdfoptionpdfinclusionerrorlevel",
+                IntParam::PdfInclusionErrorLevel,
+            ),
+        ] {
+            let name = engine.names.intern(name)?;
+            engine.define(name, Cmd::Primitive(Primitive::IntParam(param)), true)?;
+        }
         let null_font = engine.names.intern("nullfont")?;
         engine.define(null_font, Cmd::Font(NULL_FONT), true)?;
         engine.name_font(NULL_FONT as usize, null_font)?;

@@ -169,11 +169,16 @@ impl Engine<'_> {
                     left.map(|(_, cat)| cat) == right.map(|(_, cat)| cat)
                 }
             }
-            Test::IfNum | Test::IfDim => {
+            Test::IfNum | Test::IfDim | Test::IfAbsNum | Test::IfAbsDim => {
                 let left = self.scan_operand(test)?;
                 let relation = self.scan_relation()?;
                 let right = self.scan_operand(test)?;
-                left.cmp(&right) == relation
+                let is_absolute = matches!(test, Test::IfAbsNum | Test::IfAbsDim);
+                let size = |value: i32| match is_absolute {
+                    true => i64::from(value).abs(),
+                    false => i64::from(value),
+                };
+                size(left).cmp(&size(right)) == relation
             }
             Test::IfOdd => self.scan_int()? % 2 != 0,
             Test::IfVMode => self.list.mode.is_vertical(),
@@ -218,11 +223,20 @@ impl Engine<'_> {
             }
             Test::IfFontChar => self.scan_font_char()?.is_some(),
             Test::IfInCsName => self.in_csname > 0,
+            Test::IfPrimitive => {
+                let outer = std::mem::replace(&mut self.scanning, Scanning::Normal);
+                let token = self.fetch()?;
+                self.scanning = outer;
+                match token {
+                    Some(token) => self.is_primitive(token)?,
+                    None => false,
+                }
+            }
         })
     }
 
     fn scan_operand(&mut self, test: Test) -> Run<i32> {
-        if test == Test::IfNum {
+        if matches!(test, Test::IfNum | Test::IfAbsNum) {
             self.scan_int()
         } else {
             self.scan_dimen()

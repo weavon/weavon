@@ -1,12 +1,14 @@
 //! The pages in the form that a painter needs. A page has runs of glyphs with
 //! their font, drawings, links and destinations.
 
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use crate::budget::Lease;
 use crate::drawing::{Graphic, Matrix};
 use crate::engine::{Engine, Run};
 use crate::fonts::FontInfo;
+use crate::pdf::{Anchor, Image, PageMark};
 use crate::scaled::Scaled;
 use crate::ship::{Item, Page, Point, rounded};
 use crate::special::{Border, LinkForm, Mark, Paper, Target, read_mark};
@@ -23,7 +25,8 @@ pub struct DisplayPage {
     pub width: Scaled,
     /// The height and the depth of the box of the page together.
     pub height: Scaled,
-    /// The paper of the last `papersize` special on this page or before it.
+    /// The size of the paper. In the DVI mode it comes from the last
+    /// `papersize` special on this page or before it.
     pub paper: Option<Paper>,
     /// The value of `\mag`, which is 1000 for the natural size.
     pub magnification: i32,
@@ -35,6 +38,13 @@ pub struct DisplayPage {
     pub links: Vec<Link>,
     /// The destinations, in the order of the page.
     pub destinations: Vec<Destination>,
+    /// The annotations of `\pdfannot`, in the order of the page.
+    pub annotations: Vec<Annotation>,
+    /// The entries of `\pdfpageattr` for the dictionary of the page.
+    pub attributes: Rc<str>,
+    /// The entries of `\pdfpageresources`. A [`DisplayItem::Literal`] can name
+    /// them.
+    pub resources: Rc<str>,
     _lease: Lease,
 }
 
@@ -52,6 +62,61 @@ pub enum DisplayItem {
         /// The text.
         text: Rc<str>,
     },
+    /// The operators of a `\pdfliteral` that the engine does not know, for
+    /// example of a shading.
+    Literal {
+        /// The point (0, 0) of the operators.
+        at: Point,
+        /// The operators and their operands, in the language of PDF. The unit
+        /// is 1/72 inch, and a larger `y` is further up.
+        text: Rc<str>,
+    },
+    /// A picture from a file.
+    Image {
+        /// The file.
+        image: Rc<Image>,
+        /// The lower left corner.
+        at: Point,
+        /// The size to the right.
+        width: Scaled,
+        /// The size up.
+        height: Scaled,
+    },
+    /// A part that a program can use more than one time.
+    Form {
+        /// The part. All uses of a form have the same [`Rc`].
+        form: Rc<Form>,
+        /// The place of the reference point of the form.
+        at: Point,
+    },
+}
+
+/// The contents of `\pdfxform`. The point (0, 0) of its items is the reference
+/// point, and the coordinates have the directions of a page.
+#[derive(Debug)]
+pub struct Form {
+    /// The width.
+    pub width: Scaled,
+    /// The size up from the reference point.
+    pub height: Scaled,
+    /// The size down from the reference point.
+    pub depth: Scaled,
+    /// The parts of the form, in painting order.
+    pub items: Vec<DisplayItem>,
+    /// The entries that the program adds to the dictionary of the form.
+    pub attributes: Rc<str>,
+    /// The entries of the resource dictionary, which a
+    /// [`DisplayItem::Literal`] can name.
+    pub resources: Rc<str>,
+    _lease: Lease,
+}
+
+impl PartialEq for Form {
+    fn eq(&self, other: &Self) -> bool {
+        let sizes = |form: &Form| [form.width, form.height, form.depth];
+        let texts = |form: &Form| [form.attributes.clone(), form.resources.clone()];
+        sizes(self) == sizes(other) && texts(self) == texts(other) && self.items == other.items
+    }
 }
 
 /// Glyphs with one font on one baseline, in the order of the program.
@@ -99,13 +164,48 @@ pub struct Area {
     pub height: Scaled,
 }
 
-/// A place on a page with a name that a [`Link`] can open.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A place on a page that a [`Link`] can open.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Destination {
-    /// The name.
-    pub name: Rc<str>,
+    /// The identifier.
+    pub name: Anchor,
     /// The upper left corner of the part of the page to show.
     pub at: Point,
+    /// The part of the page that a viewer shows.
+    pub view: View,
+}
+
+/// The part of a page that a viewer shows after it opens a [`Destination`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum View {
+    /// The place is at the upper left corner of the window.
+    Place {
+        /// The zoom, which is 1 for the natural size. `None` keeps the zoom.
+        zoom: Option<f32>,
+    },
+    /// The complete page.
+    Page,
+    /// The full width of the page, with the place at the upper side.
+    PageWidth,
+    /// The full height of the page, with the place at the left side.
+    PageHeight,
+    /// The part of the page that has contents.
+    Contents,
+    /// The full width of the contents, with the place at the upper side.
+    ContentsWidth,
+    /// The full height of the contents, with the place at the left side.
+    ContentsHeight,
+    /// A rectangle.
+    Rectangle(Area),
+}
+
+/// An annotation of `\pdfannot`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Annotation {
+    /// The rectangle.
+    pub area: Area,
+    /// The entries of its dictionary, as the program wrote them.
+    pub entries: Rc<str>,
 }
 
 impl DisplayPage {
@@ -123,7 +223,7 @@ impl DisplayPage {
 }
 
 impl Area {
-    fn between(one: Point, two: Point) -> Area {
+    pub(crate) fn between(one: Point, two: Point) -> Area {
         let (left, bottom) = (one.x.min(two.x), one.y.max(two.y));
         let distance = |end: Scaled, start: Scaled| Scaled(end.0.saturating_sub(start.0));
         Area {
@@ -131,6 +231,11 @@ impl Area {
             width: distance(one.x.max(two.x), left),
             height: distance(bottom, one.y.min(two.y)),
         }
+    }
+
+    /// The lower left and the upper right corner.
+    pub(crate) fn corners(&self) -> [Point; 2] {
+        [self.at, self.upper_right()]
     }
 
     fn upper_right(&self) -> Point {
@@ -147,7 +252,7 @@ impl Area {
         Area::between(lower_left.at, upper_right)
     }
 
-    fn mapped(&self, map: &Matrix) -> Area {
+    pub(crate) fn mapped(&self, map: &Matrix) -> Area {
         let (start, end) = (self.at, self.upper_right());
         let at = |x, y| map.apply(Point { x, y });
         let one = Area::between(at(start.x, start.y), at(end.x, end.y));
@@ -174,6 +279,8 @@ pub struct DisplayPages<'e, 'h> {
     paper: Option<Paper>,
     corners: Option<Corners>,
     open: Option<LinkForm>,
+    /// The forms of the pages before, by number.
+    forms: HashMap<i32, Rc<Form>>,
     ended: bool,
 }
 
@@ -208,6 +315,7 @@ impl<'h> Engine<'h> {
             paper: None,
             corners: None,
             open: None,
+            forms: HashMap::new(),
             ended: false,
         }
     }
@@ -229,12 +337,50 @@ impl Iterator for DisplayPages<'_, '_> {
 
 #[derive(Debug)]
 struct Builder {
-    page: DisplayPage,
+    magnification: i32,
+    /// Tells if a special can be a link or a destination.
+    reads_marks: bool,
+    items: Vec<DisplayItem>,
+    links: Vec<Link>,
+    destinations: Vec<Destination>,
+    annotations: Vec<Annotation>,
     maps: Vec<Matrix>,
     open: Option<Link>,
 }
 
 impl Builder {
+    fn new(magnification: i32, reads_marks: bool) -> Self {
+        Builder {
+            magnification,
+            reads_marks,
+            items: Vec::new(),
+            links: Vec::new(),
+            destinations: Vec::new(),
+            annotations: Vec::new(),
+            maps: vec![Matrix::IDENTITY],
+            open: None,
+        }
+    }
+
+    /// Adds the links, destinations and annotations of the PDF mode, which
+    /// already have their places on the page.
+    fn add_page_marks(&mut self, marks: &[PageMark]) {
+        let mut places = HashMap::new();
+        for mark in marks {
+            match mark {
+                PageMark::LinkArea(number, form, area) => {
+                    let place = *places.entry(*number).or_insert_with(|| {
+                        self.links.push(Link::new((**form).clone()));
+                        self.links.len() - 1
+                    });
+                    self.links[place].areas.push(*area);
+                }
+                PageMark::Destination(destination) => self.destinations.push(destination.clone()),
+                PageMark::Annotation(annotation) => self.annotations.push(annotation.clone()),
+            }
+        }
+    }
+
     fn map(&self) -> Matrix {
         self.maps.last().copied().unwrap_or(Matrix::IDENTITY)
     }
@@ -262,7 +408,7 @@ impl Builder {
             _ => {}
         }
         let item = DisplayItem::Graphic(graphic.clone());
-        self.page.items.push(item);
+        self.items.push(item);
     }
 
     fn extend_open_link(&mut self, area: Area) {
@@ -278,7 +424,7 @@ impl Builder {
     }
 
     fn add_link(&mut self, form: LinkForm, area: Area) {
-        self.page.links.push(Link {
+        self.links.push(Link {
             areas: vec![area.mapped(&self.map())],
             ..Link::new(form)
         });
@@ -286,14 +432,18 @@ impl Builder {
 
     fn add_destination(&mut self, name: Rc<str>, at: Point) {
         let at = self.map().apply(at);
-        self.page.destinations.push(Destination { name, at });
+        self.destinations.push(Destination {
+            name: Anchor::Name(name),
+            at,
+            view: View::Place { zoom: None },
+        });
     }
 
     fn close_link(&mut self) -> bool {
         let link = self.open.take();
         let was_open = link.is_some();
         let link = link.filter(|link| !link.areas.is_empty());
-        self.page.links.extend(link);
+        self.links.extend(link);
         was_open
     }
 }
@@ -308,58 +458,140 @@ impl Link {
     }
 }
 
+const MAX_BYTES_PER_ITEM: usize = size_of::<DisplayItem>()
+    + size_of::<PlacedGlyph>()
+    + size_of::<Matrix>()
+    + size_of::<Link>()
+    + size_of::<Area>()
+    + size_of::<Destination>();
+
 impl DisplayPages<'_, '_> {
-    fn display(&mut self, page: Page) -> Run<DisplayPage> {
-        const MAX_BYTES_PER_ITEM: usize = size_of::<DisplayItem>()
-            + size_of::<PlacedGlyph>()
-            + size_of::<Matrix>()
-            + size_of::<Link>()
-            + size_of::<Area>()
-            + size_of::<Destination>();
-        let items = page.items();
+    /// Pays for the time and the memory of the conversion of items.
+    fn pay_for(&mut self, items: &[Item], marks: usize) -> Run<Lease> {
         let text = items.iter().map(|item| match item {
             Item::Special { text, .. } => text.len(),
             _ => 0,
         });
         let text: usize = text.sum();
-        self.engine.charge(items.len() + text)?;
-        let size = items.len().saturating_mul(MAX_BYTES_PER_ITEM) + text;
-        let mut builder = Builder {
-            page: DisplayPage {
-                width: page.width,
-                height: page.height,
-                paper: None,
-                magnification: page.magnification,
-                counts: page.counts,
-                items: Vec::new(),
-                links: Vec::new(),
-                destinations: Vec::new(),
-                _lease: self.engine.meter.lease(size)?,
-            },
-            maps: vec![Matrix::IDENTITY],
-            open: self.open.take().map(Link::new),
-        };
-        for chunk in items.chunk_by(Item::is_in_run_with) {
-            match &chunk[0] {
-                Item::Glyph { font, at, .. } => self.add_run(&mut builder, *font, at.y, chunk),
-                Item::Graphic(graphic) => builder.add_graphic(graphic),
-                Item::Special { at, text } => {
-                    let mark = read_mark(text);
-                    let is_known = mark.is_some_and(|mark| self.add_mark(&mut builder, *at, mark));
-                    if !is_known {
-                        let (at, text) = (*at, text.clone());
-                        builder.page.items.push(DisplayItem::Special { at, text });
-                    }
-                }
-            }
-        }
+        let count = items.len() + marks;
+        self.engine.charge(count + text)?;
+        let size = count.saturating_mul(MAX_BYTES_PER_ITEM) + text;
+        self.engine.meter.lease(size)
+    }
+
+    fn display(&mut self, page: Page) -> Run<DisplayPage> {
+        let lease = self.pay_for(page.items(), page.marks.len())?;
+        self.prepare_forms(page.items())?;
+        let mut builder = Builder::new(page.magnification, page.paper.is_none());
+        builder.open = self.open.take().map(Link::new);
+        builder.add_page_marks(&page.marks);
+        self.add_items(&mut builder, page.items());
         self.open = builder.open.as_ref().map(|link| LinkForm {
             target: link.target.clone(),
-            border: link.border,
+            border: link.border.clone(),
         });
         builder.close_link();
-        builder.page.paper = self.paper;
-        Ok(builder.page)
+        Ok(DisplayPage {
+            width: page.width,
+            height: page.height,
+            paper: page.paper.or(self.paper),
+            magnification: page.magnification,
+            counts: page.counts,
+            items: builder.items,
+            links: builder.links,
+            destinations: builder.destinations,
+            annotations: builder.annotations,
+            attributes: page.attributes,
+            resources: page.resources,
+            _lease: lease,
+        })
+    }
+
+    /// Converts the forms that the items use and the forms in these forms. A
+    /// form can use only a form with a smaller number, so the order of the
+    /// numbers is correct.
+    fn prepare_forms(&mut self, items: &[Item]) -> Run<()> {
+        let number_of = |item: &Item| match item {
+            Item::Form { number, .. } => Some(*number),
+            _ => None,
+        };
+        let mut waiting: Vec<i32> = items.iter().filter_map(number_of).collect();
+        let mut missing = BTreeSet::new();
+        while let Some(number) = waiting.pop() {
+            if self.forms.contains_key(&number) || !missing.insert(number) {
+                continue;
+            }
+            if let Some(form) = self.engine.pdf.form(number) {
+                waiting.extend(form.items.iter().filter_map(number_of));
+                let count = form.items.len();
+                self.engine.charge(count)?;
+            }
+        }
+        for number in missing {
+            let Some(form) = self.engine.pdf.form(number).cloned() else {
+                continue;
+            };
+            let lease = self.pay_for(&form.items, 0)?;
+            let mut builder = Builder::new(1000, false);
+            self.add_items(&mut builder, &form.items);
+            let form = Form {
+                width: form.size.width,
+                height: form.size.height,
+                depth: form.size.depth,
+                items: builder.items,
+                attributes: form.attributes.clone(),
+                resources: form.resources.clone(),
+                _lease: lease,
+            };
+            self.forms.insert(number, Rc::new(form));
+        }
+        Ok(())
+    }
+
+    fn add_items(&mut self, builder: &mut Builder, items: &[Item]) {
+        for chunk in items.chunk_by(Item::is_in_run_with) {
+            let item = match &chunk[0] {
+                Item::Glyph { font, at, .. } => {
+                    self.add_run(builder, *font, at.y, chunk);
+                    continue;
+                }
+                Item::Graphic(graphic) => {
+                    builder.add_graphic(graphic);
+                    continue;
+                }
+                Item::Special { at, text } => {
+                    let mark = builder.reads_marks.then(|| read_mark(text)).flatten();
+                    if mark.is_some_and(|mark| self.add_mark(builder, *at, mark)) {
+                        continue;
+                    }
+                    let (at, text) = (*at, text.clone());
+                    DisplayItem::Special { at, text }
+                }
+                Item::Literal { at, text } => DisplayItem::Literal {
+                    at: *at,
+                    text: text.clone(),
+                },
+                Item::Image {
+                    image,
+                    at,
+                    width,
+                    height,
+                } => DisplayItem::Image {
+                    image: image.clone(),
+                    at: *at,
+                    width: *width,
+                    height: *height,
+                },
+                Item::Form { number, at } => match self.forms.get(number) {
+                    Some(form) => DisplayItem::Form {
+                        form: form.clone(),
+                        at: *at,
+                    },
+                    None => continue,
+                },
+            };
+            builder.items.push(item);
+        }
     }
 
     fn add_run(&self, builder: &mut Builder, number: u16, baseline: Scaled, items: &[Item]) {
@@ -381,7 +613,7 @@ impl DisplayPages<'_, '_> {
                 height: info.height + info.depth,
             });
         }
-        builder.page.items.push(DisplayItem::Text(TextRun {
+        builder.items.push(DisplayItem::Text(TextRun {
             font: font.info(),
             baseline,
             glyphs: run,
@@ -389,7 +621,7 @@ impl DisplayPages<'_, '_> {
     }
 
     fn add_mark(&mut self, builder: &mut Builder, at: Point, mark: Mark) -> bool {
-        let magnification = f64::from(builder.page.magnification);
+        let magnification = f64::from(builder.magnification);
         let points = |size: f64| rounded(size * 65_536.0 * 1000.0 / magnification);
         // hyperref makes the area larger by this size on each side.
         let margin = points(1.0);

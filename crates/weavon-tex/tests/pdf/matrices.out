@@ -1,0 +1,58 @@
+>>6757008,14473954
+> \box1=
+\hbox(0.0+0.0)x0.0
+.\pdfsave
+.\pdfsetmatrix{0 1 -1 0}
+.\pdfrestore
+page 400 300
+rule 72 218.037 91.925 228 0
+rule 91.925 218.037 111.851 228 0
+rule 91.925 218.037 111.851 228 0
+rule 91.925 218.037 111.851 228 0
+rule 111.85 219.034 121.813 224.015 0
+annotation 91.925 219.034 94.914 224.015 /Text
+annotation 111.85 219.034 114.839 224.015 /Text
+annotation 111.85 219.034 114.839 224.015 /Text
+annotation 111.85 219.034 114.839 224.015 /Text
+annotation 121.813 219.532 123.308 222.022 /Text
+link 110.854 218.037 123.308 225.011 to name x border 1 0
+link 71.004 217.041 92.921 228.996 to name x border 1 0
+link 90.929 217.041 112.847 228.996 to name x border 1 0
+link 90.929 217.041 112.847 228.996 to name x border 1 0
+link 90.929 217.041 113.843 228.996 to name x border 1 0
+page 400 300
+glyph 72 220.03 0
+glyph 79.749 220.03 0
+glyph 82.406 223.573 0
+rule 79.849 227.469 99.774 249.387 0
+rule 66.997 217.639 106.847 261.475 0
+glyph 103.659 251.91 0
+glyph 79.749 220.03 0
+rule 86.114 220.03 89.114 223.03 0
+link 78.853 226.473 101.368 251.18 to name x border 1 0
+link 66.001 216.643 109.039 264.065 to name x border 1 0
+page 400 300
+link 120.817 227.004 133.768 228.996 to name x border 1 0
+link 132.772 222.022 143.731 228.996 to name x border 1 0
+link 120.817 216.045 122.809 228.996 to name x border 1 0
+link 120.817 206.082 127.791 217.041 to name x border 1 0
+page 400 300
+glyph 72 221.082 0
+glyph 72 197.171 0
+link 71.004 220.085 82.959 235.915 to name x border 1 0
+destination ha 1 FitH 220.03
+destination hb 1 FitH 220.03
+destination hc 1 FitH 223.019
+destination hd 1 FitH 220.03
+destination he 1 FitH 223.019
+destination ra 1 FitR 88.936 216.045 104.877 228
+destination rb 1 FitR 108.862 216.045 124.802 228
+destination rc 1 FitR 108.862 216.045 124.802 228
+destination rd 1 FitR 108.862 216.045 124.802 228
+destination re 1 FitR 118.824 216.543 129.783 225.509
+destination x 1 Fit
+destination xa 1 XYZ 91.925 220.03 null
+destination xb 1 XYZ 111.85 220.03 null
+destination xc 1 XYZ 108.862 223.019 null
+destination xd 1 XYZ 111.85 220.03 null
+destination xe 1 XYZ 118.824 223.019 null
