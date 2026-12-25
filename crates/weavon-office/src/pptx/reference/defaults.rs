@@ -66,6 +66,17 @@ impl Reference {
             source_slides: Vec::new(),
             from_shadow: false,
             reserved_notes: HashSet::new(),
+            other_style_mar_l: [
+                Some(0),
+                Some(342_900),
+                Some(685_800),
+                Some(1_028_700),
+                Some(1_371_600),
+                Some(1_714_500),
+                Some(2_057_400),
+                Some(2_400_300),
+                Some(2_743_200),
+            ],
             width,
             height,
         };

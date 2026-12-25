@@ -137,8 +137,10 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
                 } else {
                     String::new()
                 };
-                let margin = 342_900 * (level as u64 + 1);
-                weavon_data::push_wrap_u64(xml, " indent=\"-342900\" marL=\"", margin, "\"");
+                if let Some((indent, mar_l)) = self.reference.ordered_list_indent(level) {
+                    weavon_data::push_wrap_i64(xml, " indent=\"", indent, "\"");
+                    weavon_data::push_wrap_i64(xml, " marL=\"", mar_l, "\"");
+                }
                 let (before, after) = if imported {
                     (&*start, "")
                 } else {

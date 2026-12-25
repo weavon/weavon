@@ -1919,7 +1919,7 @@ fn pptx_writes_the_tex_of_refused_math_in_its_own_run() {
         blocks: vec![Block::Para(vec![
             Inline::Str("a".into()),
             Inline::Space,
-            Inline::Math(MathType::InlineMath, r"\text{\textbf{x}}".into()),
+            Inline::Math(MathType::InlineMath, r"\frac{1}".into()),
             Inline::Space,
             Inline::Str("b".into()),
         ])],
@@ -1937,7 +1937,7 @@ fn pptx_writes_the_tex_of_refused_math_in_its_own_run() {
     assert!(
         texts
             .windows(3)
-            .any(|run| run == ["a ", r"$\text{\textbf{x}}$", " b"]),
+            .any(|run| run == ["a ", r"$\frac{1}$", " b"]),
         "{texts:?}"
     );
 }
