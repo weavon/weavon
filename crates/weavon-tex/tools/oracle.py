@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Compares the engine with the program `etex` as a black box.
 
-    tools/oracle.py record                      write tests/cases/*.out
-    tools/oracle.py check                       compare tests/cases/*.out
+    tools/oracle.py record                      write tests/cases/*.out and tests/pdf/*.out
+    tools/oracle.py check                       compare the same files
     tools/oracle.py random FOLDER COUNT SEED    write random programs to FOLDER
     tools/oracle.py layouts FOLDER COUNT SEED   write random boxes and pages to FOLDER
     tools/oracle.py papers FOLDER CORPUS        write the preambles of papers to FOLDER
@@ -57,9 +57,11 @@ from pathlib import Path
 
 from dvi import pages
 from layouts import Layouts
+from pdf_text import case_lines
 from programs import Programs
 
 CASES = Path(__file__).resolve().parent.parent / "tests" / "cases"
+PDF_CASES = CASES.parent / "pdf"
 
 PROBLEMS = [
     ("Improper \\halign inside", "Improper \\halign inside math"),
@@ -170,7 +172,12 @@ def problem_text(text):
 
 
 def page_lines(folder, name):
-    path = Path(folder, name).with_suffix(".dvi")
+    path = Path(folder, name).with_suffix(".pdf")
+    if path.exists():
+        lines = case_lines(path)
+        path.unlink()
+        return lines
+    path = path.with_suffix(".dvi")
     if not path.exists():
         return []
     metrics = lambda font: Path(folder, f"{font}.tfm").read_bytes()
@@ -248,9 +255,9 @@ def etex_result(folder, name):
     return said + problems + page_lines(folder, name)
 
 
-def with_copy(work):
+def with_copy(cases, work):
     with tempfile.TemporaryDirectory() as folder:
-        for path in CASES.iterdir():
+        for path in [*CASES.glob("*.tfm"), *cases.iterdir()]:
             if path.suffix != ".out":
                 shutil.copy(path, folder)
         return work(folder)
@@ -258,8 +265,8 @@ def with_copy(work):
 
 def record(write):
     different = 0
-    for case in sorted(CASES.glob("*.tex")):
-        lines = with_copy(lambda folder: etex_result(folder, case.name))
+    for case in sorted(CASES.glob("*.tex")) + sorted(PDF_CASES.glob("*.tex")):
+        lines = with_copy(case.parent, lambda folder: etex_result(folder, case.name))
         text = "\n".join(lines) + "\n"
         result = case.with_suffix(".out")
         if write:
