@@ -398,6 +398,7 @@ impl Notebook<'_> {
         let all = self.options.ipynb_output == IpynbOutput::All
             || self.options.output_format.as_deref() == Some(FormatId::Ipynb.as_str());
         let none = self.options.ipynb_output == IpynbOutput::None;
+        let native = self.context.compat_mode().is_native();
         let mut attr = attr("", &["output", kind]);
         let blocks = weavon_ast::match_name! { kind,
             "stream" | "error" => {
@@ -426,7 +427,7 @@ impl Notebook<'_> {
                         if all {
                             text.into_text()
                         } else {
-                            strip_terminal(text).into_text()
+                            strip_terminal(text, native).into_text()
                         },
                     )]
                 }
@@ -532,6 +533,7 @@ impl Notebook<'_> {
                     } else if let Some(format) = raw_format(mime) {
                         Block::raw_block(Format(format.into_text()), text.into_text())
                     } else if mime == "text/plain" {
+                        let text = if all { text } else { strip_terminal(text, native) };
                         Block::code_block(Attr::default(), text.into_text())
                     } else {
                         continue;
@@ -616,24 +618,19 @@ fn rank(mime: &str, preferred: &str) -> Option<u8> {
     })
 }
 
-fn strip_terminal(text: Cow<'_, str>) -> Cow<'_, str> {
-    if !text.contains('\x1b') {
+/// Removes the color codes of a terminal. Pandoc removes the text from `ESC [`
+/// to the next `m`. Native mode removes one complete control sequence.
+fn strip_terminal(text: Cow<'_, str>, native: bool) -> Cow<'_, str> {
+    if !text.contains("\x1b[") {
         return text;
     }
     let mut out = String::with_capacity(text.len());
     let mut rest = &*text;
-    while let Some((plain, escape)) = rest.split_once('\x1b') {
+    while let Some((plain, code)) = rest.split_once("\x1b[") {
         out.push_str(plain);
-        let mut chars = escape.chars();
-        if chars.next() == Some('[') {
-            match chars.find(|c| ('@'..='~').contains(c)) {
-                Some('m') => {}
-                _ => return out.into(),
-            }
-        } else {
-            out.push('\x1b');
-        }
-        rest = chars.as_str();
+        rest = code
+            .split_once(|c: char| c == 'm' || native && ('@'..='~').contains(&c))
+            .map_or("", |(_, after)| after);
     }
     out.push_str(rest);
     out.into()
