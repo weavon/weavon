@@ -1,6 +1,9 @@
 //! The pipeline of one conversion. It resolves the formats, prepares the
 //! writer, reads the document, changes it and writes it.
 
+use std::fs::File;
+use std::io::{Seek as _, SeekFrom};
+
 use super::*;
 use weavon::shared::IntoText;
 
@@ -13,6 +16,7 @@ pub(crate) use transform::apply_filters;
 use transform::{audit_loss, finish_document, run_filters, set_writer_options};
 
 /// The inputs and the flags of one conversion, as the caller gives them.
+#[derive(Clone, Copy)]
 struct Job<'a> {
     settings: &'a Settings,
     inputs: &'a [String],
@@ -76,6 +80,47 @@ struct WriterSetup {
     file_metadata: Option<weavon::ast::Meta>,
     word_pages: Option<u32>,
     citeproc_enabled: bool,
+}
+
+/// The inputs that name an open descriptor of a regular file, with the read
+/// position of each one.
+///
+/// On macOS, an open of `/dev/stdin` or `/dev/fd/N` shares the read position of
+/// the descriptor. A second read of the input then starts at the end of the
+/// first one, so the pipeline restores the position between two reads.
+struct DescriptorInputs(Vec<(File, u64)>);
+
+impl DescriptorInputs {
+    fn new(inputs: &[String]) -> Self {
+        let position = |path: &String| {
+            let mut file = File::open(path).ok()?;
+            let position = file.stream_position().ok()?;
+            Some((file, position))
+        };
+        Self(
+            inputs
+                .iter()
+                .filter(|path| *path == "/dev/stdin" || path.starts_with("/dev/fd/"))
+                .filter(|path| std::fs::metadata(path).is_ok_and(|meta| meta.is_file()))
+                .filter_map(position)
+                .collect_vec(),
+        )
+    }
+
+    fn restore(&mut self) -> Result<()> {
+        for (file, position) in &mut self.0 {
+            file.seek(SeekFrom::Start(*position))
+                .map_err(|error| io_err!("{}", display: error))?;
+        }
+        Ok(())
+    }
+}
+
+/// Returns `true` for a pipe, a socket or a terminal. The program can read its
+/// bytes one time only.
+fn is_stream(path: &str) -> bool {
+    path != "/dev/null"
+        && std::fs::metadata(path).is_ok_and(|meta| !meta.is_file() && !meta.is_dir())
 }
 
 fn maybe_standalone_pdf_check(
@@ -151,7 +196,9 @@ pub(super) fn convert_with_cache(
             .filter(|_| !settings.sandbox && mode.is_native() && loss.is_none()),
         build_dep_hash,
     };
+    let mut descriptors = DescriptorInputs::new(inputs);
     let (format, reader_setup) = resolve_formats(&job, context, preloaded)?;
+    descriptors.restore()?;
     let ReaderSetup {
         from,
         mut reader,
@@ -196,8 +243,23 @@ pub(super) fn convert_with_cache(
         loss: &loss,
         post_process: &post_process,
     };
+    let is_later_output = shared
+        .as_deref()
+        .is_some_and(|shared| shared.from.is_some());
+    let has_later_output = shared.as_deref().is_some_and(|shared| !shared.last);
+    // `load_document` refuses a second read of `-`, and a pipe is the same.
+    let stream_names = is_later_output.then(|| {
+        inputs
+            .iter()
+            .map(|input| if is_stream(input) { "-" } else { input }.to_owned())
+            .collect_vec()
+    });
+    let read_job = Job {
+        inputs: stream_names.as_deref().unwrap_or(inputs),
+        ..job
+    };
     let (mut doc, read_blocks, include_deps, audit) = match load_document(
-        &job,
+        &read_job,
         &format,
         from,
         shared.as_deref_mut(),
@@ -213,6 +275,9 @@ pub(super) fn convert_with_cache(
         } => (doc, read_blocks, include_deps, audit),
         LoadedDocument::Finished(converted) => return Ok(converted),
     };
+    if has_later_output {
+        descriptors.restore()?;
+    }
     expand_document(
         &job,
         &format,
