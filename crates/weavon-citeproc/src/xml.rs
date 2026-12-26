@@ -15,7 +15,6 @@ const MAX_ENTITY_BYTES: usize = 16 << 20;
 /// The largest number of entity declarations in one document.
 const MAX_ENTITIES: usize = 100_000;
 
-/// An element name with its namespace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Name {
     pub(crate) local: String,
@@ -211,7 +210,6 @@ impl<'a> Cursor<'a> {
         let _ = self.slice_advance(len);
     }
 
-    /// Consumes XML 1.0 whitespace (`#x20 | #x9 | #xD | #xA`).
     pub(super) fn eat_ws(&mut self) -> bool {
         let start = self.at;
         let len = self
@@ -289,7 +287,6 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// Parses an XML 1.0 document and returns its root element.
 pub(crate) fn parse_document(input: &str, max_depth: usize) -> Result<XmlElement, XmlError> {
     let input = input.trim_start_matches('\u{feff}');
     let mut parser = Parser::new(max_depth);

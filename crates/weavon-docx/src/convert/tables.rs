@@ -416,7 +416,7 @@ impl<'a, 'b> Converter<'a, 'b> {
     }
 
     fn column_widths(&self, grid_widths: &[f64], max_cols: usize) -> Vec<ColWidth> {
-        // Exact <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> ColWidth formula, over the whole grid:
+        // The ColWidth formula of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, over the whole grid:
         // fracs = [w / (page_width - 10*(n-1))], normalized by sum(fracs) if sum(fracs) > 1.0.
         // The table keeps the first `max_cols` of them; a zero width is the default.
         let columns = grid_widths.len();
