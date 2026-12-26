@@ -10,7 +10,7 @@ use super::super::access::open_entry_access;
 #[cfg(not(target_os = "linux"))]
 use super::super::access::{open_acl_writers, open_volume, unmoved_entry_access};
 use super::super::files::{
-    media_root, name_text, replace_media_file, temporary_folder_names, validate_relative_media_path,
+    create_media_file, media_root, name_text, temporary_folder_names, validate_relative_media_path,
 };
 use super::super::native::path_text;
 use super::super::open_folder::{Entry, OpenFolder};
@@ -250,10 +250,8 @@ impl RealFiles<'_> {
         let root_dir = media_root(root_dir)?;
         let full = Path::new(root_dir).join(rel_path);
         self.permitted(full.to_str().unwrap_or(root_dir), Access::Write)?;
-        let root = self
-            .unfollowed_path(root_dir)
-            .or_else(|| resolve(self.inner, root_dir))
-            .ok_or_else(|| denied(root_dir, Access::Write.name()))?;
+        let root =
+            resolve(self.inner, root_dir).ok_or_else(|| denied(root_dir, Access::Write.name()))?;
         let target = root.join(rel_path);
         let (pinned, below) = self.pinned(&target, Access::Write)?;
         let folders_of_root = root
@@ -270,7 +268,7 @@ impl RealFiles<'_> {
             folder = folder.open_or_create_folder(name, mode)?;
         }
         let (folder, name) = writable(Place::In(folder, name.into()))?;
-        replace_media_file(&folder, &name, contents)
+        create_media_file(&folder, &name, contents)
     }
 
     pub(super) fn create_directory(&mut self, path: &str, parents: bool) -> io::Result<()> {

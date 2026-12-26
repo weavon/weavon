@@ -87,7 +87,12 @@ pub(super) fn validate_relative_media_path(rel_path: &str) -> io::Result<(&str, 
     let dirs: Vec<_> = segments.rev().collect();
     if !std::iter::once(filename)
         .chain(dirs.iter().copied())
-        .all(is_safe_media_segment)
+        .all(|name| {
+            is_safe_media_segment(name)
+                && !name.eq_ignore_ascii_case(".git")
+                && !name.eq_ignore_ascii_case("weavon.yaml")
+                && !name.eq_ignore_ascii_case("weavon.yml")
+        })
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -100,10 +105,7 @@ pub(super) fn validate_relative_media_path(rel_path: &str) -> io::Result<(&str, 
 /// The path separators of the platform.
 pub(super) const SEPARATORS: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
 
-/// Removes the trailing separators and `.` components of `root_dir`, so that
-/// the last component names the folder and `O_NOFOLLOW` checks it. The root
-/// `/` stays. On Windows, a root such as `C:/` also stays, because `C:` alone
-/// is the current folder of drive C.
+/// Removes trailing separators and dots without changing a drive root.
 pub(super) fn media_root(root_dir: &str) -> io::Result<&str> {
     match Path::new(root_dir).components().as_path().to_str() {
         Some(root) if !root.is_empty() => Ok(root),
@@ -114,46 +116,25 @@ pub(super) fn media_root(root_dir: &str) -> io::Result<&str> {
     }
 }
 
-/// Writes `contents` to `rel_path` inside `root_dir` on the real filesystem,
-/// refusing to traverse or overwrite symbolic links in `root_dir`, any
-/// intermediate subdirectory, or the target file.
+/// Creates a media file under the selected root. The root can be a link.
+/// Each component below the root must be a real directory or a regular file.
 pub fn write_real_media_file(root_dir: &str, rel_path: &str, contents: &[u8]) -> io::Result<()> {
     let (filename, dirs) = validate_relative_media_path(rel_path)?;
-    let root = media_root(root_dir)?;
+    let root = Path::new(media_root(root_dir)?);
+    std::fs::create_dir_all(root)?;
 
     #[cfg(unix)]
-    {
-        let mut folder = match OpenFolder::open_nofollow(Path::new(root)) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                std::fs::create_dir_all(root)?;
-                OpenFolder::open_nofollow(Path::new(root))?
-            }
-            opened => opened?,
-        };
+    let folder = {
+        let mut folder = OpenFolder::open_nofollow(&root.canonicalize()?)?;
         for segment in dirs {
             folder = folder.open_or_create_folder(segment.as_ref(), 0o755)?;
         }
-        replace_media_file(&folder, filename.as_ref(), contents)
-    }
+        folder
+    };
 
     #[cfg(not(unix))]
-    {
-        use std::io::Write;
-        let root_path = Path::new(root);
-        match std::fs::symlink_metadata(root_path) {
-            Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    weavon_ast::join_text!(root, ": refuses to follow symlink or non-directory"),
-                ));
-            }
-            Ok(_) => {}
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                std::fs::create_dir_all(root_path)?;
-            }
-            Err(err) => return Err(err),
-        }
-        let mut cur = root_path.to_path_buf();
+    let folder = {
+        let mut cur = root.canonicalize()?;
         for seg in dirs {
             cur.push(seg);
             match std::fs::symlink_metadata(&cur) {
@@ -173,52 +154,29 @@ pub fn write_real_media_file(root_dir: &str, rel_path: &str, contents: &[u8]) ->
                 Err(err) => return Err(err),
             }
         }
-        cur.push(filename);
-        match std::fs::symlink_metadata(&cur) {
-            Ok(meta) if meta.is_file() => match std::fs::remove_file(&cur) {
-                Ok(()) => {}
-                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-                Err(err) => return Err(err),
-            },
-            Ok(_) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "media destination is not a regular file",
-                ));
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-            Err(err) => return Err(err),
-        }
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&cur)?;
-        file.write_all(contents)?;
-        Ok(())
-    }
+        OpenFolder::open(&cur)?
+    };
+    create_media_file(&folder, filename.as_ref(), contents)
 }
 
-#[cfg(unix)]
-pub(super) fn replace_media_file(
+pub(super) fn create_media_file(
     folder: &OpenFolder,
     name: &std::ffi::OsStr,
     contents: &[u8],
 ) -> io::Result<()> {
     use std::io::Write as _;
-    match folder.entry(name)? {
-        None => {}
-        Some(entry) if entry.is_regular_file() => match folder.remove_file(name) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => {}
-        },
-        Some(_) => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                cold!("media destination is not a regular file"),
-            ));
+    match folder.create_file(name, 0o666) {
+        Ok(mut file) => file.write_all(contents),
+        Err(error)
+            if error.kind() == io::ErrorKind::AlreadyExists
+                && folder
+                    .read_file(name, contents.len())
+                    .is_ok_and(|bytes| bytes == contents) =>
+        {
+            Ok(())
         }
+        Err(error) => Err(error),
     }
-    folder.create_file(name, 0o666)?.write_all(contents)
 }
 
 #[cfg(any(not(any(unix, windows)), test))]

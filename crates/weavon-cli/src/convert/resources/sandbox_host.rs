@@ -296,9 +296,7 @@ impl weavon::Host for SandboxHost {
         weavon::Host::path_kind(&mut weavon::NativeHost, path, follow_links)
     }
 
-    /// Confined write path for `--extract-media` under `--sandbox`: writes only
-    /// inside the user-specified `--extract-media` directory without following symlinks,
-    /// while keeping all other filesystem writes and arbitrary reads disabled.
+    /// The caller selects the extraction root. Relative roots stay in the working folder.
     fn write_media_file(
         &mut self,
         root_dir: &str,
@@ -306,7 +304,15 @@ impl weavon::Host for SandboxHost {
         contents: &[u8],
     ) -> std::io::Result<()> {
         if self.extract_media.as_deref() == Some(root_dir) {
-            weavon::write_real_media_file(root_dir, rel_path, contents)
+            let root = Path::new(root_dir);
+            let base = if root.is_relative() || root.starts_with(std::env::current_dir()?) {
+                "."
+            } else {
+                root.parent().and_then(Path::to_str).unwrap_or(root_dir)
+            };
+            let policy = weavon::CapabilityPolicy::deny_all().allow_write_root(base);
+            let mut host = weavon::PolicyHost::new(weavon::NativeHost, policy);
+            weavon::Host::write_media_file(&mut host, root_dir, rel_path, contents)
         } else {
             Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
