@@ -734,6 +734,92 @@ mod tests {
     }
 
     #[test]
+    fn locale_locator_inheritance_matches_pandoc_3_15() -> Result<()> {
+        let cite_text = |lang: &str, suffix: &str| -> Result<String> {
+            let mut host = weavon_core::PureHost::sandboxed();
+            let csl = concat!(
+                r#"<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">"#,
+                r#"<citation><layout prefix="(" suffix=")"><group delimiter=", ">"#,
+                r#"<text variable="title"/><group prefix="{" suffix="}" delimiter=" ">"#,
+                r#"<label variable="locator" form="short"/><text variable="locator"/>"#,
+                r#"</group></group></layout></citation></style>"#
+            );
+            host.files
+                .insert(weavon_ast::Text::new("custom.csl"), csl.as_bytes().to_vec());
+            let mut context =
+                Context::new(host.boxed()).with_compat(weavon_core::CompatMode::Pandoc);
+            let mut doc = Pandoc::default();
+            doc.meta.insert("lang", MetaValue::MetaString(lang.into()));
+            doc.meta
+                .insert("csl", MetaValue::MetaString("custom.csl".into()));
+            doc.meta.insert(
+                "references",
+                MetaValue::MetaList(vec![MetaValue::MetaMap(
+                    [
+                        ("id".into(), MetaValue::MetaString("a".into())),
+                        ("type".into(), MetaValue::MetaString("book".into())),
+                        ("title".into(), MetaValue::MetaString("T".into())),
+                    ]
+                    .into(),
+                )]),
+            );
+            let citation = weavon_ast::Citation {
+                id: "a".into(),
+                prefix: Vec::new(),
+                suffix: vec![Inline::Str(suffix.into())],
+                mode: weavon_ast::CitationMode::NormalCitation,
+                note_num: 0,
+                hash: 0,
+            };
+            doc.blocks = vec![Block::Para(vec![Inline::cite(vec![citation], Vec::new())])];
+            let hooks = Hooks {
+                find_resource: &mut |ctx, name| {
+                    ctx.host().file_exists(name).then(|| name.to_owned())
+                },
+                yaml_references: &mut |_, _, _| Ok(Vec::new()),
+                bib_references: None,
+            };
+            process_citations(&mut context, &mut doc, hooks)?;
+            let Block::Para(inlines) = &doc.blocks[0] else {
+                panic!("expected citation paragraph");
+            };
+            Ok(weavon_core::shared::stringify(inlines).into_string())
+        };
+
+        for (lang, suffix, expected) in [
+            ("zh-CN", ", § 9", "(T, {节 9})"),
+            ("zh-CN", ", §§ 9", "(T, {节 9})"),
+            ("zh-CN", ", ¶ 9", "(T, {段 9})"),
+            ("zh-CN", ", p. 3", "(T, p. 3)"),
+            ("pt-BR", ", fig. 9", "(T, {fig. 9})"),
+            ("pt-BR", ", pp. 9", "(T, pp. 9)"),
+            ("pt-BR", ", chap. 9", "(T, chap. 9)"),
+            ("en-GB", ", chap. 2", "(T, chap. 2)"),
+            ("en-GB", ", sec. 5", "(T, sec. 5)"),
+            ("en-GB", ", ch. 2", "(T, {ch. 2})"),
+            ("en-GB", ", sect. 5", "(T, {sect. 5})"),
+            ("en-GB", ", c. 2", "(T, {ch. 2})"),
+            ("en-US", ", c. 2", "(T, {chap. 2})"),
+            ("fr-FR", ", c. 2", "(T, {chap. 2})"),
+            ("es-MX", ", secs. 9", "(T, {sec. 9})"),
+            ("hi-IN", ", chap. 9", "(T, {chap. 9})"),
+            ("hi-IN", ", § 9", "(T, {sec. 9})"),
+            ("hi-IN", ", p. 9", "(T, p. 9)"),
+            ("km-KH", ", fig. 9", "(T, {fig. 9})"),
+            ("nl-NL", ", sec. 9", "(T, {sec. 9})"),
+            ("nl-NL", ", § 9", "(T, {sec. 9})"),
+            ("af-ZA", ", vol. 9", "(T, {vol. 9})"),
+            ("ca-AD", ", part 9", "(T, {pt. 9})"),
+            ("da-DK", ", note 9", "(T, {n. 9})"),
+            ("de-DE", ", S. 3", "(T, {S. 3})"),
+            ("de-DE", ", p. 3", "(T, p. 3)"),
+        ] {
+            assert_eq!(cite_text(lang, suffix)?, expected, "{lang} {suffix}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn superscript_citations_can_follow_punctuation() {
         let cite = Inline::cite(
             vec![],

@@ -2,7 +2,10 @@
 
 use std::sync::OnceLock;
 
+use weavon_ast::slicing::EditExt as _;
 use weavon_core::{Context, Error};
+
+mod compact_locators;
 
 use crate::lang::Lang;
 use crate::locale::{
@@ -299,6 +302,45 @@ fn merge_builtin(locale: Locale, builtin: Option<&Locale>) -> Locale {
     }
 }
 
+fn merge_missing_forms(mut locale: Locale, fallback: Option<&Locale>) -> Locale {
+    let Some(fallback) = fallback else {
+        return locale;
+    };
+    if locale.language.is_none() {
+        locale.language.clone_from(&fallback.language);
+    }
+    locale.punctuation_in_quote = locale
+        .punctuation_in_quote
+        .or(fallback.punctuation_in_quote);
+    locale.limit_day_ordinals_to_day_1 = locale
+        .limit_day_ordinals_to_day_1
+        .or(fallback.limit_day_ordinals_to_day_1);
+    for (date_type, element) in &fallback.dates {
+        if !locale.dates.iter().any(|(dt, _)| dt == date_type) {
+            locale.dates.push((*date_type, element.clone()));
+        }
+    }
+    for (name, terms) in &fallback.terms {
+        match locale
+            .terms
+            .binary_search_by(|(k, _)| k.as_str().cmp(name.as_str()))
+        {
+            Ok(idx) => {
+                let existing = &mut locale.terms[idx].1;
+                let mut missing = Vec::new();
+                for (term, text) in terms {
+                    if !existing.iter().any(|(cur, _)| cur.form == term.form) {
+                        missing.push((term.clone(), text.clone()));
+                    }
+                }
+                existing.extend(missing);
+            }
+            Err(idx) => locale.terms.insert_at(idx, (name.clone(), terms.clone())),
+        }
+    }
+    locale
+}
+
 /// Returns the style locale. Style terms take precedence over data-directory
 /// terms, which take precedence over built-in terms.
 pub fn style_locale(
@@ -331,19 +373,41 @@ pub(crate) fn style_and_locator_locales(
             .and_then(Result::ok)
             .or_else(|| builtin_locale("en-US").cloned())
             .unwrap_or_default();
-        (fallback.clone(), fallback)
+        let mut loc_fallback = fallback.clone();
+        compact_locators::extend(&mut loc_fallback, "en-US");
+        (fallback, loc_fallback)
     } else {
-        let base = match (file, exact) {
-            (Some(Ok(file)), exact) => merge_builtin(file, exact),
-            (_, exact) => exact.cloned().unwrap_or_default(),
+        let user_file = match file {
+            Some(Ok(file)) => Some(file),
+            _ => None,
         };
-        let base = merge_builtin(base, dialect);
-        if code == "en-US" || primary.as_deref() == Some("en-US") {
-            (base.clone(), base)
+        let full_base = match (&user_file, exact) {
+            (Some(file), exact) => merge_builtin(file.clone(), exact),
+            (None, exact) => exact.cloned().unwrap_or_default(),
+        };
+        let full_base = merge_builtin(full_base, dialect);
+        let full_base = if code == "en-US" || primary.as_deref() == Some("en-US") {
+            full_base
         } else {
-            let full = merge_builtin(base.clone(), builtin_locale("en-US"));
-            (full, base)
+            merge_builtin(full_base, builtin_locale("en-US"))
+        };
+
+        let mut builtin_loc = exact.cloned().unwrap_or_default();
+        builtin_loc = merge_missing_forms(builtin_loc, dialect);
+        if let Some(tag) = if exact.is_some() {
+            Some(code.as_str())
+        } else if dialect.is_some() {
+            primary.as_deref()
+        } else {
+            None
+        } {
+            compact_locators::extend(&mut builtin_loc, tag);
         }
+        let locator_base = match user_file {
+            Some(file) => merge_missing_forms(file, Some(&builtin_loc)),
+            None => builtin_loc,
+        };
+        (full_base, locator_base)
     };
     Ok((
         merge_locales(style, &language, &full_base),
