@@ -184,8 +184,7 @@ fn assert_report_counts(
         args.extend_from_slice(&mode_args);
         let (code, stdout, stderr) = work.run(&args);
         assert_eq!(code, 0, "{label} ({mode}): stderr={stderr}");
-        let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-            .unwrap_or_else(|e| panic!("{label} ({mode}): invalid json {stdout:?}: {e}"));
+        let parsed: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
         assert_eq!(
             parsed["counts"], expected_counts,
             "{label} ({mode}): full report={parsed}"
