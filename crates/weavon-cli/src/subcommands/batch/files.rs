@@ -100,12 +100,12 @@ pub(super) fn mark_weavon_output_dir(output_root: &Path, project_root: Option<&P
     }
 }
 
-/// Adds the relative path of each file below `dir`, sorted, to `found`.
+/// Adds the relative paths of files below `root` to `found` in order.
 /// Hidden entries, the output folder, common build folders (`dist`, `target`,
 /// `node_modules`), folders marked as earlier Weavon output directories, and
-/// links to folders are skipped.
-pub(super) fn walk(dir: &Path, prefix: &str, skip: Option<&Path>, found: &mut Vec<String>) {
-    let Ok(read_dir) = std::fs::read_dir(dir) else {
+/// links to folders or to files outside the tree are skipped.
+pub(super) fn walk(root: &Path, prefix: &str, skip: Option<&Path>, found: &mut Vec<String>) {
+    let Ok(read_dir) = std::fs::read_dir(root.join(prefix)) else {
         return;
     };
     let mut entries: Vec<(String, PathBuf, std::fs::FileType)> = Vec::new();
@@ -129,9 +129,10 @@ pub(super) fn walk(dir: &Path, prefix: &str, skip: Option<&Path>, found: &mut Ve
             weavon_data::concat3(prefix, "/", &name)
         };
         if kind.is_symlink() {
-            // A link to a file counts. A link to a folder is skipped, so a
-            // loop such as `sub/up -> ..` cannot stop the walk.
-            if path.is_file() {
+            if let Ok(target) = path.canonicalize()
+                && root.canonicalize().is_ok_and(|base| target.starts_with(base))
+                && target.is_file()
+            {
                 found.push(relative);
             }
         } else if kind.is_dir() {
@@ -141,7 +142,7 @@ pub(super) fn walk(dir: &Path, prefix: &str, skip: Option<&Path>, found: &mut Ve
                     std::fs::canonicalize(&path).is_ok_and(|path| path == skip)
                 });
             if !is_output {
-                walk(&path, &relative, skip, found);
+                walk(root, &relative, skip, found);
             }
         } else if kind.is_file() {
             found.push(relative);

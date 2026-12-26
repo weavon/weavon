@@ -471,12 +471,14 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         ));
     }
     let readers = [
-        checks & LINT != 0,
+        checks & LINT != 0 || citations.wanted,
         converts,
+        checks & PDF != 0 && pdf_input,
         checks & INJECTION != 0,
         !own_checks.is_empty(),
     ];
-    if stdin && !shared_stdin && readers.into_iter().filter(|reads| *reads).count() > 1 {
+    let multiple_reads = readers.into_iter().filter(|reads| *reads).count() > 1;
+    if stdin && !shared_stdin && multiple_reads {
         return Err(opt_err!(
             "weavon check: these checks read standard input more than one time. Give the document as FILE."
         ));
@@ -485,7 +487,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let sandbox = settings.sandbox;
     let snapshot = match bundle.is_some() || shared_stdin {
         true => Some(evidence::snapshot(input, sandbox)?),
-        false if sandbox && !stdin => Some(read_input(input, sandbox)?),
+        false if !stdin && (sandbox || multiple_reads) => Some(read_input(input, sandbox)?),
         false => None,
     };
     if let Some(path) = signing_key
