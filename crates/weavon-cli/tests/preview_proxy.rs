@@ -80,6 +80,44 @@ impl Drop for Preview {
     }
 }
 
+const UPGRADE: &str = "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+
+#[test]
+fn only_a_page_of_the_same_origin_gets_a_reply() {
+    let preview = Preview::start("preview-origin");
+    let port = preview.addr.rsplit_once(':').unwrap().1;
+    let other_origins = [
+        "http://127.0.0.1:9999".to_owned(),
+        "http://127.0.0.1".to_owned(),
+        format!("http://localhost:{port}"),
+        format!("https://{}", preview.addr),
+        "null".to_owned(),
+    ];
+    for (request, headers, expected) in [
+        ("GET /", "", "HTTP/1.1 200 OK"),
+        ("GET /content", "", "HTTP/1.1 200 OK"),
+        ("GET /sourcemap", "", "HTTP/1.1 200 OK"),
+        ("GET /cursor", "", "HTTP/1.1 200 OK"),
+        ("GET /events", "", "HTTP/1.1 200 OK"),
+        ("GET /cursor/events", "", "HTTP/1.1 200 OK"),
+        ("POST /cursor", "", "HTTP/1.1 200 OK"),
+        ("POST /sync", "", "HTTP/1.1 200 OK"),
+        ("POST /scroll", "", "HTTP/1.1 200 OK"),
+        ("GET /ws", UPGRADE, "HTTP/1.1 101 Switching Protocols"),
+    ] {
+        assert_eq!(preview.status(request, headers), expected, "{request}");
+        let same = format!("{headers}Origin: http://{}\r\n", preview.addr);
+        assert_eq!(preview.status(request, &same), expected, "{request}");
+        for origin in &other_origins {
+            assert_eq!(
+                preview.status(request, &format!("{headers}Origin: {origin}\r\n")),
+                "HTTP/1.1 403 Forbidden",
+                "{request} from {origin}"
+            );
+        }
+    }
+}
+
 #[test]
 fn clients_without_a_complete_request_delay_no_other_client() {
     let preview = Preview::start("preview-slow");
