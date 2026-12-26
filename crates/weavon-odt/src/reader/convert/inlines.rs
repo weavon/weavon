@@ -68,6 +68,14 @@ impl<'a, 'b> Converter<'a, 'b> {
                         out.push('\t');
                     } else if is_el(el, TEXT, "line-break") {
                         out.push(' ');
+                    } else if is_el(el, TEXT, "ruby-text") && self.context.compat_mode().is_native()
+                    {
+                        let start = out.len();
+                        self.collect_code_text(el, depth + 1, out)?;
+                        if out.len() > start {
+                            out.insert(start, '(');
+                            out.push(')');
+                        }
                     } else if !is_code_skipped_element(el) {
                         self.collect_code_text(el, depth + 1, out)?;
                     }
@@ -826,6 +834,7 @@ fn is_code_skipped_element(el: &XmlElement) -> bool {
         || is_el(el, TEXT, "reference-mark-start")
         || is_el(el, TEXT, "reference-mark-end")
         || is_el(el, TEXT, "note")
+        || is_el(el, TEXT, "ruby-text")
         || is_el(el, OFFICE, "annotation")
         || is_el(el, TEXT, "change-start")
         || is_el(el, TEXT, "change-end")
