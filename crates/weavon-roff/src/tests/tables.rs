@@ -56,7 +56,7 @@ fn table(columns: usize, head: Vec<Row>, body: Vec<Row>, foot: Vec<Row>) -> Pand
     }
 }
 
-/// Renders a table and returns the formats and the data. `~` is a cell with no text.
+/// `~` is a cell with no text.
 fn layout(format: &str, doc: &Pandoc, mut context: Context) -> String {
     let out = render(format, doc, &WriterOptions::default(), &mut context).unwrap();
     let (_, table) = out.split_once(";\n").unwrap();

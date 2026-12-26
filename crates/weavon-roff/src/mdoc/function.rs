@@ -10,7 +10,6 @@ use super::{
 use crate::CrateResult as Result;
 use crate::escape::{Arg, Line, decode, push_str};
 
-/// Gives `name(a, b)`.
 pub(super) fn call(name: String, arguments: impl IntoIterator<Item = Vec<Inline>>) -> Vec<Inline> {
     let mut out = vec![code("Fn", name)];
     push_str(&mut out, "(");

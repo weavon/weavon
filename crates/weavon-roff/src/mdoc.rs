@@ -254,7 +254,6 @@ impl<'a> Parser<'a> {
         self.after_text = text;
     }
 
-    /// Adds a text line to the paragraph `para`.
     fn append_text(&mut self, para: &mut Vec<Inline>, text: &str, glue: bool) {
         let spacing = if self.after_text {
             self.spacing
@@ -264,7 +263,6 @@ impl<'a> Parser<'a> {
         self.join(para, printed(text), spacing && !glue, true);
     }
 
-    /// Adds a macro line to the paragraph `para`.
     fn append(
         &mut self,
         para: &mut Vec<Inline>,
