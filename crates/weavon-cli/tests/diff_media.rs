@@ -310,7 +310,15 @@ fn finish_docx(mut zip: ArchiveWriter, runs: &str) -> Vec<u8> {
 
 #[test]
 fn diff_counts_a_word_text_box_once() {
-    for kind in ["alternate", "anchor", "inline", "pict", "choice", "group"] {
+    for kind in [
+        "alternate",
+        "anchor",
+        "inline",
+        "pict",
+        "choice",
+        "group",
+        "drawing-text",
+    ] {
         let make = |word: &str| {
             let content = format!(
                 "<w:txbxContent><w:p><w:r><w:t>{word} box</w:t></w:r></w:p></w:txbxContent>"
@@ -329,6 +337,10 @@ fn diff_counts_a_word_text_box_once() {
                     r#"<mc:AlternateContent><mc:Choice Requires="wps">{drawing}</mc:Choice></mc:AlternateContent>"#
                 ),
                 "group" => drawing.replace("<wp:anchor>", "<wp:anchor><wps:txbx><w:txbxContent><w:p><w:r><w:t>Fixed</w:t></w:r></w:p></w:txbxContent></wps:txbx>"),
+                "drawing-text" => drawing.replace(
+                    &content,
+                    &format!(r#"<a:t xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{word} box</a:t>"#),
+                ),
                 "pict" => pict,
                 _ => drawing,
             };

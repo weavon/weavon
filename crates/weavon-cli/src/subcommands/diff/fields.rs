@@ -46,11 +46,67 @@ pub(super) fn docx_parts(bytes: &[u8], context: &Context) -> Result<Parts> {
 }
 
 fn part_text(root: &XmlElement, boxes_only: bool) -> String {
+    const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Reader {
+        Body,
+        Run,
+        Drawing,
+        Shape,
+        Skipped,
+    }
+
+    let reader = if boxes_only {
+        Reader::Body
+    } else {
+        Reader::Skipped
+    };
     let mut text = String::new();
-    let mut stack = vec![(root, !boxes_only)];
-    while let Some((elem, active)) = stack.pop() {
+    let mut stack = vec![(root, reader, !boxes_only)];
+    let mut first_box = false;
+    while let Some((elem, reader, active)) = stack.pop() {
+        if elem.name.local == "AlternateContent" && elem.name.ns.as_deref() == Some(MC) {
+            let choice = elem.child(MC, "Choice");
+            let fallback = elem.child(MC, "Fallback");
+            let (branch, reader) = match (reader, fallback) {
+                (Reader::Run, Some(run)) => (Some(run), Reader::Run),
+                (Reader::Run, None) => (choice, Reader::Skipped),
+                _ => (choice.or(fallback), reader),
+            };
+            if let Some(branch) = branch {
+                for child in branch.children.iter().rev() {
+                    if let XmlNode::Element(child) = child {
+                        stack.push((child, reader, active));
+                    }
+                }
+            }
+            continue;
+        }
+        let content = is_wml_element(elem, "txbxContent");
+        let reader = match reader {
+            Reader::Body if is_wml_element(elem, "r") => Reader::Run,
+            Reader::Run if is_wml_element(elem, "pict") => continue,
+            Reader::Run if is_wml_element(elem, "drawing") => Reader::Drawing,
+            Reader::Drawing
+                if matches!(elem.name.local.as_str(), "anchor" | "inline")
+                    && matches!(
+                        elem.name.ns.as_deref(),
+                        Some(
+                            "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                                | "http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing"
+                        )
+                    ) =>
+            {
+                first_box = true;
+                Reader::Shape
+            }
+            Reader::Shape if content && std::mem::take(&mut first_box) => continue,
+            Reader::Run | Reader::Drawing => Reader::Skipped,
+            _ => reader,
+        };
         let active = active
-            || is_wml_element(elem, "txbxContent")
+            || content
             || elem.name.local == "txbx"
                 && elem.name.ns.as_deref()
                     == Some("http://schemas.microsoft.com/office/word/2010/wordprocessingShape");
@@ -75,7 +131,7 @@ fn part_text(root: &XmlElement, boxes_only: bool) -> String {
         }
         for child in elem.children.iter().rev() {
             if let XmlNode::Element(child) = child {
-                stack.push((child, active));
+                stack.push((child, reader, active));
             }
         }
     }
@@ -92,11 +148,21 @@ pub(super) fn append_changes(
     let mut append = |label: String, before: Option<&str>, after: Option<&str>| {
         for (blocks, value) in [(&mut old.blocks, before), (&mut new.blocks, after)] {
             if let Some(value) = value {
-                let mut inlines = vec![Inline::Str(label.as_str().into_text())];
-                for word in value.split(' ') {
-                    inlines.push(Inline::Space);
-                    if !word.is_empty() {
-                        inlines.push(Inline::Str(word.into_text()));
+                let mut inlines = Vec::new();
+                for field in [label.as_str(), value] {
+                    if !inlines.is_empty() {
+                        inlines.push(Inline::Space);
+                    }
+                    for chunk in field.split_inclusive(char::is_whitespace) {
+                        let word = chunk.trim_end();
+                        if !word.is_empty() {
+                            inlines.push(Inline::Str(word.into_text()));
+                        }
+                        if chunk.ends_with(['\n', '\r']) {
+                            inlines.push(Inline::SoftBreak);
+                        } else if word.len() != chunk.len() {
+                            inlines.push(Inline::Space);
+                        }
                     }
                 }
                 blocks.push(Block::Para(inlines));

@@ -55,8 +55,7 @@ pub(super) fn is_app_metadata(elem: &XmlElement) -> bool {
 }
 
 fn is_body_part(name: &str) -> bool {
-    name.starts_with("word/header")
-        || name.starts_with("word/footer")
+    name.ends_with(".xml") && (name.starts_with("word/header") || name.starts_with("word/footer"))
         || weavon::ast::is_name!(
             name,
             "word/document.xml" | "word/footnotes.xml" | "word/endnotes.xml"
@@ -118,10 +117,7 @@ impl OmittedParts {
         let mut properties = 0;
         for name in &mut names {
             let part = name.to_ascii_lowercase();
-            if part == "word/comments.xml"
-                || part == "docprops/core.xml"
-                || is_body_part(&part) && part.ends_with(".xml")
-            {
+            if part == "word/comments.xml" || part == "docprops/core.xml" || is_body_part(&part) {
                 context.check_deadline()?;
                 let doc = read_xml_part(&mut archive, name, &budget)?;
                 walk_xml_elements(&doc.root, |elem| {

@@ -307,7 +307,7 @@ fn verify_zip_container(
         }
         let is_xml_part = weavon::ast::is_name!(
             extension,
-            ".xml" | ".rels" | ".xhtml" | ".opf" | ".ncx" | ".svg"
+            ".xml" | ".rdf" | ".rels" | ".xhtml" | ".opf" | ".ncx" | ".svg"
         );
         let is_html_part = weavon::ast::is_name!(extension, ".html" | ".htm");
         let is_text_part = is_xml_part
