@@ -113,6 +113,49 @@ fn mdoc_fo_block_gives_a_function() {
 }
 
 #[test]
+fn mdoc_enclosure_ends_before_the_delimiters_that_its_last_macro_does_not_read() {
+    for (input, expected) in [
+        (".Pq Ar x .\n", "P (<variable x>.)"),
+        (".Pq y Ar x .\n", "P (y <variable x>.)"),
+        (".Pq y z .\n", "P (y z)."),
+        (".Pq Op Ar x .\n", "P ([<variable x>.])"),
+        (".Pq Op x .\n", "P ([x])."),
+        (".Pq Oo Ar x Oc .\n", "P ([<variable x>])."),
+        (".Pq y Oo x Oc .\n", "P (y [x])."),
+        (".Pq Fo f\n.Fc Ar x .\n", "P (<Fn f>() <variable x>.)"),
+        (
+            ".Pq Ar x Oo Fo f\n.Fc\n.Oc .\n",
+            "P (<variable x> [<Fn f>()]).",
+        ),
+    ] {
+        let doc = parse("mdoc", &format!(".Sh D\n{input}"));
+        assert_eq!(short(&doc.blocks), ["H1 D", expected], "{input:?}");
+    }
+}
+
+#[test]
+fn mdoc_ns_at_the_start_of_a_line_has_no_effect() {
+    for (input, expected) in [
+        (".Sh D\nfoo\n.Ns Ar y\n", ["H1 D", "P foo <variable y>"]),
+        (
+            ".Sh D\n.Ar x\n.Ns Ar y\n.Ar z\n",
+            ["H1 D", "P <variable x> <variable y> <variable z>"],
+        ),
+        (
+            ".Sh D\n.Ar x Ns\n.Ar y\n",
+            ["H1 D", "P <variable x><variable y>"],
+        ),
+        (
+            ".Sh SYNOPSIS\n.Nm x\n.Ns Ar y\n",
+            ["H1 SYNOPSIS", "L <Nm x> <variable y>"],
+        ),
+    ] {
+        let doc = parse("mdoc", input);
+        assert_eq!(short(&doc.blocks), expected, "{input:?}");
+    }
+}
+
+#[test]
 fn mdoc_fo_block_errors_give_the_token_of_pandoc_3_15() {
     for (input, expected) in [
         (
@@ -214,6 +257,14 @@ fn mdoc_synopsis_groups_lines_as_pandoc_3_15() {
             vec!["L <variable int> text", "P <Fn f>()"],
         ),
         (".Fn f\n.Fn g\n", vec!["P <Fn f>() <Fn g>()"]),
+        (".Nm x\n.\nfoo\n", vec!["L <Nm x> foo"]),
+        (
+            ".Fd #define A Ar x\n.Fd #define B\n.Vt int x ;\n",
+            vec![
+                "L <Fd #define A Ar x> / <Fd #define B>",
+                "L <variable int x>;",
+            ],
+        ),
         ("text\n.Nm\n", vec!["P text <Nm >"]),
         (".Ss One\n.Nm a\n", vec!["H2 One", "L <Nm a>"]),
         (
