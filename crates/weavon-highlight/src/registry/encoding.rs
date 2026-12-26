@@ -1,15 +1,15 @@
-//! XML byte decoding for syntax definitions matching Pandoc 3.15.
+//! XML byte decoding and declared-encoding checks for syntax definitions.
 
 pub(super) fn decode_xml_bytes(bytes: &[u8]) -> Result<String, String> {
     if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        if let Some(enc) = declared_encoding_bytes(rest)
-            && !matches!(enc.as_str(), "utf-8" | "utf8")
-        {
-            return Err(format!(
+        let text = decode_utf8(rest)?;
+        return match declared_encoding_bytes(text.as_bytes()).as_deref() {
+            None | Some("utf-8" | "utf8") => Ok(text),
+            Some("us-ascii" | "ascii") => decode_ascii(rest),
+            Some(enc) => Err(format!(
                 "1:1: byte order mark contradicts declared encoding {enc}"
-            ));
-        }
-        return decode_utf8(rest);
+            )),
+        };
     }
     if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         return decode_utf16_with_decl(rest, true);
@@ -29,9 +29,10 @@ pub(super) fn decode_xml_bytes(bytes: &[u8]) -> Result<String, String> {
             Ok(bytes.iter().map(|&b| char::from(b)).collect())
         }
         Some("us-ascii" | "ascii") => decode_ascii(bytes),
-        Some(enc @ ("utf-16" | "utf-16le" | "utf-16be")) => Err(format!(
-            "1:1: byte order or encoding contradicts declared encoding {enc}"
-        )),
+        Some("utf-16" | "utf-16le") => {
+            Err("1:1: document declares UTF-16 but has no byte order mark".to_owned())
+        }
+        Some("utf-16be") => Err("1:1: unsupported encoding: utf-16be".to_owned()),
         Some(enc) => Err(format!("1:1: unsupported encoding: {enc}")),
     }
 }
@@ -47,7 +48,8 @@ pub(super) fn validate_declared_encoding(text: &str) -> Result<(), String> {
 }
 
 fn decode_utf16_with_decl(bytes: &[u8], little_endian: bool) -> Result<String, String> {
-    if let Some(enc) = declared_encoding_utf16(bytes, little_endian) {
+    let text = decode_utf16(bytes, little_endian)?;
+    if let Some(enc) = declared_encoding_bytes(text.as_bytes()) {
         let allowed = if little_endian {
             matches!(enc.as_str(), "utf-16" | "utf-16le")
         } else {
@@ -59,7 +61,7 @@ fn decode_utf16_with_decl(bytes: &[u8], little_endian: bool) -> Result<String, S
             ));
         }
     }
-    decode_utf16(bytes, little_endian)
+    Ok(text)
 }
 
 fn is_supported_encoding(enc: &str) -> bool {
@@ -177,35 +179,6 @@ fn declared_encoding_bytes(bytes: &[u8]) -> Option<String> {
     declared_encoding_in_decl(&decl)
 }
 
-fn declared_encoding_utf16(bytes: &[u8], little_endian: bool) -> Option<String> {
-    let mut header = String::new();
-    let mut i = 0usize;
-    while i + 1 < bytes.len() && header.len() < 1024 {
-        let unit = if little_endian {
-            u16::from_le_bytes([bytes[i], bytes[i + 1]])
-        } else {
-            u16::from_be_bytes([bytes[i], bytes[i + 1]])
-        };
-        i += 2;
-        if (0xD800..=0xDFFF).contains(&unit) {
-            return None;
-        }
-        let ch = char::from_u32(u32::from(unit))?;
-        header.push(ch);
-        if header.len() == 5 && header != "<?xml" {
-            return None;
-        }
-        if header.len() == 6 && !matches!(ch, ' ' | '\t' | '\r' | '\n') {
-            return None;
-        }
-        if header.ends_with("?>") {
-            let body = header.strip_prefix("<?xml")?.strip_suffix("?>")?;
-            return declared_encoding_in_decl(body);
-        }
-    }
-    None
-}
-
 fn declared_encoding_in_decl(mut rest: &str) -> Option<String> {
     loop {
         rest = rest.trim_start_matches([' ', '\t', '\r', '\n']);
@@ -227,7 +200,7 @@ fn declared_encoding_in_decl(mut rest: &str) -> Option<String> {
         let val_end = rest.find(quote)?;
         let value = &rest[..val_end];
         if name == "encoding" {
-            return Some(value.to_ascii_lowercase());
+            return Some(value.to_lowercase());
         }
         rest = &rest[val_end + quote.len_utf8()..];
     }
@@ -324,7 +297,7 @@ mod tests {
             ),
             (
                 b"<?xml version=\"1.0\" encoding=\"UTF-16\"?><a/>".as_slice(),
-                "1:1: byte order or encoding contradicts declared encoding utf-16",
+                "1:1: document declares UTF-16 but has no byte order mark",
             ),
         ] {
             assert_eq!(
@@ -356,6 +329,82 @@ mod tests {
         assert_eq!(
             decode_xml_bytes(&surrogate),
             Err("2:5: invalid UTF-16 input: unpaired surrogate".to_owned())
+        );
+    }
+
+    #[test]
+    fn utf8_bom_ascii_long_utf16_decl_and_unmarked_utf16_diagnostics() {
+        let utf16 = |s: &str, le: bool, bom: bool| {
+            let mut out = match (bom, le) {
+                (true, true) => vec![0xFF, 0xFE],
+                (true, false) => vec![0xFE, 0xFF],
+                _ => Vec::new(),
+            };
+            for unit in s.encode_utf16() {
+                out.extend_from_slice(&if le {
+                    unit.to_le_bytes()
+                } else {
+                    unit.to_be_bytes()
+                });
+            }
+            out
+        };
+
+        for enc in ["US-ASCII", "ascii"] {
+            let ok = format!("\u{feff}<?xml version=\"1.0\" encoding=\"{enc}\"?><a/>");
+            assert_eq!(
+                decode_xml_bytes(ok.as_bytes()),
+                Ok(format!("<?xml version=\"1.0\" encoding=\"{enc}\"?><a/>")),
+                "{enc}"
+            );
+            let non_ascii =
+                format!("\u{feff}<?xml version=\"1.0\" encoding=\"{enc}\"?>\n<!-- café --><a/>");
+            assert_eq!(
+                decode_xml_bytes(non_ascii.as_bytes()),
+                Err("2:9: non-ASCII byte in a document declared US-ASCII".to_owned()),
+                "{enc}"
+            );
+            let mut bad_utf8 =
+                format!("\u{feff}<?xml version=\"1.0\" encoding=\"{enc}\"?>\n<!-- ").into_bytes();
+            bad_utf8.extend_from_slice(b"\xff --><a/>");
+            assert_eq!(
+                decode_xml_bytes(&bad_utf8),
+                Err("2:6: invalid UTF-8 byte sequence".to_owned()),
+                "{enc}"
+            );
+        }
+
+        let mut bom_latin1_bad =
+            b"\xef\xbb\xbf<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n<!-- ".to_vec();
+        bom_latin1_bad.extend_from_slice(b"\xff --><a/>");
+        assert_eq!(
+            decode_xml_bytes(&bom_latin1_bad),
+            Err("2:6: invalid UTF-8 byte sequence".to_owned())
+        );
+
+        let long_decl = format!(
+            "<?xml version=\"1.0\"{}encoding=\"UTF-8\"?><a/>",
+            " ".repeat(1024)
+        );
+        for (le, bom) in [(true, true), (true, false), (false, true), (false, false)] {
+            assert_eq!(
+                decode_xml_bytes(&utf16(&long_decl, le, bom)),
+                Err("1:1: byte order or encoding contradicts declared encoding utf-8".to_owned()),
+                "le={le} bom={bom}"
+            );
+        }
+
+        assert_eq!(
+            decode_xml_bytes(b"<?xml version=\"1.0\" encoding=\"UTF-16\"?><a/>"),
+            Err("1:1: document declares UTF-16 but has no byte order mark".to_owned())
+        );
+        assert_eq!(
+            decode_xml_bytes(b"<?xml version=\"1.0\" encoding=\"UTF-16LE\"?><a/>"),
+            Err("1:1: document declares UTF-16 but has no byte order mark".to_owned())
+        );
+        assert_eq!(
+            decode_xml_bytes(b"<?xml version=\"1.0\" encoding=\"UTF-16BE\"?><a/>"),
+            Err("1:1: unsupported encoding: utf-16be".to_owned())
         );
     }
 }
