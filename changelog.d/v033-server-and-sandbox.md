@@ -1,6 +1,6 @@
 ### Fixed
 
-- `weavon server` and `weavon mcp --http` answer `/healthz` also while other clients send their requests slowly or not at all.
+- `weavon server` and `weavon mcp --http` answer `/healthz` also while other clients send their requests slowly or not at all. `weavon mcp --http` needs no token for this request.
 - `weavon mcp --http` answers a web page of a different local port with the status 403.
 - `weavon server` and `weavon mcp --http` give the status 400, 417, 431 or 501 for a request that they cannot read.
 - `weavon lsp` gives an error for a request before `initialize`, and for a position or a range that is not valid.
