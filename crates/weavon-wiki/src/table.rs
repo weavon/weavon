@@ -667,7 +667,9 @@ fn media_row_start(
             return (stop, Some(Refusal::EndOfInput));
         };
         at = comment.end;
-        stop = row_line_end(scan, at, close, region_end);
+        if at > stop {
+            stop = row_line_end(scan, at, close, region_end);
+        }
     }
     let rescan = at < *region_end;
     while text(at, stop).starts_with('{') {
