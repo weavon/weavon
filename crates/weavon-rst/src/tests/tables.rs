@@ -154,6 +154,38 @@ fn a_nested_grid_touching_a_column_keeps_the_outer_rows() {
     assert_eq!(rows[0], row(vec![cell(&["A"]), cell(&["B"])]));
     assert_eq!(rows[1].cells[0].row_span, 3);
     assert_eq!(rows[1].cells[1].row_span, 3);
+
+    let indented = input
+        .replace("+-----+", "  +---+")
+        .replace("| In  |", "  | x |");
+    let doc = super::read(&indented, &mut weavon_core::Context::pure()).unwrap();
+    let [Block::Table(table)] = doc.blocks.as_slice() else {
+        panic!("expected one table");
+    };
+    assert!(matches!(
+        table.bodies[0].body[1].cells[0].content.as_slice(),
+        [Block::BlockQuote(_)]
+    ));
+}
+
+#[test]
+fn an_interrupted_column_does_not_split_a_spanning_cell_at_an_inner_grid() {
+    let input = "+-------+---------------+\n\
+                 | A     | B             |\n\
+                 +-------+---------------+\n\
+                 | Hi                    |\n\
+                 | +-----+               |\n\
+                 | | In  |               |\n\
+                 | +-----+               |\n\
+                 +-------+---------------+\n";
+    let doc = super::read(input, &mut weavon_core::Context::pure()).unwrap();
+    let [Block::Table(table)] = doc.blocks.as_slice() else {
+        panic!("expected one table");
+    };
+    let rows = &table.bodies[0].body;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].cells[0].col_span, 2);
+    assert_eq!(rows[1].cells[0].row_span, 1);
 }
 
 #[test]

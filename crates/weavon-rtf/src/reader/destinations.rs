@@ -113,11 +113,9 @@ impl Parser<'_> {
                 }
                 let state_in_note = State {
                     para: Paragraph::default(),
-                    cell_note: state.para.table > 0
+                    cell_note: (state.para.table > 0 || state.cell_note)
                         && self.context.compat_mode().is_native()
-                        && !tokens.at(start..end).iter().any(|token| {
-                            matches!(token, Token::Word(Word::Cell | Word::Nestcell, _))
-                        }),
+                        && !has_cells(tokens, start, end),
                     ..state
                 };
                 let mut start = start;
@@ -538,6 +536,11 @@ fn named(
 ) -> impl Iterator<Item = (usize, usize)> {
     let groups = groups(tokens, start, end).into_iter();
     groups.filter_map(move |(name, start, end)| (name == wanted).then_some((start, end)))
+}
+
+pub(super) fn has_cells(tokens: &[Token<'_>], start: usize, end: usize) -> bool {
+    direct(tokens, start, end)
+        .any(|token| matches!(token, Token::Word(Word::Cell | Word::Nestcell, _)))
 }
 
 fn direct<'a>(

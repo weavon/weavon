@@ -154,6 +154,7 @@ struct OpenTable {
 
 #[derive(Default)]
 pub(crate) struct Flow {
+    pub(crate) native_note: bool,
     root: Blocks,
     tables: Vec<OpenTable>,
     max_depth: usize,
@@ -272,6 +273,17 @@ impl Flow {
         Ok(())
     }
 
+    pub(crate) fn start_row(&mut self, budget: &mut Budget) -> Result<()> {
+        if self
+            .tables
+            .last()
+            .is_some_and(|table| table.cells.is_empty() && !table.content.is_empty())
+        {
+            self.enter(0, budget)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn row(&mut self, level: usize, budget: &mut Budget) -> Result<()> {
         self.enter(level, budget)?;
         if let Some(table) = self.tables.last_mut() {
@@ -285,33 +297,23 @@ impl Flow {
         let Some(mut table) = self.tables.pop() else {
             return Ok(());
         };
+        let trailing = (self.native_note && table.cells.is_empty())
+            .then(|| std::mem::take(&mut table.content));
         table.finish_row();
-        if table.rows.is_empty() {
+        if table.rows.is_empty() && trailing.is_none() {
             return Ok(());
         }
-        let padding = table
-            .columns
-            .checked_mul(table.rows.len())
-            .and_then(|total| total.checked_sub(table.counted_cells))
-            .ok_or_else(|| crate::app_err("The RTF table cell limit was exceeded."))?;
-        budget.cells(padding.saturating_add(table.columns))?;
-        for row in &mut table.rows {
-            row.cells.resize_with(table.columns, Cell::default);
-        }
-        let block = Block::Table(Box::new(Table {
-            col_specs: vec![ColSpec::default(); table.columns],
-            bodies: vec![TableBody {
-                body: table.rows,
-                ..TableBody::default()
-            }],
-            ..Table::default()
-        }));
-        budget.trace.record(NodeKind::Table, table.span);
-        if let Some(parent) = self.tables.last_mut() {
+        let blocks = if let Some(parent) = self.tables.last_mut() {
             parent.span = parent.span.cover(table.span);
-            parent.content.push(block);
+            &mut parent.content
         } else {
-            self.root.blocks.push(block);
+            &mut self.root.blocks
+        };
+        if !table.rows.is_empty() {
+            blocks.push(table.into_block(budget)?);
+        }
+        if let Some(content) = trailing {
+            blocks.extend(content);
         }
         Ok(())
     }
@@ -323,6 +325,28 @@ impl Flow {
 }
 
 impl OpenTable {
+    fn into_block(mut self, budget: &mut Budget) -> Result<Block> {
+        let padding = self
+            .columns
+            .checked_mul(self.rows.len())
+            .and_then(|total| total.checked_sub(self.counted_cells))
+            .ok_or_else(|| crate::app_err("The RTF table cell limit was exceeded."))?;
+        budget.cells(padding.saturating_add(self.columns))?;
+        for row in &mut self.rows {
+            row.cells.resize_with(self.columns, Cell::default);
+        }
+        let block = Block::Table(Box::new(Table {
+            col_specs: vec![ColSpec::default(); self.columns],
+            bodies: vec![TableBody {
+                body: self.rows,
+                ..TableBody::default()
+            }],
+            ..Table::default()
+        }));
+        budget.trace.record(NodeKind::Table, self.span);
+        Ok(block)
+    }
+
     fn finish_row(&mut self) {
         if !self.cells.is_empty() {
             self.columns = self.columns.max(self.cells.len());

@@ -449,6 +449,41 @@ fn native_cell_notes_ignore_table_depth_from_controls_and_styles() {
 }
 
 #[test]
+fn native_cell_note_formatting_does_not_split_a_paragraph() {
+    let mut native = Context::pure().with_compat(weavon_core::CompatMode::Native);
+    let input = r"{\rtf1\intbl x{\*\footnote\pard\intbl A{\intbl\itap1 B}C\par}\cell\row}";
+    let expected = table(
+        &[ColWidth::ColWidthDefault],
+        vec![Block::Para(vec![
+            text("x"),
+            Inline::Note(vec![para("ABC")]),
+        ])],
+    );
+    assert_eq!(read(input, &mut native).unwrap().blocks, [expected]);
+}
+
+#[test]
+fn native_cell_notes_keep_prose_around_explicit_and_implicit_rows() {
+    let mut native = Context::pure().with_compat(weavon_core::CompatMode::Native);
+    let widths = [ColWidth::ColWidthDefault];
+    let inner = table(&widths, vec![para("Inner")]);
+    let note = Inline::Note(vec![para("Before"), inner, para("After")]);
+    let expected = table(&widths, vec![Block::Para(vec![text("x"), note])]);
+    for row in [
+        r"\trowd\cellx1000\intbl Inner\cell\row",
+        r"{\intbl Inner\cell\row}",
+    ] {
+        let input = format!(
+            r"{{\rtf1\intbl x{{\*\footnote\pard\intbl Before\par{row}\pard\intbl After\par}}\cell\row}}"
+        );
+        assert_eq!(
+            read(&input, &mut native).unwrap().blocks,
+            std::slice::from_ref(&expected)
+        );
+    }
+}
+
+#[test]
 fn native_cell_notes_keep_prose_around_tables_and_nested_notes() {
     let mut native = Context::pure().with_compat(weavon_core::CompatMode::Native);
     let widths = [ColWidth::ColWidthDefault];

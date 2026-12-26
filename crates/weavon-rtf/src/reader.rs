@@ -527,6 +527,7 @@ impl Parser<'_> {
         root: bool,
     ) -> Result<(Vec<Block>, usize)> {
         let mut output = Box::<Output>::default();
+        output.flow.native_note = !root && self.context.compat_mode().is_native();
         self.walk(tokens, start, end, state, &mut output, None, root)?;
         self.paragraph(&mut output, None)?;
         output.flow.finish(&mut self.budget)
@@ -720,6 +721,8 @@ impl Parser<'_> {
                         index = close + 1;
                     } else {
                         stack.push(state);
+                        state.cell_note =
+                            state.cell_note && !destinations::has_cells(tokens, index, close);
                     }
                 }
                 Token::Close => {
@@ -821,7 +824,9 @@ impl Parser<'_> {
         if let Some(level) = style.list_level {
             state.para.list_level = self.depth(level)?;
         }
-        if let Some(depth) = style.table {
+        if let Some(depth) = style.table
+            && !state.cell_note
+        {
             self.paragraph(output, link)?;
             state.para.table = self.depth(depth)?;
             output
@@ -899,7 +904,12 @@ impl Parser<'_> {
             Word::Ltrpar => state.para.rtl = false,
             Word::Ls => state.para.list = Some(value),
             Word::Ilvl => state.para.list_level = self.depth(value)?,
-            Word::Intbl if state.cell_note => {}
+            Word::Trowd if output.flow.native_note => {
+                self.paragraph(output, link)?;
+                output.flow.start_row(&mut self.budget)?;
+                state.cell_note = false;
+            }
+            Word::Intbl | Word::Itap if state.cell_note => {}
             Word::Intbl | Word::Itap => {
                 self.paragraph(output, link)?;
                 state.para.table = if name == Word::Intbl {
