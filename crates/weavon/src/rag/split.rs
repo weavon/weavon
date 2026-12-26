@@ -196,52 +196,71 @@ pub(super) fn split_table(
     max_tokens: usize,
     context: &mut Context,
 ) -> Result<Vec<String>> {
-    let rows: Vec<_> = table
+    let mut rows: Vec<_> = table
         .bodies
         .iter()
-        .flat_map(|body| body.head.iter().chain(body.body.iter()))
+        .flat_map(|body| body.head.iter().chain(&body.body))
         .collect();
-    let mut parts = Vec::new();
-    let mut group: Vec<weavon_ast::Row> = Vec::new();
-    let render_group = |group: Vec<weavon_ast::Row>, context: &mut Context| {
-        let mut part = table.clone();
-        part.caption = weavon_ast::Caption::default();
-        part.foot = weavon_ast::TableFoot::default();
-        let mut body = table.bodies.first().cloned().unwrap_or_default();
-        body.head.clear();
-        body.body = group;
-        part.bodies = vec![body];
+    let foot_start = rows.len();
+    rows.extend(&table.foot.rows);
+    if rows.is_empty() {
+        let text = render(vec![Block::Table(Box::new(table.clone()))], context)?;
+        return Ok(split_lines_preserving_breaks(&text, max_tokens));
+    }
+    let render_group = |start: usize, end: usize, caption: bool, context: &mut Context| {
+        let split = foot_start.clamp(start, end);
+        let mut part = Table {
+            attr: table.attr.clone(),
+            col_specs: table.col_specs.clone(),
+            head: table.head.clone(),
+            ..Table::default()
+        };
+        if caption {
+            part.caption = table.caption.clone();
+        }
+        let mut body = weavon_ast::TableBody::default();
+        if let Some(source) = table.bodies.first() {
+            body.attr.clone_from(&source.attr);
+            body.row_head_columns = source.row_head_columns;
+        }
+        body.body = rows.at(start..split).iter().copied().cloned().collect();
+        part.bodies.push(body);
+        part.foot.rows = rows.at(split..end).iter().copied().cloned().collect();
         render(vec![Block::Table(Box::new(part))], context)
     };
-    let push_group = |group: Vec<weavon_ast::Row>,
-                      parts: &mut Vec<String>,
-                      context: &mut Context|
-     -> Result<()> {
-        if group.is_empty() {
-            return Ok(());
+
+    let mut parts = Vec::new();
+    let mut start = 0;
+    while start < rows.len() {
+        let mut end = start + 1;
+        let mut text = render_group(start, end, parts.is_empty(), context)?;
+        if parts.is_empty() && !table.caption.long.is_empty() && estimate_tokens(&text) > max_tokens
+        {
+            let caption = render(table.caption.long.clone(), context)?;
+            parts.extend(split_lines_preserving_breaks(&caption, max_tokens));
+            text = render_group(start, end, false, context)?;
         }
-        let rendered = render_group(group.clone(), context)?;
-        if estimate_tokens(&rendered) <= max_tokens {
-            parts.push(rendered);
-        } else {
+        if estimate_tokens(&text) > max_tokens {
             parts.extend(split_oversized_table_group(
-                table, &group, &rendered, max_tokens, context,
+                table,
+                std::slice::from_ref(rows.copy_at(start)),
+                &text,
+                max_tokens,
+                context,
             )?);
-        }
-        Ok(())
-    };
-    for row in rows {
-        group.push(row.clone());
-        if group.len() > 1 {
-            let text = render_group(group.clone(), context)?;
-            if estimate_tokens(&text) > max_tokens {
-                let last = group.pop();
-                push_group(std::mem::take(&mut group), &mut parts, context)?;
-                group.extend(last);
+        } else {
+            while end < rows.len() {
+                let next = render_group(start, end + 1, parts.is_empty(), context)?;
+                if estimate_tokens(&next) > max_tokens {
+                    break;
+                }
+                text = next;
+                end += 1;
             }
+            parts.push(text);
         }
+        start = end;
     }
-    push_group(group, &mut parts, context)?;
     Ok(parts)
 }
 

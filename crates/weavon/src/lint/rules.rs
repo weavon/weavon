@@ -315,7 +315,15 @@ impl Linter<'_> {
             if path.is_empty() || !checked.insert(path.to_owned()) {
                 continue;
             }
-            let full = join_path(&base, &percent_decode(path));
+            let decoded = percent_decode(path);
+            if kind == "image"
+                && [url.as_str(), path, decoded.as_str()]
+                    .iter()
+                    .any(|key| context.media.get(key).is_some())
+            {
+                continue;
+            }
+            let full = join_path(&base, &decoded);
             // A host without file access gives an error, so the rule skips the path.
             if let Ok(PathKind::Missing) = context.host().path_kind(&full, true) {
                 let diagnostic = Diagnostic::warning(

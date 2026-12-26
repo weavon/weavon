@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use weavon_ast::source::{NodeKind, NodePath, NodeRef, for_each_node};
 use weavon_ast::{Attr, Block, Inline, Pandoc, Table};
-use weavon_core::{ByteSpan, Context, FileId, PathKind, SourceMap, SpanTable};
+use weavon_core::{ByteSpan, Context, FileId, FormatId, PathKind, SourceMap, SpanTable};
 
 use super::{
     AuditOptions, LossCategory, LossEvent, LossLocation, LossOrigin, LossSeverity, Rule,
@@ -39,6 +39,7 @@ pub fn analyze_document(
         sources: context.source_map(),
         events: Vec::new(),
         images: Vec::new(),
+        pptx_table: None,
         html,
     };
     if !profile.lossless {
@@ -142,6 +143,16 @@ static TABLE: Rule = Rule::new(
     LossCategory::Table,
     "table-degraded\0the \0 writer has only simple tables, so the table structure degrades: \0",
 );
+static NESTED_TABLE: Rule = Rule::new(
+    LossSeverity::Dropped,
+    LossCategory::Table,
+    "nested-table-dropped\0the \0 writer drops the nested table and its contents",
+);
+static TABLE_CAPTION_NOTE: Rule = Rule::new(
+    LossSeverity::Dropped,
+    LossCategory::Note,
+    "table-caption-note-dropped\0the \0 writer drops the footnote in the table caption",
+);
 static MEDIA_DROPPED: Rule = Rule::new(
     LossSeverity::Dropped,
     LossCategory::Media,
@@ -216,6 +227,7 @@ struct Walker<'a> {
     sources: &'a SourceMap,
     events: Vec<LossEvent>,
     images: Vec<ImageRef>,
+    pptx_table: Option<NodePath>,
     html: HtmlEffects,
 }
 
@@ -344,6 +356,19 @@ impl Walker<'_> {
 
     fn visit(&mut self, path: &NodePath, node: NodeRef<'_>) -> bool {
         let kind = node.kind();
+        if let Some(table) = &self.pptx_table
+            && let Some(relative) = path.indices().strip_prefix(table.indices())
+        {
+            let loss = match kind {
+                NodeKind::Table => Some(&NESTED_TABLE),
+                NodeKind::Note if relative.first() == Some(&0) => Some(&TABLE_CAPTION_NOTE),
+                _ => None,
+            };
+            if let Some(rule) = loss {
+                self.emit(path, kind, rule, ["", ""], None, None);
+                return false;
+            }
+        }
         match node {
             NodeRef::Block(block) => match block {
                 Block::RawBlock(raw) => self.raw(path, kind, raw.0.as_str(), &raw.1, true),
@@ -375,6 +400,9 @@ impl Walker<'_> {
                 }
                 Block::Div(div) => self.attributes(path, kind, &div.0, "Div"),
                 Block::Table(table) => {
+                    if self.target == FormatId::Pptx {
+                        self.pptx_table = Some(path.clone());
+                    }
                     self.attributes(path, kind, &table.attr, "Table");
                     self.table(path, kind, table);
                 }
