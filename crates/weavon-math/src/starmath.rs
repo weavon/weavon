@@ -240,7 +240,13 @@ fn expression(item: &Exp, display: bool) -> Result<String, Unsupported> {
         Exp::Fenced { open, body, close } => {
             fenced(open.as_deref(), body, close.as_deref(), display)
         }
-        Exp::Middle(text) => Ok(weavon_ast::join_text!("mline ", delimiter(text, true))),
+        Exp::Middle(text) => Ok(match text.as_str() {
+            "" => "none".to_owned(),
+            "|" | "∣" | "∥" | "‖" => "mline".to_owned(),
+            "⟨" => "langle".to_owned(),
+            "⟩" => "rangle".to_owned(),
+            other => symbol(other),
+        }),
         Exp::Accent { body, mark } => accented(body, mark.mathml, display),
         Exp::Stack { base, under, over } => stack(base, under.as_deref(), over.as_deref(), display),
         Exp::Space(space) => Ok(match space.width.as_str() {
@@ -556,7 +562,9 @@ fn scripts(
     let limits = limits.unwrap_or_else(|| display && has_limits(base))
         && !unnamed_operator(base)
         && !matches!(base, Exp::Sqrt(_) | Exp::Fenced { .. });
-    let mut out = if matches!(base, Exp::Group(_)) {
+    let mut out = if base.is_empty_base() {
+        "{}".to_owned()
+    } else if matches!(base, Exp::Group(_)) {
         expression(base, display)?
     } else if matches!(
         base,
@@ -896,5 +904,39 @@ mod tests {
         assert_eq!(starmath(r"\%"), "\"%\"");
         assert_eq!(starmath(r"\%{}x"), "\"%\"{}x");
         assert_eq!(starmath(r"a\%b"), "a\"%\"b");
+    }
+
+    #[test]
+    fn fenced_table_middle_delimiter_and_empty_script_base_match_pandoc() {
+        assert_eq!(
+            starmath(r"\begin{Vmatrix}z\end{Vmatrix}\begin{matrix}w\end{matrix}"),
+            "left ldline matrix { z } right rdline matrix { w }"
+        );
+        assert_eq!(
+            starmath(r"(a)\begin{matrix}w\end{matrix}"),
+            "(a) matrix { w }"
+        );
+        assert_eq!(
+            starmath(r"\left(a\middle|b\right)"),
+            "left ( a mline b right )"
+        );
+        assert_eq!(
+            starmath(r"\left(a\middle\|b\right)"),
+            "left ( a mline b right )"
+        );
+        assert_eq!(starmath(r"\left(a\middle/b\right)"), "left ( a / b right )");
+        assert_eq!(
+            starmath(r"\left(a\middle\{b\right)"),
+            "left ( a \"{\" b right )"
+        );
+        assert_eq!(
+            starmath(r"\left(a\middle.b\right)"),
+            "left ( a none b right )"
+        );
+        assert_eq!(starmath("x^a^b"), "x^a {}^b");
+        assert_eq!(starmath("x_a_b"), "x_a {}_b");
+        assert_eq!(starmath("x^a_b^c"), "x_b^a {}^c");
+        assert_eq!(starmath("^a"), "{}^a");
+        assert_eq!(starmath("_a"), "{}_a");
     }
 }
