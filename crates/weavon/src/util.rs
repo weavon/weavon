@@ -405,8 +405,8 @@ pub(crate) fn parent_dir(path: &str) -> String {
 /// folder or another object that is not a regular file at `path` gives an
 /// error of the kind [`io::ErrorKind::InvalidInput`].
 ///
-/// With `confined`, [`Host::write_media_file`] writes the new file, so a
-/// symbolic link at the folder also gives an error. A host that cannot
+/// With `confined`, the parent is the write root so that the folder itself
+/// is subject to the check for symbolic links. A host that cannot
 /// tell the kind of a path or cannot rename (for example a host in memory)
 /// gets a direct write.
 pub(crate) fn replace_file(
@@ -440,13 +440,25 @@ pub(crate) fn replace_file(
         suffix.push(char::from(hex[usize::from(byte & 0x0F)]));
     }
     let temp_name = concat_parts(&[".", name, ".", &suffix, ".tmp"]);
-    let temp = if dir.ends_with(['/', '\\']) {
-        cat2(&dir, &temp_name)
+    let folder = std::path::Path::new(&dir);
+    let (root, relative) =
+        if confined && let Some(name) = folder.file_name().and_then(|name| name.to_str()) {
+            let root = folder
+                .parent()
+                .and_then(|p| p.to_str())
+                .filter(|p| !p.is_empty())
+                .unwrap_or(".");
+            (root, cat3(name, "/", &temp_name))
+        } else {
+            (dir.as_str(), temp_name)
+        };
+    let temp = if root.ends_with(['/', '\\']) {
+        cat2(root, &relative)
     } else {
-        cat3(&dir, "/", &temp_name)
+        cat3(root, "/", &relative)
     };
     if confined {
-        host.write_media_file(&dir, &temp_name, contents)?;
+        host.write_media_file(root, &relative, contents)?;
     } else {
         host.write_file(&temp, contents)?;
     }
