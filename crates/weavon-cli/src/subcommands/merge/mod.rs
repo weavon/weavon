@@ -476,6 +476,9 @@ mod tests {
             "bad\0name.pdf",
             "bad\nname.pdf",
             "CON.html",
+            "CONIN$",
+            "conout$",
+            "ConIn$/page.html",
             "nUl",
             "AUX.tar.gz",
             "PRN/page.html",
@@ -485,6 +488,9 @@ mod tests {
             "reports /page.html",
             "foo..html",
             "foo .html",
+            "foo..tar.gz",
+            "foo .tar.gz",
+            "foo.bar .gz",
             "foo.html ",
         ] {
             assert!(
@@ -496,6 +502,7 @@ mod tests {
             "invoice-1.pdf",
             "2026/q1/inv-001.html",
             "report.docx",
+            "foo.tar.gz",
             "COM10.html",
             "lpt0",
         ] {

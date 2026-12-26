@@ -339,6 +339,7 @@ fn pptx_reports_nested_tables_and_caption_notes_but_keeps_cell_notes() {
     let Block::Table(table) = &mut doc.blocks[0] else {
         panic!("expected a table");
     };
+    table.caption.long.extend(nested.blocks.clone());
     table.bodies[0].body[0].cells[0]
         .content
         .extend(nested.blocks);

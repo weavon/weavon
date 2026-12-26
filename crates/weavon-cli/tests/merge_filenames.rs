@@ -31,6 +31,11 @@ fn only_the_filename_template_can_add_directories() -> std::io::Result<()> {
             assert!(!dir.join("out").exists());
         }
     }
+    for field in ["CONIN$", "CONOUT$", "foo..tar.gz", "foo .tar.gz"] {
+        let output = merge(field, "{{name}}")?;
+        assert_eq!(output.status.code(), Some(6), "{field}");
+        assert!(!dir.join("out").exists());
+    }
     let output = merge("A/B", "reports/{{name | slug}}.html")?;
     assert!(output.status.success(), "{output:?}");
     assert!(fs::read_to_string(dir.join("out/reports/a-b.html"))?.contains("A/B"));

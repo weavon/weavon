@@ -426,6 +426,45 @@ fn native_table_cell_notes_keep_their_paragraphs() {
 }
 
 #[test]
+fn native_cell_notes_ignore_table_depth_from_controls_and_styles() {
+    let mut native = Context::pure().with_compat(weavon_core::CompatMode::Native);
+    for style in [r"\intbl\itap1", r"\s1"] {
+        let rtf = format!(
+            r"{{\rtf1{{\stylesheet{{\s1\itap1 TableStyle;}}}}\trowd\cellx2000\intbl x{{\*\footnote\chftn\~\plain\pard{style} Note\par}}y\cell\row}}"
+        );
+        let expected = table(
+            &[ColWidth::ColWidthDefault],
+            vec![Block::Para(vec![
+                text("x"),
+                Inline::Note(vec![para("Note")]),
+                text("y"),
+            ])],
+        );
+        assert_eq!(
+            read(&rtf, &mut native).unwrap().blocks,
+            [expected],
+            "{style}"
+        );
+    }
+}
+
+#[test]
+fn native_cell_notes_keep_prose_around_tables_and_nested_notes() {
+    let mut native = Context::pure().with_compat(weavon_core::CompatMode::Native);
+    let widths = [ColWidth::ColWidthDefault];
+    let inner = table(&widths, vec![para("Inner")]);
+    let nested = Block::Para(vec![text("Outer"), Inline::Note(vec![inner.clone()])]);
+    for note in [vec![para("Before"), inner, para("After")], vec![nested]] {
+        let outer = table(
+            &widths,
+            vec![Block::Para(vec![text("x"), Inline::Note(note)])],
+        );
+        let rtf = fragment(vec![outer.clone()], &mut native);
+        assert_eq!(read(&rtf, &mut native).unwrap().blocks, [outer]);
+    }
+}
+
+#[test]
 fn keeps_lists_beside_tables_and_checks_container_depth_on_two_mib() {
     std::thread::Builder::new()
         .stack_size(2 * 1024 * 1024)
