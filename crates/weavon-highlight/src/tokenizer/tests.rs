@@ -1122,3 +1122,46 @@ fn lua_identifies_library_methods_by_name() {
         ],
     );
 }
+
+#[test]
+fn zsh_variable_assignment_values_highlight_consistently_across_lengths() {
+    use TokenType::{Operator, Variable};
+    let reg = Registry::embedded();
+    let syntax = reg.lookup("zsh").expect("zsh syntax");
+    let lengths = (1..=130).chain([200, 256, 512, 800, 1024, 2048, 4096]);
+    for n in lengths {
+        let value = "a".repeat(n);
+        let code = format!("S={value}");
+        let mut tk = Tokenizer::new(reg, crate::regex::COLD_HOOKS, syntax, &code, 64).unwrap();
+        let lines = tk.run(&code).unwrap();
+        assert_eq!(
+            lines,
+            vec![line(&[(Variable, "S"), (Operator, "="), (Normal, &value)])],
+            "zsh length {n}"
+        );
+        assert!(
+            tk.regex_steps <= 128 * code.len(),
+            "zsh length {n} used {} regex steps",
+            tk.regex_steps
+        );
+    }
+    let braces = "}}";
+    for value in [
+        format!("{}{braces}{}", "a".repeat(55), "a".repeat(55)),
+        format!("{}{braces}{}", "a".repeat(1024), "a".repeat(1024)),
+        format!("{}a", "}".repeat(1024)),
+    ] {
+        let code = format!("S={value}");
+        let mut tk = Tokenizer::new(reg, crate::regex::COLD_HOOKS, syntax, &code, 64).unwrap();
+        let lines = tk.run(&code).unwrap();
+        assert!(
+            !lines
+                .iter()
+                .flatten()
+                .any(|(kind, _)| *kind == TokenType::Extension),
+            "zsh value len {} fell back to Extension: {:?}",
+            value.len(),
+            lines
+        );
+    }
+}
