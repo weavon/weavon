@@ -261,8 +261,10 @@ impl Drop for ThreadSlot {
     }
 }
 
+/// The backend accepts 16 event streams and 16 WebSocket clients, and each of
+/// them uses two threads. The other threads serve the pages and the images.
 #[cfg(feature = "server")]
-const MAX_WRAPPER_THREADS: usize = 64;
+const MAX_WRAPPER_THREADS: usize = 80;
 #[cfg(feature = "server")]
 const WRAPPER_THREAD_STACK_BYTES: usize = 8 << 20;
 /// With more clients than this that send no complete request head, the oldest
@@ -597,7 +599,7 @@ fn proxy_passthrough(
 ) {
     use std::io::{Read as _, Write as _};
     use std::net::Shutdown;
-
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     let backend_addr = state.backend_addr;
@@ -646,39 +648,32 @@ fn proxy_passthrough(
     }
 
     let is_sse = req.target.starts_with("/events") || req.target.starts_with("/cursor/events");
-    if is_upgrade {
+    if is_upgrade || is_sse {
         let Some(pump_slot) = ThreadSlot::try_acquire(&state.active_threads) else {
             let _ = write_http_response(&mut client, 502, &[], b"preview proxy busy");
             return;
         };
         let _ = client.set_read_timeout(None);
         let _ = upstream.set_read_timeout(None);
-        let (Ok(mut c_read), Ok(mut u_write)) = (client.try_clone(), upstream.try_clone()) else {
-            return;
-        };
+        let (client, upstream) = (Arc::new(client), Arc::new(upstream));
+        let (from, to) = (Arc::clone(&client), Arc::clone(&upstream));
+        // This read ends when the client closes. The backend then frees the
+        // place of the client, and does not wait for the next event.
         let work = move || {
             let _slot = pump_slot;
-            let _ = std::io::copy(&mut c_read, &mut u_write);
-            let _ = u_write.shutdown(Shutdown::Write);
+            let _ = std::io::copy(&mut &*from, &mut &*to);
+            let _ = to.shutdown(Shutdown::Write);
         };
         let Ok(pump) = crate::start_thread(
-            "weavon-preview-ws",
+            "weavon-preview-pump",
             WRAPPER_THREAD_STACK_BYTES,
             Box::new(work),
         ) else {
             return;
         };
-        let _ = std::io::copy(&mut upstream, &mut client);
+        let _ = std::io::copy(&mut &*upstream, &mut &*client);
         let _ = client.shutdown(Shutdown::Both);
         let _ = pump.join();
-        return;
-    }
-
-    if is_sse {
-        let _ = client.set_read_timeout(None);
-        let _ = upstream.set_read_timeout(None);
-        let _ = std::io::copy(&mut upstream, &mut client);
-        let _ = client.shutdown(Shutdown::Both);
         return;
     }
 
