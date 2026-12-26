@@ -14,6 +14,15 @@ pub(crate) fn is_line_width(name: &str) -> bool {
     matches!(name, "textwidth" | "linewidth" | "columnwidth" | "hsize")
 }
 
+/// The number of groups after a box command such as `\scalebox`.
+fn box_groups(name: &str) -> Option<usize> {
+    match name {
+        "resizebox" => Some(3),
+        "scalebox" | "rotatebox" | "adjustbox" => Some(2),
+        _ => None,
+    }
+}
+
 impl<'a, 'c> ColdRef<'_, 'a, 'c> {
     pub(super) fn group_mode(&self) -> GroupMode {
         let is_group_word = self.peek_raw().is_some_and(Tok::is_group_word);
@@ -192,6 +201,10 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         let mut nesting = 1usize;
         let mut saw_include = false;
         while let Some((_, tok)) = chosen.next() {
+            if let Some(len) = self.box_len(tok, chosen.clone().map(|(_, tok)| tok)) {
+                chosen.nth(len - 1);
+                continue;
+            }
             match self.group_kind(tok) {
                 Kind::Open => nesting += 1,
                 Kind::Close => {
@@ -258,7 +271,9 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                 KindTag::Word => {
                     if let Some(word) = self.tok_word(&tok) {
                         if self.conditional_word(&tok).is_some()
-                            || (!self.native_features && matches!(word, "bgroup" | "egroup"))
+                            || (!self.native_features
+                                && (matches!(word, "bgroup" | "egroup")
+                                    || box_groups(word).is_some()))
                         {
                             self.group_block_scans.set(used + (pos - base));
                             return None;
@@ -339,7 +354,9 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                 }
                 KindTag::Word => {
                     if let Some(word) = self.tok_word(&tok) {
-                        if !self.native_features && matches!(word, "bgroup" | "egroup") {
+                        if !self.native_features
+                            && (matches!(word, "bgroup" | "egroup") || box_groups(word).is_some())
+                        {
                             self.group_block_scans.set(used + (pos - base));
                             return None;
                         }
@@ -415,13 +432,68 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                 {
                     has_conditionals = true;
                 }
-                if self.is_block_token(tok, self.tokens.get(at + 1..).unwrap_or_default().iter()) {
+                if let Some(end) = self.box_end(at) {
+                    after = next.get(end).copied().unwrap_or(u32::MAX);
+                } else if self
+                    .is_block_token(tok, self.tokens.get(at + 1..).unwrap_or_default().iter())
+                {
                     after = u32::try_from(at).unwrap_or(u32::MAX);
                 }
                 *next.at_mut(at) = after;
             }
         }
         (next, has_conditionals)
+    }
+
+    /// The number of the tokens in REST that are the arguments of the box TOK.
+    /// Compat mode does not look for a block in them, because Pandoc drops a
+    /// box with a block from a paragraph.
+    fn box_len<'t>(&self, tok: &Tok, rest: impl Iterator<Item = &'t Tok>) -> Option<usize> {
+        if self.native_features {
+            return None;
+        }
+        let mut groups = box_groups(self.tok_word(tok)?)?;
+        let mut nesting = 0usize;
+        let mut in_option = false;
+        for (index, tok) in rest.enumerate() {
+            match tok.literal_tag() {
+                KindTag::Open => nesting += 1,
+                KindTag::Close => {
+                    nesting = nesting.checked_sub(1)?;
+                    groups -= usize::from(nesting == 0 && !in_option);
+                    if groups == 0 {
+                        return Some(index + 1);
+                    }
+                }
+                _ if nesting > 0 => {}
+                _ if tok.is_other('[') => in_option = true,
+                _ if tok.is_other(']') => in_option = false,
+                KindTag::Space | KindTag::Newline | KindTag::Comment => {}
+                _ if in_option || tok.is_other('*') => {}
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// The index after the arguments of the box at the index AT of the input.
+    /// Unlike [`Self::box_len`], it does not read the groups.
+    fn box_end(&self, at: usize) -> Option<usize> {
+        if self.native_features {
+            return None;
+        }
+        let groups = box_groups(self.tok_word(self.tokens.get(at)?)?)?;
+        let mut end = at + 1;
+        for _ in 0..groups {
+            end += self
+                .tokens
+                .get(end..)?
+                .iter()
+                .take(MAX_OPTION_TOKENS)
+                .position(|tok| tok.tag() == KindTag::Open)?;
+            end = self.group_ends().of(end)? + 1;
+        }
+        Some(end)
     }
 
     fn is_non_block_environment(&self, name: &str) -> bool {
@@ -540,6 +612,10 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         let mut nesting = 0usize;
         let mut env_depth = 0usize;
         while let Some(tok) = tokens.next() {
+            if let Some(len) = self.box_len(tok, tokens.clone()) {
+                tokens.nth(len - 1);
+                continue;
+            }
             match self.group_kind(tok) {
                 Kind::Open => nesting += 1,
                 Kind::Close => {
@@ -564,6 +640,34 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         } else {
             GroupMode::Inline
         }
+    }
+
+    /// False when the group of a box surely holds no block. The group ends at
+    /// its `}`. A macro or a file in it can hold a block.
+    pub(super) fn box_may_hold_block(&self) -> bool {
+        let mut tokens = self.ahead();
+        skip_option_gap(&mut tokens, usize::MAX);
+        let mut nesting = 0usize;
+        while let Some(tok) = tokens.next() {
+            match tok.kind() {
+                Kind::Open => nesting += 1,
+                Kind::Close => nesting = nesting.saturating_sub(1),
+                Kind::Par => return true,
+                Kind::Word
+                    if self.tok_word(tok).is_some_and(|name| {
+                        matches!(name, "input" | "expandableinput" | "csname")
+                            || self.macros.contains_key(name)
+                    }) || self.is_block_token(tok, tokens.clone()) =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+            if nesting == 0 {
+                return false;
+            }
+        }
+        false
     }
 
     pub(super) fn color_holds_block(&self) -> bool {

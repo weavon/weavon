@@ -164,32 +164,110 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(())
     }
 
+    /// A box such as `\scalebox` in a paragraph. Pandoc drops a box that holds
+    /// a block, such as a table. Native mode keeps the block.
     pub(super) fn box_command(&mut self, name: &str, source: &str, out: &mut Inlines) -> R<()> {
         if self.raw_tex() {
             return self.unknown_inline(source, out);
         }
+        self.box_options(name)?;
+        let content = if self.native_features {
+            self.argument_inlines_untrimmed()?
+        } else {
+            self.box_inlines()?.unwrap_or_default()
+        };
+        out.append(Inlines(content));
+        Ok(())
+    }
+
+    /// A box at the start of a block. Returns false when the box holds only
+    /// inlines, so that it starts a paragraph.
+    pub(in super::super) fn box_block_command(
+        &mut self,
+        name: &str,
+        blocks: &mut Vec<Block>,
+    ) -> R<bool> {
+        let Some(start) = self.snapshot() else {
+            return Ok(false);
+        };
+        self.bump();
+        self.skip_overlay(true);
+        let options = self.box_options(name);
+        self.skip_blank();
+        let has_group = self
+            .peek_raw()
+            .is_some_and(|tok| tok.tag() == KindTag::Open);
+        if options.is_err() || !has_group || !self.as_ref().box_may_hold_block() {
+            self.restore(start);
+            return Ok(false);
+        }
+        let Some(content) = self.snapshot() else {
+            self.restore(start);
+            return Ok(false);
+        };
+        if self.box_inlines()?.is_some() {
+            self.restore(start);
+            return Ok(false);
+        }
+        self.restore(content);
+        blocks.extend(self.argument_blocks()?);
+        Ok(true)
+    }
+
+    fn box_options(&mut self, name: &str) -> R<()> {
+        self.star();
         match name {
             "resizebox" => {
-                self.star();
-                self.argument_tokens();
-                self.argument_tokens();
+                self.box_length()?;
+                self.box_length()
             }
             "scalebox" => {
-                self.argument_tokens();
-                self.skip_options()?;
+                self.box_length()?;
+                self.skip_options()
             }
             "rotatebox" => {
                 self.skip_options()?;
-                self.argument_tokens();
+                self.box_length()
             }
-            "adjustbox" => {
-                self.argument_tokens();
-            }
-            _ => {}
+            _ => self.box_length(),
         }
-        let content = self.argument_inlines_untrimmed()?;
-        out.append(Inlines(content));
+    }
+
+    fn box_length(&mut self) -> R<()> {
+        if !self.native_features {
+            self.as_ref().require_group_arg(false, true)?;
+        }
+        self.closed_argument()?;
         Ok(())
+    }
+
+    /// The inlines of the content of a box, where a blank line is a space, or
+    /// `None` when the content holds a block.
+    fn box_inlines(&mut self) -> R<Option<Vec<Inline>>> {
+        self.skip_blank();
+        let has_group = self
+            .peek_raw()
+            .is_some_and(|tok| tok.tag() == KindTag::Open);
+        if !has_group || !self.as_ref().box_may_hold_block() {
+            return self.argument_inlines_untrimmed().map(Some);
+        }
+        let space = self.synthetic(Kind::Space, " ")?;
+        let mut tokens = vec![self.synthetic(Kind::Open, "{")?];
+        tokens.extend(self.closed_argument()?.into_iter().map(|tok| {
+            if tok.tag() == KindTag::Par {
+                space
+            } else {
+                tok
+            }
+        }));
+        tokens.push(self.synthetic(Kind::Close, "}")?);
+        match self.scope(|parser| {
+            parser.with_tokens(tokens, |parser| parser.argument_inlines_untrimmed())
+        }) {
+            Ok(inlines) => Ok(Some(inlines)),
+            Err(Stop::Unexpected(_)) => Ok(None),
+            Err(other) => Err(other),
+        }
     }
 }
 

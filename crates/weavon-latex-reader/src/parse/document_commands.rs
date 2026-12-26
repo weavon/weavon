@@ -29,6 +29,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             "rule" => Some(self.rule_command(blocks)),
             "hypertarget" => Some(self.hypertarget_command(blocks)),
             "centerline" => Some(self.centerline_command(blocks)),
+            "resizebox" | "scalebox" | "rotatebox" | "adjustbox" => {
+                (!self.native_features).then(|| self.box_block_command(name, blocks))
+            },
             "caption" => Some(self.caption_command()),
             "label" => (self.floats.last().is_some_and(|float| float.is_figure)
                 && !self.starred_label_at(1))
