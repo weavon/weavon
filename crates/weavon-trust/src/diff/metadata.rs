@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 const MAX_XML_DEPTH: usize = 128;
 
@@ -206,7 +207,7 @@ impl<'a> XmlCheck<'a> {
         }
         self.pos += 1;
         let name = self.parse_name()?;
-        let mut attrs: Vec<&'a str> = Vec::new();
+        let mut attrs: HashSet<&'a str> = HashSet::new();
         loop {
             let had_ws = self.skip_ws();
             if self.starts_with("/>") {
@@ -221,10 +222,9 @@ impl<'a> XmlCheck<'a> {
                 return None;
             }
             let attr = self.parse_name()?;
-            if attrs.contains(&attr) {
+            if !attrs.insert(attr) {
                 return None;
             }
-            attrs.push(attr);
             self.skip_ws();
             if self.peek() != Some(b'=') {
                 return None;
@@ -362,5 +362,20 @@ mod tests {
         ] {
             assert!(!is_valid_xmp(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn validates_many_attributes_and_rejects_trailing_duplicate() {
+        use std::fmt::Write as _;
+
+        let mut xml = String::from("<x:xmpmeta");
+        for i in 0..20_000 {
+            let _ = write!(xml, " a{i}=\"1\"");
+        }
+        let valid = format!("{xml}/>");
+        assert!(is_valid_xmp(valid.as_bytes()));
+
+        let dup = format!("{xml} a0=\"2\"/>");
+        assert!(!is_valid_xmp(dup.as_bytes()));
     }
 }
