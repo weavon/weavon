@@ -780,6 +780,7 @@ mod tests {
             ("-a".into(), "3".into()),
             (".a".into(), "4".into()),
             ("_x0040_a".into(), "5".into()),
+            ("_x0000041_".into(), "10".into()),
             ("a_b".into(), "6".into()),
             ("\u{00E9}".into(), "7".into()),
             ("\u{1F600}".into(), "8".into()),
@@ -795,7 +796,7 @@ mod tests {
         let out = write(&doc, &WriterOptions::default(), &mut Context::pure()).expect("write xml");
         assert!(
             out.contains(
-                r#"<Span _x0040_click="f" _x003A_class="g" a_x0020_b="1" _x0031_a="2" xml_x003A_lang="en" _x002D_a="3" _x002E_a="4" _x005F_x0040_a="5" a_b="6" é="7" 😀="8" _xF0000_="9">x</Span>"#
+                r#"<Span _x0040_click="f" _x003A_class="g" a_x0020_b="1" _x0031_a="2" xml_x003A_lang="en" _x002D_a="3" _x002E_a="4" _x005F_x0040_a="5" _x005F_x0000041_="10" a_b="6" é="7" 😀="8" _xF0000_="9">x</Span>"#
             ),
             "unexpected xml output: {out}"
         );

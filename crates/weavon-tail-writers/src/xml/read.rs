@@ -326,21 +326,7 @@ fn attrs(element: &XmlElement, fields: &[&str]) -> Attr {
                 !matches!(name.local.as_str(), "id" | "class")
                     && !fields.contains(&name.local.as_str())
             })
-            .map(|(name, value)| {
-                (
-                    name.prefix.as_ref().map_or_else(
-                        || unescape_attr_name(&name.local),
-                        |p| {
-                            weavon_core::shared::text_owned(weavon_data::concat3(
-                                p,
-                                ":",
-                                &(name.local),
-                            ))
-                        },
-                    ),
-                    value.clone(),
-                )
-            })
+            .map(|(name, value)| (unescape_attr_name(&name.local), value.clone()))
             .collect(),
     )
 }
@@ -355,7 +341,7 @@ fn unescape_attr_name(name: &str) -> Text {
         out.push_str(&rest[..pos]);
         let after = &rest[pos + 2..];
         if let Some(end) = after.find('_')
-            && end >= 4
+            && (4..=6).contains(&end)
             && after[..end].bytes().all(|b| b.is_ascii_hexdigit())
             && let Ok(code) = u32::from_str_radix(&after[..end], 16)
             && let Some(ch) = char::from_u32(code)
@@ -857,5 +843,50 @@ mod tests {
         let sources = Sources::from_text(xml);
         let doc = read(&sources, &ReaderOptions::default(), &mut context).unwrap();
         assert_eq!(doc.blocks.len(), 10_000);
+    }
+
+    #[test]
+    fn unescapes_four_to_six_hex_digits_and_prefixed_attribute_local_names() {
+        let cases = [
+            ("_x41_", "_x41_"),
+            ("_x041_", "_x041_"),
+            ("_x0041_", "A"),
+            ("_x00041_", "A"),
+            ("_x000041_", "A"),
+            ("_x0000041_", "_x0000041_"),
+            ("_x004a_", "J"),
+            ("_x00004a_", "J"),
+            ("_x000004a_", "_x000004a_"),
+            ("_X0041_", "_X0041_"),
+            ("_x10FFFF_", "\u{10FFFF}"),
+            ("_x110000_", "_x110000_"),
+            ("_xD800_", "_xD800_"),
+            ("xml:lang", "lang"),
+            ("xml:_x0041_", "A"),
+            ("xml:_x0000041_", "_x0000041_"),
+        ];
+        let mut context = Context::pure();
+        for (raw_key, expected_key) in cases {
+            let xml = format!(
+                r#"<Pandoc api-version="1,24"><meta/><blocks><Para><Span {raw_key}="v">x</Span></Para></blocks></Pandoc>"#
+            );
+            let doc = read(
+                &Sources::from_text(xml),
+                &ReaderOptions::default(),
+                &mut context,
+            )
+            .unwrap_or_else(|err| panic!("failed to read {raw_key}: {err}"));
+            let [Block::Para(inlines)] = doc.blocks.as_slice() else {
+                panic!("expected one paragraph for {raw_key}");
+            };
+            let [Inline::Span(span)] = inlines.as_slice() else {
+                panic!("expected one span for {raw_key}");
+            };
+            assert_eq!(
+                span.0.attributes.as_slice(),
+                [(Text::from(expected_key), Text::from("v"))],
+                "key {raw_key}"
+            );
+        }
     }
 }
