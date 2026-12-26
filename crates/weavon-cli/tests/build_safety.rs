@@ -12,6 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
@@ -82,6 +83,25 @@ impl Work {
             "title: B\nchapters: [c1.md, c2.md, c3.md, c4.md]\ntargets: [html, epub, pdf, docx]\n",
         );
         work
+    }
+
+    fn files(&self, folder: &str) -> Vec<String> {
+        fn walk(root: &Path, folder: &Path, found: &mut Vec<String>) {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(root, &path, found);
+                } else {
+                    let name = path.strip_prefix(root).unwrap();
+                    found.push(name.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+        let root = self.0.join(folder);
+        let mut found = Vec::new();
+        walk(&root, &root, &mut found);
+        found.sort_unstable();
+        found
     }
 }
 
@@ -186,4 +206,193 @@ fn a_build_writes_an_output_with_a_name_near_the_limit_of_the_file_system() {
         work.builds(&["build", "docs"]);
     }
     assert!(work.text(&format!("dist/{stem}.html")).contains("A</h1>"));
+}
+
+const BOOK_FILES: [&str; 7] = [
+    ".weavon-generated",
+    ".weavon-output",
+    "book.docx",
+    "book.epub",
+    "book.pdf",
+    "index.html",
+    "search.json",
+];
+
+#[test]
+fn a_build_that_is_killed_at_any_time_does_not_stop_the_next_build() {
+    const STOPS: u32 = 24;
+    std::thread::scope(|scope| {
+        for lane in 0..3 {
+            scope.spawn(move || {
+                let work = Work::book("killed");
+                let started = Instant::now();
+                work.builds(&["build"]);
+                let whole = started.elapsed();
+                assert_eq!(work.files("dist"), BOOK_FILES);
+                for stop in 0..STOPS {
+                    work.write("c1.md", &format!("# C1\n\nedit {stop}\n"));
+                    let mut build = work.command(&["build"]).spawn().unwrap();
+                    std::thread::sleep(whole * (stop * 3 + lane) / (STOPS * 3));
+                    build.kill().unwrap();
+                    build.wait().unwrap();
+
+                    work.builds(&["build"]);
+                    let html = work.text("dist/index.html");
+                    assert!(html.contains(&format!("edit {stop}<")));
+                    assert_eq!(work.files("dist"), BOOK_FILES);
+                }
+            });
+        }
+    });
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_build_that_stops_before_or_after_a_rename_does_not_stop_the_next_build() {
+    let work = Work::new("stopped");
+    work.write("docs/sub/a.md", "# A\n");
+    let build = ["build", "docs", "--no-cache"];
+    work.builds(&build);
+    for (edit, point) in [
+        "WEAVON_TEST_STOP_BEFORE_RENAME",
+        "WEAVON_TEST_STOP_BEFORE_HASH_LINE",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for output in ["dist/sub/a.html", "first/sub/a.html"] {
+            let folder = output.split_once('/').unwrap().0;
+            work.write("docs/sub/a.md", &format!("# A\n\nedit {edit}\n"));
+            let args = [&build[..], &["--output-dir", folder]].concat();
+            let stopped = work.command(&args).env(point, "1").output().unwrap();
+            assert_eq!(stopped.status.code(), Some(70), "{}", stderr(&stopped));
+
+            work.builds(&args);
+            assert!(work.text(output).contains(&format!("edit {edit}<")));
+            assert_eq!(
+                work.files(folder),
+                [".weavon-generated", ".weavon-output", "sub/a.html"]
+            );
+        }
+        fs::remove_dir_all(work.0.join("first")).unwrap();
+    }
+}
+
+#[test]
+fn a_build_after_a_stopped_build_removes_the_temporary_files_and_no_other_file() {
+    let work = Work::new("leaked");
+    work.write("docs/a.md", "# A\n");
+    work.write("docs/sub/b.md", "# B\n");
+    work.builds(&["build", "docs"]);
+    work.write("dist/.weavon-generated.pending", "a.html\nsub/b.html\n");
+    work.write("dist/sub/.b.html.weavon-tmp-4711-0", "<h1");
+    work.write("dist/images/.i.png.weavon-tmp-4711-12", "PNG");
+    let kept = [
+        "dist/.notes.tmp",
+        "dist/sub/.b.html.weavon-tmp-mine",
+        "dist/sub/b.weavon-tmp-4711-0",
+        "dist/.git/.b.html.weavon-tmp-4711-0",
+    ];
+    for name in kept {
+        work.write(name, "mine");
+    }
+    work.builds(&["build", "docs"]);
+    assert_eq!(
+        work.files("dist"),
+        [
+            ".git/.b.html.weavon-tmp-4711-0",
+            ".notes.tmp",
+            ".weavon-generated",
+            ".weavon-output",
+            "a.html",
+            "sub/.b.html.weavon-tmp-mine",
+            "sub/b.html",
+            "sub/b.weavon-tmp-4711-0",
+        ]
+    );
+}
+
+#[test]
+fn builds_of_one_output_folder_at_the_same_time_run_one_after_the_other() {
+    let book = Work::book("parallel-book");
+    let folder = Work::new("parallel-folder");
+    for name in ["c1", "c2", "c3"] {
+        folder.write(&format!("docs/{name}.md"), &format!("# {name}\n"));
+    }
+    for (work, source, output, args) in [
+        (&book, "c1.md", "dist/index.html", &["build"][..]),
+        (&folder, "docs/c1.md", "dist/c1.html", &["build", "docs"]),
+    ] {
+        for round in 0..6 {
+            let builds: Vec<_> = (0..4)
+                .map(|edit| {
+                    work.write(source, &format!("# C1\n\nedit {round}-{edit}\n"));
+                    work.command(args).spawn().unwrap()
+                })
+                .collect();
+            for build in builds {
+                let run = build.wait_with_output().unwrap();
+                assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+            }
+            assert!(work.text(output).contains(&format!("edit {round}-3<")));
+            work.builds(args);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_build_waits_for_a_running_build_and_says_so() {
+    let work = Work::new("waits");
+    work.write("docs/a.md", "# A\n");
+    work.write(
+        "wait.lua",
+        "function Pandoc(doc)
+  io.open('started', 'w'):close()
+  while not io.open('go') do end
+end
+",
+    );
+    let first = work
+        .command(&["build", "docs", "--lua-filter", "wait.lua"])
+        .spawn()
+        .unwrap();
+    wait_for(&work.0.join("started"));
+    let mut second = work.command(&["build", "docs"]).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let ended = second.try_wait().unwrap();
+    work.write("docs/a.md", "# A\n\nnewest\n");
+    work.write("go", "");
+    let first = first.wait_with_output().unwrap();
+    let second = second.wait_with_output().unwrap();
+    assert!(ended.is_none(), "{}", stderr(&second));
+    for run in [&first, &second] {
+        assert_eq!(run.status.code(), Some(0), "{}", stderr(run));
+    }
+    assert!(
+        stderr(&second).contains("another build writes to 'dist'"),
+        "{}",
+        stderr(&second)
+    );
+    assert!(work.text("dist/a.html").contains("newest"));
+}
+
+#[cfg(unix)]
+fn wait_for(path: &Path) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while !path.exists() {
+        assert!(Instant::now() < end, "{} did not appear", path.display());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_build_that_fails_leaves_no_new_folder() {
+    let work = Work::new("no-folder");
+    work.write("weavon.yaml", "chapters: [a.md]\ntargets: [html]\n");
+    let missing = work.run(&["build", "missing.md", "--output-dir", "new/deep"]);
+    assert_eq!(missing.status.code(), Some(6), "{}", stderr(&missing));
+    let book = work.run(&["build", "--output-dir", "new/deep"]);
+    assert_ne!(book.status.code(), Some(0), "{}", stderr(&book));
+    assert!(!work.0.join("new").exists());
 }
