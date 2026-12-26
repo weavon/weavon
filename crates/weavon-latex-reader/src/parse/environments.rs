@@ -211,8 +211,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn adjustbox_has_keys(&self) -> bool {
         let mut look = self.ahead_from(1);
         read_token_group(&mut look, |_| {});
-        skip_option_gap(&mut look, usize::MAX);
-        look.peek().is_some_and(|tok| tok.tag() == KindTag::Open)
+        group_follows_line_end(look)
     }
 
     pub(super) fn known_environment(
@@ -483,16 +482,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 }
             }
         } else if name == "adjustbox" {
-            let has_option = self.bracket_gap().is_some();
-            self.skip_options()?;
-            if !has_option {
-                self.skip_blank();
-                if self
-                    .peek_raw()
-                    .is_some_and(|tok| tok.tag() == KindTag::Open)
-                {
-                    self.closed_argument()?;
-                }
+            if group_follows_line_end(self.ahead()) {
+                self.closed_argument()?;
+            } else {
+                self.skip_options()?;
             }
         } else if name != "center" {
             self.skip_options()?;
@@ -907,6 +900,16 @@ pub(crate) fn environment_class(name: &str, literate_haskell: bool, native: bool
         return Environment::new(Language(language), Retry);
     }
     Environment::new(Div, RawRetry)
+}
+
+/// True when a group follows after spaces and at most one line end, which can
+/// have a comment before it.
+fn group_follows_line_end(mut tokens: Ahead) -> bool {
+    while tokens.next_if(|tok| tok.tag() == KindTag::Space).is_some() {}
+    let _ = tokens.next_if(|tok| tok.tag() == KindTag::Comment);
+    let _ = tokens.next_if(|tok| tok.tag() == KindTag::Newline);
+    while tokens.next_if(|tok| tok.tag() == KindTag::Space).is_some() {}
+    tokens.peek().is_some_and(|tok| tok.tag() == KindTag::Open)
 }
 
 pub(crate) fn is_inline_environment(name: &str) -> bool {
