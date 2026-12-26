@@ -47,7 +47,7 @@ def suite_cli(paths: dict[str, Path | None], work_dir: Path, evidence_dir: Path)
     ev_pv = rec.save_text("pandoc-compat.txt", pv.stdout + "\n---\n" + pc.stdout)
     ok = (
         pv.returncode == 0
-        and pv.stdout.startswith("pandoc 3.14\n")
+        and pv.stdout.startswith("pandoc 3.15\n")
         and pc.returncode == 0
         and pc.stdout.strip() == "<p><em>compat</em></p>"
     )

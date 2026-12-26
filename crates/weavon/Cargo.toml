@@ -1,6 +1,6 @@
 [package]
 name = "weavon"
-description = "Fast Rust document converter compatible with Pandoc 3.14 across Markdown, HTML, LaTeX, DOCX, EPUB, Typst, and embedded PDF"
+description = "Fast Rust document converter compatible with Pandoc 3.15 across Markdown, HTML, LaTeX, DOCX, EPUB, Typst, and embedded PDF"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

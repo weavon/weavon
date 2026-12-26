@@ -1,6 +1,6 @@
 [package]
 name = "weavon-cli"
-description = "Fast single-binary Rust replacement for Pandoc 3.14 with embedded PDF, Lua 5.4, and 194 highlight languages"
+description = "Fast single-binary Rust replacement for Pandoc 3.15 with embedded PDF, Lua 5.4, and 195 highlight languages"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -40,7 +40,7 @@ maintainer = "The Weavon contributors"
 copyright = "The Weavon contributors"
 extended-description = """\
 Weavon converts documents between Markdown, HTML, LaTeX, DOCX, ODT, EPUB, PDF \
-and many other formats. When it runs as `pandoc`, it works in Pandoc 3.14 mode."""
+and many other formats. When it runs as `pandoc`, it works in Pandoc 3.15 mode."""
 depends = "$auto"
 section = "text"
 priority = "optional"

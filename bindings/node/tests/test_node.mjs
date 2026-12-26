@@ -135,7 +135,7 @@ test("PDF input converts to Markdown in native mode only", () => {
     weavon.convert({ input: pdf, to: "html" }),
     "<h1>Title</h1>\n<p>Hello <em>world</em> paragraph.</p>\n<ul>\n<li>one</li>\n<li>two</li>\n</ul>\n",
   );
-  assert.throws(() => weavon.convert({ input: pdf, from: "pdf", to: "markdown", compat: "pandoc-3.14" }), (error) => {
+  assert.throws(() => weavon.convert({ input: pdf, from: "pdf", to: "markdown", compat: "pandoc-3.15" }), (error) => {
     assert.ok(error instanceof WeavonError);
     assert.equal(error.code, ResultCode.CONVERT);
     assert.equal(error.message, "Unknown input format 'pdf'\nPandoc can convert to PDF, but not from PDF.");
@@ -337,14 +337,14 @@ test("transform sends compat and the reader options to parse", () => {
     }
     assert.fail("compat mode accepted PDF input");
   };
-  for (const options of [{ to: "html", compat: "pandoc-3.14" }, { from: "pdf", to: "html", compat: "pandoc-3.14" }]) {
+  for (const options of [{ to: "html", compat: "pandoc-3.15" }, { from: "pdf", to: "html", compat: "pandoc-3.15" }]) {
     const expected = failure(() => weavon.convert({ ...options, input: pdf }));
     const actual = failure(() => weavon.transform(pdf, options));
     assert.ok(actual instanceof WeavonError);
     assert.equal(actual.code, expected.code);
     assert.equal(actual.message, expected.message);
   }
-  assert.throws(() => weavon.transform(pdf, { from: "pdf", to: "html", compat: "pandoc-3.14" }), {
+  assert.throws(() => weavon.transform(pdf, { from: "pdf", to: "html", compat: "pandoc-3.15" }), {
     message: "Unknown input format 'pdf'\nPandoc can convert to PDF, but not from PDF.",
   });
   const html = "<html><body><nav>Menu</nav><main><p>Body text</p></main></body></html>";
@@ -406,7 +406,7 @@ test("WASM limits, standalone HTML generator metadata, and 80-deep HTML nesting"
     input: "# Title\n\nBody.",
     to: "html",
     standalone: true,
-    compat: "pandoc-3.14",
+    compat: "pandoc-3.15",
   });
   assert.ok(compatHtml.includes('<meta name="generator" content="pandoc 3.15" />'), compatHtml);
 

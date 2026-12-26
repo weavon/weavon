@@ -1,7 +1,7 @@
 {
   "name": "weavon",
   "version": "0.3.2",
-  "description": "Pandoc 3.14 compatible Markdown, HTML, and PDF converter in Rust and WebAssembly for Node.js, Vite, and browsers. Export PDF without TeX, diff, chunk for RAG, and run typed AST filters with zero dependencies.",
+  "description": "Pandoc 3.15 compatible Markdown, HTML, and PDF converter in Rust and WebAssembly for Node.js, Vite, and browsers. Export PDF without TeX, diff, chunk for RAG, and run typed AST filters with zero dependencies.",
   "license": "MIT OR Apache-2.0",
   "homepage": "https://weavon.org/",
   "repository": {

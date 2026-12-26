@@ -1,7 +1,7 @@
 # The Homebrew formula for the weavon/homebrew-tap repository.
 # packaging/update_manifests.py writes the version and the SHA-256 values of a release.
 class Weavon < Formula
-  desc "Convert documents between formats, compatible with Pandoc 3.14"
+  desc "Convert documents between formats, compatible with Pandoc 3.15"
   homepage "https://weavon.org/"
   version "0.3.2"
   license any_of: ["MIT", "Apache-2.0"]
@@ -36,7 +36,7 @@ class Weavon < Formula
 
   def caveats
     <<~EOS
-      Weavon runs in Pandoc 3.14 mode when you start it with the name pandoc.
+      Weavon runs in Pandoc 3.15 mode when you start it with the name pandoc.
       Turn on drop-in mode by running
         weavon setup pandoc
       Remove the pandoc link later by running

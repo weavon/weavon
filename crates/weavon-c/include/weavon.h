@@ -155,7 +155,7 @@ void weavon_cancel_token_free(WeavonCancelToken *token);
  * to    The output format, for example "html" or "docx". Must not be NULL.
  *       In native mode, "pdf" gives PDF 1.7 from the built-in engine,
  *       with no external program. In compat mode, "pdf" is an unknown
- *       output format (WEAVON_ERR_CONVERT), as in Pandoc 3.14.
+ *       output format (WEAVON_ERR_CONVERT), as in Pandoc 3.15.
  * mode  WEAVON_MODE_NATIVE or WEAVON_MODE_COMPAT_PANDOC.
  */
 WeavonResult weavon_convert(const uint8_t *input, size_t input_len, const char *from,
