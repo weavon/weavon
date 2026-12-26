@@ -10,6 +10,20 @@ pub(super) fn is_ignored_macro_def(name: &str) -> bool {
     )
 }
 
+impl<'a, 'c> ColdRef<'_, 'a, 'c> {
+    /// True when the body of the next `\def` is in braces: a `{` follows before
+    /// a blank line and in the group. Else the body is the next command.
+    fn definition_has_braces(&self) -> bool {
+        self.ahead()
+            .take(MAX_FAST_SCAN_TOKENS)
+            .find(|tok| {
+                matches!(tok.literal_tag(), KindTag::Open | KindTag::Close)
+                    || tok.tag() == KindTag::Par && !self.tok_text(tok).starts_with('\\')
+            })
+            .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
+    }
+}
+
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// `\newcommand` and the other macro definitions.
     pub(super) fn definition(&mut self, command: &str, origin: Origin) -> R<()> {
@@ -143,11 +157,22 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         let mut parameters = 0;
         let mut delimiters: Option<Vec<Vec<Tok>>> = None;
+        let has_braces = self.as_ref().definition_has_braces();
+        let mut unbraced_body = None;
         let mut rounds = Rounds::default();
         while let Some(&tok) = self.peek_raw() {
             self.round(&mut rounds)?;
             match tok.kind() {
                 Kind::Open => break,
+                Kind::Word | Kind::Symbol(_) | Kind::Par
+                    if !has_braces
+                        && self.field.is_none()
+                        && self.tok_text(&tok).starts_with('\\') =>
+                {
+                    self.bump();
+                    unbraced_body = Some(vec![tok]);
+                    break;
+                }
                 Kind::Par if !self.native_features => break,
                 Kind::Space | Kind::Newline | Kind::Par | Kind::Comment if self.native_features => {
                 }
@@ -171,7 +196,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             self.bump();
         }
-        let mut body = self.definition_argument()?;
+        let mut body = match unbraced_body {
+            Some(body) => body,
+            None => self.definition_argument()?,
+        };
         if self.field.is_some() {
             return Ok(());
         }
