@@ -435,28 +435,58 @@ impl Encoding {
 }
 
 pub(crate) fn scrub(patterns: &[Pattern], text: &str) -> Option<String> {
-    let mut gone = vec![false; text.len()];
-    let mut matched = false;
+    let spans = scrub_spans(patterns, text);
+    if spans.is_empty() {
+        return None;
+    }
+    Some(remove_spans(text, &spans))
+}
+
+pub(crate) fn scrub_xml(patterns: &[Pattern], text: &str) -> Option<String> {
+    let spans = scrub_xml_spans(patterns, text);
+    if spans.is_empty() {
+        return None;
+    }
+    Some(remove_spans(text, &spans))
+}
+
+pub(crate) fn count_in_text(patterns: &[Pattern], text: &str) -> usize {
+    count_disjoint_spans(scrub_spans(patterns, text))
+}
+
+pub(crate) fn count_in_xml(patterns: &[Pattern], text: &str) -> usize {
+    count_disjoint_spans(scrub_xml_spans(patterns, text))
+}
+
+pub(crate) fn count_in_string(patterns: &[Pattern], text: &str) -> usize {
+    let mut spans = scrub_spans(patterns, text);
+    if text.contains(['&', '<']) {
+        spans.extend(scrub_xml_spans(patterns, text));
+    }
+    count_disjoint_spans(spans)
+}
+
+fn scrub_spans(patterns: &[Pattern], text: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
     let plain_units: Vec<(char, usize, usize)> = text
         .char_indices()
         .map(|(start, c)| (c, start, start + c.len_utf8()))
         .collect();
-    matched |= mark_span_matches(patterns, &plain_units, &mut gone);
-    matched |= mark_percent_span_matches(patterns, &plain_units, &mut gone);
-    matched.then(|| remove_marked_bytes(text, &gone))
+    collect_span_matches(patterns, &plain_units, &mut spans);
+    collect_percent_span_matches(patterns, &plain_units, &mut spans);
+    spans
 }
 
-pub(crate) fn scrub_xml(patterns: &[Pattern], text: &str) -> Option<String> {
-    let mut gone = vec![false; text.len()];
-    let mut matched = false;
+fn scrub_xml_spans(patterns: &[Pattern], text: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
     let mut units = xml_units_spanned(text);
     for _ in 0..MAX_DECODE_PASSES {
-        matched |= mark_span_matches(patterns, &units, &mut gone);
-        matched |= mark_percent_span_matches(patterns, &units, &mut gone);
+        collect_span_matches(patterns, &units, &mut spans);
+        collect_percent_span_matches(patterns, &units, &mut spans);
         let stripped = strip_inline_markup_spanned(&units);
         if stripped.len() != units.len() {
-            matched |= mark_span_matches(patterns, &stripped, &mut gone);
-            matched |= mark_percent_span_matches(patterns, &stripped, &mut gone);
+            collect_span_matches(patterns, &stripped, &mut spans);
+            collect_percent_span_matches(patterns, &stripped, &mut spans);
         }
         let next = decode_xml_spanned(&stripped);
         if next.len() == units.len()
@@ -469,14 +499,43 @@ pub(crate) fn scrub_xml(patterns: &[Pattern], text: &str) -> Option<String> {
         }
         units = next;
     }
-    matched.then(|| remove_marked_bytes(text, &gone))
+    spans
 }
 
-fn mark_percent_span_matches(
+fn remove_spans(text: &str, spans: &[(usize, usize)]) -> String {
+    let mut gone = vec![false; text.len()];
+    for &(lo, hi) in spans {
+        if let Some(slice) = gone.get_mut(lo..hi) {
+            slice.fill(true);
+        }
+    }
+    remove_marked_bytes(text, &gone)
+}
+
+fn count_disjoint_spans(spans: Vec<(usize, usize)>) -> usize {
+    if spans.is_empty() {
+        return 0;
+    }
+    let ordered = crate::sort::sorted_by(spans, |&(a_lo, a_hi), &(b_lo, b_hi)| {
+        a_lo.cmp(&b_lo)
+            .then((b_hi.saturating_sub(b_lo)).cmp(&a_hi.saturating_sub(a_lo)))
+    });
+    let mut end = 0;
+    let mut count = 0;
+    for (lo, hi) in ordered {
+        if lo >= end && hi > lo {
+            end = hi;
+            count += 1;
+        }
+    }
+    count
+}
+
+fn collect_percent_span_matches(
     patterns: &[Pattern],
     units: &[(char, usize, usize)],
-    gone: &mut [bool],
-) -> bool {
+    spans: &mut Vec<(usize, usize)>,
+) {
     let mut current = String::with_capacity(units.len());
     let mut byte_map = Vec::with_capacity(units.len());
     for &(c, raw_start, raw_end) in units {
@@ -486,9 +545,8 @@ fn mark_percent_span_matches(
         }
     }
     if !current.contains('%') {
-        return false;
+        return;
     }
-    let mut matched = false;
     for _ in 0..2 {
         let Some(inner) = percent_units(&current) else {
             break;
@@ -501,7 +559,7 @@ fn mark_percent_span_matches(
                 Some((c, raw_start, raw_end))
             })
             .collect();
-        matched |= mark_span_matches(patterns, &mapped, gone);
+        collect_span_matches(patterns, &mapped, spans);
         current.clear();
         byte_map.clear();
         for &(c, raw_start, raw_end) in &mapped {
@@ -514,31 +572,23 @@ fn mark_percent_span_matches(
             break;
         }
     }
-    matched
 }
 
-fn mark_span_matches(
+fn collect_span_matches(
     patterns: &[Pattern],
     units: &[(char, usize, usize)],
-    gone: &mut [bool],
-) -> bool {
+    spans: &mut Vec<(usize, usize)>,
+) {
     if units.is_empty() {
-        return false;
+        return;
     }
     let strings: Vec<String> = units.iter().map(|&(c, _, _)| c.to_string()).collect();
     let slices: Vec<&str> = strings.iter().map(String::as_str).collect();
-    let found = find(patterns, &slices);
-    if found.is_empty() {
-        return false;
-    }
-    for range in found {
+    for range in find(patterns, &slices) {
         let lo = units[range.start].1;
         let hi = units[range.end - 1].2;
-        if let Some(slice) = gone.get_mut(lo..hi) {
-            slice.fill(true);
-        }
+        spans.push((lo, hi));
     }
-    true
 }
 
 fn remove_marked_bytes(text: &str, gone: &[bool]) -> String {

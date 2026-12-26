@@ -103,6 +103,31 @@ pub(super) fn texts(data: &[u8], limits: &CosLimits) -> Result<Vec<String>> {
     Ok(texts)
 }
 
+pub(super) fn count_matches(
+    patterns: &[Pattern],
+    data: &[u8],
+    limits: &CosLimits,
+) -> Result<usize> {
+    let packet = Encoding::of_xml(data).decode(data);
+    let is_kept = |markup: &str| !source_holds(patterns, markup);
+    let Joined { text, removed, .. } = joined(&packet, "", &is_kept, limits)?;
+    let mut count: usize = removed
+        .iter()
+        .map(|markup| pattern::count_in_xml(patterns, markup))
+        .sum();
+    match skip_damage(Xmp::parse(&text, limits))? {
+        Some(xmp) => {
+            for entry in &xmp.texts {
+                count += pattern::count_in_xml(patterns, &entry.value);
+            }
+        }
+        None => {
+            count += pattern::count_in_xml(patterns, &text);
+        }
+    }
+    Ok(count)
+}
+
 pub(crate) fn plain_packet(data: &[u8]) -> String {
     markup::bare(&Encoding::of_xml(data).decode(data), "", &|_| true).text
 }

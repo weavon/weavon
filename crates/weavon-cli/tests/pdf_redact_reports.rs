@@ -60,10 +60,23 @@ fn pdf_stream(dict: &str, data: &[u8]) -> Vec<u8> {
     out
 }
 
-fn single_page_pdf(content: &[u8], annot: Option<&str>, meta: Option<&str>, cmap: Option<&str>) -> Vec<u8> {
-    let catalog_meta = if meta.is_some() { " /Metadata 6 0 R" } else { "" };
+fn single_page_pdf(
+    content: &[u8],
+    annot: Option<&str>,
+    meta: Option<&str>,
+    cmap: Option<&str>,
+) -> Vec<u8> {
+    let catalog_meta = if meta.is_some() {
+        " /Metadata 6 0 R"
+    } else {
+        ""
+    };
     let page_annot = annot.map(|a| format!(" /Annots [{a}]")).unwrap_or_default();
-    let font_cmap = if cmap.is_some() { " /ToUnicode 6 0 R" } else { "" };
+    let font_cmap = if cmap.is_some() {
+        " /ToUnicode 6 0 R"
+    } else {
+        ""
+    };
     let mut records: Vec<Vec<u8>> = vec![
         format!("<< /Type /Catalog /Pages 2 0 R{catalog_meta} >>").into_bytes(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
@@ -80,7 +93,10 @@ fn single_page_pdf(content: &[u8], annot: Option<&str>, meta: Option<&str>, cmap
         .into_bytes(),
     ];
     if let Some(packet) = meta {
-        records.push(pdf_stream("/Type /Metadata /Subtype /XML", packet.as_bytes()));
+        records.push(pdf_stream(
+            "/Type /Metadata /Subtype /XML",
+            packet.as_bytes(),
+        ));
     }
     if let Some(map) = cmap {
         records.push(pdf_stream("", map.as_bytes()));
@@ -124,9 +140,8 @@ fn lines_pdf(lines: &[&[u8]], cmap: Option<&str>) -> Vec<u8> {
 
 fn annot_pdf(text: &str) -> Vec<u8> {
     let hex: String = text.encode_utf16().map(|u| format!("{u:04X}")).collect();
-    let annot = format!(
-        "<< /Type /Annot /Subtype /Text /Rect [15 80 30 100] /Contents <FEFF{hex}> >>"
-    );
+    let annot =
+        format!("<< /Type /Annot /Subtype /Text /Rect [15 80 30 100] /Contents <FEFF{hex}> >>");
     single_page_pdf(
         b"BT /F1 12 Tf 20 160 Td (Hello) Tj ET",
         Some(&annot),
@@ -181,8 +196,7 @@ fn assert_report_counts(
 #[test]
 fn pdf_redact_reports_normalized_casefold_hyphen_and_hidden_term_counts() {
     let work = Work::new("counts");
-    let u2010_cmap =
-        "begincmap 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfchar\n<2D><2010>\nendbfchar endcmap";
+    let u2010_cmap = "begincmap 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfchar\n<2D><2010>\nendbfchar endcmap";
 
     work.write("sizes.pdf", &lines_pdf(&[b"Ma\\337e"], None));
     work.write("range.pdf", &lines_pdf(&[b"2024-", b"2025"], None));

@@ -124,7 +124,8 @@ pub use {
     },
     redact::{
         LeakPlace, PdfAudit, RedactOptions, RedactStats, RedactTarget, RedactionLeak,
-        RedactionReport, RemainingText, audit_text, redact_pdf, remaining_text, verify_redaction,
+        RedactionReport, RemainingText, audit_text, count_text_matches, redact_pdf, remaining_text,
+        verify_redaction,
     },
     repair::object_header,
     revision::{Anomaly, AnomalyKind},

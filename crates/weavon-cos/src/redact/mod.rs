@@ -18,8 +18,8 @@ use std::io::Write;
 pub(crate) use markup::is_inline_element;
 pub(crate) use packet::{names_in_packet, plain_packet};
 pub use verify::{
-    LeakPlace, PdfAudit, RedactionLeak, RedactionReport, RemainingText, audit_text, remaining_text,
-    verify_redaction,
+    LeakPlace, PdfAudit, RedactionLeak, RedactionReport, RemainingText, audit_text,
+    count_text_matches, remaining_text, verify_redaction,
 };
 
 use weavon_core::SortCold as _;

@@ -1,6 +1,7 @@
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
-    CosDoc, LeakPlace, Rect, RedactOptions, RedactTarget, remaining_text, verify_redaction,
+    CosDoc, LeakPlace, Rect, RedactOptions, RedactTarget, count_text_matches, remaining_text,
+    verify_redaction,
 };
 
 use crate::common::{Pdf, no_repair};
@@ -1218,4 +1219,65 @@ fn tiling_pattern_area_check_counts_only_tiles_intersecting_requested_rect() {
             && !singular_report.unchecked.is_empty(),
         "undecidable singular tiling pattern must report unchecked, not a confirmed Area leak: {singular_report:?}"
     );
+}
+
+#[test]
+fn count_text_matches_aligns_with_pdf_text_redaction() {
+    let sizes = one_page(b"BT /F1 12 Tf 72 700 Td (Ma\\337e) Tj ET");
+    let range = one_page(b"BT /F1 12 Tf 14 TL 20 160 Td (2024-) Tj T* (2025) Tj ET");
+    let compound = one_page(b"BT /F1 12 Tf 14 TL 20 160 Td (well-) Tj T* (known) Tj ET");
+    let shadow = annot_utf16_page("\u{FB01}rst ordinary \u{FB02}oor");
+    let xmluri =
+        xmp_desc_page("Caf\u{00E9} before https://example.org/Jos%C3%A9 after \u{65E5}\u{672C}");
+    let u2010 = {
+        let mut pdf = Pdf::new();
+        let cmap = "begincmap 1 begincodespacerange <00><FF> endcodespacerange \
+            1 beginbfchar\n<2D><2010>\nendbfchar endcmap";
+        pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+            .object(2, "<</Type /Pages /Kids [3 0 R] /Count 1>>")
+            .object(
+                3,
+                "<</Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R \
+                 /Resources <</Font <</F1 5 0 R>>>>>>",
+            )
+            .stream(
+                4,
+                "",
+                b"BT /F1 12 Tf 14 TL 20 160 Td (mother-in-) Tj T* (law) Tj ET",
+            )
+            .object(
+                5,
+                "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica \
+                 /Encoding /WinAnsiEncoding /ToUnicode 6 0 R>>",
+            )
+            .stream(6, "", cmap.as_bytes());
+        pdf.xref_table("/Root 1 0 R");
+        pdf.bytes
+    };
+    let multi = one_page(b"BT /F1 12 Tf 14 TL 20 160 Td (well-) Tj T* (known Ma\\337e) Tj ET");
+
+    let count = |pdf: &[u8], terms: &[(&str, bool)]| {
+        let source = SliceSource(pdf);
+        let doc = CosDoc::open(&source, no_repair()).unwrap();
+        let targets: Vec<RedactTarget> = terms
+            .iter()
+            .map(|&(text, ignore_case)| RedactTarget::Text {
+                text: text.to_owned(),
+                ignore_case,
+            })
+            .collect();
+        count_text_matches(&doc, &targets).unwrap()
+    };
+
+    assert_eq!(count(&sizes, &[("Masse", true)]), 1);
+    assert_eq!(count(&sizes, &[("Masse", false)]), 0);
+    assert_eq!(count(&sizes, &[("Ma\u{00DF}e", false)]), 1);
+    assert_eq!(count(&range, &[("2024-2025", false)]), 1);
+    assert_eq!(count(&range, &[("20242025", false)]), 0);
+    assert_eq!(count(&u2010, &[("mother-in-law", false)]), 1);
+    assert_eq!(count(&compound, &[("well-known", false)]), 1);
+    assert_eq!(count(&compound, &[("wellknown", false)]), 0);
+    assert_eq!(count(&shadow, &[("first floor", false)]), 0);
+    assert_eq!(count(&xmluri, &[("Jos\u{00E9}", false)]), 1);
+    assert_eq!(count(&multi, &[("well-known", true), ("Masse", true)]), 2);
 }

@@ -30,7 +30,7 @@ use crate::stream::Codec;
 use crate::text;
 use crate::xref::XrefEntry;
 
-pub use remaining::{PdfAudit, RemainingText, audit_text, remaining_text};
+pub use remaining::{PdfAudit, RemainingText, audit_text, count_text_matches, remaining_text};
 
 /// The result of [`verify_redaction`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
