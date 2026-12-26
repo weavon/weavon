@@ -64,9 +64,16 @@ pub struct RawTex {
     pub kind: RawKind,
 }
 
-/// Returns the class of the command `name` (without the backslash).
+/// Returns the class of the command `name` (without the backslash). A
+/// `\rule` and a `\centerline` can also be inline content: their arguments
+/// decide, so the [`RawKind`] of the raw TeX gives the class of one use.
 pub fn command_class(name: &str) -> CommandClass {
-    if parse::is_block_only(name) || matches!(name, "titleformat" | "write" | "par") {
+    if parse::is_block_only(name)
+        || matches!(
+            name,
+            "titleformat" | "write" | "par" | "rule" | "centerline"
+        )
+    {
         CommandClass::Block
     } else if weavon_ast::is_name!(
         name,
@@ -78,8 +85,6 @@ pub fn command_class(name: &str) -> CommandClass {
             | "bigskip"
             | "medskip"
             | "smallskip"
-            | "rule"
-            | "centerline"
     ) {
         CommandClass::BlockOrInline
     } else if !parse::is_unknown_command(name) || matches!(name, "noindent" | "ifstrequal" | "hl") {
@@ -128,7 +133,7 @@ fn raw_tex_with_letters(
             RawKind::Definition
         }
         _ => {
-            let class = command_class(name);
+            let mut class = command_class(name);
             scan.spaces();
             scan.star();
             scan.overlays();
@@ -137,9 +142,15 @@ fn raw_tex_with_letters(
                 "parbox" => scan.parbox()?,
                 "write" => scan.write_stream()?,
                 "graphicspath" => scan.graphicspath()?,
-                "centerline" => scan.required_arguments(1)?,
-                "rule" if in_block => scan.required_arguments(2)?,
-                "rule" => scan.rule_inline()?,
+                "centerline" => {
+                    scan.required_arguments(1)?;
+                    class = CommandClass::BlockOrInline;
+                }
+                "rule" if in_block || scan.rule_is_block() => scan.required_arguments(2)?,
+                "rule" => {
+                    scan.rule_inline()?;
+                    class = CommandClass::BlockOrInline;
+                }
                 "par" => {
                     scan.spaces();
                     scan.options_with_spaces();
@@ -478,12 +489,23 @@ impl<'t, 'c> Scan<'t, 'c> {
         self.known_group()
     }
 
+    /// The length of the spaces, line ends and comments at the start.
+    fn gap_len(&self) -> usize {
+        let mut rest = self.rest();
+        let len = rest.len();
+        loop {
+            rest = rest.trim_start_matches([' ', '\t', '\n']);
+            let Some(comment) = rest.strip_prefix('%') else {
+                return len - rest.len();
+            };
+            rest = comment.trim_start_matches(|c| c != '\n');
+        }
+    }
+
     fn required_arguments(&mut self, count: usize) -> Option<()> {
         self.options_with_spaces();
-        for k in 0..count {
-            if k > 0 {
-                self.spaces();
-            }
+        for _ in 0..count {
+            self.take(self.gap_len());
             let rest = self.rest();
             match rest.chars().next() {
                 Some('{') => self.known_group()?,
@@ -502,6 +524,27 @@ impl<'t, 'c> Scan<'t, 'c> {
             }
         }
         Some(())
+    }
+
+    /// True when Pandoc ends the paragraph at this `\rule`: its width is a
+    /// line width or is not in braces.
+    fn rule_is_block(&mut self) -> bool {
+        let (pos, len) = (self.pos, self.out.len());
+        self.options_with_spaces();
+        self.take(self.gap_len());
+        let group = self.group_len().and_then(|len| self.rest().get(..len));
+        let is_block = match group {
+            Some(width) => width.match_indices('\\').any(|(at, _)| {
+                width
+                    .get(at..)
+                    .and_then(command_name)
+                    .is_some_and(parse::is_line_width)
+            }),
+            None => !self.rest().starts_with('{'),
+        };
+        self.pos = pos;
+        self.out.truncate(len);
+        is_block
     }
 
     fn rule_inline(&mut self) -> Option<()> {
