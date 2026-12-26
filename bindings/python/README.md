@@ -63,13 +63,16 @@ text = weavon.convert(page, "markdown", "html",
                       main_content=True, clean=True, base_url="https://example.com/")
 ```
 
-With no input format, Weavon finds the format from the input. `CompatMode.PANDOC_3_14` gives output that is byte-identical to <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. `CompatMode.PANDOC`, `CompatMode.PANDOC_3_15` and `CompatMode.PANDOC_3_13` are aliases of `CompatMode.PANDOC_3_14`, so older code keeps working.
+With no input format, Weavon finds the format from the input. For output that is byte-identical to <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, pass `mode=CompatMode.PANDOC`. If you use a string, pass `compat="pandoc"`.
 
 ```python
+import weavon
 from weavon import CompatMode
 
-weavon.convert("*x*", "html", "markdown", mode=CompatMode.PANDOC_3_14)
+weavon.convert("*x*", "html", "markdown", mode=CompatMode.PANDOC)
 ```
+
+`CompatMode.PANDOC_3_15`, `CompatMode.PANDOC_3_14`, and `CompatMode.PANDOC_3_13` select the same mode.
 
 `weavon.formats()` gives the names of the input formats and the output formats. `weavon.formats("pandoc")` gives the names that Pandoc also has.
 

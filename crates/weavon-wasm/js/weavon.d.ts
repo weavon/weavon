@@ -291,10 +291,10 @@ export interface ConvertOptions extends HostOptions {
   to: string;
   /** Writes a complete document with the default template. The default is `false`. */
   standalone?: boolean;
-  /** `native` (the default) or `pandoc-3.15` (aliases `pandoc-3.14` and `pandoc-3.13`) for output that is the same as Pandoc 3.15. */
-  compat?: "native" | "pandoc-3.15" | "pandoc-3.14" | "pandoc-3.13";
+  /** Use `pandoc` for Pandoc 3.15 output. The default is `native`. */
+  compat?: "native" | "pandoc" | "pandoc-3.15" | "pandoc-3.14" | "pandoc-3.13";
   /** Alias for `compat`. Give `compat` or `compatMode`, not both. */
-  compatMode?: "native" | "pandoc-3.15" | "pandoc-3.14" | "pandoc-3.13";
+  compatMode?: "native" | "pandoc" | "pandoc-3.15" | "pandoc-3.14" | "pandoc-3.13";
   /** The HTML math method. `svg`/`mathsvg` need native mode. The default is `mathml`. */
   math?: HtmlMathMethod;
   /** Alias for `math`. Give `math` or `htmlMathMethod`, not both. */
@@ -684,7 +684,7 @@ export interface AsyncMethods {
 /** The options of `formats`. */
 export interface FormatsOptions extends CallOptions {
   /** The mode whose names the result has. The default is `native`. */
-  compat?: "native" | "pandoc-3.15" | "pandoc-3.14" | "pandoc-3.13";
+  compat?: "native" | "pandoc" | "pandoc-3.15" | "pandoc-3.14" | "pandoc-3.13";
 }
 
 /** Loads the module and returns a `WeavonWasm` instance. */
