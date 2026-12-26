@@ -423,25 +423,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
     let input = input.unwrap_or("-");
     if settings.sandbox {
-        settings.native.current_folder_only = true;
-        let fonts = crate::convert::caller_font_files(&settings);
-        let named = settings.data_dir.iter().chain(&fonts);
-        named
-            .map(String::as_str)
-            .chain(Some(input).filter(|path| !is_stdin(Some(path))))
-            .chain(signing_key)
-            .chain(pdf_checks.trusted_file())
-            .chain(citations.source_files())
-            .try_for_each(refuse_outside_current_folder)?;
-        for spec in [&settings.from, &settings.to].into_iter().flatten() {
-            let name = FormatSpec::parse(spec).name;
-            if is_lua_script(&name) {
-                refuse_outside_current_folder(&name)?;
-            }
-        }
-        settings
-            .data_dir
-            .get_or_insert_with(|| crate::NO_FOLDER.to_owned());
+        enforce_check_sandbox(&mut settings, input, signing_key, &pdf_checks, &citations)?;
     }
     if preflight {
         return preflight::check(
@@ -501,18 +483,6 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         && crate::convert::same_file(input.as_ref(), path.as_ref())
     {
         return Err(opt_err!("The signing key cannot be the input file."));
-    }
-    fn read_source<'a>(
-        snapshot: Option<&'a [u8]>,
-        input: &str,
-        sandbox: bool,
-        stream: bool,
-    ) -> Result<Cow<'a, [u8]>> {
-        match snapshot {
-            Some(bytes) => Ok(Cow::Borrowed(bytes)),
-            None if stream => read_stream_snapshot(input, sandbox).map(Cow::Owned),
-            None => read_bytes(Some(input), &mut native_context()).map(Cow::Owned),
-        }
     }
     let from_format = settings.from.clone();
     let (mut diagnostics, mut sources) = if checks & LINT != 0 || citations.wanted {
@@ -596,6 +566,48 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         evidence::write(path, signing_key, sandbox, input, &bytes, &report, &names)?;
     }
     write_with_details(&details, &report, format, fail_on, &names)
+}
+
+fn enforce_check_sandbox(
+    settings: &mut Settings,
+    input: &str,
+    signing_key: Option<&str>,
+    pdf_checks: &PdfChecks,
+    citations: &CitationCheck,
+) -> Result<()> {
+    settings.native.current_folder_only = true;
+    let fonts = crate::convert::caller_font_files(settings);
+    let named = settings.data_dir.iter().chain(&fonts);
+    named
+        .map(String::as_str)
+        .chain(Some(input).filter(|path| !is_stdin(Some(path))))
+        .chain(signing_key)
+        .chain(pdf_checks.trusted_file())
+        .chain(citations.source_files())
+        .try_for_each(refuse_outside_current_folder)?;
+    for spec in [&settings.from, &settings.to].into_iter().flatten() {
+        let name = FormatSpec::parse(spec).name;
+        if is_lua_script(&name) {
+            refuse_outside_current_folder(&name)?;
+        }
+    }
+    settings
+        .data_dir
+        .get_or_insert_with(|| crate::NO_FOLDER.to_owned());
+    Ok(())
+}
+
+fn read_source<'a>(
+    snapshot: Option<&'a [u8]>,
+    input: &str,
+    sandbox: bool,
+    stream: bool,
+) -> Result<Cow<'a, [u8]>> {
+    match snapshot {
+        Some(bytes) => Ok(Cow::Borrowed(bytes)),
+        None if stream => read_stream_snapshot(input, sandbox).map(Cow::Owned),
+        None => read_bytes(Some(input), &mut native_context()).map(Cow::Owned),
+    }
 }
 
 fn push_value(settings: &mut Settings, name: &str, raw: &str) {
