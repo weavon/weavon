@@ -204,7 +204,7 @@ fn x_diagrams_embeds_rasterized_png_or_svg_across_docx_pptx_epub_and_latex_witho
     assert_eq!(mime, Some("image/png"));
     assert!(dims.is_some_and(|(w, h)| w > 0 && h > 0), "{dims:?}");
 
-    // 3. EPUB: bundles MediaBag SVG with image/svg+xml and properties="svg" on spine item.
+    // 3. EPUB: bundles MediaBag SVG with image/svg+xml. The page has no inline SVG, so its item has no `svg` property.
     let epub = run_no_path(&["-f", "markdown+x_diagrams", "-t", "epub", "-o", "out.epub"]);
     assert_eq!(epub.code, 0, "{}", epub.stderr);
     let epub_bytes = work.read("out.epub");
@@ -228,7 +228,7 @@ fn x_diagrams_embeds_rasterized_png_or_svg_across_docx_pptx_epub_and_latex_witho
     )
     .expect("utf8");
     assert!(opf.contains("media-type=\"image/svg+xml\""), "{opf}");
-    assert!(opf.contains("properties=\"svg\""), "{opf}");
+    assert!(!opf.contains("properties=\"svg\""), "{opf}");
 
     // 4. LaTeX: emits \includegraphics referencing rasterized companion .png (never \includesvg).
     let latex = run_no_path(&["-f", "markdown+x_diagrams", "-t", "latex"]);
