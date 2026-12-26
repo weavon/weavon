@@ -125,22 +125,25 @@ pub(super) fn push_folded(text: &str, ignore_case: bool, out: &mut Vec<char>) {
     }
 }
 
-/// Emits only tokens that change so neighboring unchanged tokens are not double-counted.
-pub(crate) fn canonical_shadow(text: &str) -> Option<String> {
+pub(crate) fn canonical_shadow(text: &str) -> Vec<String> {
     let chars: Vec<(char, usize)> = text.chars().map(|c| (c, 0)).collect();
-    let mut out = String::new();
+    let mut out = Vec::new();
+    let mut run = String::new();
     let mut token = String::new();
     let mut token_changed = false;
-    let flush = |out: &mut String, token: &mut String, changed: &mut bool| {
-        if *changed && !token.is_empty() {
-            if !out.is_empty() {
-                out.push(' ');
+    let flush =
+        |out: &mut Vec<String>, run: &mut String, token: &mut String, changed: &mut bool| {
+            if *changed && !token.is_empty() {
+                if !run.is_empty() {
+                    run.push(' ');
+                }
+                run.push_str(token);
+            } else if !token.is_empty() && !run.is_empty() {
+                out.push(std::mem::take(run));
             }
-            out.push_str(token);
-        }
-        token.clear();
-        *changed = false;
-    };
+            token.clear();
+            *changed = false;
+        };
     let mut i = 0;
     while i < chars.len() {
         if let Some(skip_len) = language_escape_len(&chars, i) {
@@ -177,7 +180,7 @@ pub(crate) fn canonical_shadow(text: &str) -> Option<String> {
         }
         i += 1;
         if c.is_whitespace() {
-            flush(&mut out, &mut token, &mut token_changed);
+            flush(&mut out, &mut run, &mut token, &mut token_changed);
             continue;
         }
         match map_shadow_equivalent(c) {
@@ -192,8 +195,11 @@ pub(crate) fn canonical_shadow(text: &str) -> Option<String> {
             None => token.push(c),
         }
     }
-    flush(&mut out, &mut token, &mut token_changed);
-    (!out.is_empty()).then_some(out)
+    flush(&mut out, &mut run, &mut token, &mut token_changed);
+    if !run.is_empty() {
+        out.push(run);
+    }
+    out
 }
 
 struct CharMatcher<'p> {

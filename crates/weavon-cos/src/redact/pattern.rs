@@ -443,27 +443,7 @@ pub(crate) fn scrub(patterns: &[Pattern], text: &str) -> Option<String> {
         .map(|(start, c)| (c, start, start + c.len_utf8()))
         .collect();
     matched |= mark_span_matches(patterns, &plain_units, &mut gone);
-    if text.contains('%')
-        && let Some(mut units) = percent_units(text)
-    {
-        matched |= mark_span_matches(patterns, &units, &mut gone);
-        let decoded: String = units.iter().map(|&(c, _, _)| c).collect();
-        if decoded.contains('%')
-            && let Some(inner) = percent_units(&decoded)
-        {
-            let mut byte_map = Vec::with_capacity(decoded.len());
-            for &(c, raw_start, raw_end) in &units {
-                for _ in 0..c.len_utf8() {
-                    byte_map.push((raw_start, raw_end));
-                }
-            }
-            units = inner
-                .into_iter()
-                .map(|(c, s, e)| (c, byte_map[s].0, byte_map[e - 1].1))
-                .collect();
-            matched |= mark_span_matches(patterns, &units, &mut gone);
-        }
-    }
+    matched |= mark_percent_span_matches(patterns, &plain_units, &mut gone);
     matched.then(|| remove_marked_bytes(text, &gone))
 }
 
@@ -473,9 +453,11 @@ pub(crate) fn scrub_xml(patterns: &[Pattern], text: &str) -> Option<String> {
     let mut units = xml_units_spanned(text);
     for _ in 0..MAX_DECODE_PASSES {
         matched |= mark_span_matches(patterns, &units, &mut gone);
+        matched |= mark_percent_span_matches(patterns, &units, &mut gone);
         let stripped = strip_inline_markup_spanned(&units);
         if stripped.len() != units.len() {
             matched |= mark_span_matches(patterns, &stripped, &mut gone);
+            matched |= mark_percent_span_matches(patterns, &stripped, &mut gone);
         }
         let next = decode_xml_spanned(&stripped);
         if next.len() == units.len()
@@ -489,6 +471,51 @@ pub(crate) fn scrub_xml(patterns: &[Pattern], text: &str) -> Option<String> {
         units = next;
     }
     matched.then(|| remove_marked_bytes(text, &gone))
+}
+
+fn mark_percent_span_matches(
+    patterns: &[Pattern],
+    units: &[(char, usize, usize)],
+    gone: &mut [bool],
+) -> bool {
+    let mut current = String::with_capacity(units.len());
+    let mut byte_map = Vec::with_capacity(units.len());
+    for &(c, raw_start, raw_end) in units {
+        current.push(c);
+        for _ in 0..c.len_utf8() {
+            byte_map.push((raw_start, raw_end));
+        }
+    }
+    if !current.contains('%') {
+        return false;
+    }
+    let mut matched = false;
+    for _ in 0..2 {
+        let Some(inner) = percent_units(&current) else {
+            break;
+        };
+        let mapped: Vec<(char, usize, usize)> = inner
+            .into_iter()
+            .filter_map(|(c, s, e)| {
+                let raw_start = byte_map.get(s)?.0;
+                let raw_end = byte_map.get(e.checked_sub(1)?)?.1;
+                Some((c, raw_start, raw_end))
+            })
+            .collect();
+        matched |= mark_span_matches(patterns, &mapped, gone);
+        current.clear();
+        byte_map.clear();
+        for &(c, raw_start, raw_end) in &mapped {
+            current.push(c);
+            for _ in 0..c.len_utf8() {
+                byte_map.push((raw_start, raw_end));
+            }
+        }
+        if !current.contains('%') {
+            break;
+        }
+    }
+    matched
 }
 
 fn mark_span_matches(

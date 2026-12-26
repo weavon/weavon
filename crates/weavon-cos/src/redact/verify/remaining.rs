@@ -198,18 +198,17 @@ fn read(doc: &CosDoc<'_>, targets: &[RedactTarget], audit: Option<PdfAudit>) -> 
     let mut seen: CosSet<String> = reader.texts.iter().cloned().collect();
     let mut shadows = Vec::new();
     for text in &reader.texts {
-        let Some(mut shadow) = pattern::canonical_shadow(text) else {
-            continue;
-        };
-        if patterns
-            .iter()
-            .any(|pattern| pattern::contains(pattern, &shadow))
-        {
-            holds_target = true;
-            shadow = pattern::scrub(&patterns, &shadow).unwrap_or_default();
-        }
-        if !shadow.is_empty() && seen.insert(shadow.clone()) {
-            shadows.push(shadow);
+        for mut shadow in pattern::canonical_shadow(text) {
+            if patterns
+                .iter()
+                .any(|pattern| pattern::contains(pattern, &shadow))
+            {
+                holds_target = true;
+                shadow = pattern::scrub(&patterns, &shadow).unwrap_or_default();
+            }
+            if !shadow.is_empty() && seen.insert(shadow.clone()) {
+                shadows.push(shadow);
+            }
         }
     }
     reader.texts.extend(shadows);
