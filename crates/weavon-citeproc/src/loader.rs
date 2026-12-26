@@ -832,4 +832,69 @@ mod tests {
             .exit_code()
         );
     }
+
+    #[test]
+    fn sandboxed_loader_redacts_json_bib_and_csl_parse_errors() {
+        let mut host = PureHost::sandboxed();
+        host.files
+            .insert("secret.json".into(), b"SECRET_JSON_TOKEN_99\n".to_vec());
+        host.files.insert(
+            "secret.csl".into(),
+            b"<style xmlns=\"http://purl.org/net/xbiblio/csl\" default-locale=\"SECRET_LANG_99\"><citation><layout/></citation></style>".to_vec(),
+        );
+        host.files.insert(
+            "bad.csl".into(),
+            b"<style>SECRET_XML_TOKEN_99<unclosed".to_vec(),
+        );
+        host.files
+            .insert("secret.ris".into(), b"SECRET_RIS_TOKEN_99\n".to_vec());
+        let mut ctx = Context::new(Box::new(host));
+
+        let mut doc = weavon_ast::Pandoc::default();
+        doc.meta.insert(
+            "bibliography",
+            weavon_ast::MetaValue::MetaString("secret.json".into()),
+        );
+        let mut find = |_: &mut Context, name: &str| Some(name.to_owned());
+        let mut yaml = |_: &mut Context, _: &str, _: &str| Ok(Vec::new());
+        let mut bib = |_: &mut Context, _: &str, file: &str, _: crate::filter::BibFormat| {
+            Err(Error::Bibliography {
+                file: format!("'{file}'").into(),
+                message: "unexpected 'SECRET_RIS_TOKEN_99'".into(),
+            })
+        };
+        let mut hooks = crate::filter::Hooks {
+            find_resource: &mut find,
+            yaml_references: &mut yaml,
+            bib_references: Some(&mut bib),
+        };
+        let json_err = bibliography::collect_references(&mut ctx, &doc, &mut hooks).unwrap_err();
+        assert!(
+            !json_err.to_string().contains("SECRET_JSON_TOKEN_99"),
+            "{json_err}"
+        );
+        assert_eq!(json_err.exit_code(), 25);
+
+        doc.meta.insert(
+            "bibliography",
+            weavon_ast::MetaValue::MetaString("secret.ris".into()),
+        );
+        let ris_err = bibliography::collect_references(&mut ctx, &doc, &mut hooks).unwrap_err();
+        assert!(
+            !ris_err.to_string().contains("SECRET_RIS_TOKEN_99"),
+            "{ris_err}"
+        );
+        assert_eq!(ris_err.exit_code(), 25);
+
+        let csl_err = read_style(&mut ctx, "secret.csl").unwrap_err();
+        assert!(!csl_err.to_string().contains("SECRET_LANG_99"), "{csl_err}");
+        assert_eq!(csl_err.exit_code(), 4);
+
+        let xml_err = read_style(&mut ctx, "bad.csl").unwrap_err();
+        assert!(
+            !xml_err.to_string().contains("SECRET_XML_TOKEN_99"),
+            "{xml_err}"
+        );
+        assert_eq!(xml_err.exit_code(), 4);
+    }
 }

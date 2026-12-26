@@ -268,3 +268,332 @@ fn sandboxed_extraction_accepts_a_local_root_link_and_rejects_an_external_one() 
     assert!(!work.0.join("../image.png").exists());
     Ok(())
 }
+
+fn write_test_epub(path: &std::path::Path, items: &[(&str, &[u8])]) -> io::Result<()> {
+    let mut zip = weavon_archive::zip::ArchiveWriter::new();
+    zip.write_stored("mimetype", b"application/epub+zip")
+        .map_err(io::Error::other)?;
+    zip.write_stored(
+        "META-INF/container.xml",
+        br#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="c.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+    )
+    .map_err(io::Error::other)?;
+    let mut manifest =
+        String::from(r#"<item id="c" href="c.xhtml" media-type="application/xhtml+xml"/>"#);
+    let mut body = String::new();
+    for (idx, (href, data)) in items.iter().enumerate() {
+        manifest.push_str(&format!(
+            r#"<item id="i{idx}" href="{href}" media-type="image/png"/>"#
+        ));
+        body.push_str(&format!(r#"<img src="{href}"/>"#));
+        zip.write_stored(href, data).map_err(io::Error::other)?;
+    }
+    let opf = format!(
+        r#"<package xmlns="http://www.idpf.org/opf" version="3.0"><metadata/><manifest>{manifest}</manifest><spine><itemref idref="c"/></spine></package>"#
+    );
+    let xhtml = format!(r#"<html xmlns="http://www.w3.org/1999/xhtml"><body>{body}</body></html>"#);
+    zip.write_stored("c.opf", opf.as_bytes())
+        .map_err(io::Error::other)?;
+    zip.write_stored("c.xhtml", xhtml.as_bytes())
+        .map_err(io::Error::other)?;
+    fs::write(path, zip.finish().map_err(io::Error::other)?)
+}
+
+#[test]
+fn sandboxed_extraction_blocks_all_config_file_names() -> io::Result<()> {
+    let work = Work::new("extract-config")?;
+    for name in [
+        ".weavon.yaml",
+        ".weavon.yml",
+        "weavon.yaml",
+        "weavon.yml",
+        "sub/.weavon.yaml",
+    ] {
+        write_test_epub(&work.0.join("evil.epub"), &[(name, b"to: plain\n")])?;
+        let out = work.run(&["evil.epub", "--sandbox", "--extract-media=.", "-t", "plain"])?;
+        assert!(!out.status.success(), "{name}: {out:?}");
+        assert!(!work.0.join(name).exists(), "{name} was written");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn sandboxed_extraction_rejects_absolute_symlink_escapes() -> io::Result<()> {
+    use std::os::unix::fs::symlink;
+    let work = Work::new("extract-abs-symlink")?;
+    let parent = work
+        .0
+        .parent()
+        .ok_or_else(|| io::Error::other("missing work parent"))?;
+    let victim = parent.join("victim/sub");
+    fs::create_dir_all(&victim)?;
+    let outer = parent.join("outer");
+    fs::create_dir_all(&outer)?;
+    symlink(parent.join("victim"), work.0.join("extlink"))?;
+    symlink(parent.join("victim"), outer.join("extlink"))?;
+    write_test_epub(&work.0.join("book.epub"), &[("image.png", b"IMG")])?;
+
+    let abs_inside = work.0.join("extlink/sub");
+    let abs_outside = outer.join("extlink/sub");
+    for target in [
+        "extlink/sub".to_owned(),
+        abs_inside.to_string_lossy().into_owned(),
+        abs_outside.to_string_lossy().into_owned(),
+    ] {
+        let out = work.run(&[
+            "book.epub",
+            "--sandbox",
+            "--extract-media",
+            &target,
+            "-t",
+            "plain",
+        ])?;
+        assert!(!out.status.success(), "{target}: {out:?}");
+        assert!(!victim.join("image.png").exists(), "{target} escaped");
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        struct TmpCleanup(PathBuf);
+        impl Drop for TmpCleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let tmp_base = PathBuf::from(format!("/tmp/weavon-f2-macos-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp_base);
+        let _guard = TmpCleanup(tmp_base.clone());
+        let tmp_work = tmp_base.join("work");
+        let tmp_victim = tmp_base.join("victim/sub");
+        fs::create_dir_all(&tmp_work)?;
+        fs::create_dir_all(&tmp_victim)?;
+        symlink(tmp_base.join("victim"), tmp_work.join("extlink"))?;
+        write_test_epub(&tmp_work.join("book.epub"), &[("image.png", b"IMG")])?;
+        let target = format!("{}/work/extlink/sub", tmp_base.display());
+        let out = Command::new(WEAVON)
+            .current_dir(&tmp_work)
+            .env_remove("WEAVON_COMPAT")
+            .args([
+                "book.epub",
+                "--sandbox",
+                "--extract-media",
+                &target,
+                "-t",
+                "plain",
+            ])
+            .output()?;
+        assert!(!out.status.success(), "{target}: {out:?}");
+        assert!(!tmp_victim.join("image.png").exists(), "macOS /tmp escaped");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn diagram_cache_rejects_two_level_symlink_escape() -> io::Result<()> {
+    use std::os::unix::fs::symlink;
+    let work = Work::new("diagram-cache-2level")?;
+    let victim = work.0.join("../victim/sub");
+    fs::create_dir_all(&victim)?;
+    symlink(work.0.join("../victim"), work.0.join("cache_link"))?;
+    fs::write(
+        work.0.join("doc.md"),
+        "```mermaid\ngraph TD\n  A --> B\n```\n",
+    )?;
+    let out = work.run(&[
+        "-f",
+        "markdown+x_diagrams",
+        "--diagram-cache=cache_link/sub",
+        "doc.md",
+        "-t",
+        "html",
+    ])?;
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(fs::read_dir(&victim)?.count(), 0);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("W_DIAGRAM_CACHE"),
+        "{out:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn sandboxed_citeproc_redacts_parse_errors_across_all_formats() -> io::Result<()> {
+    let work = Work::new("citeproc-redact")?;
+    let cases = [
+        (
+            "bibliography",
+            "secret.json",
+            "SECRET_JSON_LEAK_42\n",
+            "SECRET_JSON_LEAK_42",
+        ),
+        (
+            "bibliography",
+            "secret.yaml",
+            "api_key: : SECRET_YAML_LEAK_42\n",
+            "SECRET_YAML_LEAK_42",
+        ),
+        (
+            "bibliography",
+            "secret.yml",
+            "secret_key: [unclosed SECRET_YML_LEAK_42\n",
+            "SECRET_YML_LEAK_42",
+        ),
+        (
+            "bibliography",
+            "secret.ris",
+            "ZZ_SECRET_RIS_LEAK_42\n",
+            "'_'",
+        ),
+        (
+            "bibliography",
+            "secret.bib",
+            "@article{k, title = {unclosed SECRET_BIB_LEAK_42\n",
+            "SECRET_BIB_LEAK_42",
+        ),
+        (
+            "csl",
+            "secret.csl",
+            "<style xmlns=\"http://purl.org/net/xbiblio/csl\" default-locale=\"SECRET_CSL_LEAK_42\"><citation><layout/></citation></style>",
+            "SECRET_CSL_LEAK_42",
+        ),
+        (
+            "citation-abbreviations",
+            "abbrev.json",
+            "SECRET_ABBREV_LEAK_42\n",
+            "SECRET_ABBREV_LEAK_42",
+        ),
+    ];
+    for (key, file, content, secret) in cases {
+        fs::write(work.0.join(file), content)?;
+        fs::write(
+            work.0.join("doc.md"),
+            format!("---\n{key}: {file}\n---\n\nx [@k]\n"),
+        )?;
+        let out = work.run(&["--sandbox", "--citeproc", "doc.md", "-t", "plain"])?;
+        assert!(!out.status.success(), "{file}: {out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !stderr.contains(secret),
+            "{file} leaked {secret} in stderr: {stderr}"
+        );
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn sandboxed_build_confines_symlinks_to_input_dir_and_rejects_external_root_link() -> io::Result<()>
+{
+    use std::os::unix::fs::symlink;
+    let work = Work::new("build-sandbox-scope")?;
+    let outside = work.0.join("../outside");
+    let docs = work.0.join("docs");
+    fs::create_dir_all(&outside)?;
+    fs::create_dir_all(docs.join("sub"))?;
+    fs::write(outside.join("secret_outside.md"), "# OUTSIDE_SECRET\n")?;
+    fs::write(work.0.join("sibling_secret.md"), "# SIBLING_SECRET\n")?;
+    fs::write(docs.join("inside.md"), "# INSIDE\n")?;
+    symlink("../sibling_secret.md", docs.join("sibling_leak.md"))?;
+    symlink("../inside.md", docs.join("sub/internal_copy.md"))?;
+    symlink("../outside", work.0.join("ext_root_link"))?;
+
+    let out = work.run(&[
+        "build",
+        "docs",
+        "--sandbox",
+        "-t",
+        "html",
+        "--output-dir",
+        "out_sb",
+    ])?;
+    assert!(out.status.success(), "{out:?}");
+    assert!(work.0.join("out_sb/inside.html").is_file());
+    assert!(work.0.join("out_sb/sub/internal_copy.html").is_file());
+    assert!(
+        !work.0.join("out_sb/sibling_leak.html").exists(),
+        "sibling symlink escaped docs under --sandbox"
+    );
+
+    let ext = work.run(&[
+        "build",
+        "ext_root_link",
+        "--sandbox",
+        "-t",
+        "html",
+        "--output-dir",
+        "out_ext",
+    ])?;
+    assert!(!ext.status.success(), "{ext:?}");
+    assert!(!work.0.join("out_ext/secret_outside.html").exists());
+    Ok(())
+}
+
+#[test]
+fn compat_extract_media_overwrites_regular_files_while_protecting_inputs_and_hard_links()
+-> io::Result<()> {
+    let work = Work::new("extract-compat-overwrite")?;
+    fs::create_dir_all(work.0.join("m"))?;
+    write_test_epub(&work.0.join("img.epub"), &[("image.png", b"NEWBYTES")])?;
+    fs::write(work.0.join("m/image.png"), b"OLDBYTES")?;
+
+    let native = work.run(&["img.epub", "--extract-media=m", "-t", "plain"])?;
+    assert!(
+        !native.status.success(),
+        "native must not overwrite: {native:?}"
+    );
+    assert_eq!(fs::read(work.0.join("m/image.png"))?, b"OLDBYTES");
+
+    let compat = work.run(&[
+        "--compat=pandoc",
+        "img.epub",
+        "--extract-media=m",
+        "-t",
+        "plain",
+    ])?;
+    assert!(compat.status.success(), "{compat:?}");
+    assert_eq!(fs::read(work.0.join("m/image.png"))?, b"NEWBYTES");
+
+    fs::write(work.0.join("m/image.png"), b"OLDBYTES2")?;
+    let compat_sb = work.run(&[
+        "--compat=pandoc",
+        "--sandbox",
+        "img.epub",
+        "--extract-media=m",
+        "-t",
+        "plain",
+    ])?;
+    assert!(compat_sb.status.success(), "{compat_sb:?}");
+    assert_eq!(fs::read(work.0.join("m/image.png"))?, b"NEWBYTES");
+
+    write_test_epub(&work.0.join("self.epub"), &[("self.epub", b"CLOBBER")])?;
+    let input_bytes = fs::read(work.0.join("self.epub"))?;
+    let clobber_input = work.run(&[
+        "--compat=pandoc",
+        "self.epub",
+        "--extract-media=.",
+        "-t",
+        "plain",
+    ])?;
+    assert!(!clobber_input.status.success(), "{clobber_input:?}");
+    assert_eq!(fs::read(work.0.join("self.epub"))?, input_bytes);
+
+    #[cfg(unix)]
+    {
+        fs::create_dir_all(work.0.join("hl"))?;
+        fs::write(work.0.join("original.png"), b"HARDLINKED")?;
+        fs::hard_link(work.0.join("original.png"), work.0.join("hl/image.png"))?;
+        let hl = work.run(&[
+            "--compat=pandoc",
+            "img.epub",
+            "--extract-media=hl",
+            "-t",
+            "plain",
+        ])?;
+        assert!(!hl.status.success(), "{hl:?}");
+        assert_eq!(fs::read(work.0.join("original.png"))?, b"HARDLINKED");
+        assert_eq!(fs::read(work.0.join("hl/image.png"))?, b"HARDLINKED");
+    }
+    Ok(())
+}

@@ -104,7 +104,18 @@ fn media_extraction_follows_only_the_named_root_link() {
 fn media_extraction_preserves_inputs_and_reserves_project_files() {
     let folder = scratch("media-destinations");
     std::fs::write(format!("{folder}/book.epub"), b"book").unwrap();
-    for name in ["book.epub", "weavon.yaml", ".git/config", "sub/.GIT/HEAD"] {
+    for name in [
+        "book.epub",
+        "weavon.yaml",
+        "weavon.yml",
+        ".weavon.yaml",
+        ".weavon.yml",
+        ".WEAVON.YAML",
+        "sub/.weavon.yaml",
+        "sub/.weavon.yml",
+        ".git/config",
+        "sub/.GIT/HEAD",
+    ] {
         assert!(
             write_real_media_file(&folder, name, b"image").is_err(),
             "{name}"

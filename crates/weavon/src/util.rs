@@ -588,4 +588,34 @@ mod tests {
         assert_eq!(crossref_target("smith2020"), None);
         assert_eq!(crossref_target("foo:bar"), None);
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn confined_replace_file_rejects_multi_level_symlink_ancestors() {
+        let base =
+            std::env::temp_dir().join(format!("weavon-util-confined-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let work = base.join("work");
+        let victim = base.join("victim/sub");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&victim).unwrap();
+        std::os::unix::fs::symlink(base.join("victim"), work.join("cache_link")).unwrap();
+
+        let target = work.join("cache_link/sub/a.svg");
+        let mut host = weavon_core::NativeHost;
+        let error = replace_file(&mut host, target.to_str().unwrap(), b"<svg/>", true).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
+        assert!(!victim.join("a.svg").exists());
+
+        let nested = work.join("cache_link/sub/deep/b.svg");
+        let error = replace_file(&mut host, nested.to_str().unwrap(), b"<svg/>", true).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
+        assert!(!victim.join("deep/b.svg").exists());
+
+        let plain = work.join("real/sub/ok.svg");
+        replace_file(&mut host, plain.to_str().unwrap(), b"<svg/>", true).unwrap();
+        assert_eq!(std::fs::read(&plain).unwrap(), b"<svg/>");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
