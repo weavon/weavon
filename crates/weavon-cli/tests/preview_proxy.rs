@@ -243,3 +243,68 @@ fn only_the_port_of_the_preview_gets_a_reply() {
         }
     }
 }
+
+#[test]
+fn a_closed_event_stream_gives_its_place_to_the_next_client() {
+    const PLACES: usize = 16;
+    let preview = Preview::start("preview-closed-events");
+    for path in ["/events", "/cursor/events"] {
+        for count in 0..20 {
+            assert_eq!(
+                preview.status(&format!("GET {path}"), ""),
+                "HTTP/1.1 200 OK",
+                "{path} after {count} closed streams"
+            );
+        }
+    }
+    // Each place becomes free soon after its client closes.
+    let open_stream = || {
+        let stream = (0..1_000).find_map(|_| {
+            let mut stream = preview.connect();
+            write!(
+                stream,
+                "GET /events HTTP/1.1\r\nHost: {}\r\n\r\n",
+                preview.addr
+            )
+            .unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            if line.starts_with("HTTP/1.1 200 OK") {
+                return Some(stream);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+            None
+        });
+        stream.expect("a place becomes free")
+    };
+    let open: Vec<TcpStream> = (0..PLACES).map(|_| open_stream()).collect();
+    let full = "HTTP/1.1 503 Service Unavailable";
+    assert_eq!(preview.status("GET /events", ""), full);
+    assert_eq!(preview.status("GET /content", ""), "HTTP/1.1 200 OK");
+    drop(open);
+    drop(open_stream());
+}
+
+#[test]
+fn a_page_loads_while_each_event_stream_and_each_socket_is_open() {
+    let preview = Preview::start("preview-all-streams");
+    let mut open = Vec::new();
+    for (path, headers, count) in [("/events", "", 16), ("/ws", UPGRADE, 16)] {
+        for _ in 0..count {
+            let mut stream = preview.connect();
+            write!(
+                stream,
+                "GET {path} HTTP/1.1\r\nHost: {}\r\n{headers}\r\n",
+                preview.addr
+            )
+            .unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            assert!(line.contains(" 200 ") || line.contains(" 101 "), "{line}");
+            open.push(stream);
+        }
+    }
+    for request in ["GET /", "GET /content", "GET /cursor"] {
+        assert_eq!(preview.status(request, ""), "HTTP/1.1 200 OK", "{request}");
+    }
+}
