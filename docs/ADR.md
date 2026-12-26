@@ -638,7 +638,7 @@ replaced `quick-xml` (matching ADR 10).
   only as an `unsafe` function. The C
   function `clock` of Windows gives the time since the start of the
   process, not the processor time, so it is not a fallback. Other systems
-  return `Unsupported`. Pandoc 3.14 permits each of
+  return `Unsupported`. Pandoc 3.15 permits each of
   these Lua functions under `--sandbox` (probed); a refusal in Weavon is a
   difference that needs a decision for the command-line program.
 
@@ -789,10 +789,9 @@ and the [local licence](../third_party/licences/typst-codex.txt).
 - **Consequences.** Check token output against the oracle. The crate has
   132 original Rust definitions embedded in the program. `build.rs` packs
   all definitions in groups, with zlib for the common languages and LZMA for
-  the others. With the
-  62 KDE language definitions (plus the shared Alerts helper), all 194 of 194
-  Pandoc 3.14 built-in languages highlight, the registry has 0 unresolved
-  embedded targets, and the replay has 0 differences across 13,986 cases. The
+  the others. The Rust definitions, the 62 KDE definitions, and Alerts
+  cover all 195 built-in languages of Pandoc 3.15. The registry has no
+  unresolved embedded targets. The replay has no differences in 13,986 cases. The
   local licence scan found zero reportable matches in the original definition
   files against the six available index parts. A separate check against KDE
   copyleft definitions requires an index of those files.
@@ -847,15 +846,13 @@ and the [local licence](../third_party/licences/typst-codex.txt).
 
 ## ADR 28: Dual conversion modes, compat and native
 
-- **Status.** Implemented (v0.1.0 to v0.3.0; updated to Pandoc 3.14 in v0.3.0).
-- **Context.** Strict Pandoc 3.14 byte-for-byte parity reproduces long-standing
-  Pandoc limitations such as lossy DOCX round-trips, limited PPTX layout
-  fidelity, and source positions restricted to CommonMark. Users want both
-  zero-regression drop-in parity for existing pipelines and better fidelity on
-  modern workflows.
-- **Decision.** Introduce `--compat=pandoc-3.14` (keeping `--compat=pandoc-3.13`
-  as a compatibility alias) for strict Pandoc 3.14 compatibility and make an
-  improved native mode the default when invoked as `weavon`. Invoking the
+- **Status.** Implemented.
+- **Context.** Some workflows need the exact output of Pandoc 3.15. Others
+  need to keep more DOCX content, preserve the layout of PPTX slides, or
+  report source positions in formats other than CommonMark.
+- **Decision.** Use `--compat=pandoc` for Pandoc 3.15 compatibility.
+  Keep `--compat=pandoc-3.14` and `--compat=pandoc-3.13` as aliases.
+  Use native mode by default for `weavon`. Invoking the
   binary through a `pandoc` symlink or `argv[0] == "pandoc"` defaults to
   compatibility mode unless the caller passes `--compat=native`.
 - **Why.** Separating strict compatibility from default native behaviour lets
@@ -890,10 +887,9 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   `unsafe` code is only at the linear-memory ABI boundary in
   `crates/weavon-wasm/src/abi.rs`. The API logic in `src/api.rs` and
   `src/base64.rs` has `#![forbid(unsafe_code)]`.
-- **Status in v0.1.0.** The Python package (`bindings/python`) calls the C ABI
-  through `ctypes`, not PyO3. The Node package (`bindings/node`) runs the
-  WASM module, not N-API. So both packages use code that the C ABI and WASM
-  tests already check, and neither needs a native build step of its own.
+- **Bindings.** The Python wheels include the native PyO3 extension.
+  The Python package also supports the C ABI through `ctypes`.
+  The Node package supports WebAssembly and a native extension.
   Both run in the process with no subprocess. Both give a typed Pandoc AST
   and a bottom-up `walk` for filters in the host language. Each error is a
   `WeavonError`, also for an AST that nests too deeply. The Node package
@@ -1042,13 +1038,13 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   project settings, and third-party filters for includes, cross-references,
   diagrams, and DOI citations. They get errors with no source position, noisy
   Markdown output, and no PDF input. Each new feature must keep
-  `--compat=pandoc-3.14` byte-identical with Pandoc 3.14.
+  `--compat=pandoc-3.14` byte-identical with Pandoc 3.15.
 - **Decision.** Build each wishlist feature in native mode on two shared
   parts, one pipeline with one mode value and one source-span side table.
   The parts and the features follow.
   1. **Shared pipeline and mode.** `weavon::Pipeline` is the one conversion
      path for the command line, the server, and the language bindings. It
-     takes a `CompatMode` value, `CompatMode::Pandoc3_14` or
+     takes a `CompatMode` value, `CompatMode::Pandoc` or
      `CompatMode::Native`. The command line resolves the value one time,
      before it reads a defaults file. `argv[0] == "pandoc"` and
      `--compat=pandoc-3.14` (with `--compat=pandoc-3.13` as an alias) select
@@ -1187,7 +1183,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
       In a tracked change, the whole field is in the change element. With
       `x_criticmarkup`, the Markdown writer escapes literal CriticMarkup
       marks, and the reader skips escaped closers and closers in code.
-      Compat mode reads citation fields with the rules of Pandoc 3.14,
+      Compat mode reads citation fields with the rules of Pandoc 3.15,
       also for integer `id` values larger than 2^53.
   13. **Embedding controls and determinism.** `CancelToken` is an atomic flag
       that the pipeline checks at each `Context::check_deadline()` point.
@@ -1224,7 +1220,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   The reader treats each file as hostile. Budgets for each document bound
   the memory and the CPU work, also on the surfaces that set no deadline. A
   used budget gives `W_PDF_PAGE_TRUNCATED`. In compat mode, `-f pdf`,
-  `-f PDF`, and `-f pdf+smart` give the two-line Pandoc 3.14 error on each
+  `-f PDF`, and `-f pdf+smart` give the two-line Pandoc 3.15 error on each
   surface. `docs/ISSUES.md` gets a deliberate row for the native
   subcommand words, because in native mode an input file named `lint` needs
   the form `./lint`. The features land across releases, and
@@ -1247,7 +1243,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   2. Box the six large variants of `Inline` (`Cite`, `Code`, `RawInline`, `Link`,
      `Image`, `Span`) and the six large variants of `Block` (`CodeBlock`,
      `RawBlock`, `OrderedList`, `Header`, `Figure`, `Div`), matching the
-     existing `Block::Table(Box<Table>)` representation. Provide ergonomic
+     existing `Block::Table(Box<Table>)` representation. Provide
      constructors (`Inline::link`, `Block::header`, and the other ten) while
      keeping `Attr`, `Target`, `Caption`, `Format`, `Citation`, and `Table`
      fields unchanged.
@@ -1575,7 +1571,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
     `package.loadlib`, no binary chunk and no open metatable of a userdata.
     Each document gets a new Lua state.
   - In `Mode::Full` a script has the access of Weavon itself, as in Pandoc
-    3.14. Full mode serves the command line, a `weavon.yaml` after
+    3.15. Full mode serves the command line, a `weavon.yaml` after
     `weavon trust`, the user data folder, and `--sandbox` in compat mode.
     Weavon makes no promise
     against a script in this mode. The `debug` library is that of Lua, with

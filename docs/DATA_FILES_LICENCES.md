@@ -88,7 +88,7 @@ of the oracle only.
 - `--bash-completion` prints a script of 12 569 bytes.
 
 **Public release metadata.** These facts come from `COPYRIGHT` and
-`pandoc.cabal` at the `3.14` tag of <https://github.com/jgm/pandoc>, read over
+`pandoc.cabal` at the <!-- facts:history-start -->`3.14`<!-- facts:history-end --> tag of <https://github.com/jgm/pandoc>, read over
 HTTPS, and from the Hackage packages of `skylighting-core`.
 
 - The templates and dzslides paragraphs of `COPYRIGHT` are the text that the
@@ -269,7 +269,7 @@ option that loads the Pandoc file from a copy that the user has.
 | `default.csl` | Citations without `--csl` use a different style. | The original Weavon Author-Date style and locale tables (ADR 27). | `--csl`, or `--data-dir` |
 | `biblatex-localization/*.lbx.strings` | The BibLaTeX reader gives localized terms. | The built-in table `crates/weavon-data/data/cold/bibtex_bibstring.txt`. | None |
 | Shell completion scripts | `--bash-completion` and `--completion=SHELL` output differs. | Scripts that Weavon generates from its own option table. See `I-CLI-13` and `I-CLI-32`. | None |
-| 98 copyleft and 34 ungranted syntax definitions | Code blocks in these languages need other rules. | <!-- fact:highlight_rust_defs -->132<!-- /fact --> original Rust definitions (ADR 25). With the <!-- fact:highlight_kde_defs -->62<!-- /fact --> permissive KDE definitions, all <!-- fact:highlight_languages -->195<!-- /fact --> languages highlight. | `--syntax-definition` |
+| 98 copyleft and 34 ungranted syntax definitions | Code blocks in these languages need other rules. | <!-- fact:highlight_rust_defs -->132<!-- /fact --> original Rust definitions (ADR 25). With the <!-- fact:highlight_kde_defs -->62<!-- /fact --> permissive KDE definitions and Alerts, all <!-- fact:highlight_languages -->195<!-- /fact --> languages highlight. | `--syntax-definition` |
 | TeX math (`texmath`) | MathML, OMML, and other math output need a new implementation. | `weavon-math`, written from the manual and black-box tests. See the `I-MATH` rows. | None |
 
 ## Packs and model weights
@@ -304,6 +304,10 @@ different form.
 families are Carlito, Caladea, Liberation Sans, Liberation Serif, Liberation
 Mono, Gelasio, and Selawik. Each file is pinned by URL and SHA-256. The
 Caladea files are Apache-2.0, and the other files are OFL-1.1.
+
+## LaTeX pack
+
+The [LaTeX pack](../packs/latex/README.md) in `packs/latex` contains the PGF driver and the LaTeX packages that Weavon contributors wrote. The MIT licence applies to these files.
 
 ## Decisions for the maintainers
 

@@ -92,7 +92,7 @@ pub enum Subcommand {
     GitSetup,
     /// `weavon merge`: data-driven batch document generation and mail merge.
     Merge,
-    /// `weavon audit`: the conversion loss and fidelity report.
+    /// `weavon audit`: the report of content lost during conversion.
     Audit,
     /// `weavon check`: the lint, audit, font, PDF and injection checks.
     Check,
