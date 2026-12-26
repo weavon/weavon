@@ -124,6 +124,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
 
     let state = Arc::new(ProxyState {
+        port: local_addr.port(),
         backend_addr,
         #[cfg(unix)]
         doc_dir_fd,
@@ -209,6 +210,8 @@ fn start_worker(
 
 #[cfg(feature = "server")]
 struct ProxyState {
+    /// The port of the listener that browsers use.
+    port: u16,
     backend_addr: std::net::SocketAddr,
     #[cfg(unix)]
     doc_dir_fd: std::os::fd::OwnedFd,
@@ -387,7 +390,7 @@ fn parse_head(buf: &[u8], head_end: usize) -> std::result::Result<ParsedHead, Ba
 }
 
 #[cfg(feature = "server")]
-fn is_local_request(headers: &[(String, String)]) -> bool {
+fn is_local_request(headers: &[(String, String)], port: u16) -> bool {
     let mut hosts = headers
         .iter()
         .filter(|(k, _)| k.eq_ignore_ascii_case("host"))
@@ -399,6 +402,14 @@ fn is_local_request(headers: &[(String, String)]) -> bool {
         return false;
     }
     if !weavon_server::sse::is_loopback_origin(&weavon_data::concat2("http://", host)) {
+        return false;
+    }
+    // The comparison of the text also refuses a port with a leading zero.
+    let host_port = match host.rsplit_once(':') {
+        Some((_, digits)) if !host.ends_with(']') => digits,
+        _ => "80",
+    };
+    if host_port != port.to_string() {
         return false;
     }
     let mut origins = headers
@@ -456,7 +467,7 @@ fn handle_connection(
         let _ = write_http_response(&mut client, 400, &[], b"bad request");
         return;
     };
-    if !is_local_request(&req.headers) {
+    if !is_local_request(&req.headers, state.port) {
         let _ = write_http_response(&mut client, 403, &[], b"forbidden origin");
         return;
     }
@@ -996,19 +1007,36 @@ mod tests {
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect()
         };
+        let accepts_host = |port, host| super::is_local_request(&hdrs(&[("Host", host)]), port);
+        let is_local_request = |headers: &[_]| super::is_local_request(headers, 8080);
         assert!(is_local_request(&hdrs(&[("Host", "127.0.0.1:8080")])));
         assert!(is_local_request(&hdrs(&[
-            ("Host", "localhost:3000"),
-            ("Origin", "http://localhost:3000")
+            ("Host", "localhost:8080"),
+            ("Origin", "http://localhost:8080")
         ])));
         assert!(is_local_request(&hdrs(&[
             ("Host", "[::1]:8080"),
             ("Origin", "http://[::1]:8080")
         ])));
-        assert!(is_local_request(&hdrs(&[
-            ("Host", "127.0.0.1"),
-            ("Origin", "http://127.0.0.1")
-        ])));
+        for (port, host) in [
+            (80, "127.0.0.1"),
+            (80, "[::1]"),
+            (80, "localhost:80"),
+            (1, "[::1]:1"),
+        ] {
+            assert!(accepts_host(port, host), "{host} at {port}");
+        }
+        for (port, host) in [
+            (8080, "127.0.0.1"),
+            (8080, "127.0.0.1:80"),
+            (8080, "127.0.0.1:08080"),
+            (80, "127.0.0.1:"),
+            (80, "127.0.0.1:0"),
+            (80, "127.0.0.1:00080"),
+            (1, "[::1]"),
+        ] {
+            assert!(!accepts_host(port, host), "{host} at {port}");
+        }
         for other in [
             "http://127.0.0.1:9999",
             "http://127.0.0.1",
@@ -1032,9 +1060,9 @@ mod tests {
             ("Host", "evil.example")
         ])));
         // Malformed Host must be rejected.
-        assert!(!is_local_request(&hdrs(&[("Host", "127.0.0.1/evil")])));
-        assert!(!is_local_request(&hdrs(&[("Host", "127.0.0.1@evil.com")])));
-        assert!(!is_local_request(&hdrs(&[("Host", "evil.example:80")])));
+        assert!(!accepts_host(80, "127.0.0.1/evil"));
+        assert!(!accepts_host(80, "127.0.0.1@evil.com"));
+        assert!(!accepts_host(80, "evil.example:80"));
         // Origin must match strict loopback origin grammar and not be duplicated.
         assert!(!is_local_request(&hdrs(&[
             ("Host", "127.0.0.1:8080"),
@@ -1116,6 +1144,7 @@ mod tests {
         );
         let head = parse_head(request.as_bytes(), request.len() - 4).unwrap();
         let state = ProxyState {
+            port: addr.port(),
             backend_addr: backend.local_addr().unwrap(),
             #[cfg(unix)]
             doc_dir_fd: std::fs::File::open("/").unwrap().into(),
