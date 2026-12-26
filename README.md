@@ -24,7 +24,7 @@ weavon notes.md -o notes.pdf
 Weavon is a fast, single-binary document converter and publishing tool written
 in Rust. It turns Markdown, Word, HTML, LaTeX, PDF, and dozens of other formats
 into each other, and it works as a drop-in replacement for <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. In
-native mode it reads <!-- fact:native_inputs -->56<!-- /fact --> formats and writes <!-- fact:native_outputs -->83<!-- /fact --> (<!-- fact:compat_inputs -->52<!-- /fact --> and <!-- fact:compat_outputs -->77<!-- /fact --> in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->
+native mode it reads <!-- fact:native_inputs -->67<!-- /fact --> formats and writes <!-- fact:native_outputs -->86<!-- /fact --> (<!-- fact:compat_inputs -->52<!-- /fact --> and <!-- fact:compat_outputs -->77<!-- /fact --> in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->
 compatibility mode).
 
 Version `<!-- fact:weavon_version_v -->v0.3.2<!-- /fact -->` matches <!-- fact:conformance_of -->67,395 of 67,395<!-- /fact --> baseline test units
@@ -316,7 +316,7 @@ We compare Weavon with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. Th
 | Extensions | <!-- fact:extensions_of -->90 of 90<!-- /fact --> pass | [`spec/capabilities.json`](spec/capabilities.json) |
 | Options | <!-- fact:options_of -->108 of 109<!-- /fact --> pass, <!-- fact:options_partial -->0<!-- /fact --> partial, 0 fail | [`spec/capabilities.json`](spec/capabilities.json) |
 | Real documents (<!-- fact:corpus_docs -->230<!-- /fact --> open-license documents, <!-- fact:corpus_formats -->3<!-- /fact --> output formats) | <!-- fact:corpus_of -->678 of 690<!-- /fact --> equal | [`spec/corpus.json`](spec/corpus.json) |
-| <!-- fact:pandoc_testsuite_oracle -->Pandoc 3.15<!-- /fact --> test suite (run outside this repository) | <!-- fact:pandoc_testsuite_of -->2,382 of 2,419<!-- /fact --> pass. [`docs/PANDOC_TESTSUITE.md`](docs/PANDOC_TESTSUITE.md#results) gives the cause of each of the <!-- fact:pandoc_testsuite_failing -->37<!-- /fact --> failures. | [`spec/pandoc-testsuite.json`](spec/pandoc-testsuite.json) |
+| <!-- fact:pandoc_testsuite_oracle -->Pandoc 3.15<!-- /fact --> test suite (run outside this repository) | <!-- fact:pandoc_testsuite_of -->2,387 of 2,419<!-- /fact --> pass. [`docs/PANDOC_TESTSUITE.md`](docs/PANDOC_TESTSUITE.md#results) gives the cause of each of the <!-- fact:pandoc_testsuite_failing -->32<!-- /fact --> failures. | [`spec/pandoc-testsuite.json`](spec/pandoc-testsuite.json) |
 | Server mode over HTTP and CGI (recorded for <!-- fact:weavon_version_v -->v0.3.2<!-- /fact -->) | <!-- fact:server_matrix_of -->68,137 of 68,150<!-- /fact --> units equal (<!-- fact:server_matrix_pct -->99.98%<!-- /fact -->). <!-- fact:server_deliberate -->13<!-- /fact --> units differ on purpose. <!-- fact:server_groups_of -->94 of 98<!-- /fact --> parity groups pass over both transports, and the other groups differ only by these units. | [`tools/server/`](tools/server/) |
 | Lua 5.4 API names | <!-- fact:lua_of -->468 of 468<!-- /fact --> equal (<!-- fact:lua_pct -->100%<!-- /fact -->) | [`crates/weavon-lua/MODULES.md`](crates/weavon-lua/MODULES.md) |
 
@@ -469,8 +469,8 @@ one.
   the package raises `WeavonCancelledError` or `WeavonTimeoutError` when a
   conversion stops early.
 - **Vite, Rollup and Node.js.** Install with `npm install weavon` on Node.js 22
-  or later. The WebAssembly module of the package reads <!-- fact:native_inputs -->56<!-- /fact -->
-  formats and writes <!-- fact:native_outputs -->83<!-- /fact --> formats in the process with
+  or later. The WebAssembly module of the package reads <!-- fact:native_inputs -->67<!-- /fact -->
+  formats and writes <!-- fact:native_outputs -->86<!-- /fact --> formats in the process with
   no npm dependency and no subprocess. The package has TypeScript types and the
   `weavon/ast` AST builders. The optional Node-API addon in
   `bindings/node/native` also runs Lua filters. The `weavon/vite`

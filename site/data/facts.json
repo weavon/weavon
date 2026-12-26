@@ -75,11 +75,11 @@
       "source": "spec/inventory/output-formats.json"
     },
     "nativeInputFormats": {
-      "value": 56,
+      "value": 67,
       "source": "crates/weavon/src/formats.rs"
     },
     "nativeOutputFormats": {
-      "value": 83,
+      "value": 86,
       "source": "crates/weavon/src/formats.rs"
     },
     "extensions": {
@@ -115,7 +115,7 @@
       "source": "spec/corpus.json"
     },
     "pandocTestSuitePassing": {
-      "value": 2382,
+      "value": 2387,
       "source": "spec/pandoc-testsuite.json"
     },
     "pandocTestSuiteTotal": {
@@ -169,7 +169,7 @@
       "source": "spec/capabilities.json"
     },
     {
-      "claim": "2,382 of 2,419 tests of the Pandoc 3.15 test suite pass. 0 of the 37 failures are regressions against the test suite baseline, and docs/PANDOC_TESTSUITE.md gives the cause of each failure. 1,998 of the 4,417 tests of the tree are Haskell unit tests inside Pandoc, not applicable to a black-box run, and are not counted.",
+      "claim": "2,387 of 2,419 tests of the Pandoc 3.15 test suite pass. 0 of the 32 failures are regressions against the test suite baseline, and docs/PANDOC_TESTSUITE.md gives the cause of each failure. 1,998 of the 4,417 tests of the tree are Haskell unit tests inside Pandoc, not applicable to a black-box run, and are not counted.",
       "source": "spec/pandoc-testsuite.json"
     },
     {

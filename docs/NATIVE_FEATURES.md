@@ -2,7 +2,7 @@
 
 Weavon starts in native mode when you run the `weavon` program. Native mode accepts the full <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> command line and adds native formats, `x_` Markdown extensions, an embedded PDF engine, project configuration, and workflow subcommands. Running the binary as `pandoc` or passing `--compat=pandoc` turns all native features off.
 
-In native mode, Weavon reads <!-- fact:native_inputs -->56<!-- /fact --> input formats and writes <!-- fact:native_outputs -->83<!-- /fact --> output formats. In <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compatibility mode, it reads <!-- fact:compat_inputs -->52<!-- /fact --> input formats and writes <!-- fact:compat_outputs -->77<!-- /fact --> output formats.
+In native mode, Weavon reads <!-- fact:native_inputs -->67<!-- /fact --> input formats and writes <!-- fact:native_outputs -->86<!-- /fact --> output formats. In <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compatibility mode, it reads <!-- fact:compat_inputs -->52<!-- /fact --> input formats and writes <!-- fact:compat_outputs -->77<!-- /fact --> output formats.
 
 ## Data charts with `x_charts`
 

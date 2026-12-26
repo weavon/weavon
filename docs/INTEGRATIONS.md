@@ -171,7 +171,7 @@ document.querySelector("main").innerHTML = html;
 document.title = meta.title;
 ```
 
-The WebAssembly module of the npm package reads <!-- fact:native_inputs -->56<!-- /fact --> formats and writes <!-- fact:native_outputs -->83<!-- /fact --> formats, with no npm dependency and no subprocess. An async call runs in a Worker thread, so a cancel stops it. The optional native Node-API addon in `bindings/node/native` takes the same options, and it also runs Lua filters. The `weavon/vite` plugin loads the packaged `weavon_wasm.wasm` automatically, or reads the path in `WEAVON_WASM_PATH` or the `wasm` option. The same plugin object works in Rollup. The [Node.js README](../bindings/node/README.md) shows how to use Weavon directly in Node.js.
+The WebAssembly module of the npm package reads <!-- fact:native_inputs -->67<!-- /fact --> formats and writes <!-- fact:native_outputs -->86<!-- /fact --> formats, with no npm dependency and no subprocess. An async call runs in a Worker thread, so a cancel stops it. The optional native Node-API addon in `bindings/node/native` takes the same options, and it also runs Lua filters. The `weavon/vite` plugin loads the packaged `weavon_wasm.wasm` automatically, or reads the path in `WEAVON_WASM_PATH` or the `wasm` option. The same plugin object works in Rollup. The [Node.js README](../bindings/node/README.md) shows how to use Weavon directly in Node.js.
 
 ## Terminal document viewers
 

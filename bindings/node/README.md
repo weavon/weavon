@@ -6,7 +6,7 @@ The published npm package has the Weavon WebAssembly module (`weavon_wasm.wasm`)
 
 ## Supported formats
 
-The package reads <!-- fact:native_inputs -->56<!-- /fact --> formats and writes <!-- fact:native_outputs -->83<!-- /fact --> formats, for example Markdown, HTML, Pandoc JSON, DOCX, LaTeX, EPUB, PPTX, ODT, RST, Org and Typst. The built-in engine writes PDF 1.7 and needs no TeX. The outputs of `diff` are `criticmarkup`, `html`, `markdown`, `docx`, `json` and `pdf`.
+The package reads <!-- fact:native_inputs -->67<!-- /fact --> formats and writes <!-- fact:native_outputs -->86<!-- /fact --> formats, for example Markdown, HTML, Pandoc JSON, DOCX, LaTeX, EPUB, PPTX, ODT, RST, Org and Typst. The built-in engine writes PDF 1.7 and needs no TeX. The outputs of `diff` are `criticmarkup`, `html`, `markdown`, `docx`, `json` and `pdf`.
 
 `formats()` returns the format names that `from` and `to` accept in the loaded module. A module that you build from the repository with fewer Cargo features has fewer formats, and a page loads it faster.
 

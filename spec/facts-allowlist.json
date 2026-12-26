@@ -308,19 +308,13 @@
     },
     {
       "path": "bindings/node/core.d.ts",
-      "text": "/** `native` (the default) or `pandoc-3.15` (aliases `pandoc-3.14` and `pandoc-3.13`) for output that is the same as Pandoc 3.15. */",
-      "class": "not-a-fact",
-      "reason": "binding or editor plugin API example, limit, or dependency version"
-    },
-    {
-      "path": "bindings/node/core.d.ts",
-      "text": "compat?: \"native\" | \"pandoc-3.15\" | \"pandoc-3.14\" | \"pandoc-3.13\";",
+      "text": "compat?: \"native\" | \"pandoc\" | \"pandoc-3.15\" | \"pandoc-3.14\" | \"pandoc-3.13\";",
       "class": "not-a-fact",
       "reason": "backward-compatible --compat=pandoc-3.13 CLI/API alias string or test"
     },
     {
       "path": "bindings/node/core.d.ts",
-      "text": "compatMode?: \"native\" | \"pandoc-3.15\" | \"pandoc-3.14\" | \"pandoc-3.13\";",
+      "text": "compatMode?: \"native\" | \"pandoc\" | \"pandoc-3.15\" | \"pandoc-3.14\" | \"pandoc-3.13\";",
       "class": "not-a-fact",
       "reason": "backward-compatible --compat=pandoc-3.13 CLI/API alias string or test"
     },
@@ -350,7 +344,7 @@
     },
     {
       "path": "bindings/node/index.d.ts",
-      "text": "compat?: \"native\" | \"pandoc-3.15\" | \"pandoc-3.14\" | \"pandoc-3.13\";",
+      "text": "compat?: \"native\" | \"pandoc\" | \"pandoc-3.15\" | \"pandoc-3.14\" | \"pandoc-3.13\";",
       "class": "not-a-fact",
       "reason": "backward-compatible --compat=pandoc-3.13 CLI/API alias string or test"
     },
@@ -2713,12 +2707,6 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-server/src/preview.rs",
-      "text": "/// A WebSocket client. The lock keeps the frames of two writers apart.",
-      "class": "not-a-fact",
-      "reason": "Rust code comment describing single item or test/algorithm property (two writers)"
-    },
-    {
       "path": "crates/weavon-server/src/sse.rs",
       "text": "/// Compares two byte strings in a time that does not depend on the",
       "class": "not-a-fact",
@@ -2984,19 +2972,13 @@
     },
     {
       "path": "crates/weavon-wasm/js/weavon.d.ts",
-      "text": "/** `native` (the default) or `pandoc-3.15` (aliases `pandoc-3.14` and `pandoc-3.13`) for output that is the same as Pandoc 3.15. */",
-      "class": "not-a-fact",
-      "reason": "source code, header, or tool constant, limit, or example"
-    },
-    {
-      "path": "crates/weavon-wasm/js/weavon.d.ts",
-      "text": "compat?: \"native\" | \"pandoc-3.15\" | \"pandoc-3.14\" | \"pandoc-3.13\";",
+      "text": "compat?: \"native\" | \"pandoc\" | \"pandoc-3.15\" | \"pandoc-3.14\" | \"pandoc-3.13\";",
       "class": "not-a-fact",
       "reason": "backward-compatible --compat=pandoc-3.13 CLI/API alias string or test"
     },
     {
       "path": "crates/weavon-wasm/js/weavon.d.ts",
-      "text": "compatMode?: \"native\" | \"pandoc-3.15\" | \"pandoc-3.14\" | \"pandoc-3.13\";",
+      "text": "compatMode?: \"native\" | \"pandoc\" | \"pandoc-3.15\" | \"pandoc-3.14\" | \"pandoc-3.13\";",
       "class": "not-a-fact",
       "reason": "backward-compatible --compat=pandoc-3.13 CLI/API alias string or test"
     },
@@ -4052,7 +4034,7 @@
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "| `command` | 2048 | 2048 | 2011 | 0 |",
+      "text": "| `command` | 2048 | 2048 | 2016 | 0 |",
       "class": "record",
       "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
@@ -5516,9 +5498,9 @@
     },
     {
       "path": "docs/NATIVE_FEATURES.md",
-      "text": "In native mode with `--sandbox` (`weavon --sandbox`), Lua filters and custom scripts run in `Mode::Sandboxed` with bounded work steps (500 million), combined Lua and host memory (256 MiB), and a 30-second deadline. Scripts receive no host paths, no host environment variables (`os.getenv` returns `nil`), no `pandoc.system` host functions, no `debug` library, no `os.execute` or `io.popen`, and a fixed epoch clock (`os.time() == 0`). `PANDOC_WRITER_OPTIONS.variables.curdir` and `PANDOC_STATE.user_data_dir` are omitted, `PANDOC_STATE.resource_path` is `{ \".\" }`, and `PANDOC_SCRIPT_FILE`, error source names, `PANDOC_STATE.input_files`, `PANDOC_STATE.output_file`, `sourcefile`, `outputfile`, and `reference_doc` expose only file basenames. `io.open` can read only regular files explicitly passed as document inputs by their basename. Compatibility mode (`pandoc --sandbox`) matches Pandoc 3.14, which runs Lua filters outside the sandbox.",
+      "text": "In native mode with `--sandbox` (`weavon --sandbox`), Lua filters and custom scripts run in `Mode::Sandboxed` with bounded work steps (500 million), combined Lua and host memory (256 MiB), and a 30-second deadline. Scripts receive no host paths, no host environment variables (`os.getenv` returns `nil`), no `pandoc.system` host functions, no `debug` library, no `os.execute` or `io.popen`, and a fixed epoch clock (`os.time() == 0`). `PANDOC_WRITER_OPTIONS.variables.curdir` and `PANDOC_STATE.user_data_dir` are omitted, `PANDOC_STATE.resource_path` is `{ \".\" }`, and `PANDOC_SCRIPT_FILE`, error source names, `PANDOC_STATE.input_files`, `PANDOC_STATE.output_file`, `sourcefile`, `outputfile`, and `reference_doc` expose only file basenames. `io.open` can read only regular files explicitly passed as document inputs by their basename. Compatibility mode (`pandoc --sandbox`) matches Pandoc 3.15, which runs Lua filters outside the sandbox.",
       "class": "record",
-      "reason": "test or example that names the Pandoc 3.14 oracle through a versioned compat value"
+      "reason": "test or example that names the Pandoc 3.15 oracle through a versioned compat value"
     },
     {
       "path": "tools/changelog/join.py",
@@ -6188,7 +6170,7 @@
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "text": "| MediaWiki syntax-highlight language names (`wiki_highlight_languages.txt`: 542 accepted language names observed from black-box Pandoc 3.14 output; candidate names come from `pandoc --list-highlight-languages`, a fixed seed list, and optionally Pygments lexer alias names only; no Pygments code is copied) | Weavon contributors (oracle output); optional candidate names from Pygments (BSD-2-Clause) | MIT OR Apache-2.0 | `crates/weavon-data/data/cold/wiki_highlight_languages.txt`, `crates/weavon-wiki/tools/probe_mediawiki_languages.py` | Not applicable: names observed from oracle output |",
+      "text": "| MediaWiki syntax-highlight language names (`wiki_highlight_languages.txt`: 542 accepted language names observed from black-box Pandoc 3.15 output; candidate names come from `pandoc --list-highlight-languages`, a fixed seed list, and optionally Pygments lexer alias names only; no Pygments code is copied) | Weavon contributors (oracle output); optional candidate names from Pygments (BSD-2-Clause) | MIT OR Apache-2.0 | `crates/weavon-data/data/cold/wiki_highlight_languages.txt`, `crates/weavon-wiki/tools/probe_mediawiki_languages.py` | Not applicable: names observed from oracle output |",
       "class": "record",
       "reason": "the Pandoc version that the oracle proof of the data covers; it stays fixed when the oracle changes"
     },
@@ -6563,6 +6545,18 @@
       "text": "- The default CSL style, the Spanish locale and the default templates have the changes of Pandoc 3.15.",
       "class": "history",
       "reason": "the Pandoc version of the data files that this release changes; the entry is history after later releases"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "text": "- `weavon preview` stays available when many clients open a connection and do not send a complete request. It closes such a client after two seconds.",
+      "class": "not-a-fact",
+      "reason": "time limit of the preview server in a changelog fragment, not a measured figure"
+    },
+    {
+      "path": "crates/weavon-cli/tests/pandoc_3_15_files.rs",
+      "text": "/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps up to 8191 bytes in a buffer and does not report a",
+      "class": "not-a-fact",
+      "reason": "buffer size that the test covers, not a measured figure"
     }
   ],
   "classes": [

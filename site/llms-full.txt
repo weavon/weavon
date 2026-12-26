@@ -15,7 +15,7 @@ These results were measured for Weavon v0.3.2 against Pandoc 3.15 on 2026-12-21,
 - 76 of 77 output formats pass. The partial ones are none, and pdf has no oracle comparison, because PDF needs an external engine.
 - 90 of 90 extensions pass.
 - 108 of 109 options pass. The partial ones are none, and the ones that do not apply are bash-completion.
-- 2,382 of 2,419 Pandoc 3.15 test suite tests pass. Of the 37 failures, 0 are regressions against the test suite baseline, and `docs/PANDOC_TESTSUITE.md` gives the cause of each failure. The Pandoc test tree has 4,417 tests. 1,998 of them are Haskell unit tests inside Pandoc, which are not applicable to a black-box run, so these numbers do not count them.
+- 2,387 of 2,419 Pandoc 3.15 test suite tests pass. Of the 32 failures, 0 are regressions against the test suite baseline, and `docs/PANDOC_TESTSUITE.md` gives the cause of each failure. The Pandoc test tree has 4,417 tests. 1,998 of them are Haskell unit tests inside Pandoc, which are not applicable to a black-box run, so these numbers do not count them.
 - 678 of 690 real-document conversions are equal, over 230 open-licence documents and the 3 output formats html, json, and markdown.
 - These server results were recorded for v0.3.2 against Pandoc 3.15. 17 of 18 server contract cases pass, and 94 of 98 parity groups pass over HTTP and CGI (190 of 197 checks). Each unit of the other groups, checks, and contract cases that differs is deliberate. The full server matrix has 68,137 of 68,150 equal units, and the 13 other units are deliberate.
   - I-JSON-01 covers 4 units. The oracle crashes in the Haskell library scientific on extreme JSON integer exponents.

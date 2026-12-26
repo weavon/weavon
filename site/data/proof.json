@@ -73,7 +73,7 @@
       "pointer": "/options"
     },
     {
-      "text": "2,382",
+      "text": "2,387",
       "file": "spec/pandoc-testsuite.json",
       "pointer": "/totals/pass"
     },
