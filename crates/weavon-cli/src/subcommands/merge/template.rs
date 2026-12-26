@@ -2,8 +2,9 @@
 //!
 //! Supports:
 //! - Variable interpolation: `{{field}}`, `{{customer.name}}`, `{{this}}`,
-//!   with escapes for the template format (see [`Escape`]), and raw
-//!   interpolation with no escapes: `{{{field}}}`. Interpolation forms:
+//!   with escapes for the document format (see [`Escape`]). Triple braces
+//!   (`{{{field}}}`) skip these escapes. Filename templates reject path
+//!   separators in both forms. Other field expressions include
 //!   `{{../field}}`, `{{@index}}`, `{{@row}}`, `{{@first}}`, `{{@last}}`,
 //!   `{{@count}}`, `{{@key}}`, and built-in `{{slug}}` fallback.
 //! - Filters / helpers: `{{name | slug}}`, `{{name | upper}}`, `{{name | lower}}`,
@@ -194,8 +195,8 @@ impl CompiledTemplate {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Parse`] on unclosed tags, mismatched closing blocks,
-    /// invalid expressions/filters, or excessive nesting depth.
+    /// Returns a parse error for unclosed tags, mismatched blocks, invalid
+    /// expressions or filters, or too many nested blocks.
     pub(super) fn compile(source: &str, name: &str) -> Result<Self> {
         let tokens = tokenize(source, name)?;
         let mut cursor = 0usize;
