@@ -411,8 +411,8 @@ pub(crate) const NO_FOLDER: &str = if cfg!(windows) {
 };
 
 /// Returns the folder in which a run with no `--data-dir` looks for user data
-/// files: [`user_data_dir_text`], or [`NO_FOLDER`] when that is empty. An empty
-/// name is the working folder in a search.
+/// files: [`user_data_dir_text`], or a path that is not a folder when that is
+/// empty. An empty name is the working folder in a search.
 pub fn default_user_data_dir() -> String {
     let dir = user_data_dir_text();
     if dir.is_empty() {
