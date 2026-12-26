@@ -329,7 +329,7 @@ fn attrs(element: &XmlElement, fields: &[&str]) -> Attr {
             .map(|(name, value)| {
                 (
                     name.prefix.as_ref().map_or_else(
-                        || name.local.clone(),
+                        || unescape_attr_name(&name.local),
                         |p| {
                             weavon_core::shared::text_owned(weavon_data::concat3(
                                 p,
@@ -343,6 +343,32 @@ fn attrs(element: &XmlElement, fields: &[&str]) -> Attr {
             })
             .collect(),
     )
+}
+
+fn unescape_attr_name(name: &str) -> Text {
+    if !name.contains("_x") {
+        return weavon_core::shared::text_from(name);
+    }
+    let mut out = String::with_capacity(name.len());
+    let mut rest = name;
+    while let Some(pos) = rest.find("_x") {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + 2..];
+        if let Some(end) = after.find('_')
+            && end >= 4
+            && after[..end].bytes().all(|b| b.is_ascii_hexdigit())
+            && let Ok(code) = u32::from_str_radix(&after[..end], 16)
+            && let Some(ch) = char::from_u32(code)
+        {
+            out.push(ch);
+            rest = &after[end + 1..];
+        } else {
+            out.push_str("_x");
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    weavon_core::shared::text_owned(out)
 }
 
 fn get<'a>(element: &'a XmlElement, key: &str) -> &'a str {
