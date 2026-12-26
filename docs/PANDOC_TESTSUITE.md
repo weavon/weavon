@@ -153,14 +153,14 @@ with the oracle instead.
 | Program | Run | Pass | Fail | Not applicable to a black-box run |
 | --- | ---: | ---: | ---: | ---: |
 | Oracle | 2,419 | 2,419 | 0 | 1,998 |
-| Weavon | 2,419 | 2,382 | 37 | 1,998 |
+| Weavon | 2,419 | 2,387 | 32 | 1,998 |
 
 These tests fail in Weavon:
 
 | Test | Cause |
 | --- | --- |
 | `command/4321d7b6b73130a9`, `command/19156be4be225979`, `command/4dbf9efcffd49b53` | Pandoc's completion scripts are GPL text that Weavon does not copy. |
-| `command/0e9af7ed364628e9`, `command/2f5ce99aaa9288ba`, `command/340feb4ee98e6bb3`, `command/391e5c64caba010c`, `command/3ff9e5bf94f8668d`, `command/442c2712b1f28ba7`, `command/602cbea184131374`, `command/695e357b7cb84555`, `command/69e0a706f752bfb4`, `command/73833f3ff0004ef0`, `command/79f1c9e2cd5c816c`, `command/829ad88c49517279`, `command/85bf02a1d467379d`, `command/8794e9938408ef8c`, `command/8d502d53cc13d329`, `command/926a07e7c9ec38f2`, `command/96d0a4e54ea03408`, `command/a093427f4d00741b`, `command/a5d874820768f117`, `command/b6f345a824f622c8`, `command/bd0e067f7b65c519`, `command/c4cb569ecee31aca`, `command/c720013fdc0663ee`, `command/cd39b301b64cd142`, `command/ce27367273a42dde`, `command/dc17e83367e8c3f9`, `command/e92653711666ed8f`, `command/f3305dc6215e45c5`, `command/f4cee681e62e6030`, `command/f75b7d9488266155`, `command/fa8440097da5bf55`, `command/fe73255b28d29839`, `command/ffb08c5f4a0e239f` | The LaTeX reader gives a different document. See `I-LTXR-81` in [ISSUES.md](ISSUES.md). |
+| `command/0e9af7ed364628e9`, `command/2f5ce99aaa9288ba`, `command/340feb4ee98e6bb3`, `command/391e5c64caba010c`, `command/602cbea184131374`, `command/69e0a706f752bfb4`, `command/73833f3ff0004ef0`, `command/79f1c9e2cd5c816c`, `command/829ad88c49517279`, `command/85bf02a1d467379d`, `command/8794e9938408ef8c`, `command/8d502d53cc13d329`, `command/926a07e7c9ec38f2`, `command/96d0a4e54ea03408`, `command/a5d874820768f117`, `command/b6f345a824f622c8`, `command/bd0e067f7b65c519`, `command/c720013fdc0663ee`, `command/cd39b301b64cd142`, `command/ce27367273a42dde`, `command/dc17e83367e8c3f9`, `command/e92653711666ed8f`, `command/f3305dc6215e45c5`, `command/f4cee681e62e6030`, `command/f75b7d9488266155`, `command/fa8440097da5bf55`, `command/fe73255b28d29839`, `command/ffb08c5f4a0e239f` | The LaTeX reader gives a different document. See `I-LTXR-81` in [ISSUES.md](ISSUES.md). |
 | `command/de527452b88afc1f` | The Markdown reader gives a different document for raw TeX. See `I-LTXR-81`. |
 
 `spec/pandoc-testsuite.json` records the totals and the identifiers of the
@@ -174,7 +174,7 @@ not known if a black-box run can do a part of them.
 
 | Group | Tests | Run | Pass | Excluded |
 |---|---:|---:|---:|---:|
-| `command` | 2048 | 2048 | 2011 | 0 |
+| `command` | 2048 | 2048 | 2016 | 0 |
 | `old` | 174 | 174 | 174 | 0 |
 | `readers/docx` | 108 | 108 | 108 | 0 |
 | `readers/fb2` | 6 | 6 | 6 | 0 |
