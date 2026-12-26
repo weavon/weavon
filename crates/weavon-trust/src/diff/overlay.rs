@@ -13,6 +13,9 @@ use crate::budget::Step;
 const HIDDEN: i64 = 1 << 1;
 /// The width of a border that sets no width (ISO 32000-2, Table 168).
 const DEFAULT_BORDER: f64 = 1.0;
+/// Minimum icon box size viewers render for `/Text` and `/FileAttachment`
+/// annotations when `/AP` is absent.
+const DEFAULT_ICON_SIZE: f64 = 20.0;
 /// The entries with the points of a drawing, which can be outside its
 /// rectangle.
 const POINTS: [&[u8]; 3] = [b"L", b"Vertices", b"InkList"];
@@ -20,6 +23,7 @@ const POINTS: [&[u8]; 3] = [b"L", b"Vertices", b"InkList"];
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Overlay {
     pub(super) object: Option<ObjRef>,
+    pub(super) reply_to: Option<ObjRef>,
     pub(super) page: usize,
     pub(super) rect: Rect,
     light: Light,
@@ -38,8 +42,12 @@ impl Diff<'_> {
         let source = self.updated();
         let rect = self.rect(self.after, annotation)?;
         let mut paints = Vec::new();
+        let mut has_normal_look = false;
         for look in LOOKS {
             let has_look = !appearances(source, annotation, look, &mut self.budget)?.is_empty();
+            if look == LOOKS[0] {
+                has_normal_look = has_look;
+            }
             if let Some(rect) = rect.filter(|_| has_look) {
                 paints.push((
                     rect,
@@ -49,10 +57,24 @@ impl Diff<'_> {
                 paints.extend(self.default_look(annotation, rect)?);
             }
         }
+        let reply_to = if !has_normal_look
+            && annotation.has_name(b"Subtype", b"Text")
+            && annotation
+                .get_name(b"RT")
+                .is_none_or(|rt| rt.as_bytes() == b"R")
+            && let Some(target) = annotation.get_ref(b"IRT")
+        {
+            let target_dict = self.budget.dict(self.before, Some(&Object::Ref(target)))?;
+            target_dict
+                .is_some_and(|dict| dict.has_name(b"Subtype", b"Text"))
+                .then_some(target)
+        } else {
+            None
+        };
         let changes_meaning = annotation.has_name(b"Subtype", b"StrikeOut");
         for (rect, paint) in paints {
             let hides = changes_meaning || paint.hides();
-            self.overlay(page, object, rect, paint, hides);
+            self.overlay(page, object, reply_to, rect, paint, hides);
         }
         Ok(())
     }
@@ -61,6 +83,7 @@ impl Diff<'_> {
         &mut self,
         page: usize,
         object: Option<ObjRef>,
+        reply_to: Option<ObjRef>,
         rect: Rect,
         paint: Paint,
         hides: bool,
@@ -72,6 +95,7 @@ impl Diff<'_> {
         for Veil { extent, light } in paint.veils.into_iter().chain(whole) {
             self.overlays.push(Overlay {
                 object,
+                reply_to,
                 page,
                 rect: extent.rect().unwrap_or(rect),
                 light,
@@ -101,7 +125,7 @@ impl Diff<'_> {
         for look in LOOKS {
             let paint = paint(updated, new, look, rect, &mut self.budget)?;
             let hides = paint.hides_more_than_text();
-            self.overlay(page, object, rect, paint, hides);
+            self.overlay(page, object, None, rect, paint, hides);
         }
         Ok(())
     }
@@ -123,7 +147,11 @@ impl Diff<'_> {
             _ => Vec::new(),
         };
         let lines = self.points(annotation)?;
-        let mut area = rect.map(Extent::from);
+        let mut area = if matches!(subtype, b"Text" | b"FileAttachment") {
+            self.icon_rect(annotation, rect)?.map(Extent::from)
+        } else {
+            rect.map(Extent::from)
+        };
         for points in [&marks].into_iter().chain(&lines) {
             area = Extent::around(area, points);
         }
@@ -131,8 +159,8 @@ impl Diff<'_> {
             return Ok(None);
         };
         let paint = match subtype {
-            // The reader draws an icon of its own, or a line below the text.
-            b"Text" | b"Popup" | b"FileAttachment" | b"Underline" | b"Squiggly" => Paint::default(),
+            // A popup window is separate, and underline or squiggly draws below text.
+            b"Popup" | b"Underline" | b"Squiggly" => Paint::default(),
             b"Highlight" => {
                 let light = self.ink(annotation)?.light(Blend::Multiply);
                 let mut veils = Vec::new();
@@ -151,6 +179,24 @@ impl Diff<'_> {
             _ => Paint::opaque(),
         };
         Ok(Some((area, paint)))
+    }
+
+    fn icon_rect(&mut self, annotation: &Dict, rect: Option<Rect>) -> Step<Option<Rect>> {
+        let [left, bottom, right, top] = if let Some(rect) = rect {
+            rect.coords()
+        } else {
+            let numbers = self.budget.numbers(self.after, annotation.get(b"Rect"))?;
+            let [x0, y0, x1, y1] = numbers[..] else {
+                return Ok(None);
+            };
+            if ![x0, y0, x1, y1].iter().all(|v| v.is_finite()) {
+                return Ok(None);
+            }
+            [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)]
+        };
+        let width = (right - left).max(DEFAULT_ICON_SIZE);
+        let height = (top - bottom).max(DEFAULT_ICON_SIZE);
+        Ok(Rect::new(left, top - height, left + width, top))
     }
 
     fn default_lines(
@@ -245,6 +291,7 @@ impl Diff<'_> {
                 .extend(areas.into_iter().filter_map(|(object, area)| {
                     Some(Overlay {
                         object,
+                        reply_to: None,
                         page,
                         rect: area.rect()?,
                         light: NO_LIGHT,
