@@ -185,7 +185,7 @@ fn serve(
 #[cfg(feature = "server")]
 fn start_worker(
     mut client: std::net::TcpStream,
-    head: ParsedHead,
+    head: std::result::Result<ParsedHead, BadHead>,
     state: &std::sync::Arc<ProxyState>,
 ) {
     let Some(slot) = ThreadSlot::try_acquire(&state.active_threads) else {
@@ -298,6 +298,11 @@ struct ParsedHead {
     extra: Vec<u8>,
 }
 
+/// A complete request head that is not valid HTTP.
+#[cfg(feature = "server")]
+#[derive(Debug)]
+struct BadHead;
+
 /// A client that did not send a complete request head yet. It uses no thread.
 #[cfg(feature = "server")]
 struct PendingClient {
@@ -318,8 +323,8 @@ impl PendingClient {
     }
 
     /// Reads the bytes that arrived. Gives `None` for a client that closed, that
-    /// passed the deadline or that sent a bad head.
-    fn poll_head(&mut self) -> std::task::Poll<Option<ParsedHead>> {
+    /// passed the deadline or that sent too many bytes.
+    fn poll_head(&mut self) -> std::task::Poll<Option<std::result::Result<ParsedHead, BadHead>>> {
         use std::io::{ErrorKind, Read as _};
         use std::task::Poll;
 
@@ -332,7 +337,7 @@ impl PendingClient {
                     self.bytes.extend_from_slice(chunk.at(..n));
                     let new = self.bytes.at(searched..);
                     if let Some(end) = new.windows(4).position(|w| w == b"\r\n\r\n") {
-                        return Poll::Ready(parse_head(&self.bytes, searched + end));
+                        return Poll::Ready(Some(parse_head(&self.bytes, searched + end)));
                     }
                     if self.bytes.len() >= MAX_REQUEST_HEAD_BYTES {
                         return Poll::Ready(None);
@@ -352,19 +357,27 @@ impl PendingClient {
 }
 
 #[cfg(feature = "server")]
-fn parse_head(buf: &[u8], head_end: usize) -> Option<ParsedHead> {
+fn parse_head(buf: &[u8], head_end: usize) -> std::result::Result<ParsedHead, BadHead> {
     let head_str = String::from_utf8_lossy(buf.at(..head_end)).into_owned();
     let extra = buf.at(head_end + 4..).to_vec();
     let mut lines = head_str.split("\r\n");
-    let mut parts = lines.next()?.split_whitespace();
-    let (method, target, version) = (parts.next()?, parts.next()?, parts.next()?);
+    // A bare CR or LF can hide a header from the checks of this proxy.
+    let has_control_byte = |line: &str| line.bytes().any(|b| b != b'\t' && b.is_ascii_control());
+    if lines.clone().any(has_control_byte) {
+        return Err(BadHead);
+    }
+    let mut parts = lines.next().unwrap_or_default().split_whitespace();
+    let (Some(method), Some(target), Some(version)) = (parts.next(), parts.next(), parts.next())
+    else {
+        return Err(BadHead);
+    };
     let mut headers = Vec::new();
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             headers.push((k.trim().to_owned(), v.trim().to_owned()));
         }
     }
-    Some(ParsedHead {
+    Ok(ParsedHead {
         method: method.to_owned(),
         target: target.to_owned(),
         version: version.to_owned(),
@@ -432,9 +445,17 @@ fn write_http_response(
 }
 
 #[cfg(feature = "server")]
-fn handle_connection(mut client: std::net::TcpStream, req: &ParsedHead, state: &ProxyState) {
+fn handle_connection(
+    mut client: std::net::TcpStream,
+    head: &std::result::Result<ParsedHead, BadHead>,
+    state: &ProxyState,
+) {
     let deadline = std::time::Instant::now() + REQUEST_DEADLINE;
     let _ = client.set_write_timeout(Some(CLIENT_WRITE_TIMEOUT));
+    let Ok(req) = head else {
+        let _ = write_http_response(&mut client, 400, &[], b"bad request");
+        return;
+    };
     if !is_local_request(&req.headers) {
         let _ = write_http_response(&mut client, 403, &[], b"forbidden origin");
         return;
@@ -1070,7 +1091,7 @@ mod tests {
             client.write_all(end.as_bytes()).unwrap();
             let head = loop {
                 if let Poll::Ready(head) = pending.poll_head() {
-                    break head.expect("a complete head");
+                    break head.expect("an open client").expect("a valid head");
                 }
             };
             assert_eq!(
