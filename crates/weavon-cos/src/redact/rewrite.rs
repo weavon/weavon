@@ -302,30 +302,7 @@ impl<'p> Redactor<'p> {
                 None => {}
             }
         }
-        let mut start = 0;
-        while start < found.glyphs.len() {
-            let item = found.glyphs[start].item;
-            let end = start
-                + found.glyphs[start..]
-                    .iter()
-                    .take_while(|glyph| glyph.item == item)
-                    .count();
-            let gone = &removed[start..end];
-            if gone.iter().any(|&gone| gone) {
-                self.stats.glyphs += gone.iter().filter(|&&gone| gone).count() as u64;
-                let glyphs = &found.glyphs[start..end];
-                let cover = glyphs
-                    .iter()
-                    .zip(gone)
-                    .filter(|(_, gone)| **gone)
-                    .map(|(glyph, _)| glyph.bounds)
-                    .filter(|bounds| bounds.is_finite())
-                    .reduce(Bounds::union);
-                boxes.extend(cover);
-                replace.insert(item, text_items(&items[item], glyphs, gone));
-            }
-            start = end;
-        }
+        self.replace_removed_glyphs(&items, &found.glyphs, &removed, &mut replace, &mut boxes);
         let mut changed =
             is_stripped || !drop.is_empty() || !replace.is_empty() || properties_changed;
         let mut out = Vec::with_capacity(items.len());
@@ -354,52 +331,15 @@ impl<'p> Redactor<'p> {
                 }
             }
         }
-        if let Invoked::Names(names) = &invoked {
-            for (category, name) in names.iter() {
-                if *category == b"Pattern" {
-                    kept_patterns.insert(name.clone());
-                }
-            }
-        }
-        let mut pruned_patterns = CosSet::new();
-        if !regions.is_empty()
-            && (!dropped_pattern_paints.is_empty() || !dropped_from_forms.is_empty())
-        {
-            let mut dropped_names: CosSet<Name> = dropped_from_forms;
-            for (name, _) in &dropped_pattern_paints {
-                dropped_names.insert(name.clone());
-            }
-            let any_inherited = matches!(invoked, Invoked::Any);
-            for name in dropped_names.into_sorted_vec() {
-                if !any_inherited && !kept_patterns.contains(&name) {
-                    if neutralize_pattern_ops(&mut out, &name) {
-                        changed = true;
-                    }
-                    if remove_pattern_resource(overlay, &mut resources, &name)? {
-                        changed = true;
-                    }
-                    pruned_patterns.insert(name);
-                } else {
-                    let paints: Vec<Bounds> = dropped_pattern_paints
-                        .iter()
-                        .filter(|(n, _)| n == &name)
-                        .map(|(_, bounds)| *bounds)
-                        .collect();
-                    if !paints.is_empty()
-                        && self.redact_kept_pattern(
-                            overlay,
-                            &mut resources,
-                            &name,
-                            &paints,
-                            ctm,
-                            regions,
-                        )?
-                    {
-                        changed = true;
-                    }
-                }
-            }
-        }
+        let (pattern_changed, pruned_patterns) = self.settle_patterns(
+            overlay,
+            &mut out,
+            &mut resources,
+            (&invoked, &mut kept_patterns),
+            (&dropped_pattern_paints, dropped_from_forms),
+            (ctm, regions),
+        )?;
+        changed |= pattern_changed;
         prune(overlay, &mut resources, &invoked)?;
         Ok(Outcome {
             items: out,
@@ -409,6 +349,93 @@ impl<'p> Redactor<'p> {
             invoked,
             pruned_patterns,
         })
+    }
+
+    fn replace_removed_glyphs(
+        &mut self,
+        items: &[Item],
+        glyphs: &[Glyph],
+        removed: &[bool],
+        replace: &mut CosMap<usize, Vec<Item>>,
+        boxes: &mut Vec<Bounds>,
+    ) {
+        let mut start = 0;
+        while start < glyphs.len() {
+            let item = glyphs[start].item;
+            let end = start
+                + glyphs[start..]
+                    .iter()
+                    .take_while(|glyph| glyph.item == item)
+                    .count();
+            let gone = &removed[start..end];
+            if gone.iter().any(|&gone| gone) {
+                self.stats.glyphs += gone.iter().filter(|&&gone| gone).count() as u64;
+                let slice = &glyphs[start..end];
+                let cover = slice
+                    .iter()
+                    .zip(gone)
+                    .filter(|(_, gone)| **gone)
+                    .map(|(glyph, _)| glyph.bounds)
+                    .filter(|bounds| bounds.is_finite())
+                    .reduce(Bounds::union);
+                boxes.extend(cover);
+                replace.insert(item, text_items(&items[item], slice, gone));
+            }
+            start = end;
+        }
+    }
+
+    fn settle_patterns(
+        &mut self,
+        overlay: &mut Overlay<'_, '_>,
+        out: &mut [Item],
+        resources: &mut Dict,
+        (invoked, kept_patterns): (&Invoked, &mut CosSet<Name>),
+        (dropped_pattern_paints, dropped_from_forms): (&[(Name, Bounds)], CosSet<Name>),
+        (ctm, regions): (Matrix, &[Bounds]),
+    ) -> Result<(bool, CosSet<Name>)> {
+        if let Invoked::Names(names) = invoked {
+            for (category, name) in names.iter() {
+                if *category == b"Pattern" {
+                    kept_patterns.insert(name.clone());
+                }
+            }
+        }
+        let mut changed = false;
+        let mut pruned_patterns = CosSet::new();
+        if regions.is_empty()
+            || (dropped_pattern_paints.is_empty() && dropped_from_forms.is_empty())
+        {
+            return Ok((false, pruned_patterns));
+        }
+        let mut dropped_names: CosSet<Name> = dropped_from_forms;
+        for (name, _) in dropped_pattern_paints {
+            dropped_names.insert(name.clone());
+        }
+        let any_inherited = matches!(invoked, Invoked::Any);
+        for name in dropped_names.into_sorted_vec() {
+            if !any_inherited && !kept_patterns.contains(&name) {
+                if neutralize_pattern_ops(out, &name) {
+                    changed = true;
+                }
+                if remove_pattern_resource(overlay, resources, &name)? {
+                    changed = true;
+                }
+                pruned_patterns.insert(name);
+            } else {
+                let paints: Vec<Bounds> = dropped_pattern_paints
+                    .iter()
+                    .filter(|(n, _)| n == &name)
+                    .map(|(_, bounds)| *bounds)
+                    .collect();
+                if !paints.is_empty()
+                    && self.redact_kept_pattern(overlay, resources, &name, &paints, ctm, regions)?
+                {
+                    changed = true;
+                }
+            }
+        }
+        Ok((changed, pruned_patterns))
     }
 
     /// Removes the metadata of the inline images. Returns the images that

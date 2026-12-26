@@ -1,3 +1,4 @@
+mod patterns;
 mod remaining;
 
 use std::ops::Range;
@@ -13,7 +14,7 @@ use crate::error::{CosError, Result, skip_damage};
 use crate::geometry::{Bounds, Matrix};
 use crate::limits::{CosLimits, FormWork, Limit};
 use crate::map::{CosMap, CosSet};
-use crate::object::{Dict, Indirect, Name, ObjRef, Object, StreamRef};
+use crate::object::{Dict, Indirect, ObjRef, Object, StreamRef};
 use crate::objstm::ObjStm;
 use crate::overlay::{Data, Overlay, Stream, collect_refs};
 use crate::page_edit::{content_refs, join_content};
@@ -21,8 +22,7 @@ use crate::pages::Page;
 use crate::redact::names::is_shown_text;
 use crate::redact::pattern::{self, Pattern};
 use crate::redact::walk::{
-    Fonts, Glyph, Mark, TileSpan, TilingPattern, extracted_text, joined, line_end_hyphens,
-    reading_order, walk,
+    Fonts, Glyph, Mark, extracted_text, joined, line_end_hyphens, reading_order, walk,
 };
 use crate::redact::{RedactTarget, Uses, cmap_text, font_file, image, inline_image, readable};
 use crate::repair;
@@ -715,38 +715,7 @@ impl Check<'_> {
             })
             .collect();
         if self.check_areas {
-            for (_, mark) in &found.marks {
-                match mark {
-                    Mark::Path {
-                        bounds,
-                        fill_pattern,
-                        stroke_pattern,
-                        ..
-                    } => {
-                        for name in [fill_pattern, stroke_pattern].into_iter().flatten() {
-                            self.pattern_area(
-                                overlay,
-                                resources,
-                                name,
-                                (*bounds, ctm),
-                                stack,
-                                &mut painted,
-                            )?;
-                        }
-                    }
-                    Mark::PatternPaint { name, bounds, .. } => {
-                        self.pattern_area(
-                            overlay,
-                            resources,
-                            name,
-                            (*bounds, ctm),
-                            stack,
-                            &mut painted,
-                        )?;
-                    }
-                    _ => {}
-                }
-            }
+            self.collect_pattern_areas(overlay, resources, &found.marks, ctm, stack, &mut painted)?;
         }
         let mut out = Vec::with_capacity(found.glyphs.len());
         let mut actual_spans = Vec::new();
@@ -809,87 +778,6 @@ impl Check<'_> {
             actual_spans,
             painted,
         })
-    }
-
-    fn pattern_area(
-        &mut self,
-        overlay: &Overlay<'_, '_>,
-        resources: &Dict,
-        name: &Name,
-        (paint_bounds, base_ctm): (Bounds, Matrix),
-        stack: &mut Vec<ObjRef>,
-        painted: &mut Vec<Bounds>,
-    ) -> Result<()> {
-        let Some(patterns) = overlay.dict(resources.get(b"Pattern"))? else {
-            return Ok(());
-        };
-        let entry = patterns.get(name.as_bytes());
-        let Some((r, stream)) = overlay.stream(entry)? else {
-            if let Some(dict) = overlay.dict(entry)?
-                && dict.get_int(b"PatternType") == Some(2)
-            {
-                painted.push(paint_bounds);
-            }
-            return Ok(());
-        };
-        if stream.dict.get_int(b"PatternType") == Some(2) {
-            painted.push(paint_bounds);
-            return Ok(());
-        }
-        if stream.dict.get_int(b"PatternType") != Some(1) {
-            return Ok(());
-        }
-        if stack.contains(&r) {
-            return Ok(());
-        }
-        if stack.len() >= overlay.limits().max_depth {
-            self.unchecked.insert(r);
-            painted.push(paint_bounds);
-            return Ok(());
-        }
-        let Some(data) = self.content(overlay, r, &stream)? else {
-            painted.push(paint_bounds);
-            return Ok(());
-        };
-        let Some(tiling) = TilingPattern::from_dict(overlay, &stream.dict)? else {
-            painted.push(paint_bounds);
-            return Ok(());
-        };
-        let pat_resources = overlay
-            .dict(stream.dict.get(b"Resources"))?
-            .unwrap_or_default();
-        match tiling.tile_matrices(paint_bounds, base_ctm) {
-            TileSpan::Tiles(matrices) => {
-                for tile_ctm in matrices {
-                    stack.push(r);
-                    let inner =
-                        self.glyphs(overlay, &data, &[r], &pat_resources, tile_ctm, stack)?;
-                    stack.pop();
-                    for bounds in inner
-                        .glyphs
-                        .iter()
-                        .map(|glyph| glyph.bounds)
-                        .chain(inner.painted)
-                    {
-                        if !bounds.is_finite() {
-                            painted.push(paint_bounds);
-                        } else if let Some(clipped) = bounds.intersection(paint_bounds) {
-                            painted.push(clipped);
-                        }
-                    }
-                }
-            }
-            TileSpan::TooMany => {
-                let single_ctm = tiling.matrix.then(base_ctm);
-                stack.push(r);
-                let inner = self.glyphs(overlay, &data, &[r], &pat_resources, single_ctm, stack)?;
-                stack.pop();
-                if !inner.glyphs.is_empty() || !inner.painted.is_empty() {
-                    painted.push(paint_bounds);
-                }
-            }
-        }
-        Ok(())
     }
 
     fn inline_images(&mut self, items: &[Item], owners: &[ObjRef], doc: &CosDoc<'_>) -> Result<()> {

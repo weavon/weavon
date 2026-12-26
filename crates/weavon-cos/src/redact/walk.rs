@@ -361,54 +361,7 @@ impl Walker<'_, '_, '_, '_> {
                 }
             }
             b"S" | b"s" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" | b"n" => {
-                if is_one_of(operator, "s b b*") {
-                    self.close_subpath(false);
-                }
-                if let Some(OpenPath {
-                    first,
-                    bounds,
-                    clip,
-                    joins,
-                    ..
-                }) = self.path.take()
-                {
-                    if clip {
-                        self.state.clip = match self.state.clip {
-                            Clip::Page => Clip::Inside(bounds),
-                            Clip::Inside(old) => {
-                                old.intersection(bounds).map_or(Clip::Nowhere, Clip::Inside)
-                            }
-                            Clip::Nowhere => Clip::Nowhere,
-                        };
-                    }
-                    let [a, b, c, d, _, _] = self.state.ctm.0;
-                    let mut half = self.state.line_width / 2.0;
-                    if is_one_of(operator, "S s B B* b b*") {
-                        half *= self.state.stroke.reach(joins);
-                    }
-                    let (pad_x, pad_y) = (half * a.hypot(c), half * b.hypot(d));
-                    let bounds = Bounds::new(
-                        bounds.x0 - pad_x,
-                        bounds.y0 - pad_y,
-                        bounds.x1 + pad_x,
-                        bounds.y1 + pad_y,
-                    );
-                    let fills = is_one_of(operator, "f F f* B B* b b*");
-                    let strokes = is_one_of(operator, "S s B B* b b*");
-                    let fill_pattern = fills.then(|| self.state.fill_pattern.clone()).flatten();
-                    let stroke_pattern =
-                        strokes.then(|| self.state.stroke_pattern.clone()).flatten();
-                    self.out.marks.push((
-                        index,
-                        Mark::Path {
-                            first,
-                            bounds,
-                            clip,
-                            fill_pattern,
-                            stroke_pattern,
-                        },
-                    ));
-                }
+                self.finish_path(index, operator);
             }
             b"sh" => {
                 let clip = match self.state.clip {
@@ -447,6 +400,55 @@ impl Walker<'_, '_, '_, '_> {
             _ => {}
         }
         Ok(())
+    }
+
+    fn finish_path(&mut self, index: usize, operator: &[u8]) {
+        if is_one_of(operator, "s b b*") {
+            self.close_subpath(false);
+        }
+        let Some(OpenPath {
+            first,
+            bounds,
+            clip,
+            joins,
+            ..
+        }) = self.path.take()
+        else {
+            return;
+        };
+        if clip {
+            self.state.clip = match self.state.clip {
+                Clip::Page => Clip::Inside(bounds),
+                Clip::Inside(old) => old.intersection(bounds).map_or(Clip::Nowhere, Clip::Inside),
+                Clip::Nowhere => Clip::Nowhere,
+            };
+        }
+        let [a, b, c, d, _, _] = self.state.ctm.0;
+        let mut half = self.state.line_width / 2.0;
+        if is_one_of(operator, "S s B B* b b*") {
+            half *= self.state.stroke.reach(joins);
+        }
+        let (pad_x, pad_y) = (half * a.hypot(c), half * b.hypot(d));
+        let bounds = Bounds::new(
+            bounds.x0 - pad_x,
+            bounds.y0 - pad_y,
+            bounds.x1 + pad_x,
+            bounds.y1 + pad_y,
+        );
+        let fills = is_one_of(operator, "f F f* B B* b b*");
+        let strokes = is_one_of(operator, "S s B B* b b*");
+        let fill_pattern = fills.then(|| self.state.fill_pattern.clone()).flatten();
+        let stroke_pattern = strokes.then(|| self.state.stroke_pattern.clone()).flatten();
+        self.out.marks.push((
+            index,
+            Mark::Path {
+                first,
+                bounds,
+                clip,
+                fill_pattern,
+                stroke_pattern,
+            },
+        ));
     }
 
     fn close_marked(&mut self, open: &OpenMarked, end: usize) {
