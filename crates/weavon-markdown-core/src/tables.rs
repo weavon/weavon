@@ -355,13 +355,11 @@ fn build_caption(
     };
     let (text, attr) = if options.extensions.contains(Extension::TableAttributes) {
         let (before, attr) = split_attributes(text, parser);
-        if may_own_attributes(before, text) {
-            let inlines = parser.inlines(text);
-            if !matches!(inlines.last(), Some(Inline::Str(end)) if end.ends_with('}')) {
-                return (Attr::default(), caption(inlines));
-            }
+        if last_inline_owns_attributes(before, text) {
+            (text, Attr::default())
+        } else {
+            (before, attr)
         }
-        (before, attr)
     } else {
         (text, Attr::default())
     };
@@ -373,12 +371,31 @@ fn build_caption(
     (attr, caption)
 }
 
-/// Returns true when the attributes after `before` can belong to its last inline.
-fn may_own_attributes(before: &str, text: &str) -> bool {
-    before.ends_with([']', ')', '`', '>'])
-        && text
-            .strip_prefix(before)
-            .is_some_and(|end| end.starts_with('{'))
+/// Returns true when the attributes after `before` belong to its last inline.
+fn last_inline_owns_attributes(before: &str, text: &str) -> bool {
+    let attached = text.strip_prefix(before);
+    if !attached.is_some_and(|end| end.starts_with('{')) {
+        return false;
+    }
+    let group = |open, close| {
+        let mut depth = 0usize;
+        before.char_indices().rev().find_map(|(at, c)| {
+            depth += usize::from(c == close);
+            depth -= usize::from(c == open);
+            (depth == 0).then_some(at)
+        })
+    };
+    match before.chars().next_back() {
+        Some(']') => group('[', ']').is_some(),
+        Some(')') => {
+            group('(', ')').is_some_and(|at| before.get(..at).is_some_and(|s| s.ends_with(']')))
+        }
+        Some('`') => before.trim_end_matches('`').contains('`'),
+        Some('>') => before
+            .rsplit_once('<')
+            .is_some_and(|(_, uri)| uri.contains([':', '@']) && !uri.contains(SPACE)),
+        _ => false,
+    }
 }
 
 /// Splits valid `{...}` attributes from the end of a caption text.
