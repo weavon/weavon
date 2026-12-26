@@ -13,7 +13,8 @@
 //! The result is a normal document. Inserted and deleted text is in a `Span`
 //! with the class `insertion` or `deletion`, the same form that the Pandoc
 //! DOCX reader gives for tracked changes. An inserted or deleted block is in a
-//! `Div` with the same classes. Each mark has the `author` and `date` pairs
+//! `Div` with the same classes. An inserted or deleted table row has the
+//! class on the row itself. Each mark has the `author` and `date` pairs
 //! from [`DiffOptions`], when they are set.
 //!
 //! The alignment uses the Myers algorithm. It stops at a fixed edit distance
@@ -67,9 +68,9 @@ use crate::{
 
 pub use criticmarkup::render_criticmarkup_diff;
 
-/// The class of an inserted `Span` or `Div`.
+/// The class of an inserted `Span`, `Div`, or `Row`.
 pub const INSERTION_CLASS: &str = "insertion";
-/// The class of a deleted `Span` or `Div`.
+/// The class of a deleted `Span`, `Div`, or `Row`.
 pub const DELETION_CLASS: &str = "deletion";
 
 /// The settings of a diff.
@@ -679,10 +680,19 @@ impl<'d> Differ<'d, '_, '_> {
                 }
             })
             .collect();
-        Row {
-            attr: row.attr.clone(),
-            cells,
-        }
+        self.changes += 1;
+        let mark = self.mark(if added {
+            INSERTION_CLASS
+        } else {
+            DELETION_CLASS
+        });
+        let mut attr = row.attr.clone();
+        attr.classes
+            .retain(|class| !matches!(class.as_str(), INSERTION_CLASS | DELETION_CLASS));
+        attr.attributes.retain(|(key, _)| mark.get(key).is_none());
+        attr.classes.extend(mark.classes);
+        attr.attributes.extend(mark.attributes);
+        Row { attr, cells }
     }
 
     /// Stage 2: aligns inline units and marks the changed runs.
