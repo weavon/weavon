@@ -938,3 +938,169 @@ fn clean_annotation_with_separate_ligatures_does_not_create_phantom_phrase() {
     );
     assert!(report(&out, &["first floor"]).clean);
 }
+
+#[test]
+fn case_sensitive_sharp_s_does_not_match_ss_while_ignore_case_folds() {
+    let sizes = one_page(b"BT /F1 12 Tf 72 700 Td (Ma\\337e) Tj ET");
+    let weights = one_page(b"BT /F1 12 Tf 72 700 Td (Masse) Tj ET");
+    let upper_sharp = annot_utf16_page("MA\u{1E9E}E");
+
+    for (label, pdf_bytes, term) in [
+        ("sizes vs exact Masse", sizes.as_slice(), "Masse"),
+        ("sizes vs exact MASSE", sizes.as_slice(), "MASSE"),
+        ("weights vs exact Maße", weights.as_slice(), "Ma\u{00DF}e"),
+        ("MAẞE vs exact MASSE", upper_sharp.as_slice(), "MASSE"),
+    ] {
+        let target = RedactTarget::Text {
+            text: term.to_owned(),
+            ignore_case: false,
+        };
+        let source = SliceSource(pdf_bytes);
+        let doc = CosDoc::open(&source, no_repair()).unwrap();
+        let rest = remaining_text(&doc, std::slice::from_ref(&target)).unwrap();
+        assert!(
+            !rest.holds_target,
+            "{label}: case-sensitive remaining_text must not match: {:?}",
+            rest.texts
+        );
+        let (out, stats) = redacted(
+            pdf_bytes,
+            std::slice::from_ref(&target),
+            &RedactOptions::default(),
+        );
+        assert_eq!(
+            stats.glyphs, 0,
+            "{label}: case-sensitive redact must remove 0 glyphs: {stats:?}"
+        );
+        assert_eq!(
+            stats.strings, 0,
+            "{label}: case-sensitive redact must touch 0 strings: {stats:?}"
+        );
+        let out_src = SliceSource(out.as_slice());
+        let out_doc = CosDoc::open(&out_src, no_repair()).unwrap();
+        let out_rest = remaining_text(&out_doc, &[]).unwrap();
+        assert!(
+            !out_rest.texts.iter().all(String::is_empty),
+            "{label}: original text disappeared"
+        );
+    }
+
+    for (label, pdf_bytes, term, expected_glyphs) in [
+        ("sizes vs fold Masse", sizes.as_slice(), "Masse", 4),
+        ("sizes vs fold MASSE", sizes.as_slice(), "MASSE", 4),
+        ("weights vs fold Maße", weights.as_slice(), "Ma\u{00DF}e", 5),
+        ("MAẞE vs fold MASSE", upper_sharp.as_slice(), "MASSE", 0),
+    ] {
+        let target = RedactTarget::Text {
+            text: term.to_owned(),
+            ignore_case: true,
+        };
+        let source = SliceSource(pdf_bytes);
+        let doc = CosDoc::open(&source, no_repair()).unwrap();
+        assert!(
+            remaining_text(&doc, std::slice::from_ref(&target))
+                .unwrap()
+                .holds_target,
+            "{label}: case-insensitive remaining_text must match"
+        );
+        let (out, stats) = redacted(
+            pdf_bytes,
+            std::slice::from_ref(&target),
+            &RedactOptions::default(),
+        );
+        assert_eq!(stats.glyphs, expected_glyphs, "{label}: {stats:?}");
+        assert!(report(&out, &[term]).clean, "{label}: leaked after fold");
+    }
+}
+
+#[test]
+fn compound_hyphens_and_numeric_ranges_are_not_stripped_at_line_breaks() {
+    let compound_break = one_page(b"BT /F1 12 Tf 14 TL 20 160 Td (well-) Tj T* (known) Tj ET");
+    let compound_inline = one_page(b"BT /F1 12 Tf 20 160 Td (well-known) Tj ET");
+    let numeric_range = one_page(b"BT /F1 12 Tf 14 TL 20 160 Td (2024-) Tj T* (2025) Tj ET");
+    let multi_ascii = one_page(b"BT /F1 12 Tf 14 TL 20 160 Td (state-of-) Tj T* (the-art) Tj ET");
+    let multi_u2010 = {
+        let mut pdf = Pdf::new();
+        let cmap = "begincmap 1 begincodespacerange <00><FF> endcodespacerange \
+            1 beginbfchar\n<2D><2010>\nendbfchar endcmap";
+        pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+            .object(2, "<</Type /Pages /Kids [3 0 R] /Count 1>>")
+            .object(
+                3,
+                "<</Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R \
+                 /Resources <</Font <</F1 5 0 R>>>>>>",
+            )
+            .stream(
+                4,
+                "",
+                b"BT /F1 12 Tf 14 TL 20 160 Td (mother-in-) Tj T* (law) Tj ET",
+            )
+            .object(
+                5,
+                "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica \
+                 /Encoding /WinAnsiEncoding /ToUnicode 6 0 R>>",
+            )
+            .stream(6, "", cmap.as_bytes());
+        pdf.xref_table("/Root 1 0 R");
+        pdf.bytes
+    };
+
+    for (label, pdf_bytes, false_term) in [
+        (
+            "compound line break",
+            compound_break.as_slice(),
+            "wellknown",
+        ),
+        ("compound mid-line", compound_inline.as_slice(), "wellknown"),
+        ("numeric range", numeric_range.as_slice(), "20242025"),
+        (
+            "state-of-the-art",
+            multi_ascii.as_slice(),
+            "state-ofthe-art",
+        ),
+        (
+            "mother-in-law U+2010",
+            multi_u2010.as_slice(),
+            "mother-inlaw",
+        ),
+    ] {
+        let source = SliceSource(pdf_bytes);
+        let doc = CosDoc::open(&source, no_repair()).unwrap();
+        let exact = RedactTarget::Text {
+            text: false_term.to_owned(),
+            ignore_case: false,
+        };
+        let rest = remaining_text(&doc, std::slice::from_ref(&exact)).unwrap();
+        assert!(
+            !rest.holds_target,
+            "{label}: remaining_text falsely matched {false_term:?}: {:?}",
+            rest.texts
+        );
+        let (_, stats) = redacted(
+            pdf_bytes,
+            std::slice::from_ref(&exact),
+            &RedactOptions::default(),
+        );
+        assert_eq!(
+            stats.glyphs, 0,
+            "{label}: redact falsely removed glyphs for {false_term:?}: {stats:?}"
+        );
+        let check = report(pdf_bytes, &[false_term]);
+        assert!(
+            check.clean,
+            "{label}: verify_redaction falsely matched {false_term:?}: {check:?}"
+        );
+    }
+
+    let exact_compound = RedactTarget::Text {
+        text: "well-known".to_owned(),
+        ignore_case: false,
+    };
+    let (out, stats) = redacted(
+        &compound_break,
+        std::slice::from_ref(&exact_compound),
+        &RedactOptions::default(),
+    );
+    assert_eq!(stats.glyphs, 10, "well-known should remove all 10 glyphs");
+    assert!(report(&out, &["well-known"]).clean);
+}

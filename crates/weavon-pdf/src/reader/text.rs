@@ -441,4 +441,27 @@ mod tests {
         assert_eq!(text_string(b"\xEF\xBB\xBFcaf\xC3\xA9"), "café");
         assert_eq!(text_string(b"\x93fi\x94"), "\u{FB01}fi\u{FB02}");
     }
+
+    #[test]
+    fn preserves_unicode_u2010_internal_hyphens_across_line_breaks() {
+        for (first_text, second_text, expected) in [
+            (
+                "mother\u{2010}in\u{2010}",
+                "law",
+                "mother\u{2010}in\u{2010}law",
+            ),
+            (
+                "state\u{2010}of\u{2010}",
+                "the\u{2010}art",
+                "state\u{2010}of\u{2010}the\u{2010}art",
+            ),
+            ("end\u{2010}to\u{2010}", "end", "end\u{2010}to\u{2010}end"),
+            ("doc\u{2010}", "ument", "document"),
+        ] {
+            let first = run(first_text, 0.0, 100.0, 60.0, false);
+            let second = run(second_text, 0.0, 86.0, 40.0, false);
+            let inlines = assemble(&[&first, &second], Ignore::default());
+            assert_eq!(plain(&inlines), expected, "{first_text} + {second_text}");
+        }
+    }
 }

@@ -1303,6 +1303,61 @@ mod tests {
         );
     }
 
+    #[test]
+    fn audit_surface_preserves_case_sensitive_sharp_s_and_compound_hyphens() {
+        let make_pdf = |ops: &str| {
+            let stream = format!("<< /Length {} >>\nstream\n{ops}\nendstream", ops.len());
+            build_minimal_pdf(
+                &[
+                    "<< /Type /Catalog /Pages 2 0 R >>",
+                    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+                    &stream,
+                    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+                ],
+                "",
+                true,
+            )
+        };
+        let sizes_surface =
+            extract_pdf_audit_surface(&make_pdf("BT /F1 12 Tf 20 160 Td (Ma\\337e) Tj ET"))
+                .unwrap();
+        assert!(
+            !sizes_surface
+                .hidden_texts
+                .iter()
+                .any(|t| t.contains("Masse")),
+            "audit surface must not fabricate 'Masse' from 'Maße': {:?}",
+            sizes_surface.hidden_texts
+        );
+
+        let compound_surface = extract_pdf_audit_surface(&make_pdf(
+            "BT /F1 12 Tf 14 TL 20 160 Td (well-) Tj T* (known) Tj ET",
+        ))
+        .unwrap();
+        assert!(
+            !compound_surface
+                .hidden_texts
+                .iter()
+                .any(|t| t.contains("wellknown")),
+            "audit surface must not collapse compound 'well-known' to 'wellknown': {:?}",
+            compound_surface.hidden_texts
+        );
+
+        let range_surface = extract_pdf_audit_surface(&make_pdf(
+            "BT /F1 12 Tf 14 TL 20 160 Td (2024-) Tj T* (2025) Tj ET",
+        ))
+        .unwrap();
+        assert!(
+            !range_surface
+                .hidden_texts
+                .iter()
+                .any(|t| t.contains("20242025")),
+            "audit surface must not collapse numeric range '2024-2025' to '20242025': {:?}",
+            range_surface.hidden_texts
+        );
+    }
+
     fn with_invalid_heading_tag(mut pdf: Vec<u8>, from: &[u8; 6], to: &[u8; 6]) -> Vec<u8> {
         let at = pdf.windows(6).position(|window| window == from).unwrap();
         pdf[at..at + 6].copy_from_slice(to);
