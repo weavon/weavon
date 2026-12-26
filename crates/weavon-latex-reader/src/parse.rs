@@ -44,6 +44,8 @@ pub(crate) use weavon_latex_reader_core::parse::{
     unescape_checked, without_comments,
 };
 #[cfg(test)]
+pub(crate) use weavon_latex_reader_core::parse::inline_content::RETURNED_BLOCKS;
+#[cfg(test)]
 pub(crate) use weavon_latex_reader_core::parse::{BASE_ROUNDS, PLAIN_SCANS, ROUNDS_PER_TOKEN};
 
 pub(crate) use block_probe::text_holds_line_width;

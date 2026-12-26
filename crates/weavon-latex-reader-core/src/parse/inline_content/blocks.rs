@@ -1,5 +1,12 @@
 use super::*;
 
+#[cfg(any(test, feature = "test-hooks"))]
+thread_local! {
+    /// In tests: the number of blocks that rules returned in a list, which
+    /// their callers move.
+    pub static RETURNED_BLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl<'a, 'c> Parser<'a, 'c> {
     pub fn blocks(&mut self, end: End) -> R<Vec<Block>> {
         let mut blocks = if matches!(end, End::Input | End::Environment("document")) {
@@ -8,6 +15,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             Vec::new()
         };
         self.blocks_into(&mut blocks, end)?;
+        #[cfg(any(test, feature = "test-hooks"))]
+        RETURNED_BLOCKS.set(RETURNED_BLOCKS.get() + blocks.len());
         Ok(blocks)
     }
 

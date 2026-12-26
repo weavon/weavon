@@ -8,6 +8,8 @@ mod plain_scan;
 mod symbols;
 mod words;
 
+#[cfg(any(test, feature = "test-hooks"))]
+pub use blocks::RETURNED_BLOCKS;
 use fast_run::{FastRun, LastInline};
 pub use fast_table::{is_env_word, skip_table_ws};
 use plain_scan::{coalesce_plain_text, is_plain_other_payload, try_fast_inline_cmd};

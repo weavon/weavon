@@ -3,7 +3,7 @@
 use weavon_ast::{Block, Inline};
 use weavon_core::Context;
 
-use crate::parse::{Cold, new_parser};
+use crate::parse::{Cold, RETURNED_BLOCKS, new_parser};
 use crate::tests::options;
 
 /// The parser steps for each construct repeated: four times the input
@@ -261,6 +261,74 @@ fn nested_boxes_take_linear_steps() {
                     large <= small * 5,
                     "{open}{content}{close}: {small} steps, then {large}"
                 );
+            }
+        })
+        .expect("thread")
+        .join()
+        .expect("no stack overflow");
+}
+
+/// Commands in commands that each hold a table before or after the inner one:
+/// the blocks are those of the tables and the text in a row, and four times
+/// the depth moves at most five times the blocks.
+#[test]
+fn blocks_in_nested_commands_move_once() {
+    fn read(input: &str) -> (Vec<Block>, usize) {
+        let mut context = Context::pure();
+        context.limits.max_nesting_depth = 100_000;
+        let mut parser =
+            new_parser(input, options("latex").extensions, &mut context).expect("parser");
+        let before = RETURNED_BLOCKS.get();
+        let blocks = Cold(&mut parser).document().expect("document");
+        (blocks, RETURNED_BLOCKS.get() - before)
+    }
+    let table = |i: usize| format!("\\begin{{tabular}}{{l}}{i}\\end{{tabular}}");
+    std::thread::Builder::new()
+        .stack_size(512 * 1024 * 1024)
+        .spawn(move || {
+            for (open, close) in [
+                (r"\scalebox{2}{", "}"),
+                (r"\resizebox{1}{1}{", "}"),
+                (r"\rotatebox{1}{", "}"),
+                (r"\parbox{1cm}{", "}"),
+                (r"\mbox{", "}"),
+                ("{", "}"),
+                (r"\begin{sloppypar}", r"\end{sloppypar}"),
+                (r"\begin{otherlanguage}{zz}", r"\end{otherlanguage}"),
+            ] {
+                for tables_first in [true, false] {
+                    let moved = |n: usize| {
+                        let tables: Vec<String> = (0..n).map(table).collect();
+                        let (nested, flat) = if tables_first {
+                            let opened: String = tables
+                                .iter()
+                                .map(|table| format!("{open}{table}"))
+                                .collect();
+                            (
+                                format!("{opened}é🙂{}", close.repeat(n)),
+                                format!("{}\n\né🙂", tables.concat()),
+                            )
+                        } else {
+                            let closed: String = tables
+                                .iter()
+                                .map(|table| format!("{table}{close}"))
+                                .collect();
+                            (
+                                format!("{}é🙂{closed}", open.repeat(n)),
+                                format!("é🙂\n\n{}", tables.concat()),
+                            )
+                        };
+                        let (blocks, moved) = read(&nested);
+                        assert_eq!(blocks.len(), n + 1, "{open}");
+                        assert!(blocks == read(&flat).0, "{open} at depth {n}");
+                        moved
+                    };
+                    let (small, large) = (moved(500), moved(2_000));
+                    assert!(
+                        large <= small * 5,
+                        "{open} with tables_first={tables_first}: {small} blocks, then {large}"
+                    );
+                }
             }
         })
         .expect("thread")
