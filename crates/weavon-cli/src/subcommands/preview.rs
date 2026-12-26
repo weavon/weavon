@@ -132,27 +132,79 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         format: format.0,
         active_threads: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
     });
-    for incoming in listener.incoming() {
-        let Ok(stream) = incoming else {
-            continue;
-        };
-        let Some(slot) = ThreadSlot::try_acquire(&state.active_threads) else {
-            let _ = stream.shutdown(std::net::Shutdown::Both);
-            continue;
-        };
-        let state = Arc::clone(&state);
-        let work = move || {
-            let _slot = slot;
-            handle_connection(stream, &state);
-        };
-        let _ = crate::start_thread(
-            "weavon-preview-proxy",
-            WRAPPER_THREAD_STACK_BYTES,
-            Box::new(work),
-        );
-    }
+    serve(&listener, &state).map_err(|error| app_err!("weavon preview: {}", display: error))?;
     drop(backend);
     Ok(0)
+}
+
+/// Accepts clients, and starts a worker thread for each complete request head.
+#[cfg(feature = "server")]
+fn serve(
+    listener: &std::net::TcpListener,
+    state: &std::sync::Arc<ProxyState>,
+) -> std::io::Result<()> {
+    use std::task::Poll;
+
+    let mut pending = std::collections::VecDeque::new();
+    let mut pause = MIN_ACCEPT_PAUSE;
+    loop {
+        // Without a pending client, the thread sleeps in `accept`.
+        listener.set_nonblocking(!pending.is_empty())?;
+        let mut is_idle = true;
+        if let Ok((stream, _)) = listener.accept()
+            && let Ok(client) = PendingClient::new(stream)
+        {
+            if pending.len() >= MAX_PENDING_CLIENTS {
+                pending.pop_front();
+            }
+            pending.push_back(client);
+            is_idle = false;
+        }
+        for _ in 0..pending.len() {
+            let Some(mut client) = pending.pop_front() else {
+                break;
+            };
+            match client.poll_head() {
+                Poll::Pending => pending.push_back(client),
+                Poll::Ready(Some(head)) => {
+                    start_worker(client.stream, head, state);
+                    is_idle = false;
+                }
+                Poll::Ready(None) => {}
+            }
+        }
+        if is_idle {
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(MAX_ACCEPT_PAUSE);
+        } else {
+            pause = MIN_ACCEPT_PAUSE;
+        }
+    }
+}
+
+#[cfg(feature = "server")]
+fn start_worker(
+    mut client: std::net::TcpStream,
+    head: ParsedHead,
+    state: &std::sync::Arc<ProxyState>,
+) {
+    let Some(slot) = ThreadSlot::try_acquire(&state.active_threads) else {
+        let _ = write_http_response(&mut client, 503, &[], b"too many connections");
+        return;
+    };
+    if client.set_nonblocking(false).is_err() {
+        return;
+    }
+    let state = std::sync::Arc::clone(state);
+    let work = move || {
+        let _slot = slot;
+        handle_connection(client, &head, &state);
+    };
+    let _ = crate::start_thread(
+        "weavon-preview-proxy",
+        WRAPPER_THREAD_STACK_BYTES,
+        Box::new(work),
+    );
 }
 
 #[cfg(feature = "server")]
@@ -210,6 +262,16 @@ impl Drop for ThreadSlot {
 const MAX_WRAPPER_THREADS: usize = 64;
 #[cfg(feature = "server")]
 const WRAPPER_THREAD_STACK_BYTES: usize = 8 << 20;
+/// With more clients than this that send no complete request head, the oldest
+/// one goes. The usual limit of open files on macOS is 256.
+#[cfg(feature = "server")]
+const MAX_PENDING_CLIENTS: usize = 128;
+#[cfg(feature = "server")]
+const REQUEST_HEAD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
+#[cfg(feature = "server")]
+const MIN_ACCEPT_PAUSE: std::time::Duration = std::time::Duration::from_micros(100);
+#[cfg(feature = "server")]
+const MAX_ACCEPT_PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
 #[cfg(feature = "server")]
 const REQUEST_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 #[cfg(feature = "server")]
@@ -236,73 +298,79 @@ struct ParsedHead {
     extra: Vec<u8>,
 }
 
+/// A client that did not send a complete request head yet. It uses no thread.
 #[cfg(feature = "server")]
-fn read_request_head(
-    stream: &mut std::net::TcpStream,
+struct PendingClient {
+    stream: std::net::TcpStream,
+    bytes: Vec<u8>,
     deadline: std::time::Instant,
-) -> std::io::Result<Option<ParsedHead>> {
-    use std::io::Read as _;
-    use std::time::Instant;
+}
 
-    let mut buf = Vec::with_capacity(1024);
-    let mut chunk = [0u8; 1024];
-    let head_end = loop {
-        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            break pos;
+#[cfg(feature = "server")]
+impl PendingClient {
+    fn new(stream: std::net::TcpStream) -> std::io::Result<Self> {
+        stream.set_nonblocking(true)?;
+        Ok(Self {
+            stream,
+            bytes: Vec::new(),
+            deadline: std::time::Instant::now() + REQUEST_HEAD_DEADLINE,
+        })
+    }
+
+    /// Reads the bytes that arrived. Gives `None` for a client that closed, that
+    /// passed the deadline or that sent a bad head.
+    fn poll_head(&mut self) -> std::task::Poll<Option<ParsedHead>> {
+        use std::io::{ErrorKind, Read as _};
+        use std::task::Poll;
+
+        let mut chunk = [0u8; 1024];
+        loop {
+            match self.stream.read(&mut chunk) {
+                Ok(0) => return Poll::Ready(None),
+                Ok(n) => {
+                    let searched = self.bytes.len().saturating_sub(3);
+                    self.bytes.extend_from_slice(chunk.at(..n));
+                    let new = self.bytes.at(searched..);
+                    if let Some(end) = new.windows(4).position(|w| w == b"\r\n\r\n") {
+                        return Poll::Ready(parse_head(&self.bytes, searched + end));
+                    }
+                    if self.bytes.len() >= MAX_REQUEST_HEAD_BYTES {
+                        return Poll::Ready(None);
+                    }
+                }
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error)
+                    if error.kind() == ErrorKind::WouldBlock
+                        && std::time::Instant::now() < self.deadline =>
+                {
+                    return Poll::Pending;
+                }
+                Err(_) => return Poll::Ready(None),
+            }
         }
-        if buf.len() >= MAX_REQUEST_HEAD_BYTES {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                cold!("request header too large"),
-            ));
-        }
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                cold!("request header deadline exceeded"),
-            ));
-        };
-        if remaining.is_zero() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                cold!("request header deadline exceeded"),
-            ));
-        }
-        let _ = stream.set_read_timeout(Some(remaining));
-        let n = match stream.read(&mut chunk) {
-            Ok(n) => n,
-            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(err) => return Err(err),
-        };
-        if n == 0 {
-            return Ok(None);
-        }
-        buf.extend_from_slice(chunk.at(..n));
-    };
+    }
+}
+
+#[cfg(feature = "server")]
+fn parse_head(buf: &[u8], head_end: usize) -> Option<ParsedHead> {
     let head_str = String::from_utf8_lossy(buf.at(..head_end)).into_owned();
     let extra = buf.at(head_end + 4..).to_vec();
     let mut lines = head_str.split("\r\n");
-    let Some(req_line) = lines.next() else {
-        return Ok(None);
-    };
-    let mut parts = req_line.split_whitespace();
-    let (Some(method), Some(target), Some(version)) = (parts.next(), parts.next(), parts.next())
-    else {
-        return Ok(None);
-    };
+    let mut parts = lines.next()?.split_whitespace();
+    let (method, target, version) = (parts.next()?, parts.next()?, parts.next()?);
     let mut headers = Vec::new();
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             headers.push((k.trim().to_owned(), v.trim().to_owned()));
         }
     }
-    Ok(Some(ParsedHead {
+    Some(ParsedHead {
         method: method.to_owned(),
         target: target.to_owned(),
         version: version.to_owned(),
         headers,
         extra,
-    }))
+    })
 }
 
 #[cfg(feature = "server")]
@@ -341,6 +409,7 @@ fn write_http_response(
         403 => "Forbidden",
         404 => "Not Found",
         502 => "Bad Gateway",
+        503 => "Service Unavailable",
         _ => "Error",
     };
     write!(out, "HTTP/1.1 {status} {reason}\r\n")?;
@@ -357,12 +426,9 @@ fn write_http_response(
 }
 
 #[cfg(feature = "server")]
-fn handle_connection(mut client: std::net::TcpStream, state: &ProxyState) {
+fn handle_connection(mut client: std::net::TcpStream, req: &ParsedHead, state: &ProxyState) {
     let deadline = std::time::Instant::now() + REQUEST_DEADLINE;
     let _ = client.set_write_timeout(Some(CLIENT_WRITE_TIMEOUT));
-    let Ok(Some(req)) = read_request_head(&mut client, deadline) else {
-        return;
-    };
     if !is_local_request(&req.headers) {
         let _ = write_http_response(&mut client, 403, &[], b"forbidden origin");
         return;
@@ -370,14 +436,14 @@ fn handle_connection(mut client: std::net::TcpStream, state: &ProxyState) {
     let path = req.target.split('?').next().unwrap_or("/");
     match (req.method.as_str(), path) {
         ("GET", "/content") => {
-            proxy_content(&mut client, &req, state);
+            proxy_content(&mut client, req, state);
         }
         (
             "GET",
             "/" | "/ws" | "/events" | "/cursor/events" | "/sourcemap" | "/cursor" | "/document.pdf",
         )
         | ("POST", "/sync" | "/scroll" | "/cursor") => {
-            proxy_passthrough(client, &req, state, deadline);
+            proxy_passthrough(client, req, state, deadline);
         }
         ("GET", asset_path) => {
             serve_local_asset(&mut client, asset_path, state);
@@ -947,41 +1013,49 @@ mod tests {
     }
 
     #[test]
-    fn read_request_head_enforces_total_deadline_against_slowloris() {
+    fn a_client_waits_until_its_head_is_complete_or_its_time_ends() {
         use std::io::Write as _;
         use std::net::{TcpListener, TcpStream};
+        use std::task::Poll;
         use std::time::{Duration, Instant};
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
-        let client_thread = std::thread::spawn(move || {
+        let accept = |sent: &str| {
             let mut client = TcpStream::connect(addr).unwrap();
-            for _ in 0..20 {
-                if client.write_all(b"X").is_err() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(25));
+            let mut pending = PendingClient::new(listener.accept().unwrap().0).unwrap();
+            pending.deadline = Instant::now() + Duration::from_secs(60);
+            client.write_all(sent.as_bytes()).unwrap();
+            while pending.bytes.len() < sent.len() {
+                assert!(pending.poll_head().is_pending());
             }
-        });
-        let (mut server, _) = listener.accept().unwrap();
-        let started = Instant::now();
-        let err = read_request_head(&mut server, started + Duration::from_millis(120)).unwrap_err();
-        assert!(
-            matches!(
-                err.kind(),
-                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
-            ),
-            "expected timeout, got {err:?}"
-        );
-        if std::env::var_os("WEAVON_TIMING").is_some() {
-            assert!(
-                started.elapsed() < Duration::from_secs(2),
-                "slowloris read took too long: {:?}",
-                started.elapsed()
+            (client, pending)
+        };
+        let long = format!("GET / HTTP/1.1\r\nX-Pad: {}\r\n", "A".repeat(5000));
+        for start in ["", "GET / HTTP/1.1\r\nHost: x\r\n", &long] {
+            let (mut client, mut pending) = accept(start);
+            assert!(pending.poll_head().is_pending());
+            client.write_all(b"X").unwrap();
+            pending.deadline = Instant::now();
+            assert!(matches!(pending.poll_head(), Poll::Ready(None)));
+
+            let (mut client, mut pending) = accept(start);
+            let end = if start.is_empty() {
+                "GET / HTTP/1.1\r\n\r\nrest"
+            } else {
+                "\r\nrest"
+            };
+            client.write_all(end.as_bytes()).unwrap();
+            let head = loop {
+                if let Poll::Ready(head) = pending.poll_head() {
+                    break head.expect("a complete head");
+                }
+            };
+            assert_eq!(
+                (head.target.as_str(), head.extra.as_slice()),
+                ("/", &b"rest"[..])
             );
         }
-        drop(server);
-        let _ = client_thread.join();
     }
 
     #[cfg(unix)]
