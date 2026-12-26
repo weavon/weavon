@@ -256,12 +256,16 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         } else {
             self.snapshot()
         };
-        let inlines = if start.is_some() {
-            self.argument_inlines_untrimmed()
-        } else {
-            let tokens = self.box_tokens()?;
-            self.with_tokens(tokens, |parser| parser.argument_inlines_untrimmed())
+        let tokens = match start {
+            Some(_) => None,
+            None => Some(self.box_tokens()?),
         };
+        let outer = std::mem::replace(&mut self.div_rule.drops_error_text, true);
+        let inlines = match tokens {
+            Some(tokens) => self.with_tokens(tokens, |parser| parser.argument_inlines_untrimmed()),
+            None => self.argument_inlines_untrimmed(),
+        };
+        self.div_rule.drops_error_text = outer;
         match inlines {
             Ok(inlines) => Ok(Some(inlines)),
             Err(Stop::Unexpected(_)) => {

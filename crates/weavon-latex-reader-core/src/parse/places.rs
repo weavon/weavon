@@ -22,6 +22,9 @@ pub struct DivRule {
     pub failed: ByIndex<()>,
     /// The environment that the parser reads next has this rule.
     pub is_next: bool,
+    /// The caller drops the text of a parse error, so an error does not copy
+    /// its source line.
+    pub drops_error_text: bool,
 }
 
 /// A jump over input tokens after a chosen branch.

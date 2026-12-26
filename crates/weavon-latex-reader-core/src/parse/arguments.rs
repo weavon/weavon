@@ -871,6 +871,9 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     pub fn error_at_position(&self, line: u32, column: u32, message: &str) -> Stop {
+        if self.div_rule.drops_error_text {
+            return Stop::Unexpected(message.into());
+        }
         let offsets = self.line_offsets();
         let index = usize::try_from(line).unwrap_or(1).saturating_sub(1);
         let source_line = offsets.get(index).map_or("", |&start| {
