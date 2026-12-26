@@ -47,6 +47,16 @@ mod tests {
     }
 
     #[test]
+    fn norsk_is_bokmal() {
+        for input in ["\\textnorsk{x}\n", "\\foreignlanguage{norsk}{x}\n"] {
+            assert_native(
+                input,
+                "[ Para\n    [ Span ( \"\" , [] , [ ( \"lang\" , \"nb\" ) ] ) [ Str \"x\" ] ]\n]\n",
+            );
+        }
+    }
+
+    #[test]
     fn a_character_after_an_option_with_a_conditional_is_no_citation_key() {
         assert_native(
             "\\newif\\ifq \\cite[\\qtrue \\ifq a \\else ]\\fi b]{k}",

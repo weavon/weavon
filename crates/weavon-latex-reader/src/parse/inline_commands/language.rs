@@ -2,8 +2,12 @@ use super::*;
 use weavon_core::shared::IntoText;
 
 /// The tag of a language that a document names, such as in
-/// `\foreignlanguage{french}`. Native mode knows more names than Pandoc.
+/// `\foreignlanguage{french}`. Native mode knows more names than Pandoc, and
+/// gives `norsk` the tag of Bokmål.
 pub(in super::super) fn babel_language(name: &str, native: bool) -> Option<&'static str> {
+    if native && name == "norsk" {
+        return Some("nb");
+    }
     let tag = pandoc_language(name);
     if tag.is_some() || !native {
         return tag;
