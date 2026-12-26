@@ -151,6 +151,10 @@ fn annot_pdf(text: &str) -> Vec<u8> {
 }
 
 fn xmp_pdf(body: &str) -> Vec<u8> {
+    page_and_xmp_pdf(b"Hello", body)
+}
+
+fn page_and_xmp_pdf(page_line: &[u8], body: &str) -> Vec<u8> {
     let packet = format!(
         "<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\
          <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\
@@ -159,12 +163,10 @@ fn xmp_pdf(body: &str) -> Vec<u8> {
          <dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">{body}</rdf:li></rdf:Alt></dc:description>\
          </rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>"
     );
-    single_page_pdf(
-        b"BT /F1 12 Tf 20 160 Td (Hello) Tj ET",
-        None,
-        Some(&packet),
-        None,
-    )
+    let mut content = b"BT /F1 12 Tf 20 160 Td (".to_vec();
+    content.extend_from_slice(page_line);
+    content.extend_from_slice(b") Tj ET");
+    single_page_pdf(&content, None, Some(&packet), None)
 }
 
 fn assert_report_counts(
@@ -174,21 +176,41 @@ fn assert_report_counts(
     expected_counts: serde_json::Value,
     label: &str,
 ) {
-    let out_name = format!("{label}.out.pdf");
-    for (mode, mode_args) in [
-        ("dry-run", vec!["--dry-run"]),
-        ("output", vec!["-o", out_name.as_str()]),
-    ] {
-        let mut args = vec!["redact", input, "-t", "pdf", "--report", "json"];
-        args.extend_from_slice(extra_args);
-        args.extend_from_slice(&mode_args);
-        let (code, stdout, stderr) = work.run(&args);
-        assert_eq!(code, 0, "{label} ({mode}): stderr={stderr}");
-        let parsed: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
-        assert_eq!(
-            parsed["counts"], expected_counts,
-            "{label} ({mode}): full report={parsed}"
-        );
+    let expected_map = expected_counts.as_object().unwrap();
+    for format in ["json", "text"] {
+        let out_name = format!("{label}-{format}.out.pdf");
+        for (mode, mode_args) in [
+            ("dry-run", vec!["--dry-run"]),
+            ("output", vec!["-o", out_name.as_str()]),
+        ] {
+            let mut args = vec!["redact", input, "-t", "pdf", "--report", format];
+            args.extend_from_slice(extra_args);
+            args.extend_from_slice(&mode_args);
+            let (code, stdout, stderr) = work.run(&args);
+            assert_eq!(code, 0, "{label} ({format} {mode}): stderr={stderr}");
+            if format == "json" {
+                let parsed: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+                assert_eq!(
+                    parsed["counts"], expected_counts,
+                    "{label} ({format} {mode}): full report={parsed}"
+                );
+            } else {
+                let lines: Vec<&str> = stdout.lines().collect();
+                for (key, value) in expected_map {
+                    let expected_line = format!("{} {}", key.to_ascii_uppercase(), value);
+                    assert!(
+                        lines.contains(&expected_line.as_str()),
+                        "{label} ({format} {mode}): missing `{expected_line}` in:\n{stdout}"
+                    );
+                }
+                if !expected_map.contains_key("term") {
+                    assert!(
+                        !lines.iter().any(|line| line.starts_with("TERM ")),
+                        "{label} ({format} {mode}): unexpected TERM line in:\n{stdout}"
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -295,5 +317,91 @@ fn pdf_redact_reports_normalized_casefold_hyphen_and_hidden_term_counts() {
         &["--term", "Masse", "--ignore-case"],
         serde_json::json!({"term": 2}),
         "both-exact-and-fold",
+    );
+}
+
+#[test]
+fn pdf_redact_reports_overlapping_hyphen_terms_and_xmp_combined() {
+    let work = Work::new("overlap");
+    let u2010_cmap = "begincmap 1 begincodespacerange <00><FF> endcodespacerange 1 beginbfchar\n<2D><2010>\nendbfchar endcmap";
+
+    work.write(
+        "line2010.pdf",
+        &lines_pdf(&[b"mother-in-", b"law"], Some(u2010_cmap)),
+    );
+    work.write("line002D.pdf", &lines_pdf(&[b"mother-in-", b"law"], None));
+    work.write(
+        "hello2010.pdf",
+        &lines_pdf(&[b"Hello-Hello"], Some(u2010_cmap)),
+    );
+    work.write("hello002D.pdf", &lines_pdf(&[b"Hello-Hello"], None));
+    work.write("xmp_hello.pdf", &page_and_xmp_pdf(b"Hello", "Hello"));
+    work.write(
+        "xmp_fold.pdf",
+        &page_and_xmp_pdf(b"Hello Ma\\337e", "Hello Ma\u{00DF}e Masse"),
+    );
+
+    assert_report_counts(
+        &work,
+        "line2010.pdf",
+        &[
+            "--term",
+            "mother-in-law",
+            "--term",
+            "mother",
+            "--term",
+            "law",
+        ],
+        serde_json::json!({"term": 1}),
+        "line2010-overlap",
+    );
+    assert_report_counts(
+        &work,
+        "line002D.pdf",
+        &[
+            "--term",
+            "mother-in-law",
+            "--term",
+            "mother",
+            "--term",
+            "law",
+        ],
+        serde_json::json!({"term": 1}),
+        "line002D-overlap",
+    );
+    assert_report_counts(
+        &work,
+        "hello2010.pdf",
+        &["--term", "Hello", "--term", "Hello-Hello"],
+        serde_json::json!({"term": 1}),
+        "hello2010-overlap-short-first",
+    );
+    assert_report_counts(
+        &work,
+        "hello2010.pdf",
+        &["--term", "Hello-Hello", "--term", "Hello"],
+        serde_json::json!({"term": 1}),
+        "hello2010-overlap-long-first",
+    );
+    assert_report_counts(
+        &work,
+        "hello002D.pdf",
+        &["--term", "Hello", "--term", "Hello-Hello"],
+        serde_json::json!({"term": 1}),
+        "hello002D-overlap",
+    );
+    assert_report_counts(
+        &work,
+        "xmp_hello.pdf",
+        &["--term", "Hello"],
+        serde_json::json!({"term": 2}),
+        "xmp-hello-combined",
+    );
+    assert_report_counts(
+        &work,
+        "xmp_fold.pdf",
+        &["--term", "Hello", "--term", "Masse", "--ignore-case"],
+        serde_json::json!({"term": 5}),
+        "xmp-fold-combined",
     );
 }
