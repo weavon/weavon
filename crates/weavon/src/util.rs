@@ -405,10 +405,10 @@ pub(crate) fn parent_dir(path: &str) -> String {
 /// folder or another object that is not a regular file at `path` gives an
 /// error of the kind [`io::ErrorKind::InvalidInput`].
 ///
-/// With `confined`, the parent is the write root so that the folder itself
-/// is subject to the check for symbolic links. A host that cannot
-/// tell the kind of a path or cannot rename (for example a host in memory)
-/// gets a direct write.
+/// With `confined`, every existing directory component is checked for symbolic
+/// links and the temporary file is written through [`Host::write_media_file`].
+/// A host that cannot tell the kind of a path or cannot rename (for example a
+/// host in memory) gets a direct write.
 pub(crate) fn replace_file(
     host: &mut dyn Host,
     path: &str,
@@ -440,25 +440,18 @@ pub(crate) fn replace_file(
         suffix.push(char::from(hex[usize::from(byte & 0x0F)]));
     }
     let temp_name = concat_parts(&[".", name, ".", &suffix, ".tmp"]);
-    let folder = std::path::Path::new(&dir);
-    let (root, relative) =
-        if confined && let Some(name) = folder.file_name().and_then(|name| name.to_str()) {
-            let root = folder
-                .parent()
-                .and_then(|p| p.to_str())
-                .filter(|p| !p.is_empty())
-                .unwrap_or(".");
-            (root, cat3(name, "/", &temp_name))
-        } else {
-            (dir.as_str(), temp_name)
-        };
-    let temp = if root.ends_with(['/', '\\']) {
-        cat2(root, &relative)
+    let (root, relative) = if confined {
+        confined_write_target(host, &dir, temp_name)?
     } else {
-        cat3(root, "/", &relative)
+        (dir, temp_name)
+    };
+    let temp = if root.ends_with(['/', '\\']) {
+        cat2(&root, &relative)
+    } else {
+        cat3(&root, "/", &relative)
     };
     if confined {
-        host.write_media_file(root, &relative, contents)?;
+        host.write_media_file(&root, &relative, contents)?;
     } else {
         host.write_file(&temp, contents)?;
     }
@@ -473,6 +466,155 @@ pub(crate) fn replace_file(
             }
         }
     }
+}
+
+fn confined_write_target(
+    host: &mut dyn Host,
+    dir: &str,
+    temp_name: String,
+) -> io::Result<(String, String)> {
+    use std::path::{Component, Path, PathBuf};
+
+    let folder = Path::new(dir);
+    let mut current = PathBuf::new();
+    let mut deepest_existing: Option<PathBuf> = None;
+    let mut missing_tail: Vec<String> = Vec::new();
+    let mut missing_all_utf8 = true;
+    let mut relative_segments: Vec<String> = Vec::new();
+    let mut all_relative_normal = true;
+    let mut after_root = false;
+
+    for component in folder.components() {
+        match component {
+            Component::Prefix(prefix) => {
+                current.push(prefix.as_os_str());
+                all_relative_normal = false;
+                deepest_existing = Some(current.clone());
+            }
+            Component::RootDir => {
+                current.push(component.as_os_str());
+                all_relative_normal = false;
+                after_root = true;
+                deepest_existing = Some(current.clone());
+            }
+            Component::CurDir => {}
+            Component::ParentDir => {
+                current.push(component.as_os_str());
+                all_relative_normal = false;
+                if missing_tail.is_empty() {
+                    deepest_existing = Some(current.clone());
+                }
+            }
+            Component::Normal(segment) => {
+                let first_after_root = after_root;
+                after_root = false;
+                current.push(segment);
+                if all_relative_normal {
+                    if let Some(text) = segment.to_str() {
+                        relative_segments.push(text.to_owned());
+                    } else {
+                        all_relative_normal = false;
+                    }
+                }
+                if !missing_tail.is_empty() {
+                    if let Some(text) = segment.to_str() {
+                        missing_tail.push(text.to_owned());
+                    } else {
+                        missing_all_utf8 = false;
+                    }
+                    continue;
+                }
+                let Some(prefix) = current.to_str() else {
+                    continue;
+                };
+                match host.path_kind(prefix, false) {
+                    Ok(PathKind::SymbolicLink) => {
+                        if first_after_root && is_macos_system_alias(host, prefix, segment.to_str())
+                        {
+                            deepest_existing = Some(current.clone());
+                        } else {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidInput,
+                                cat2(prefix, ": symbolic link in confined path"),
+                            ));
+                        }
+                    }
+                    Ok(PathKind::File) => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            cat2(prefix, ": not a directory"),
+                        ));
+                    }
+                    Ok(PathKind::Directory) => {
+                        deepest_existing = Some(current.clone());
+                    }
+                    Ok(PathKind::Missing) => {
+                        if let Some(text) = segment.to_str() {
+                            missing_tail.push(text.to_owned());
+                        } else {
+                            missing_all_utf8 = false;
+                        }
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::Unsupported => break,
+                    Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                        deepest_existing = Some(current.clone());
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+
+    if all_relative_normal
+        && relative_segments
+            .iter()
+            .all(|seg| weavon_core::is_safe_media_segment(seg))
+    {
+        let relative = if relative_segments.is_empty() {
+            temp_name
+        } else {
+            cat3(&relative_segments.join("/"), "/", &temp_name)
+        };
+        return Ok((".".to_owned(), relative));
+    }
+    if missing_all_utf8
+        && !missing_tail.is_empty()
+        && missing_tail
+            .iter()
+            .all(|seg| weavon_core::is_safe_media_segment(seg))
+        && let Some(base) = deepest_existing.as_deref().and_then(Path::to_str)
+    {
+        return Ok((
+            base.to_owned(),
+            cat3(&missing_tail.join("/"), "/", &temp_name),
+        ));
+    }
+    if let Some(leaf) = folder.file_name().and_then(|name| name.to_str())
+        && weavon_core::is_safe_media_segment(leaf)
+    {
+        let root = folder
+            .parent()
+            .and_then(|p| p.to_str())
+            .filter(|p| !p.is_empty())
+            .unwrap_or(".");
+        return Ok((root.to_owned(), cat3(leaf, "/", &temp_name)));
+    }
+    Ok((dir.to_owned(), temp_name))
+}
+
+#[cfg(target_os = "macos")]
+fn is_macos_system_alias(host: &mut dyn Host, prefix: &str, name: Option<&str>) -> bool {
+    let Some(name @ ("tmp" | "var" | "etc")) = name else {
+        return false;
+    };
+    let expected = cat2("/private/", name);
+    host.canonical_path(prefix)
+        .is_ok_and(|canonical| canonical.as_str() == expected)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_macos_system_alias(_host: &mut dyn Host, _prefix: &str, _name: Option<&str>) -> bool {
+    false
 }
 
 /// Returns `true` when a URL starts with a scheme, for example `https:` or
