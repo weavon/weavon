@@ -1778,3 +1778,45 @@ fn a_client_that_does_not_read_delays_no_other_client() {
         assert!(!is_open, "the stream stays open");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_pipe_in_place_of_the_input_does_not_stop_later_updates() {
+    let folder = std::env::temp_dir().join(format!("weavon-preview-pipe-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let input = folder.join("doc.md");
+    let replace_input = |new: &str| std::fs::rename(folder.join(new), &input).unwrap();
+    std::fs::write(&input, "first\n").unwrap();
+    std::fs::write(folder.join("new.md"), "second\n").unwrap();
+    let made = Command::new("mkfifo").arg(folder.join("pipe")).status();
+    assert!(made.unwrap().success());
+
+    let preview = start_preview(PreviewConfig {
+        input: Some(input.clone()),
+        from: None,
+        format: PreviewFormat::Html,
+        addr: "127.0.0.1:0".to_owned(),
+    })
+    .unwrap();
+    let shows = |text: &str| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < end {
+            if get(preview.local_addr(), "/content").contains(text) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    };
+    assert!(shows("first"));
+    replace_input("pipe");
+    let shows_error = shows("not a regular file");
+    replace_input("new.md");
+    let shows_new_text = shows("second");
+    std::fs::remove_dir_all(&folder).unwrap();
+    if !(shows_error && shows_new_text) {
+        // A watcher that waits for the pipe never ends, and a drop waits for it.
+        std::mem::forget(preview);
+        panic!("error: {shows_error}, new text: {shows_new_text}");
+    }
+}
