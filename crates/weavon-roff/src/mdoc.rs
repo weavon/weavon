@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
@@ -229,7 +231,13 @@ fn takes_one_group(name: &str) -> bool {
 }
 
 fn is_macro(arg: &Arg<'_>) -> bool {
-    !arg.quoted && callable(arg.text)
+    !arg.quoted && callable(arg.text) && (arg.text != "Sm" || starts_line(arg))
+}
+
+/// Whether `arg` is the macro name at the start of a line. Each argument of
+/// the macro has a larger offset.
+fn starts_line(arg: &Arg<'_>) -> bool {
+    !arg.quoted && arg.offset <= 1
 }
 
 // Index closing macros and trailing punctuation in one pass.
@@ -239,11 +247,18 @@ struct InlineTokens<'a, 'text> {
     content_ends: Vec<usize>,
     /// For each token, the index after the last token of its source line.
     line_ends: Vec<usize>,
+    /// The index of each `Sm off` and of the `Sm on` that ends it in the same
+    /// enclosure.
+    unspaced: BTreeMap<usize, usize>,
 }
 
 impl<'a, 'text> InlineTokens<'a, 'text> {
     fn new(tokens: &'a [Arg<'text>]) -> Self {
         let mut opens = Vec::new();
+        let mut unspaced = BTreeMap::new();
+        // The `Sm off` that has no `Sm on` yet, and those of the outer enclosures.
+        let mut off = None;
+        let mut outer = Vec::new();
         let mut closes = vec![tokens.len(); tokens.len()];
         let mut content_ends = Vec::with_capacity(tokens.len().saturating_add(1));
         content_ends.push(0);
@@ -256,11 +271,23 @@ impl<'a, 'text> InlineTokens<'a, 'text> {
             if !token.quoted {
                 if let Some((close, _, _)) = opening(token.text) {
                     opens.push((index, close));
+                    outer.push(off.take());
                 } else if let Some(&(start, close)) = opens.last()
                     && token.text == close
                 {
                     *closes.at_mut(start) = index;
                     opens.pop();
+                    off = outer.pop().flatten();
+                } else if token.text == "Sm" && starts_line(token) {
+                    match tokens.get(index + 1).map(|arg| arg.text) {
+                        Some("off") => off = off.or(Some(index)),
+                        Some("on") => {
+                            if let Some(start) = off.take() {
+                                unspaced.insert(start, index);
+                            }
+                        }
+                        _ => {}
+                    }
                 }
             }
         }
@@ -280,6 +307,7 @@ impl<'a, 'text> InlineTokens<'a, 'text> {
             closes,
             content_ends,
             line_ends,
+            unspaced,
         }
     }
 
@@ -323,6 +351,16 @@ impl<'a> Parser<'a> {
             self.i += 3;
         }
         Ok(meta)
+    }
+
+    /// Returns the spacing mode after `Sm` with the argument `mode`. Without an
+    /// argument, the macro changes the mode.
+    fn spaces_after(&self, mode: &str) -> bool {
+        match mode {
+            "off" => false,
+            "" => !self.spacing,
+            _ => true,
+        }
     }
 
     /// Adds the inlines of a text line or a macro line to the paragraph `para`
@@ -434,7 +472,7 @@ impl<'a> Parser<'a> {
                     let tokens = self.macro_tokens(line, mac, text, level)?;
                     if mac == "Sm" {
                         if self.spacing
-                            && text == "off"
+                            && !self.spaces_after(text)
                             && !matches!(
                                 para.last(),
                                 None | Some(Inline::Space | Inline::LineBreak)
@@ -443,13 +481,14 @@ impl<'a> Parser<'a> {
                             self.seams.push(para.len());
                             para.push(Inline::Space);
                         }
-                        self.spacing = text != "off";
+                        self.spacing = self.spaces_after(text);
                         continue;
                     }
                     let joint = matches!(mac, "Ns" | "Ap")
                         || tokens
                             .first()
                             .is_some_and(|t| !t.quoted && delimiter(t.text));
+                    let spacing = self.spacing;
                     let mut inline = self.inlines(&tokens, level)?;
                     if mac == "Nm"
                         && self.section == "NAME"
@@ -457,11 +496,11 @@ impl<'a> Parser<'a> {
                     {
                         inline.push(Inline::Str(weavon_ast::Text::default()));
                     }
-                    let split = matches!(inline.first(), Some(Inline::LineBreak));
+                    let split = matches!(inline.first(), Some(Inline::Space | Inline::LineBreak));
                     if mac == "St" && inline.is_empty() && para.is_empty() {
                         para.push(Inline::Str(weavon_ast::Text::default()));
                     } else {
-                        let space = self.spacing && !joint && !glue && !split;
+                        let space = spacing && !joint && !glue && !split;
                         self.join(&mut para, inline, space, false);
                     }
                     glue = mac == "Ns"
@@ -605,15 +644,23 @@ impl<'a> Parser<'a> {
                         continue;
                     },
                     "Sm" => {
-                        if let Some(arg) = tokens.get(*index) {
-                            if self.spacing
-                                && arg.text == "off"
-                                && !matches!(out.last(), Some(Inline::Space | Inline::LineBreak))
-                            {
+                        let start = *index - 1;
+                        let argument = tokens.get(*index).filter(|_| *index < line_end);
+                        *index = line_end;
+                        let off = !self.spaces_after(argument.map_or("", |arg| arg.text));
+                        if off && !self.spacing && self.compat {
+                            let raw = (weavon_ast::Format("mdoc".into()), "Sm off".into());
+                            out.push(Inline::RawInline(Box::new(raw)));
+                        }
+                        let on = line.unspaced.get(&start).filter(|&&on| self.spacing && on < end);
+                        self.spacing = !off;
+                        if let Some(&on) = on {
+                            if !matches!(out.last(), Some(Inline::Space | Inline::LineBreak)) {
                                 out.push(Inline::Space);
                             }
-                            self.spacing = arg.text != "off";
-                            *index += 1;
+                            let value = self.inline_range(line, index, on, level + 1)?;
+                            attach(&mut out, value, false);
+                            glue = false;
                         }
                         continue;
                     },
@@ -652,7 +699,7 @@ impl<'a> Parser<'a> {
                     _ => self.arguments_for(name, &tokens[..line_end], index),
                 }
             };
-            let split = matches!(value.first(), Some(Inline::LineBreak));
+            let split = matches!(value.first(), Some(Inline::Space | Inline::LineBreak));
             attach(&mut out, value, self.spacing && !joint && !glue && !split);
             glue = weavon_ast::is_name!(name, "Ap" | "Pf" | "(" | "[");
             // A bar that does not end the arguments of a macro has a space
@@ -938,7 +985,7 @@ impl<'a> Parser<'a> {
                 }
                 _ => {
                     if mac == "Sm" {
-                        self.spacing = text != "off";
+                        self.spacing = self.spaces_after(text);
                         // Pandoc makes an empty item from the macro.
                         if self.compat && definitions && terms.is_empty() {
                             terms.push((Vec::new(), Vec::new()));
@@ -1052,7 +1099,7 @@ impl<'a> Parser<'a> {
                 }
             } else if callable(mac) {
                 if mac == "Sm" {
-                    self.spacing = args != "off";
+                    self.spacing = self.spaces_after(args);
                     after_macro = false;
                     continue;
                 }
