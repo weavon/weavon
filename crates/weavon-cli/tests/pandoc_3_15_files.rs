@@ -293,3 +293,40 @@ fn the_sandbox_has_the_time_of_the_run() {
     assert_eq!(run("1700000000"), "2023\n");
     assert!(run("x").trim().parse::<u32>().is_ok_and(|year| year > 2023));
 }
+
+/// Pandoc 3.15 keeps up to 8191 bytes in a buffer and does not report a
+/// failed write of that buffer at its end. A larger output stops with code 1.
+#[cfg(unix)]
+#[test]
+fn an_output_to_a_closed_pipe_fails_from_8192_bytes() {
+    let words = |bytes: usize| format!("{}\n", "x".repeat(bytes - 1));
+    let work = Work::new(
+        "closed-pipe",
+        &[("small.md", &words(8191)), ("large.md", &words(8192))],
+    );
+    let run = |mode: &str, input: &str, to: &str| {
+        let (reader, writer) = std::io::pipe().expect("make a pipe");
+        drop(reader);
+        let output = Command::new(env!("CARGO_BIN_EXE_weavon"))
+            .args([mode, input, "-t", to])
+            .current_dir(&work.0)
+            .env("HOME", work.0.join("home"))
+            .stdin(Stdio::null())
+            .stdout(writer)
+            .stderr(Stdio::piped())
+            .output()
+            .expect("run weavon");
+        let message = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.code(), message)
+    };
+    let silent = (Some(0), String::new());
+    let broken = (
+        Some(1),
+        "<stdout>: hPutBuf: resource vanished (Broken pipe)\n".to_owned(),
+    );
+    assert_eq!(run(COMPAT, "small.md", "plain"), silent);
+    for to in ["plain", "html", "json", "native", "pptx"] {
+        assert_eq!(run(COMPAT, "large.md", to), broken, "{to}");
+        assert_eq!(run("--compat=native", "large.md", to), silent, "{to}");
+    }
+}
