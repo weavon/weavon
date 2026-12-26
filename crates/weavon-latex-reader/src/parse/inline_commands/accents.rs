@@ -311,15 +311,24 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             "|" => '\u{30d}',
             _ => '\u{331}',
         };
-        // Only a control word takes the spaces after it.
-        let spaced = name == "|"
-            && self
-                .peek_raw()
-                .is_some_and(|tok| tok.tag() == KindTag::Space);
+        let mut separator = None;
+        while let Some(tag) = self
+            .peek_raw()
+            .map(Tok::tag)
+            .filter(|tag| is_option_space(*tag))
+        {
+            if tag != KindTag::Space {
+                separator = Some(Inline::SoftBreak);
+            } else if name == "|" && separator.is_none() {
+                // Only a control word takes the spaces after it.
+                separator = Some(Inline::Space);
+            }
+            self.bump();
+        }
         if !self.accent_argument_ahead()? {
             out.push_char(mark);
-            if spaced {
-                out.push(Inline::Space);
+            if let Some(separator) = separator {
+                out.push(separator);
             }
             return Ok(());
         }
@@ -357,26 +366,25 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     fn accent_argument_ahead(&mut self) -> R<bool> {
-        self.skip_spaces();
         self.expand()?;
         if self
             .peek_raw()
             .is_some_and(|tok| tok.tag() == KindTag::Par && !self.tok_text(tok).starts_with('\\'))
         {
             let blank = |tok: &Tok| tok.tag() == KindTag::Par || is_option_space(tok.tag());
-            let next = self.ahead().find(|tok| !blank(tok));
-            if !next.is_some_and(|tok| self.is_accent_argument(tok)) {
+            if !self.starts_accent_argument(self.ahead().skip_while(|tok| blank(tok))) {
                 return Ok(false);
             }
             self.skip_blank();
             self.expand()?;
         }
-        Ok(self
-            .peek_raw()
-            .is_some_and(|tok| self.is_accent_argument(tok)))
+        Ok(self.starts_accent_argument(self.ahead()))
     }
 
-    fn is_accent_argument(&self, tok: &Tok) -> bool {
+    fn starts_accent_argument<'t>(&self, mut tokens: impl Iterator<Item = &'t Tok>) -> bool {
+        let Some(tok) = tokens.next() else {
+            return false;
+        };
         match tok.kind() {
             Kind::Letters
             | Kind::Open
@@ -384,8 +392,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             | Kind::Symbol(_)
             | Kind::Verb { .. }
             | Kind::InlineCode(_) => true,
-            Kind::Word => self.tok_word(tok).is_some_and(|word| {
-                !matches!(word, "begin" | "end" | "par") && !is_latex_block_only(word)
+            Kind::Word => self.tok_word(tok).is_some_and(|word| match word {
+                "begin" => name_in(tokens.take(64), self.input, &self.pool)
+                    .is_some_and(|name| is_inline_environment(&name)),
+                "end" | "par" => false,
+                _ => !is_latex_block_only(word),
             }),
             _ => false,
         }
