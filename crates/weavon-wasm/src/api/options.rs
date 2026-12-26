@@ -343,7 +343,7 @@ pub(super) fn compat_mode(value: Option<&str>) -> Result<CompatMode, Failure> {
         None => Ok(CompatMode::Native),
         Some(value) => CompatMode::parse(value).ok_or_else(|| {
             invalid(
-                "compat must be \"native\", \"pandoc-3.15\", \"pandoc-3.14\" or \"pandoc-3.13\".",
+                "compat must be \"native\", \"pandoc\", \"pandoc-3.15\", \"pandoc-3.14\" or \"pandoc-3.13\".",
             )
         }),
     }

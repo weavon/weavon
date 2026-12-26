@@ -52,7 +52,7 @@ pub fn parse_compat(name: &str) -> Result<CompatMode, EngineError> {
     match name {
         "native" => Ok(CompatMode::Native),
         _ => CompatMode::parse(name)
-            .ok_or_else(|| invalid("compat must be \"native\" or \"pandoc-3.15\".")),
+            .ok_or_else(|| invalid("compat must be \"native\", \"pandoc\" or \"pandoc-3.15\".")),
     }
 }
 
