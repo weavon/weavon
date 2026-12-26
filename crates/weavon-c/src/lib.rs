@@ -80,6 +80,8 @@ pub const WEAVON_ERR_TIMEOUT: i32 = 6;
 pub const WEAVON_MODE_NATIVE: i32 = 0;
 /// Output compatible with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 pub const WEAVON_MODE_COMPAT_PANDOC: i32 = 1;
+/// Alias for [`WEAVON_MODE_COMPAT_PANDOC`] targeting <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
+pub const WEAVON_MODE_COMPAT_PANDOC_3_15: i32 = 1;
 /// Backward-compatible alias for [`WEAVON_MODE_COMPAT_PANDOC`].
 pub const WEAVON_MODE_COMPAT_PANDOC_3_14: i32 = 1;
 /// Backward-compatible alias for [`WEAVON_MODE_COMPAT_PANDOC`].
@@ -1019,6 +1021,7 @@ mod tests {
     #[test]
     fn convert_ex_supports_standalone_math_method_and_pandoc_3_14_constant() {
         assert_eq!(WEAVON_MODE_COMPAT_PANDOC, 1);
+        assert_eq!(WEAVON_MODE_COMPAT_PANDOC_3_15, WEAVON_MODE_COMPAT_PANDOC);
         assert_eq!(WEAVON_MODE_COMPAT_PANDOC_3_14, WEAVON_MODE_COMPAT_PANDOC);
         assert_eq!(WEAVON_MODE_COMPAT_PANDOC_3_13, WEAVON_MODE_COMPAT_PANDOC);
         #[cfg(target_pointer_width = "64")]
@@ -1057,7 +1060,7 @@ mod tests {
 
         // Compat mode with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> constant + plain math + standalone.
         let mut compat_opts = weavon_convert_options_default();
-        compat_opts.mode = WEAVON_MODE_COMPAT_PANDOC;
+        compat_opts.mode = WEAVON_MODE_COMPAT_PANDOC_3_15;
         compat_opts.standalone = 1;
         compat_opts.math_method = plain.as_ptr();
         let mut res2 = unsafe {

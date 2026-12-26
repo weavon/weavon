@@ -58,6 +58,7 @@ extern "C" {
 #define WEAVON_MODE_NATIVE 0
 /* Output compatible with Pandoc 3.15. */
 #define WEAVON_MODE_COMPAT_PANDOC 1
+#define WEAVON_MODE_COMPAT_PANDOC_3_15 1
 /* facts:history-start */
 /* Backward-compatible aliases kept for callers targeting an older Pandoc. */
 #define WEAVON_MODE_COMPAT_PANDOC_3_14 1
