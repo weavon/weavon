@@ -103,6 +103,24 @@ fn number_of(value: Option<&Value>) -> Option<f64> {
     }
 }
 
+fn default_flate_parameters(value: Option<&Value>) -> bool {
+    let parameter = match value {
+        Some(Value::List(items)) => match items.as_slice() {
+            [one] => Some(one),
+            _ => return false,
+        },
+        other => other,
+    };
+    match parameter {
+        None | Some(Value::Other) => true,
+        Some(Value::Dictionary(entries)) => matches!(
+            entry(entries, &["Predictor"]),
+            None | Some(Value::Other | Value::Number(1.0))
+        ),
+        _ => false,
+    }
+}
+
 impl<'a> PdfFile<'a> {
     pub(super) fn open(engine: &mut Engine, bytes: &'a [u8]) -> Run<Option<Self>> {
         let mut file = PdfFile {
@@ -175,7 +193,7 @@ impl<'a> PdfFile<'a> {
                 let contents = &after[..size];
                 let objects = match (filters, get("DecodeParms")) {
                     ([], _) => read_all(engine, contents)?,
-                    ([Value::Name("FlateDecode")], None | Some(Value::Other)) => {
+                    ([Value::Name("FlateDecode")], parms) if default_flate_parameters(parms) => {
                         read_all(engine, ZlibDecoder::new(contents))?
                     }
                     _ => return Ok(data + size),
@@ -196,10 +214,17 @@ impl<'a> PdfFile<'a> {
         count: usize,
         first: usize,
     ) -> Run<()> {
-        let header = String::from_utf8_lossy(text.get(..first).unwrap_or(&[]));
+        let header = text.get(..first).unwrap_or(&[]);
         engine.charge(header.len())?;
-        let mut numbers = header.split_ascii_whitespace().map(str::parse::<u32>);
-        let mut pairs = std::iter::from_fn(|| Some((numbers.next()?.ok()?, numbers.next()?.ok()?)))
+        let mut numbers = header
+            .split(|b| matches!(b, b'\r' | b'\n'))
+            .flat_map(|line| {
+                let end = line.iter().position(|b| *b == b'%').unwrap_or(line.len());
+                line[..end].split(|b| b.is_ascii_whitespace() || *b == 0)
+            })
+            .filter(|word| !word.is_empty())
+            .map_while(|word| std::str::from_utf8(word).ok()?.parse::<u32>().ok());
+        let mut pairs = std::iter::from_fn(|| Some((numbers.next()?, numbers.next()?)))
             .take(count)
             .peekable();
         let stream = Some(self.streams.len() as u32);
