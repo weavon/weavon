@@ -287,8 +287,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         let mut end = idx + 1;
         while !rule && let Some(BodyItem::Para(next_p)) = merged.get_mut(end) {
             let cont = open.is_none_or(|o| {
-                self.para_list_info(next_p).is_none()
-                    && is_list_continuation(next_p, o.root_ilvl, o.indent)
+                self.para_list_info(next_p).is_none() && is_list_continuation(next_p, o.indent)
             });
             let same_style = style
                 .as_deref()
@@ -436,7 +435,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                         Some(o) => {
                             self.para_list_info(cur_p).is_none()
                                 && cur_p.style_names.is_blockquote()
-                                && is_list_continuation(cur_p, o.root_ilvl, o.indent)
+                                && is_list_continuation(cur_p, o.indent)
                                 && (is_source_code_style(&cur_p.style_names)
                                     || !cur_p.inlines.is_empty())
                         }
@@ -461,7 +460,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     while !rule && let Some(BodyItem::Para(next_p)) = merged.get_mut(end) {
                         let cont = open.is_none_or(|o| {
                             self.para_list_info(next_p).is_none()
-                                && is_list_continuation(next_p, o.root_ilvl, o.indent)
+                                && is_list_continuation(next_p, o.indent)
                         });
                         if cont
                             && is_source_code_style(&next_p.style_names)
