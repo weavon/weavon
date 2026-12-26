@@ -256,6 +256,53 @@ fn a_definition_file_that_is_not_utf_8_names_the_position() {
 }
 
 #[test]
+fn a_definition_file_can_be_utf_16_or_iso_8859_1() {
+    let work = Work::new("encodings", &[("in.md", "```tiny\ncafé x\n```\n")]);
+    let source = |encoding: &str| {
+        format!(
+            r##"<?xml version="1.0" encoding="{encoding}"?>
+<language name="Tiny" extensions="*.tiny"><highlighting>
+<list name="words"><item>café</item></list>
+<contexts><context name="Normal" attribute="Normal Text">
+<keyword attribute="Keyword" context="#stay" String="words"/></context></contexts>
+<itemDatas><itemData name="Normal Text" defStyleNum="dsNormal"/>
+<itemData name="Keyword" defStyleNum="dsKeyword"/></itemDatas>
+</highlighting></language>"##
+        )
+    };
+    let utf_16 = |bytes: fn(u16) -> [u8; 2]| -> Vec<u8> {
+        let text = format!("\u{feff}{}", source("UTF-16"));
+        text.encode_utf16().flat_map(bytes).collect()
+    };
+    let latin_1: Result<Vec<u8>, _> = source("ISO-8859-1").chars().map(u8::try_from).collect();
+    let files = [
+        source("UTF-8").into_bytes(),
+        utf_16(u16::to_le_bytes),
+        utf_16(u16::to_be_bytes),
+        latin_1.expect("the source is ISO-8859-1"),
+    ];
+    for to in ["html", "latex", "typst", "ms", "docx", "odt", "pptx", "rtf"] {
+        let outputs = files.each_ref().map(|file| {
+            std::fs::write(work.0.join("tiny.xml"), file).expect("write a file");
+            let options = ["--syntax-definition=tiny.xml", "-t", to, "-o", "out"];
+            let args = [&[COMPAT, "in.md"], &options[..]].concat();
+            let done = (Some(0), String::new(), String::new());
+            assert_eq!(
+                work.run_with(&[("SOURCE_DATE_EPOCH", "0")], &args),
+                done,
+                "{to}"
+            );
+            std::fs::read(work.0.join("out")).expect("read the output")
+        });
+        assert!(outputs.iter().all(|output| *output == outputs[0]), "{to}");
+        if to == "html" {
+            let html = String::from_utf8_lossy(&outputs[0]);
+            assert!(html.contains(r#"<span class="kw">café</span> x"#), "{html}");
+        }
+    }
+}
+
+#[test]
 fn a_title_prefix_variable_replaces_the_option() {
     let work = Work::new(
         "prefix",

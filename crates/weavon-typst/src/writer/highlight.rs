@@ -32,14 +32,14 @@ impl Renderer<'_> {
                     None
                 } else {
                     let mut registry = Registry::embedded().clone();
-                    for file in &self.options.syntax_definitions {
-                        let text = std::str::from_utf8(&file.bytes).map_err(|e| {
-                            Error::App(weavon_core::shared::text_owned(e.to_string()))
-                        })?;
-                        registry
-                            .add_definition(&file.path, text)
-                            .map_err(|e| Error::App(e.into_text()))?;
-                    }
+                    registry
+                        .add_definitions(
+                            self.options
+                                .syntax_definitions
+                                .iter()
+                                .map(|file| (file.path.as_str(), &*file.bytes)),
+                        )
+                        .map_err(|e| Error::App(e.into_text()))?;
                     Some(registry)
                 };
                 self.highlight = Some((style, registry));

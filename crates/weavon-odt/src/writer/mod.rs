@@ -165,7 +165,7 @@ fn render(
         figure_count: 0,
         quote_depth: 0,
         references: Vec::new(),
-        registry: highlight_registry(options),
+        registry: highlight_registry(options)?,
     };
     if renderer.has(Extension::XrefsName) || renderer.has(Extension::XrefsNumber) {
         renderer.collect_references(&doc.blocks, 0)?;
@@ -842,17 +842,20 @@ impl Renderer<'_> {
     }
 }
 
-fn highlight_registry(options: &WriterOptions) -> Option<weavon_highlight::Registry> {
+fn highlight_registry(options: &WriterOptions) -> Result<Option<weavon_highlight::Registry>> {
     if options.syntax_definitions.is_empty() || options.highlight_style.is_none() {
-        return None;
+        return Ok(None);
     }
     let mut registry = weavon_highlight::Registry::embedded().clone();
-    for file in &options.syntax_definitions {
-        if let Ok(source) = std::str::from_utf8(&file.bytes) {
-            let _ = registry.add_definition(&file.path, source);
-        }
-    }
-    Some(registry)
+    registry
+        .add_definitions(
+            options
+                .syntax_definitions
+                .iter()
+                .map(|file| (file.path.as_str(), &*file.bytes)),
+        )
+        .map_err(|error| Error::SyntaxMap(error.into()))?;
+    Ok(Some(registry))
 }
 
 /// Writes one paragraph for each line. As with Haskell's `lines`, a final
