@@ -388,11 +388,17 @@ fn is_local_request(headers: &[(String, String)]) -> bool {
     if !weavon_server::sse::is_loopback_origin(&weavon_data::concat2("http://", host)) {
         return false;
     }
-    let origins = headers
+    let mut origins = headers
         .iter()
         .filter(|(k, _)| k.eq_ignore_ascii_case("origin"))
         .map(|(_, v)| v.trim());
-    weavon_server::sse::local_request(Some(host), origins)
+    // A page of a different loopback port is a different origin.
+    let is_same_origin = origins.next().is_none_or(|origin| {
+        origin
+            .strip_prefix("http://")
+            .is_some_and(|authority| authority.eq_ignore_ascii_case(host))
+    });
+    is_same_origin && origins.next().is_none()
 }
 
 #[cfg(feature = "server")]
@@ -582,7 +588,8 @@ fn proxy_passthrough(
     let mut is_upgrade = false;
     let mut content_length: usize = 0;
     for (k, v) in &req.headers {
-        if k.eq_ignore_ascii_case("host") {
+        // `is_local_request` checked the origin against the port of this proxy.
+        if k.eq_ignore_ascii_case("host") || k.eq_ignore_ascii_case("origin") {
             continue;
         }
         if k.eq_ignore_ascii_case("upgrade") && v.eq_ignore_ascii_case("websocket") {
@@ -975,8 +982,23 @@ mod tests {
         ])));
         assert!(is_local_request(&hdrs(&[
             ("Host", "[::1]:8080"),
-            ("Origin", "https://[::1]:8080")
+            ("Origin", "http://[::1]:8080")
         ])));
+        assert!(is_local_request(&hdrs(&[
+            ("Host", "127.0.0.1"),
+            ("Origin", "http://127.0.0.1")
+        ])));
+        for other in [
+            "http://127.0.0.1:9999",
+            "http://127.0.0.1",
+            "http://localhost:8080",
+            "https://127.0.0.1:8080",
+        ] {
+            assert!(
+                !is_local_request(&hdrs(&[("Host", "127.0.0.1:8080"), ("Origin", other)])),
+                "{other}"
+            );
+        }
         // Missing Host must be rejected.
         assert!(!is_local_request(&hdrs(&[])));
         // Duplicate Host must be rejected.
@@ -1056,6 +1078,59 @@ mod tests {
                 ("/", &b"rest"[..])
             );
         }
+    }
+
+    #[test]
+    fn the_preview_server_gets_no_origin_of_the_proxy() {
+        use std::io::{Read as _, Write as _};
+        use std::net::{TcpListener, TcpStream};
+        use std::time::{Duration, Instant};
+
+        let backend = TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = proxy.local_addr().unwrap();
+        let mut browser = TcpStream::connect(addr).unwrap();
+        let request = format!(
+            "GET /cursor HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://{addr}\r\nAccept: */*\r\n\r\n"
+        );
+        let head = parse_head(request.as_bytes(), request.len() - 4).unwrap();
+        let state = ProxyState {
+            backend_addr: backend.local_addr().unwrap(),
+            #[cfg(unix)]
+            doc_dir_fd: std::fs::File::open("/").unwrap().into(),
+            #[cfg(not(unix))]
+            doc_dir: std::path::PathBuf::new(),
+            format: weavon_server::PreviewFormat::Html,
+            active_threads: std::sync::Arc::default(),
+        };
+        let client = proxy.accept().unwrap().0;
+        let server = std::thread::spawn(move || {
+            let mut stream = backend.accept().unwrap().0;
+            let mut seen = Vec::new();
+            while !seen.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).unwrap();
+                seen.push(byte[0]);
+            }
+            stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n").unwrap();
+            String::from_utf8(seen).unwrap()
+        });
+        proxy_passthrough(
+            client,
+            &head,
+            &state,
+            Instant::now() + Duration::from_secs(10),
+        );
+        let mut reply = String::new();
+        browser.read_to_string(&mut reply).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 200 OK"), "{reply}");
+        assert_eq!(
+            server.join().unwrap(),
+            format!(
+                "GET /cursor HTTP/1.1\r\nHost: {}\r\nAccept: */*\r\n\r\n",
+                state.backend_addr
+            )
+        );
     }
 
     #[cfg(unix)]
