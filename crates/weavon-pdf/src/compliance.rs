@@ -1238,6 +1238,71 @@ mod tests {
         );
     }
 
+    #[test]
+    fn pdf_reader_and_audit_surface_expand_ligatures_and_unicode_equivalents() {
+        let cmap = "begincmap 1 begincodespacerange <00><FF> endcodespacerange \
+            5 beginbfchar\n<41><0047>\n<42><0072>\n<43><0069>\n<44><FB03>\n<45><006E>\n\
+            endbfchar endcmap";
+        let lig_pdf = build_minimal_pdf(
+            &[
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F2 5 0 R >> >> >>",
+                "<< /Length 36 >>\nstream\nBT /F2 12 Tf 72 700 Td (ABCDE) Tj ET\nendstream",
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Differences [65 /G /r /i /x /n] >> /ToUnicode 6 0 R >>",
+                &format!("<< /Length {} >>\nstream\n{cmap}\nendstream", cmap.len()),
+            ],
+            "",
+            true,
+        );
+        let mut ctx = Context::pure();
+        let doc = crate::read_pdf(&lig_pdf, &weavon_core::ReaderOptions::default(), &mut ctx)
+            .expect("read ligature PDF");
+        let ast_text = weavon_core::shared::stringify_blocks(&doc.blocks);
+        assert!(
+            ast_text.contains("Griffin"),
+            "read_pdf must expand U+FB03 ligature to Griffin, got {ast_text:?}"
+        );
+        let surface = extract_pdf_audit_surface(&lig_pdf).unwrap();
+        assert!(
+            surface
+                .page_texts
+                .iter()
+                .any(|(_, t)| t.contains("Griffin")),
+            "audit surface page_texts must expand U+FB03 ligature: {:?}",
+            surface.page_texts
+        );
+
+        let f3_cmap = "begincmap 1 begincodespacerange <00><FF> endcodespacerange \
+            7 beginbfchar\n\
+            <41><004F>\n<42><2019>\n<43><004E>\n<44><00AD>\n<45><2013>\n<46><00DF>\n<47><0065>\n\
+            endbfchar endcmap";
+        let f3_pdf = build_minimal_pdf(
+            &[
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F2 5 0 R >> >> >>",
+                "<< /Length 44 >>\nstream\nBT /F2 12 Tf 72 700 Td (ABCD EFG) Tj ET\nendstream",
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>",
+                &format!(
+                    "<< /Length {} >>\nstream\n{f3_cmap}\nendstream",
+                    f3_cmap.len()
+                ),
+            ],
+            "",
+            true,
+        );
+        let f3_surface = extract_pdf_audit_surface(&f3_pdf).unwrap();
+        assert!(
+            f3_surface
+                .hidden_texts
+                .iter()
+                .any(|t| t.contains("O'N") && t.contains("-sse")),
+            "audit surface hidden_texts must expose normalized Unicode forms: {:?}",
+            f3_surface.hidden_texts
+        );
+    }
+
     fn with_invalid_heading_tag(mut pdf: Vec<u8>, from: &[u8; 6], to: &[u8; 6]) -> Vec<u8> {
         let at = pdf.windows(6).position(|window| window == from).unwrap();
         pdf[at..at + 6].copy_from_slice(to);

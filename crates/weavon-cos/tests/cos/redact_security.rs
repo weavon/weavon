@@ -1,0 +1,385 @@
+use weavon_core::byte_source::SliceSource;
+use weavon_cos::{CosDoc, LeakPlace, RedactOptions, RedactTarget, remaining_text};
+
+use crate::common::{Pdf, no_repair};
+use crate::poppler::pdftotext;
+use crate::redact::{one_page, places, redacted, report, text_target};
+
+fn font_page(glyph_names: &[&str], to_unicode: Option<&[&str]>) -> Vec<u8> {
+    let mut pdf = Pdf::new();
+    let diffs: String = glyph_names.iter().map(|name| format!("/{name}")).collect();
+    let codes: String = (0..glyph_names.len())
+        .map(|i| char::from(b'A' + i as u8))
+        .collect();
+    let to_u_entry = if to_unicode.is_some() {
+        " /ToUnicode 7 0 R"
+    } else {
+        ""
+    };
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+        .object(
+            2,
+            "<</Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792]>>",
+        )
+        .object(
+            3,
+            "<</Type /Page /Parent 2 0 R /Contents 4 0 R /Resources <</Font <</F2 6 0 R>>>>>>",
+        )
+        .stream(
+            4,
+            "",
+            format!("BT /F2 12 Tf 72 700 Td ({codes}) Tj ET").as_bytes(),
+        )
+        .object(
+            6,
+            &format!(
+                "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica \
+                 /Encoding <</Differences [65{diffs}]>>{to_u_entry}>>"
+            ),
+        );
+    if let Some(entries) = to_unicode {
+        let mut cmap = format!(
+            "begincmap 1 begincodespacerange <00><FF> endcodespacerange {} beginbfchar\n",
+            entries.len()
+        );
+        for (i, text) in entries.iter().enumerate() {
+            let hex: String = text
+                .encode_utf16()
+                .map(|unit| format!("{unit:04X}"))
+                .collect();
+            cmap.push_str(&format!("<{:02X}><{hex}>\n", 65 + i));
+        }
+        cmap.push_str("endbfchar endcmap");
+        pdf.stream(7, "", cmap.as_bytes());
+    }
+    pdf.xref_table("/Root 1 0 R");
+    pdf.bytes
+}
+
+fn annot_utf16_page(body: &str) -> Vec<u8> {
+    let hex: String = body
+        .encode_utf16()
+        .map(|unit| format!("{unit:04X}"))
+        .collect();
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+        .object(
+            2,
+            "<</Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792]>>",
+        )
+        .object(
+            3,
+            &format!(
+                "<</Type /Page /Parent 2 0 R /Contents 4 0 R \
+                 /Resources <</Font <</F1 5 0 R>>>> \
+                 /Annots [<</Type /Annot /Subtype /Text /Rect [10 10 50 50] /Contents <FEFF{hex}>>>]>>"
+            ),
+        )
+        .stream(4, "", b"BT /F1 12 Tf 72 700 Td (hi) Tj ET")
+        .object(
+            5,
+            "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding>>",
+        );
+    pdf.xref_table("/Root 1 0 R");
+    pdf.bytes
+}
+
+#[test]
+fn line_end_hyphenated_names_are_detected_and_redacted() {
+    let cases: [(&str, Vec<u8>, &str); 4] = [
+        (
+            "ascii hyphen across T*",
+            one_page(b"BT /F1 12 Tf 14 TL 500 700 Td (the Zanzi-) Tj T* (bar deal) Tj ET"),
+            "Zanzibar",
+        ),
+        (
+            "winansi soft hyphen across T*",
+            one_page(b"BT /F1 12 Tf 14 TL 500 700 Td (the Zanzi\\255) Tj T* (bar deal) Tj ET"),
+            "Zanzibar",
+        ),
+        (
+            "actualtext soft hyphen across separate BT lines",
+            one_page(
+                b"BT /F1 11 Tf 72 661.92 Td (representative Con) Tj ET\n\
+                  BT 538.71 661.92 Td /Span <</ActualText <FEFF00AD>>> BDC /F1 11 Tf (-) Tj EMC ET\n\
+                  BT /F1 11 Tf 72 646.52 Td (stantinopoulos shall receive) Tj ET",
+            ),
+            "Constantinopoulos",
+        ),
+        (
+            "unicode U+2010 hyphen across lines",
+            {
+                let mut pdf = Pdf::new();
+                let cmap = "begincmap 1 begincodespacerange <00><FF> endcodespacerange \
+                    1 beginbfchar\n<2D><2010>\nendbfchar endcmap";
+                pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+                    .object(
+                        2,
+                        "<</Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792]>>",
+                    )
+                    .object(
+                        3,
+                        "<</Type /Page /Parent 2 0 R /Contents 4 0 R \
+                         /Resources <</Font <</F1 5 0 R>>>>>>",
+                    )
+                    .stream(
+                        4,
+                        "",
+                        b"BT /F1 12 Tf 14 TL 500 700 Td (the Zanzi-) Tj T* (bar deal) Tj ET",
+                    )
+                    .object(
+                        5,
+                        "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica \
+                         /Encoding /WinAnsiEncoding /ToUnicode 6 0 R>>",
+                    )
+                    .stream(6, "", cmap.as_bytes());
+                pdf.xref_table("/Root 1 0 R");
+                pdf.bytes
+            },
+            "Zanzibar",
+        ),
+    ];
+
+    for (label, base, term) in cases {
+        let before = report(&base, &[term]);
+        assert!(
+            !before.clean && places(&before).contains(&LeakPlace::PageText { page: 1 }),
+            "{label}: verify-redaction before redaction must fail: {before:?}"
+        );
+
+        let (out, stats) = redacted(&base, &[text_target(term)], &RedactOptions::default());
+        assert!(stats.glyphs >= term.len() as u64, "{label}: {stats:?}");
+        let after = report(&out, &[term]);
+        assert!(
+            after.clean,
+            "{label}: after redaction must be clean: {after:?}"
+        );
+        if let Some(text) = pdftotext(&out) {
+            let joined = text.to_lowercase().replace("-\n", "").replace('\n', "");
+            assert!(
+                !joined.contains(&term.to_lowercase()),
+                "{label}: pdftotext still contains {term}: {text:?}"
+            );
+        }
+    }
+
+    let compound = one_page(b"BT /F1 12 Tf 14 TL 500 700 Td (a well-) Tj T* (known fact) Tj ET");
+    let before = report(&compound, &["well-known"]);
+    assert!(
+        !before.clean,
+        "compound hyphenated term must fail before: {before:?}"
+    );
+    let (out, _) = redacted(
+        &compound,
+        &[text_target("well-known")],
+        &RedactOptions::default(),
+    );
+    assert!(report(&out, &["well-known"]).clean);
+}
+
+#[test]
+fn glyph_name_and_unicode_ligatures_are_detected_and_redacted() {
+    let cases: [(&str, Vec<u8>, &str); 14] = [
+        (
+            "ffi glyph name",
+            font_page(&["G", "r", "i", "ffi", "n"], None),
+            "Griffin",
+        ),
+        (
+            "f_f_i glyph name",
+            font_page(&["G", "r", "i", "f_f_i", "n"], None),
+            "Griffin",
+        ),
+        (
+            "ff glyph name",
+            font_page(&["G", "r", "i", "ff", "i", "n"], None),
+            "Griffin",
+        ),
+        (
+            "fi glyph name",
+            font_page(&["G", "r", "i", "f", "fi", "n"], None),
+            "Griffin",
+        ),
+        (
+            "fl glyph name",
+            font_page(&["W", "a", "f", "fl", "e"], None),
+            "Waffle",
+        ),
+        (
+            "ffl glyph name",
+            font_page(&["W", "a", "ffl", "e"], None),
+            "Waffle",
+        ),
+        ("st glyph name", font_page(&["C", "a", "st"], None), "Cast"),
+        ("ct glyph name", font_page(&["F", "a", "ct"], None), "Fact"),
+        (
+            "ToUnicode U+FB00",
+            font_page(
+                &["W", "a", "x", "l", "e"],
+                Some(&["W", "a", "\u{FB00}", "l", "e"]),
+            ),
+            "Waffle",
+        ),
+        (
+            "ToUnicode U+FB01",
+            font_page(
+                &["G", "r", "i", "f", "x", "n"],
+                Some(&["G", "r", "i", "f", "\u{FB01}", "n"]),
+            ),
+            "Griffin",
+        ),
+        (
+            "ToUnicode U+FB02",
+            font_page(
+                &["W", "a", "f", "x", "e"],
+                Some(&["W", "a", "f", "\u{FB02}", "e"]),
+            ),
+            "Waffle",
+        ),
+        (
+            "ToUnicode U+FB03",
+            font_page(
+                &["G", "r", "i", "x", "n"],
+                Some(&["G", "r", "i", "\u{FB03}", "n"]),
+            ),
+            "Griffin",
+        ),
+        (
+            "ToUnicode U+FB04",
+            font_page(&["W", "a", "x", "e"], Some(&["W", "a", "\u{FB04}", "e"])),
+            "Waffle",
+        ),
+        (
+            "ToUnicode U+FB05 and U+FB06",
+            font_page(&["C", "a", "x"], Some(&["C", "a", "\u{FB06}"])),
+            "Cast",
+        ),
+    ];
+
+    for (label, base, term) in cases {
+        let before = report(&base, &[term]);
+        assert!(
+            !before.clean && places(&before).contains(&LeakPlace::PageText { page: 1 }),
+            "{label}: verify-redaction before must fail: {before:?}"
+        );
+        let (out, stats) = redacted(&base, &[text_target(term)], &RedactOptions::default());
+        assert!(stats.glyphs >= 3, "{label}: {stats:?}");
+        let after = report(&out, &[term]);
+        assert!(after.clean, "{label}: after must be clean: {after:?}");
+        if let Some(text) = pdftotext(&out) {
+            assert!(text.trim().is_empty(), "{label}: leaked {text:?}");
+        }
+    }
+
+    let annot = annot_utf16_page("Gri\u{FB03}n");
+    assert!(!report(&annot, &["Griffin"]).clean);
+    let (out, _) = redacted(&annot, &[text_target("Griffin")], &RedactOptions::default());
+    assert!(report(&out, &["Griffin"]).clean);
+}
+
+#[test]
+fn unicode_equivalent_forms_are_detected_and_redacted() {
+    let cases: [(&str, Vec<u8>, &str); 13] = [
+        (
+            "NFD text vs NFC term",
+            font_page(&["J", "o", "s", "x"], Some(&["J", "o", "s", "e\u{0301}"])),
+            "Jos\u{00E9}",
+        ),
+        (
+            "split-glyph NFD text vs NFC term",
+            font_page(
+                &["J", "o", "s", "x", "y"],
+                Some(&["J", "o", "s", "e", "\u{0301}"]),
+            ),
+            "Jos\u{00E9}",
+        ),
+        (
+            "NFC text vs NFD term",
+            font_page(&["J", "o", "s", "eacute"], None),
+            "Jose\u{0301}",
+        ),
+        (
+            "ZWJ inside word",
+            font_page(&["Z", "a", "x", "n"], Some(&["Z", "a", "\u{200D}", "n"])),
+            "Zan",
+        ),
+        (
+            "ZWNJ inside word",
+            font_page(&["Z", "a", "x", "n"], Some(&["Z", "a", "\u{200C}", "n"])),
+            "Zan",
+        ),
+        (
+            "soft hyphen inside word",
+            font_page(&["Z", "a", "x", "n"], Some(&["Z", "a", "\u{00AD}", "n"])),
+            "Zan",
+        ),
+        (
+            "word joiner inside word",
+            font_page(&["Z", "a", "x", "n"], Some(&["Z", "a", "\u{2060}", "n"])),
+            "Zan",
+        ),
+        (
+            "fullwidth ASCII",
+            font_page(
+                &["x", "y", "z"],
+                Some(&["\u{FF3A}", "\u{FF41}", "\u{FF4E}"]),
+            ),
+            "Zan",
+        ),
+        (
+            "curly apostrophe vs straight",
+            font_page(&["O", "quoteright", "N", "e", "i", "l", "l"], None),
+            "O'Neill",
+        ),
+        (
+            "en dash vs hyphen",
+            font_page(&["A", "endash", "B", "one"], None),
+            "A-B1",
+        ),
+        (
+            "sharp s vs SS case folding",
+            font_page(&["S", "t", "r", "a", "germandbls", "e"], None),
+            "STRASSE",
+        ),
+        ("annot NFD", annot_utf16_page("Jose\u{0301}"), "Jos\u{00E9}"),
+        (
+            "annot soft hyphen and ZWJ",
+            annot_utf16_page("Zan\u{00AD}\u{200D}zibar"),
+            "Zanzibar",
+        ),
+    ];
+
+    for (label, base, term) in cases {
+        let before = report(&base, &[term]);
+        assert!(
+            !before.clean,
+            "{label}: verify-redaction before must fail: {before:?}"
+        );
+        let source = SliceSource(base.as_slice());
+        let doc = CosDoc::open(&source, no_repair()).unwrap();
+        let rest_before = remaining_text(
+            &doc,
+            &[RedactTarget::Text {
+                text: term.to_owned(),
+                ignore_case: true,
+            }],
+        )
+        .unwrap();
+        assert!(
+            rest_before.holds_target,
+            "{label}: remaining_text must report holds_target before redaction"
+        );
+
+        let (out, _) = redacted(&base, &[text_target(term)], &RedactOptions::default());
+        let after = report(&out, &[term]);
+        assert!(
+            after.clean,
+            "{label}: after redaction must be clean: {after:?}"
+        );
+        if !label.starts_with("annot")
+            && let Some(text) = pdftotext(&out)
+        {
+            assert!(text.trim().is_empty(), "{label}: leaked {text:?}");
+        }
+    }
+}
