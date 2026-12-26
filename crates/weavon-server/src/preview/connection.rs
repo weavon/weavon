@@ -1,9 +1,8 @@
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher as _, Hasher as _};
-use std::io::{self, Write as _};
-use std::net::{Shutdown, TcpStream};
+use std::io::{self, Read as _};
+use std::net::TcpStream;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use weavon_archive::media::decode_percent_bytes;
@@ -12,9 +11,10 @@ use crate::http::{Deadline, RequestReader};
 use crate::sse;
 use crate::ws;
 
+use super::client::{Channel, Client, event, frame};
 use super::{
-    Client, MAX_SSE_CLIENTS, MAX_SYNC_BODY_BYTES, MAX_WS_CLIENTS, PreviewFormat, SSE_KEEPALIVE,
-    SseChannel, SseClient, State, WS_IDLE, WS_PING, document_csp, json_error, lock, slides_csp,
+    MAX_SSE_CLIENTS, MAX_SYNC_BODY_BYTES, MAX_WS_CLIENTS, PreviewFormat, SSE_KEEPALIVE, State,
+    WS_IDLE, WS_PING, document_csp, json_error, slides_csp,
 };
 
 #[inline(never)]
@@ -127,10 +127,10 @@ impl State {
                 };
             }
             ("GET", "/events") => {
-                return self.sse_stream(&stream, SseChannel::All, applies_patches);
+                return self.sse_stream(&stream, Channel::All, applies_patches);
             }
             ("GET", "/cursor/events") => {
-                return self.sse_stream(&stream, SseChannel::CursorOnly, false);
+                return self.sse_stream(&stream, Channel::CursorOnly, false);
             }
             ("GET", "/") => {
                 let body = shell(self.config.format, self.version.load(Ordering::Acquire));
@@ -231,58 +231,30 @@ impl State {
     /// Serves one Server-Sent Events subscriber until the client closes or the
     /// server shuts down.
     #[inline(never)]
-    fn sse_stream(&self, stream: &TcpStream, channel: SseChannel, applies_patches: bool) {
-        let Ok(writer) = stream.try_clone() else {
-            return;
+    fn sse_stream(&self, stream: &TcpStream, channel: Channel, applies_patches: bool) {
+        let greeting = || {
+            let mut head = Vec::new();
+            let _ = sse::write_stream_head(&mut head, &[("X-Content-Type-Options", "nosniff")]);
+            head.extend_from_slice(&event("connected", &self.connected_message()));
+            head.into()
         };
-        let _ = writer.set_write_timeout(Some(sse::WRITE_TIMEOUT));
-        let client = Arc::new(SseClient {
-            stream: writer,
-            write: Mutex::new(()),
-            channel,
-            applies_patches,
-        });
-        let id = self.next_client.fetch_add(1, Ordering::Relaxed);
-        {
-            // Hold `client.write` while registering and sending the initial
-            // head + `connected` event so no broadcast can interleave before
-            // the stream header AND no event emitted right after `connected`
-            // can be lost.
-            let _guard = lock(&client.write);
-            {
-                let mut clients = lock(&self.sse_clients);
-                if clients.len() >= MAX_SSE_CLIENTS {
-                    drop(clients);
-                    drop(_guard);
-                    let mut out = stream;
-                    let _ = sse::write_response(&mut out, 503, &[], b"too many SSE subscribers");
-                    return;
-                }
-                clients.push((id, Arc::clone(&client)));
-            }
-            let mut out = &client.stream;
-            let ready = sse::event(Some("connected"), None, &self.connected_message());
-            if sse::write_stream_head(&mut out, &[("X-Content-Type-Options", "nosniff")]).is_err()
-                || out.write_all(ready.as_bytes()).is_err()
-                || out.flush().is_err()
-            {
-                drop(_guard);
-                lock(&self.sse_clients).retain(|(c, _)| *c != id);
-                return;
-            }
-        }
+        self.sse_clients.serve(
+            stream,
+            (channel, applies_patches),
+            MAX_SSE_CLIENTS,
+            greeting,
+            |client| self.read_events_client(stream, client),
+        );
+    }
+
+    fn read_events_client(&self, mut stream: &TcpStream, client: &Client) {
         let mut last_keepalive = Instant::now();
         while !self.stop.load(Ordering::Acquire) {
             let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
-            match stream.peek(&mut [0]) {
+            // The client has nothing to say, so its bytes are dropped.
+            match stream.read(&mut [0; 64]) {
                 Ok(0) => break,
-                Ok(_) => {
-                    // Drain unexpected bytes from SSE client; close on error.
-                    let mut buf = [0u8; 64];
-                    if matches!(io::Read::read(&mut &*stream, &mut buf), Ok(0) | Err(_)) {
-                        break;
-                    }
-                }
+                Ok(_) => {}
                 Err(error)
                     if matches!(
                         error.kind(),
@@ -291,7 +263,7 @@ impl State {
                 {
                     if last_keepalive.elapsed() >= SSE_KEEPALIVE {
                         last_keepalive = Instant::now();
-                        if client.send_raw(b": keepalive\n\n").is_err() {
+                        if !client.send(b": keepalive\n\n".as_slice().into()) {
                             break;
                         }
                     }
@@ -299,57 +271,33 @@ impl State {
                 Err(_) => break,
             }
         }
-        lock(&self.sse_clients).retain(|(c, _)| *c != id);
-        let _ = stream.shutdown(Shutdown::Both);
     }
 
     /// Serves one WebSocket client until it closes, it stays silent for
     /// [`WS_IDLE`], or the server stops.
     #[inline(never)]
     fn websocket(&self, stream: &TcpStream, key: &str, applies_patches: bool) {
-        let Ok(writer) = stream.try_clone() else {
-            return;
-        };
-        let _ = writer.set_write_timeout(Some(sse::WRITE_TIMEOUT));
-        let client = Arc::new(Client {
-            stream: writer,
-            write: Mutex::new(()),
-            applies_patches,
-        });
-        let id = self.next_client.fetch_add(1, Ordering::Relaxed);
-        {
-            let _guard = lock(&client.write);
+        let greeting = || {
+            let mut head = ws::handshake_response(key).into_bytes();
+            if applies_patches
+                && let Some(connected) = frame(ws::TEXT, self.connected_message().as_bytes())
             {
-                let mut clients = lock(&self.clients);
-                if clients.len() >= MAX_WS_CLIENTS {
-                    drop(clients);
-                    drop(_guard);
-                    let mut out = stream;
-                    let _ =
-                        sse::write_response(&mut out, 503, &[], b"too many WebSocket subscribers");
-                    return;
-                }
-                clients.push((id, Arc::clone(&client)));
+                head.extend_from_slice(&connected);
             }
-            let mut out = &client.stream;
-            let is_open = out
-                .write_all(ws::handshake_response(key).as_bytes())
-                .and_then(|()| {
-                    if applies_patches {
-                        ws::write_frame(&mut out, ws::TEXT, self.connected_message().as_bytes())
-                    } else {
-                        Ok(())
-                    }
-                });
-            if is_open.is_err() {
-                drop(_guard);
-                lock(&self.clients).retain(|(c, _)| *c != id);
-                return;
-            }
-        }
+            head.into()
+        };
+        self.clients.serve(
+            stream,
+            (Channel::All, applies_patches),
+            MAX_WS_CLIENTS,
+            greeting,
+            |client| self.read_websocket_client(stream, client),
+        );
+    }
+
+    fn read_websocket_client(&self, mut stream: &TcpStream, client: &Client) {
         let mut messages = ws::MessageReader::default();
         let (mut seen, mut pinged) = (Instant::now(), Instant::now());
-        let mut input = stream;
         while !self.stop.load(Ordering::Acquire) {
             let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
             match stream.peek(&mut [0]) {
@@ -366,7 +314,7 @@ impl State {
                     }
                     if pinged.elapsed() >= WS_PING {
                         pinged = Instant::now();
-                        if client.send(ws::PING, b"").is_err() {
+                        if !frame(ws::PING, b"").is_some_and(|ping| client.send(ping)) {
                             break;
                         }
                     }
@@ -375,37 +323,23 @@ impl State {
                 Err(_) => break,
             }
             let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-            let Ok((opcode, payload)) = messages.read(&mut input, 64 << 10) else {
+            let Ok((opcode, payload)) = messages.read(&mut stream, 64 << 10) else {
                 break;
             };
             seen = Instant::now();
             if opcode == ws::TEXT {
                 if payload.starts_with(br#"{"type":"scroll""#) {
-                    self.broadcast(Some(id), |_| &payload);
-                    if let Ok(text) = std::str::from_utf8(&payload) {
-                        let clean = text.replace(['\r', '\n'], " ");
-                        let event = sse::event(Some("scroll"), None, &clean);
-                        self.broadcast_sse(SseChannel::All, |_| &event);
-                    }
+                    self.relay(Some(client.id), "scroll", Channel::All, &payload);
                 } else if payload.starts_with(br#"{"type":"cursor""#) {
-                    self.broadcast(Some(id), |_| &payload);
-                    if let Ok(text) = std::str::from_utf8(&payload) {
-                        let clean = text.replace(['\r', '\n'], " ");
-                        let event = sse::event(Some("cursor"), None, &clean);
-                        self.broadcast_sse(SseChannel::CursorOnly, |_| &event);
-                    }
+                    self.relay(Some(client.id), "cursor", Channel::CursorOnly, &payload);
                 }
                 continue;
             }
-            let answer = {
-                let _guard = lock(&client.write);
-                ws::answer_control(&mut &client.stream, opcode, &payload)
-            };
-            if !answer.unwrap_or(false) {
+            let mut answer = Vec::new();
+            let is_open = ws::answer_control(&mut answer, opcode, &payload).unwrap_or(false);
+            if !answer.is_empty() && !client.send(answer.into()) || !is_open {
                 break;
             }
         }
-        lock(&self.clients).retain(|(c, _)| *c != id);
-        let _ = stream.shutdown(Shutdown::Both);
     }
 }

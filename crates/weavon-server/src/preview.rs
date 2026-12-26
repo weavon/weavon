@@ -71,8 +71,8 @@
 //! preview shell can inspect `[data-source-line]` elements and drive scroll
 //! synchronization. Only slides get scripts (for reveal.js), in an opaque origin.
 
-use std::io::{self, Write as _};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::io;
+use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -91,12 +91,14 @@ use crate::sse::{self, ServeHandle};
 use crate::ws;
 
 mod annotate;
+mod client;
 mod connection;
 mod incremental;
 mod latex;
 mod page;
 mod typst;
 
+use client::{Channel, Clients, event, frame};
 use incremental::{Change, Converted, Edit};
 use page::{Page, Part, Rendered};
 
@@ -206,44 +208,6 @@ fn slides_csp() -> &'static str {
     )
 }
 
-/// A WebSocket client. The lock keeps the frames of two writers apart.
-struct Client {
-    stream: TcpStream,
-    write: Mutex<()>,
-    applies_patches: bool,
-}
-
-impl Client {
-    fn send(&self, opcode: u8, payload: &[u8]) -> io::Result<()> {
-        let _guard = lock(&self.write);
-        ws::write_frame(&mut &self.stream, opcode, payload)
-    }
-}
-
-/// Filter selecting which SSE events a subscriber receives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SseChannel {
-    All,
-    CursorOnly,
-}
-
-/// An SSE client stream (`/events` or `/cursor/events`).
-struct SseClient {
-    stream: TcpStream,
-    write: Mutex<()>,
-    channel: SseChannel,
-    applies_patches: bool,
-}
-
-impl SseClient {
-    fn send_raw(&self, bytes: &[u8]) -> io::Result<()> {
-        let _guard = lock(&self.write);
-        let mut s = &self.stream;
-        s.write_all(bytes)?;
-        s.flush()
-    }
-}
-
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -257,10 +221,9 @@ struct State {
     page: Mutex<Arc<Page>>,
     show_order: Mutex<ShowOrder>,
     server_id: String,
-    clients: Mutex<Vec<(u64, Arc<Client>)>>,
-    sse_clients: Mutex<Vec<(u64, Arc<SseClient>)>>,
+    clients: Clients,
+    sse_clients: Clients,
     cursor: Mutex<CursorState>,
-    next_client: AtomicU64,
     version: AtomicU64,
     stop: Arc<AtomicBool>,
 }
@@ -291,10 +254,9 @@ pub fn start_preview(config: PreviewConfig) -> io::Result<PreviewHandle> {
         page: Mutex::default(),
         show_order: Mutex::default(),
         server_id: connection::new_server_id(),
-        clients: Mutex::new(Vec::new()),
-        sse_clients: Mutex::new(Vec::new()),
+        clients: Clients::default(),
+        sse_clients: Clients::default(),
         cursor: Mutex::new(CursorState::default()),
-        next_client: AtomicU64::new(0),
         version: AtomicU64::new(0),
         stop: Arc::clone(&stop),
     });
@@ -370,14 +332,8 @@ impl PreviewHandle {
 impl Drop for PreviewHandle {
     fn drop(&mut self) {
         self.state.stop.store(true, Ordering::Release);
-        let clients = std::mem::take(&mut *lock(&self.state.clients));
-        for (_, client) in clients {
-            let _ = client.stream.shutdown(Shutdown::Both);
-        }
-        let sse_clients = std::mem::take(&mut *lock(&self.state.sse_clients));
-        for (_, client) in sse_clients {
-            let _ = client.stream.shutdown(Shutdown::Both);
-        }
+        self.state.clients.close();
+        self.state.sse_clients.close();
         drop(self.serve.take());
         if let Some(watcher) = self.watcher.take() {
             let _ = watcher.join();
@@ -645,58 +601,36 @@ impl State {
             Change::Reload => None,
             Change::Patch(patch) => Some(patch.message(version)),
         };
-        self.broadcast(None, |client| match &patch {
-            Some(patch) if client.applies_patches => patch.as_bytes(),
-            _ => reload.as_bytes(),
+        let reload_frame = frame(ws::TEXT, reload.as_bytes());
+        let patch_frame = patch
+            .as_ref()
+            .and_then(|patch| frame(ws::TEXT, patch.as_bytes()));
+        self.clients.send(|client| {
+            let patch = patch_frame.as_ref().filter(|_| client.applies_patches);
+            patch.or(reload_frame.as_ref()).cloned()
         });
-        let reload = sse::event(Some("reload"), None, &reload);
-        let patch = patch.map(|patch| sse::event(Some("patch"), None, &patch));
-        self.broadcast_sse(SseChannel::All, |client| match &patch {
-            Some(patch) if client.applies_patches => patch,
-            _ => &reload,
+        let reload = event("reload", &reload);
+        let patch = patch.map(|patch| event("patch", &patch));
+        self.sse_clients.send(|client| {
+            (client.channel == Channel::All).then(|| {
+                let patch = patch.as_ref().filter(|_| client.applies_patches);
+                Arc::clone(patch.unwrap_or(&reload))
+            })
         });
     }
 
-    /// Sends a text message to each WebSocket client but `except`, and drops
-    /// the clients that fail. The writes happen outside the lock of the list.
-    fn broadcast<'m>(&self, except: Option<u64>, message: impl Fn(&Client) -> &'m [u8]) {
-        let targets: Vec<(u64, Arc<Client>)> = lock(&self.clients)
-            .iter()
-            .filter(|(id, _)| Some(*id) != except)
-            .map(|(id, client)| (*id, Arc::clone(client)))
-            .collect();
-        let failed: Vec<u64> = targets
-            .into_iter()
-            .filter(|(_, client)| client.send(ws::TEXT, message(client)).is_err())
-            .map(|(id, client)| {
-                let _ = client.stream.shutdown(Shutdown::Both);
-                id
-            })
-            .collect();
-        if !failed.is_empty() {
-            lock(&self.clients).retain(|(id, _)| !failed.contains(id));
-        }
-    }
-
-    /// Broadcasts one SSE event to matching subscribers, dropping closed streams.
-    fn broadcast_sse<'m>(&self, channel: SseChannel, event: impl Fn(&SseClient) -> &'m str) {
-        let targets: Vec<(u64, Arc<SseClient>)> = lock(&self.sse_clients)
-            .iter()
-            .filter(|(_, client)| {
-                channel == SseChannel::CursorOnly || client.channel == SseChannel::All
-            })
-            .map(|(id, client)| (*id, Arc::clone(client)))
-            .collect();
-        let failed: Vec<u64> = targets
-            .into_iter()
-            .filter(|(_, client)| client.send_raw(event(client).as_bytes()).is_err())
-            .map(|(id, client)| {
-                let _ = client.stream.shutdown(Shutdown::Both);
-                id
-            })
-            .collect();
-        if !failed.is_empty() {
-            lock(&self.sse_clients).retain(|(id, _)| !failed.contains(id));
+    /// Sends a position to each client but `sender`. Each event stream gets the
+    /// positions of `Channel::CursorOnly`.
+    fn relay(&self, sender: Option<u64>, name: &str, channel: Channel, json: &[u8]) {
+        let message = frame(ws::TEXT, json);
+        self.clients
+            .send(|client| message.clone().filter(|_| Some(client.id) != sender));
+        if let Ok(json) = std::str::from_utf8(json) {
+            let event = event(name, &json.replace(['\r', '\n'], " "));
+            self.sse_clients.send(|client| {
+                (channel == Channel::CursorOnly || client.channel == Channel::All)
+                    .then(|| Arc::clone(&event))
+            });
         }
     }
 
@@ -819,9 +753,7 @@ impl State {
                 .field_str("file", &file);
         });
         let event_json = payload.into_string();
-        self.broadcast(None, |_| event_json.as_bytes());
-        let event = sse::event(Some("scroll"), None, &event_json);
-        self.broadcast_sse(SseChannel::All, |_| &event);
+        self.relay(None, "scroll", Channel::All, event_json.as_bytes());
 
         let mut reply = JsonWriter::new();
         reply.object(|w| {
@@ -876,9 +808,7 @@ impl State {
                 .field_u64("seq", seq);
         });
         let event_json = payload.into_string();
-        self.broadcast(None, |_| event_json.as_bytes());
-        let event = sse::event(Some("cursor"), None, &event_json);
-        self.broadcast_sse(SseChannel::CursorOnly, |_| &event);
+        self.relay(None, "cursor", Channel::CursorOnly, event_json.as_bytes());
 
         let mut reply = JsonWriter::new();
         reply.object(|w| {
@@ -972,6 +902,7 @@ mod tests {
     use super::connection::shell;
     use super::*;
     use std::io::{BufRead as _, BufReader, Read, Write};
+    use std::net::TcpStream;
 
     #[test]
     fn annotates_headings_with_source_lines() {
@@ -1432,7 +1363,7 @@ mod tests {
         let mut sender = open();
         let mut receiver = open();
         let deadline = Instant::now() + Duration::from_secs(5);
-        while lock(&handle.state.clients).len() < 2 && Instant::now() < deadline {
+        while handle.state.clients.len() < 2 && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(10));
         }
         let mut frames = masked(ws::TEXT, false, br#"{"type":"scroll","#);
