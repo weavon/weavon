@@ -5,10 +5,11 @@ pub fn should_preserve_compound_hyphen(stem: &str, after: &str) -> bool {
     if stem.is_empty() {
         return false;
     }
-    let core = stem.trim_start_matches(|c: char| !c.is_alphabetic());
-    if core.contains(['-', '\u{2010}']) {
+    let word = stem.trim_start_matches(|c: char| !c.is_alphanumeric());
+    if word.contains(['-', '\u{2010}']) {
         return true;
     }
+    let core = word.trim_start_matches(|c: char| !c.is_alphabetic());
     let next_word: String = after
         .chars()
         .take_while(|c| c.is_alphabetic())
