@@ -230,6 +230,9 @@ pub fn bearer_matches(header: Option<&str>, token: &str) -> bool {
 
 /// The largest number of connections that a server handles at one time.
 const MAX_CONNECTIONS: usize = 64;
+/// The connections above [`MAX_CONNECTIONS`] that only a `/healthz` request can
+/// use, so that a monitor gets an answer while slow clients hold the others.
+const HEALTH_CONNECTIONS: usize = 4;
 const DIRECT_DISPATCH_LIMIT: usize = MAX_CONNECTIONS / 2;
 const MAX_PENDING_HEADERS: usize = 256;
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(2);
@@ -295,9 +298,15 @@ fn reject_nonblocking(stream: &mut TcpStream, status: u16) {
     let _ = stream.shutdown(Shutdown::Write);
 }
 
-fn dispatch_sse(stream: TcpStream, active: &Arc<AtomicUsize>, handle: &Handler) {
+/// Runs `handle` for a connection. `head` is the known start of its request.
+fn dispatch_sse(stream: TcpStream, head: &[u8], active: &Arc<AtomicUsize>, handle: &Handler) {
     let mut stream = stream;
-    if !crate::try_increment_below(active, MAX_CONNECTIONS) {
+    let reserve = if crate::server::is_healthz_probe(head) {
+        HEALTH_CONNECTIONS
+    } else {
+        0
+    };
+    if !crate::try_increment_below(active, MAX_CONNECTIONS + reserve) {
         reject_nonblocking(&mut stream, 503);
         return;
     }
@@ -400,14 +409,16 @@ pub(crate) fn serve(
                         Ok((mut stream, _)) => {
                             made_progress = true;
                             if active.load(Ordering::Acquire) < DIRECT_DISPATCH_LIMIT {
-                                dispatch_sse(stream, &active, &handle);
+                                dispatch_sse(stream, &[], &active, &handle);
                                 continue;
                             }
                             if stream.set_nonblocking(true).is_err() {
                                 continue;
                             }
                             match peek_headers(&stream, &mut peek_buf) {
-                                HeaderPeek::Complete(_) => dispatch_sse(stream, &active, &handle),
+                                HeaderPeek::Complete(length) => {
+                                    dispatch_sse(stream, &peek_buf[..length], &active, &handle)
+                                }
                                 HeaderPeek::Malformed => reject_nonblocking(&mut stream, 400),
                                 HeaderPeek::Oversized => reject_nonblocking(&mut stream, 431),
                                 HeaderPeek::Waiting => queue_pending(&mut pending, stream),
@@ -427,9 +438,9 @@ pub(crate) fn serve(
                             break;
                         };
                         match peek_headers(&stream, &mut peek_buf) {
-                            HeaderPeek::Complete(_) => {
+                            HeaderPeek::Complete(length) => {
                                 made_progress = true;
-                                dispatch_sse(stream, &active, &handle);
+                                dispatch_sse(stream, &peek_buf[..length], &active, &handle);
                             }
                             HeaderPeek::Malformed => {
                                 made_progress = true;

@@ -561,12 +561,12 @@ fn mcp_http_answers_a_health_probe() {
     let (status, head, _) = probe("POST", "/healthz", &own);
     assert_eq!(status, 405, "{head}");
     assert!(head.contains("Allow: GET, HEAD"), "{head}");
-    for headers in [
-        "Host: evil.example\r\n".to_owned(),
-        String::new(),
-        format!("{own}Origin: http://evil.example\r\n"),
+    for (headers, want) in [
+        ("Host: evil.example\r\n".to_owned(), 403),
+        (format!("{own}Origin: http://evil.example\r\n"), 403),
+        (String::new(), 400),
     ] {
-        assert_eq!(probe("GET", "/healthz", &headers).0, 403, "{headers:?}");
+        assert_eq!(probe("GET", "/healthz", &headers).0, want, "{headers:?}");
     }
     for path in ["/healthz/x", "/health", "/"] {
         assert_eq!(probe("GET", path, &own).0, 404, "{path}");

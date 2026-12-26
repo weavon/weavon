@@ -654,7 +654,7 @@ struct PendingConnection {
 
 const HEALTHZ_PROBE_TIMEOUT: Duration = Duration::from_millis(250);
 
-fn is_healthz_probe(prefix: &[u8]) -> bool {
+pub(crate) fn is_healthz_probe(prefix: &[u8]) -> bool {
     let Some(rest) = prefix
         .strip_prefix(b"GET ")
         .or_else(|| prefix.strip_prefix(b"HEAD "))

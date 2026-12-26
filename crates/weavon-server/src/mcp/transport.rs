@@ -10,6 +10,7 @@ use weavon::Host as _;
 
 use super::{MAX_SESSIONS, McpServer, ProtocolVersion, Response, SESSION_IDLE, too_large};
 use crate::http::{Deadline, ReadError, Request, RequestReader};
+use crate::metrics;
 use crate::rpc::{self, FrameReader, Framing};
 use crate::sse::{self, ServeHandle};
 
@@ -192,11 +193,22 @@ fn serve_http(state: &HttpState, stream: &TcpStream) {
             return;
         }
     };
-    if request.target.split('?').next() != Some("/mcp") {
+    let is_health = metrics::is_health(&request);
+    if !is_health && request.target.split('?').next() != Some("/mcp") {
         return reply(404, &[], b"");
     }
     if !sse::local_request(request.header("host"), request.headers("origin")) {
         return reply(403, &[], b"forbidden origin");
+    }
+    // A monitor has no bearer token, and the answer names no session.
+    if is_health {
+        let answer = metrics::health(&request, || true);
+        let mut bytes = answer.head().into_bytes();
+        if request.method != "HEAD" {
+            bytes.extend_from_slice(&answer.body);
+        }
+        let _ = out.write_all(&bytes);
+        return;
     }
     if let Some(token) = &state.server.config.token
         && !sse::bearer_matches(request.header("authorization"), token)
