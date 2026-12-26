@@ -224,24 +224,6 @@
     },
     {
       "path": "README.md",
-      "text": "- **15 units print GHC stack traces on OS file errors.** When a file path is",
-      "class": "not-a-fact",
-      "reason": "deliberate conformance difference category breakdown"
-    },
-    {
-      "path": "README.md",
-      "text": "- **4 units crash Pandoc's `mdoc` reader.** On four `mdoc` synopsis inputs,",
-      "class": "not-a-fact",
-      "reason": "deliberate conformance difference category breakdown"
-    },
-    {
-      "path": "README.md",
-      "text": "- **6 units crash Pandoc on extreme JSON numbers.** On three negative-exponent",
-      "class": "not-a-fact",
-      "reason": "deliberate conformance difference category breakdown"
-    },
-    {
-      "path": "README.md",
       "text": "If you compare output with Pandoc 3.10 or older, add",
       "class": "not-a-fact",
       "reason": "historical Pandoc 3.10 legacy math flag example"
@@ -278,7 +260,7 @@
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "text": "| Original Rust syntax definitions (132 languages, covering 194 of 194 Pandoc 3.14 languages alongside the 62 permissive KDE language definitions plus Alerts) | Weavon contributors. Public language references and black-box Pandoc output. No KDE or skylighting XML file is a source. | MIT OR Apache-2.0 | `crates/weavon-highlight/clean_defs/` | Not applicable. See [ADR 25](docs/ADR.md#adr-25-original-rust-highlighting-definitions). |",
+      "text": "| Original Rust syntax definitions (132 languages, which cover all 195 Pandoc 3.15 languages together with the 62 permissive KDE language definitions and Alerts) | Weavon contributors. Public language references and black-box Pandoc output. No KDE or skylighting XML file is a source. | MIT OR Apache-2.0 | `crates/weavon-highlight/clean_defs/` | Not applicable. See [ADR 25](docs/ADR.md#adr-25-original-rust-highlighting-definitions). |",
       "class": "record",
       "reason": "third-party licence attribution or upstream provenance record"
     },
@@ -302,9 +284,9 @@
     },
     {
       "path": "bindings/node/README.md",
-      "text": "`sniffFormat` returns `null` when no file signature matches, including plain text and Markdown, and `convert` defaults to `markdown` in that case. `compat: \"pandoc-<!-- fact:pandoc_version_num -->3.14<!-- /fact -->\"` gives output that is byte-identical to <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. `\"pandoc-3.13\"` is an alias of `\"pandoc-<!-- fact:pandoc_version_num -->3.14<!-- /fact -->\"`, so older code keeps working.",
+      "text": "`sniffFormat` returns `null` when no file signature matches, including plain text and Markdown, and `convert` defaults to `markdown` in that case. `compat: \"pandoc-<!-- fact:pandoc_version_num -->3.15<!-- /fact -->\"` gives output that is byte-identical to <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. `\"pandoc-3.13\"` is an alias of `\"pandoc-<!-- fact:pandoc_version_num -->3.15<!-- /fact -->\"`, so older code keeps working.",
       "class": "not-a-fact",
-      "reason": "non-fact quantity (pandoc-3.13) on line whose Pandoc 3.14 span is bound or structurally checked"
+      "reason": "non-fact quantity (pandoc-3.13) on line whose Pandoc 3.15 span is bound or structurally checked"
     },
     {
       "path": "bindings/node/core.d.ts",
@@ -386,7 +368,7 @@
     },
     {
       "path": "bindings/python/pyproject.toml",
-      "text": "description = \"Pandoc 3.14 compatible document converter in Rust for Python. Convert 129 formats, diff Word DOCX files, export PDF without TeX, chunk for RAG, and run typed AST filters in process.\"",
+      "text": "description = \"Pandoc 3.15 compatible document converter in Rust for Python. Convert 129 formats, diff Word DOCX files, export PDF without TeX, chunk for RAG, and run typed AST filters in process.\"",
       "class": "not-a-fact",
       "reason": "binding or editor plugin API example, limit, or dependency version"
     },
@@ -716,7 +698,7 @@
     },
     {
       "path": "crates/weavon-ast/src/lib.rs",
-      "text": "//! package `pandoc-types` at API version 1.24, which <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses. The JSON form of",
+      "text": "//! package `pandoc-types` at API version 1.24, which <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses. The JSON form of",
       "class": "not-a-fact",
       "reason": "Pandoc JSON AST API protocol version (1.22/1.24), not Weavon or Pandoc CLI version"
     },
@@ -1052,9 +1034,9 @@
     },
     {
       "path": "crates/weavon-cli/src/lua.rs",
-      "text": "/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for `--request-header` with `A:1 B:2 A:3 user-agent:x`:",
+      "text": "/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for `--request-header` with `A:1 B:2 A:3 user-agent:x`:",
       "class": "not-a-fact",
-      "reason": "non-fact quantity (1 B) on line whose Pandoc 3.14 span is bound or structurally checked"
+      "reason": "non-fact quantity (1 B) on line whose Pandoc 3.15 span is bound or structurally checked"
     },
     {
       "path": "crates/weavon-cli/src/subcommands/assets.rs",
@@ -1106,7 +1088,7 @@
     },
     {
       "path": "crates/weavon-cli/tests/cli_ergonomics_regressions.rs",
-      "text": "// 7. Doctor reports 194 highlighting languages (excluding internal helper).",
+      "text": "// 7. Doctor reports 195 highlighting languages (excluding internal helper).",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
@@ -1190,7 +1172,7 @@
     },
     {
       "path": "crates/weavon-core/src/compat.rs",
-      "text": "/// Returns the mode for a `--compat` value: `pandoc-<!-- fact:pandoc_version_num -->3.14<!-- /fact -->`, `pandoc-3.14`",
+      "text": "/// Returns the mode for a `--compat` value: `pandoc-<!-- fact:pandoc_version_num -->3.15<!-- /fact -->`, `pandoc-3.14`",
       "class": "not-a-fact",
       "reason": "names of accepted `--compat` values, not a present fact"
     },
@@ -1628,9 +1610,9 @@
     },
     {
       "path": "crates/weavon-harness/src/tests.rs",
-      "text": "// did not) and be relabeled `pandoc <!-- fact:pandoc_version_num -->3.14<!-- /fact -->`, while untouched `s/f` MUST keep `pandoc 3.13`.",
+      "text": "// did not) and be relabeled `pandoc <!-- fact:pandoc_version_num -->3.15<!-- /fact -->`, while untouched `s/f` MUST keep `pandoc 3.13`.",
       "class": "not-a-fact",
-      "reason": "non-fact quantity (pandoc 3.13) on line whose Pandoc 3.14 span is bound or structurally checked"
+      "reason": "non-fact quantity (pandoc 3.13) on line whose Pandoc 3.15 span is bound or structurally checked"
     },
     {
       "path": "crates/weavon-highlight-core/src/syntax.rs",
@@ -3638,12 +3620,6 @@
     },
     {
       "path": "docs/CORPUS.md",
-      "text": "These two documents test error handling for missing resources. They do not",
-      "class": "not-a-fact",
-      "reason": "descriptive prose or specification count (two documents test), not a tracked single-source fact"
-    },
-    {
-      "path": "docs/CORPUS.md",
       "text": "and 64 MB of standard error output for one run.",
       "class": "not-a-fact",
       "reason": "documentation example, parser/resource limit, or specification note"
@@ -4076,375 +4052,381 @@
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "| `command` | 1884 | 1884 | 1881 | 0 |",
+      "text": "| `command` | 2048 | 2048 | 2011 | 0 |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
+    },
+    {
+      "path": "docs/PANDOC_TESTSUITE.md",
+      "text": "| `hs/Data` | 18 | not studied |",
+      "class": "record",
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/ImageSize` | 62 | the tests call internal Haskell functions |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "| `hs/MediaBag` | 4 | the tests call internal Haskell functions |",
+      "text": "| `hs/MediaBag` | 5 | the tests call internal Haskell functions |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/Creole` | 51 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/DokuWiki` | 75 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/EPUB` | 6 | the tests inspect the media bag of the reader, which the command line does not show |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/HTML` | 30 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/JATS` | 14 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/Jira` | 37 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "| `hs/Readers/LaTeX` | 90 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
+      "text": "| `hs/Readers/LaTeX` | 91 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "| `hs/Readers/Man` | 30 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
+      "text": "| `hs/Readers/Man` | 66 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/Markdown` | 112 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/Mdoc` | 103 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/Muse` | 240 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/Org/Block/CodeBlock` | 16 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/Org/Block/Figure` | 7 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/Org/Block/Header` | 27 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/Org/Block/List` | 34 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/Org/Block/Table` | 17 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/Org/Block` | 25 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/Org/Directive` | 42 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/Org/Inline/Citation` | 12 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/Org/Inline/Note` | 7 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/Org/Inline/Smart` | 8 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/Org/Inline` | 75 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/Org/Meta` | 38 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/Pod` | 37 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/RST` | 40 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Readers/Txt2Tags` | 58 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Shared` | 15 | the tests call internal Haskell functions |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Writers/AnnotatedTable` | 7 | QuickCheck properties of an internal Haskell module |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Writers/AsciiDoc` | 12 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "| `hs/Writers/BBCode` | 75 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
+      "text": "| `hs/Writers/BBCode` | 76 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Writers/ConTeXt` | 8 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Writers/DocBook` | 26 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Writers/Docx` | 48 | the tests compare the XML parts of the output archive with a Haskell normalization |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Writers/FB2` | 3 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Writers/HTML` | 17 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Writers/JATS` | 21 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Writers/Jira` | 22 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Writers/LaTeX` | 30 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Writers/Markdown` | 26 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Writers/Markua` | 4 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Writers/Ms` | 2 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Writers/Muse` | 155 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Writers/Native` | 2 | QuickCheck properties on random Haskell values |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Writers/ODT` | 1 | the test calls the FODT writer in Haskell and checks the image references in the XML output |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Writers/Org` | 8 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Writers/Plain` | 1 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "| `hs/Writers/Powerpoint` | 90 | the tests compare the XML parts of the output archive with a Haskell normalization |",
+      "text": "| `hs/Writers/Powerpoint` | 92 | the tests compare the XML parts of the output archive with a Haskell normalization |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Writers/RST` | 21 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Writers/TEI` | 5 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/Writers/Txt2Tags` | 34 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `hs/XML` | 1 | the tests call internal Haskell functions |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `old` | 174 | 174 | 174 | 0 |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "| `readers/docx` | 105 | 105 | 105 | 0 |",
+      "text": "| `readers/docx` | 108 | 108 | 108 | 0 |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `readers/docx` | 8 | media bag and warning-list tests inspect reader state that the command line does not show |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
       "text": "| `readers/fb2` | 6 | 6 | 6 | 0 |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "| `readers/odt` | 44 | 44 | 44 | 0 |",
+      "text": "| `readers/odt` | 45 | 45 | 45 | 0 |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "| `readers/pptx` | 1 | 1 | 1 | 0 |",
+      "text": "| `readers/pptx` | 12 | 12 | 12 | 0 |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "| `readers/rtf` | 16 | 16 | 16 | 0 |",
+      "text": "| `readers/rtf` | 17 | 17 | 17 | 0 |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "| `readers/xlsx` | 1 | 1 | 1 | 0 |",
+      "text": "| `readers/xlsx` | 9 | 9 | 9 | 0 |",
       "class": "record",
-      "reason": "upstream Pandoc 3.14 Haskell-only test group count in Pandoc testsuite breakdown"
+      "reason": "upstream Pandoc 3.15 Haskell-only test group count in Pandoc testsuite breakdown"
     },
     {
       "path": "docs/PRIOR_ART.md",
@@ -4496,7 +4478,7 @@
     },
     {
       "path": "docs/PRIOR_ART.md",
-      "text": "| Original Rust syntax definitions (132 Rust definitions, covering all 194 <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> highlight languages alongside the 62 KDE language definitions and shared Alerts helper) | Public language references and black-box Pandoc output | MIT OR Apache-2.0 | Rules in a Rust definition language. No KDE or skylighting XML file was read. | [`crates/weavon-highlight/clean_defs/`](../crates/weavon-highlight/clean_defs/) | ADR 25 |",
+      "text": "| Original Rust syntax definitions (132 Rust definitions, which cover all 195 <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> highlight languages together with the 62 KDE language definitions and Alerts) | Public language references and black-box Pandoc output | MIT OR Apache-2.0 | Rules in a Rust definition language. No KDE or skylighting XML file was read. | [`crates/weavon-highlight/clean_defs/`](../crates/weavon-highlight/clean_defs/) | ADR 25 |",
       "class": "record",
       "reason": "third-party licence attribution or upstream provenance record"
     },
@@ -5473,12 +5455,6 @@
       "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
     },
     {
-      "path": "crates/weavon-lua/src/repl.rs",
-      "text": "/// The banner of `pandoc lua -v` and `pandoc lua -i` (Pandoc 3.15).",
-      "class": "record",
-      "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
-    },
-    {
       "path": "crates/weavon-lua/tools/gen_encodings.py",
       "text": "codec tables (verified against the Pandoc 3.14 black-box oracle).",
       "class": "record",
@@ -5543,12 +5519,6 @@
       "text": "In native mode with `--sandbox` (`weavon --sandbox`), Lua filters and custom scripts run in `Mode::Sandboxed` with bounded work steps (500 million), combined Lua and host memory (256 MiB), and a 30-second deadline. Scripts receive no host paths, no host environment variables (`os.getenv` returns `nil`), no `pandoc.system` host functions, no `debug` library, no `os.execute` or `io.popen`, and a fixed epoch clock (`os.time() == 0`). `PANDOC_WRITER_OPTIONS.variables.curdir` and `PANDOC_STATE.user_data_dir` are omitted, `PANDOC_STATE.resource_path` is `{ \".\" }`, and `PANDOC_SCRIPT_FILE`, error source names, `PANDOC_STATE.input_files`, `PANDOC_STATE.output_file`, `sourcefile`, `outputfile`, and `reference_doc` expose only file basenames. `io.open` can read only regular files explicitly passed as document inputs by their basename. Compatibility mode (`pandoc --sandbox`) matches Pandoc 3.14, which runs Lua filters outside the sandbox.",
       "class": "record",
       "reason": "test or example that names the Pandoc 3.14 oracle through a versioned compat value"
-    },
-    {
-      "path": "docs/PANDOC_TESTSUITE.md",
-      "text": "The oracle fails 14 tests of that tree, so in these tests the tree differs",
-      "class": "not-a-fact",
-      "reason": "code comment, test fixture, or tool constant (14 tests)"
     },
     {
       "path": "tools/changelog/join.py",
@@ -5716,37 +5686,37 @@
       "path": "scripts/test_gate.py",
       "text": "any_wheel = root / \"dist/weavon-0.3.0-py3-none-any.whl\"",
       "class": "record",
-      "reason": "test or example that names the Pandoc 3.14 oracle through a versioned compat value"
+      "reason": "name of a fixture wheel file or of a member of it"
     },
     {
       "path": "scripts/test_gate.py",
       "text": "with zipfile.ZipFile(root / \"dist/weavon-0.3.0-py3-none-win_amd64.whl\", \"w\") as archive:",
       "class": "record",
-      "reason": "test or example that names the Pandoc 3.14 oracle through a versioned compat value"
+      "reason": "name of a fixture wheel file or of a member of it"
     },
     {
       "path": "scripts/test_gate.py",
       "text": "for name in (\"weavon/weavon_c.dll\", \"weavon-0.3.0.dist-info/licenses/LICENSE-MIT\",",
       "class": "record",
-      "reason": "test or example that names the Pandoc 3.14 oracle through a versioned compat value"
+      "reason": "name of a fixture wheel file or of a member of it"
     },
     {
       "path": "scripts/test_gate.py",
       "text": "\"weavon-0.3.0.dist-info/licenses/LICENSE-APACHE\",",
       "class": "record",
-      "reason": "test or example that names the Pandoc 3.14 oracle through a versioned compat value"
+      "reason": "name of a fixture wheel file or of a member of it"
     },
     {
       "path": "scripts/test_gate.py",
       "text": "\"weavon-0.3.0.dist-info/licenses/THIRD_PARTY_NOTICES.md\"):",
       "class": "record",
-      "reason": "test or example that names the Pandoc 3.14 oracle through a versioned compat value"
+      "reason": "name of a fixture wheel file or of a member of it"
     },
     {
       "path": "scripts/test_gate.py",
       "text": "(root / f\"dist/weavon-0.3.0-py3-none-{tag}.whl\").write_bytes(b\"\")",
       "class": "record",
-      "reason": "test or example that names the Pandoc 3.14 oracle through a versioned compat value"
+      "reason": "name of a fixture wheel file or of a member of it"
     },
     {
       "path": "scripts/workflow_audit.py",
@@ -5810,7 +5780,7 @@
     },
     {
       "path": "crates/weavon-html-reader/src/lib.rs",
-      "text": "// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compat mode: 100% untouched Pandoc output even when native_features is set.",
+      "text": "// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compat mode: 100% untouched Pandoc output even when native_features is set.",
       "class": "not-a-fact",
       "reason": "code comment, test fixture, or tool constant (100%)"
     },
@@ -6206,13 +6176,13 @@
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "text": "| Default templates and partials (62 files from `data/templates`; `COPYRIGHT` gives the BSD-3-Clause option; copyright notice in `crates/weavon-data/data/templates/LICENSE`) | Pandoc 3.14 `data/templates` (each file is equal to `pandoc --print-default-data-file templates/NAME`) | BSD-3-Clause | `crates/weavon-data/data/templates` | [`third_party/licences/pandoc-templates.txt`](third_party/licences/pandoc-templates.txt) |",
+      "text": "| Default templates and partials (62 files from `data/templates`; `COPYRIGHT` gives the BSD-3-Clause option; copyright notice in `crates/weavon-data/data/templates/LICENSE`) | Pandoc 3.15 `data/templates` (each file is equal to `pandoc --print-default-data-file templates/NAME`) | BSD-3-Clause | `crates/weavon-data/data/templates` | [`third_party/licences/pandoc-templates.txt`](third_party/licences/pandoc-templates.txt) |",
       "class": "record",
       "reason": "the Pandoc version that the oracle proof of the data covers; it stays fixed when the oracle changes"
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "text": "| dzslides template (JavaScript and CSS of Paul Rouget) | Pandoc 3.14 `data/dzslides/template.html` (equal to `pandoc --print-default-data-file dzslides/template.html`); https://github.com/paulrouget/dzslides | WTFPL | `crates/weavon-data/data/dzslides` | [`third_party/licences/dzslides.txt`](third_party/licences/dzslides.txt) |",
+      "text": "| dzslides template (JavaScript and CSS of Paul Rouget) | Pandoc 3.15 `data/dzslides/template.html` (equal to `pandoc --print-default-data-file dzslides/template.html`); https://github.com/paulrouget/dzslides | WTFPL | `crates/weavon-data/data/dzslides` | [`third_party/licences/dzslides.txt`](third_party/licences/dzslides.txt) |",
       "class": "record",
       "reason": "the Pandoc version that the oracle proof of the data covers; it stays fixed when the oracle changes"
     },
@@ -6245,24 +6215,6 @@
       "text": "equal to the file data/dzslides/template.html of Pandoc 3.15.",
       "class": "record",
       "reason": "the Pandoc version that the oracle proof of the data covers; it stays fixed when the oracle changes"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "| Default templates | Pandoc 3.14 `data/templates` | BSD-3-Clause (option of the dual licence in `COPYRIGHT`) | \"Copyright (c) 2014--2024, John MacFarlane\" and the BSD-3-Clause text |",
-      "class": "record",
-      "reason": "the Pandoc version that the oracle proof of the data covers; it stays fixed when the oracle changes"
-    },
-    {
-      "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "| dzslides template | Pandoc 3.14 `data/dzslides/template.html`, from Paul Rouget's dzslides | WTFPL | Credit to Paul Rouget |",
-      "class": "record",
-      "reason": "the Pandoc version that the oracle proof of the data covers; it stays fixed when the oracle changes"
-    },
-    {
-      "path": "docs/CORPUS.md",
-      "text": "Pandoc 3.14 rejects 15 documents. They stay in the corpus, because Weavon",
-      "class": "record",
-      "reason": "result of the Pandoc 3.14 oracle on each corpus document, recorded in the branch notes"
     },
     {
       "path": "tools/corpus/test_corpus.py",
@@ -6404,99 +6356,99 @@
     },
     {
       "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "`crates/weavon-data/data/templates/` (106 442 bytes) are byte-identical to",
+      "text": "`crates/weavon-data/data/templates/` (106 617 bytes) are byte-identical to",
       "class": "not-a-fact",
-      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+      "reason": "size or count from the Pandoc 3.15 black-box data-file audit"
     },
     {
       "path": "docs/DATA_FILES_LICENCES.md",
       "text": "the 62 files. The other 8 formats (`csljson`, `fb2`, `ipynb`, `json`,",
       "class": "not-a-fact",
-      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+      "reason": "size or count from the Pandoc 3.15 black-box data-file audit"
     },
     {
       "path": "docs/DATA_FILES_LICENCES.md",
       "text": "- `--bash-completion` prints a script of 12 569 bytes.",
       "class": "not-a-fact",
-      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+      "reason": "size or count from the Pandoc 3.15 black-box data-file audit"
     },
     {
       "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "| Syntax definitions (KDE XML), <!-- fact:highlight_languages -->194<!-- /fact --> languages in `--list-highlight-languages` | `skylighting-core` 0.15 series, directory `xml/` | Code BSD-3-Clause. Each XML file has its own `license=` attribute. | `skylighting-core/LICENSE`, `skylighting-core.cabal` (`license: BSD3`), the `license=` attribute in each XML file | **Yes for 63 of 195 files.** 98 files are copyleft, and 34 files have no licence grant. | The full licence text and the copyright notices of each file, in `third_party/licences/syntax-definitions.txt` and `crates/weavon-highlight/NOTICE.md` |",
+      "text": "| Syntax definitions (KDE XML), <!-- fact:highlight_languages -->195<!-- /fact --> languages in `--list-highlight-languages` | `skylighting-core` 0.15 series, directory `xml/` | Code BSD-3-Clause. Each XML file has its own `license=` attribute. | `skylighting-core/LICENSE`, `skylighting-core.cabal` (`license: BSD3`), the `license=` attribute in each XML file | **Yes for 63 of 195 files.** 98 files are copyleft, and 34 files have no licence grant. | The full licence text and the copyright notices of each file, in `third_party/licences/syntax-definitions.txt` and `crates/weavon-highlight/NOTICE.md` |",
       "class": "not-a-fact",
-      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+      "reason": "size or count from the Pandoc 3.15 black-box data-file audit"
     },
     {
       "path": "docs/DATA_FILES_LICENCES.md",
       "text": "| TeX math to MathML, OMML, and other formats | `texmath` 0.13 series | GPL-2 | `texmath/LICENSE` at <https://github.com/jgm/texmath> | **No**. It is not a data file, but the gap is the same. | Not applicable |",
       "class": "not-a-fact",
-      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+      "reason": "size or count from the Pandoc 3.15 black-box data-file audit"
     },
     {
       "path": "docs/DATA_FILES_LICENCES.md",
       "text": "`9a414fca3ac94dee81fb76e0ef4f88c9e6037618`, which is version 0.15. The",
       "class": "not-a-fact",
-      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+      "reason": "size or count from the Pandoc 3.15 black-box data-file audit"
     },
     {
       "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "| `templates/*` (all `default.*`, `styles.html`, `styles.citations.html`, the LaTeX parts, `affiliations.jats`, `article.jats_publishing`, `template.typst`) | 62 | 106 442 | GPL-2.0-or-later or BSD-3-Clause | `COPYRIGHT`, templates paragraph | **Yes**, under BSD-3-Clause | \"Copyright (c) 2014--2024, John MacFarlane\" and the BSD-3-Clause text, in `THIRD_PARTY_NOTICES.md` and `crates/weavon-data/data/templates/LICENSE`. Do not use the name of the author to promote Weavon. |",
+      "text": "| `templates/*` (all `default.*`, `styles.html`, `styles.citations.html`, the LaTeX parts, `affiliations.jats`, `article.jats_publishing`, `template.typst`) | 62 | 106 617 | GPL-2.0-or-later or BSD-3-Clause | `COPYRIGHT`, templates paragraph | **Yes**, under BSD-3-Clause | \"Copyright (c) 2014--2024, John MacFarlane\" and the BSD-3-Clause text, in `THIRD_PARTY_NOTICES.md` and `crates/weavon-data/data/templates/LICENSE`. Do not use the name of the author to promote Weavon. |",
       "class": "not-a-fact",
-      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+      "reason": "size or count from the Pandoc 3.15 black-box data-file audit"
     },
     {
       "path": "docs/DATA_FILES_LICENCES.md",
       "text": "| `dzslides/template.html` | 1 | 18 800 | WTFPL (JavaScript and CSS of Paul Rouget) | `COPYRIGHT`, dzslides paragraph | **Yes** | Credit to Paul Rouget in `THIRD_PARTY_NOTICES.md`. The rest of the file is a sample page, recorded as part of the same WTFPL file. |",
       "class": "not-a-fact",
-      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+      "reason": "size or count from the Pandoc 3.15 black-box data-file audit"
     },
     {
       "path": "docs/DATA_FILES_LICENCES.md",
       "text": "| `reference.docx` (from `data/docx/*`) | 16 | 10 953 | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No** | Not applicable |",
       "class": "not-a-fact",
-      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+      "reason": "size or count from the Pandoc 3.15 black-box data-file audit"
     },
     {
       "path": "docs/DATA_FILES_LICENCES.md",
       "text": "| `reference.odt` (from `data/odt/*`) | 6 | 8 098 | GPL-2.0-or-later | Same | **No** | Not applicable |",
       "class": "not-a-fact",
-      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+      "reason": "size or count from the Pandoc 3.15 black-box data-file audit"
     },
     {
       "path": "docs/DATA_FILES_LICENCES.md",
       "text": "| `reference.pptx` (from `data/pptx/*`) | 49 | 35 352 | GPL-2.0-or-later | Same | **No** | Not applicable |",
       "class": "not-a-fact",
-      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+      "reason": "size or count from the Pandoc 3.15 black-box data-file audit"
     },
     {
       "path": "docs/DATA_FILES_LICENCES.md",
       "text": "| `creole.lua` (sample custom reader) | 1 | 5 395 | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No** | Not applicable |",
       "class": "not-a-fact",
-      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+      "reason": "size or count from the Pandoc 3.15 black-box data-file audit"
     },
     {
       "path": "docs/DATA_FILES_LICENCES.md",
       "text": "| `init.lua` (comment lines only) | 1 | 182 | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No**. The file has no code, but the text is still Pandoc text. | Not applicable |",
       "class": "not-a-fact",
-      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+      "reason": "size or count from the Pandoc 3.15 black-box data-file audit"
     },
     {
       "path": "docs/DATA_FILES_LICENCES.md",
       "text": "| `abbreviations` (80 English abbreviations) | 1 | 385 | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No** | Not applicable |",
       "class": "not-a-fact",
-      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+      "reason": "size or count from the Pandoc 3.15 black-box data-file audit"
     },
     {
       "path": "docs/DATA_FILES_LICENCES.md",
       "text": "| `docbook-entities.txt` (2 237 lines of entity name and code point) | 1 | 28 876 | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No** | Not applicable |",
       "class": "not-a-fact",
-      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+      "reason": "size or count from the Pandoc 3.15 black-box data-file audit"
     },
     {
       "path": "docs/DATA_FILES_LICENCES.md",
-      "text": "| `default.csl` (Chicago author-date) | 1 | 152 596 | CC BY-SA 3.0 | The `<rights>` element of the file | **No** | Not applicable |",
+      "text": "| `default.csl` (Chicago author-date) | 1 | 167 761 | CC BY-SA 3.0 | The `<rights>` element of the file | **No** | Not applicable |",
       "class": "not-a-fact",
-      "reason": "size or count from the Pandoc 3.14 black-box data-file audit"
+      "reason": "size or count from the Pandoc 3.15 black-box data-file audit"
     },
     {
       "path": "crates/weavon-data/NOTICE.md",
@@ -6577,6 +6529,24 @@
       "reason": "The comment gives an example of a page number form."
     },
     {
+      "path": "README.md",
+      "text": "- **4 units crash Pandoc on extreme JSON numbers.** On two JSON number cases",
+      "class": "not-a-fact",
+      "reason": "deliberate conformance difference category breakdown"
+    },
+    {
+      "path": "bindings/node/tests/test_node.mjs",
+      "text": "assert.equal(weavon.convert({ input: \"*x*\", to: \"html\", compat: \"pandoc-3.14\" }).trim(), \"<p><em>x</em></p>\");",
+      "class": "not-a-fact",
+      "reason": "test of the alias pandoc-3.14 of the compat option"
+    },
+    {
+      "path": "bindings/node/tests/test_node.mjs",
+      "text": "assert.throws(() => weavon.convertBytes({ input: \"x\", to: \"pdf\", compat: \"pandoc-3.14\" }), (error) => {",
+      "class": "not-a-fact",
+      "reason": "test of the alias pandoc-3.14 of the compat option"
+    },
+    {
       "path": "CHANGELOG.md",
       "text": "- `--compat=pandoc-3.15` selects compat mode. `pandoc-3.14` and `pandoc-3.13` stay as aliases. The Rust library has `CompatMode::Pandoc` and `CompatMode::Pandoc3_15`, the C library has `WEAVON_MODE_COMPAT_PANDOC`, and the Python package has `CompatMode.PANDOC` and `CompatMode.PANDOC_3_15`.",
       "class": "history",
@@ -6587,6 +6557,18 @@
       "text": "- JSON output, JSON filters and Lua filters now give API version 1.24, as Pandoc 3.15 does. The JSON reader accepts versions 1.23 and 1.24. `--filter-api=1.24` names the default version of JSON filters, and `1.23` stays as an alias.",
       "class": "history",
       "reason": "the API version that JSON output has from the 0.3.3 release; the entry is history after later releases"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "text": "- Compat mode gives the output, the messages and the exit codes of Pandoc 3.15. It gave those of Pandoc 3.14 before.",
+      "class": "history",
+      "reason": "the Pandoc versions before and after the change of this release; the entry is history after later releases"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "text": "- The default CSL style, the Spanish locale and the default templates have the changes of Pandoc 3.15.",
+      "class": "history",
+      "reason": "the Pandoc version of the data files that this release changes; the entry is history after later releases"
     }
   ],
   "classes": [

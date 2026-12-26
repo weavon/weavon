@@ -509,7 +509,7 @@ class InputReproducibilityTests(unittest.TestCase):
                 if fmt == "latex":
                     out = out.replace(b"\\begin{description}\n\\tightlist\n", b"\\begin{description}\n")
                 else:
-                    # The committed file has the attribute order of Pandoc 3.14.
+                    # The oracle that wrote the committed file had the other attribute order.
                     out = re.sub(rb'<math (xmlns="[^"]*") (display="[^"]*")>', rb"<math \2 \1>", out)
                 self.assertEqual(
                     self._sha256_bytes((inputs_dir / name).read_bytes()),
@@ -537,7 +537,7 @@ class InputReproducibilityTests(unittest.TestCase):
                 capture_output=True,
                 check=True,
             ).stdout
-            # The committed file has the API version of Pandoc 3.14.
+            # The oracle that wrote the committed file had an older API version.
             self.assertEqual(
                 self._sha256_bytes((inputs_dir / "suite-1m.json").read_bytes()),
                 self._sha256_bytes(re.sub(rb'"pandoc-api-version":\[[0-9,]+\]', b'"pandoc-api-version":[1,23,1,2]', json_out, count=1)),

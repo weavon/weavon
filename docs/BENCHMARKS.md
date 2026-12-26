@@ -42,7 +42,7 @@ measured on <!-- fact:wall_date -->2026-12-22<!-- /fact --> for commit `<!-- fac
 `docx-json` uses a <!-- fact:wall_input_docx -->106 KB<!-- /fact --> compressed DOCX file. `-nohl` disables syntax
 highlighting.
 
-| Workload | Input | <!-- fact:measured_release_v -->Weavon v0.3.2<!-- /fact --> | <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> | Speedup vs Pandoc |
+| Workload | Input | <!-- fact:measured_release_v -->Weavon v0.3.2<!-- /fact --> | <!-- fact:measured_pandoc -->Pandoc 3.14<!-- /fact --> | Speedup vs Pandoc |
 | --- | ---: | ---: | ---: | ---: |
 | `cm-json` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.cm-json.weavon_ms_num -->24.45<!-- /fact --> / <!-- fact:wall.cm-json.weavon_rss_num -->25.6<!-- /fact --> | <!-- fact:wall.cm-json.pandoc_ms_num -->979.22<!-- /fact --> / <!-- fact:wall.cm-json.pandoc_rss_num -->235.3<!-- /fact --> | <!-- fact:wall.cm-json.speedup_x -->40.0x<!-- /fact --> |
 | `html-json` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.html-json.weavon_ms_num -->19.02<!-- /fact --> / <!-- fact:wall.html-json.weavon_rss_num -->19.6<!-- /fact --> | <!-- fact:wall.html-json.pandoc_ms_num -->1,160.53<!-- /fact --> / <!-- fact:wall.html-json.pandoc_rss_num -->353.5<!-- /fact --> | <!-- fact:wall.html-json.speedup_x -->61.0x<!-- /fact --> |
@@ -56,11 +56,11 @@ highlighting.
 | `latex-json` | <!-- fact:wall_input_text -->1 MB<!-- /fact --> | <!-- fact:wall.latex-json.weavon_ms_num -->38.69<!-- /fact --> / <!-- fact:wall.latex-json.weavon_rss_num -->21.2<!-- /fact --> | <!-- fact:wall.latex-json.pandoc_ms_num -->898.55<!-- /fact --> / <!-- fact:wall.latex-json.pandoc_rss_num -->152.6<!-- /fact --> | <!-- fact:wall.latex-json.speedup_x -->23.2x<!-- /fact --> |
 | `docx-json` | <!-- fact:wall_input_docx -->106 KB<!-- /fact --> | <!-- fact:wall.docx-json.weavon_ms_num -->32.57<!-- /fact --> / <!-- fact:wall.docx-json.weavon_rss_num -->15.8<!-- /fact --> | <!-- fact:wall.docx-json.pandoc_ms_num -->1,622.24<!-- /fact --> / <!-- fact:wall.docx-json.pandoc_rss_num -->361.7<!-- /fact --> | <!-- fact:wall.docx-json.speedup_x -->49.8x<!-- /fact --> |
 
-<!-- fact:measured_release_v -->Weavon v0.3.2<!-- /fact --> is <!-- fact:speed_geomean_x -->40x<!-- /fact --> faster than <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> as the geometric mean of these
+<!-- fact:measured_release_v -->Weavon v0.3.2<!-- /fact --> is <!-- fact:speed_geomean_x -->40x<!-- /fact --> faster than <!-- fact:measured_pandoc -->Pandoc 3.14<!-- /fact --> as the geometric mean of these
 <!-- fact:wall_count -->11<!-- /fact --> workloads, and <!-- fact:speed_range -->22x to 115x<!-- /fact --> faster on single workloads. It uses
-<!-- fact:rss_range -->7x to 24x<!-- /fact --> lower peak RSS, with <!-- fact:wall_of -->11 of 11<!-- /fact --> outputs byte-identical to <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> under
+<!-- fact:rss_range -->7x to 24x<!-- /fact --> lower peak RSS, with <!-- fact:wall_of -->11 of 11<!-- /fact --> outputs byte-identical to <!-- fact:measured_pandoc -->Pandoc 3.14<!-- /fact --> under
 `--compat=pandoc`. Cold start (`--version`) takes <!-- fact:cold_start_ms -->3.36 ms<!-- /fact --> and
-<!-- fact:cold_start_rss_mib -->2.5 MiB<!-- /fact --> RSS for Weavon against <!-- fact:pandoc_cold_start_ms -->55.21 ms<!-- /fact --> and <!-- fact:pandoc_cold_start_rss_mib -->34.2 MiB<!-- /fact --> for <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+<!-- fact:cold_start_rss_mib -->2.5 MiB<!-- /fact --> RSS for Weavon against <!-- fact:pandoc_cold_start_ms -->55.21 ms<!-- /fact --> and <!-- fact:pandoc_cold_start_rss_mib -->34.2 MiB<!-- /fact --> for <!-- fact:measured_pandoc -->Pandoc 3.14<!-- /fact -->.
 
 ### Speed on each platform
 
@@ -114,7 +114,7 @@ time and the median peak RSS of <!-- fact:pdf_runs -->11<!-- /fact --> interleav
 compile their own source files, and Weavon and Pandoc convert the same
 Markdown file.
 
-| Workload | <!-- fact:measured_release_v -->Weavon v0.3.2<!-- /fact --> (`embedded`) | Typst | Tectonic | <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> with Typst | <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> with Tectonic |
+| Workload | <!-- fact:measured_release_v -->Weavon v0.3.2<!-- /fact --> (`embedded`) | Typst | Tectonic | <!-- fact:measured_pandoc -->Pandoc 3.14<!-- /fact --> with Typst | <!-- fact:measured_pandoc -->Pandoc 3.14<!-- /fact --> with Tectonic |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Cold start (`--version`) | <!-- fact:pdf.cold-start.weavon-embedded.ms -->3.35 ms<!-- /fact --> / <!-- fact:pdf.cold-start.weavon-embedded.mib -->2.5 MiB<!-- /fact --> | <!-- fact:pdf.cold-start.typst.ms -->5.55 ms<!-- /fact --> / <!-- fact:pdf.cold-start.typst.mib -->5.3 MiB<!-- /fact --> | <!-- fact:pdf.cold-start.tectonic.ms -->6.88 ms<!-- /fact --> / <!-- fact:pdf.cold-start.tectonic.mib -->6.0 MiB<!-- /fact --> | <!-- fact:pdf.cold-start.pandoc-typst.ms -->68.12 ms<!-- /fact --> / <!-- fact:pdf.cold-start.pandoc-typst.mib -->34.0 MiB<!-- /fact --> | <!-- fact:pdf.cold-start.pandoc-tectonic.ms -->45.63 ms<!-- /fact --> / <!-- fact:pdf.cold-start.pandoc-tectonic.mib -->34.2 MiB<!-- /fact --> |
 | Short note (1 page) | <!-- fact:pdf.short-note.weavon-embedded.ms -->38.20 ms<!-- /fact --> / <!-- fact:pdf.short-note.weavon-embedded.mib -->10.7 MiB<!-- /fact --> | <!-- fact:pdf.short-note.typst.ms -->93.80 ms<!-- /fact --> / <!-- fact:pdf.short-note.typst.mib -->38.3 MiB<!-- /fact --> | <!-- fact:pdf.short-note.tectonic.ms -->274.62 ms<!-- /fact --> / <!-- fact:pdf.short-note.tectonic.mib -->225.7 MiB<!-- /fact --> | <!-- fact:pdf.short-note.pandoc-typst.ms -->188.93 ms<!-- /fact --> / <!-- fact:pdf.short-note.pandoc-typst.mib -->107.9 MiB<!-- /fact --> | <!-- fact:pdf.short-note.pandoc-tectonic.ms -->1,428.02 ms<!-- /fact --> / <!-- fact:pdf.short-note.pandoc-tectonic.mib -->255.2 MiB<!-- /fact --> |
@@ -264,7 +264,7 @@ because `--expect-equal` finds the deliberate differences above.
 
 | Path | Purpose |
 | --- | --- |
-| `tools/bench/suite.py` | Runs the full benchmark suite (12 Weavon vs <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> workloads, which are the cold start and <!-- fact:wall_count -->11<!-- /fact --> conversions, 5-engine PDF comparison, <!-- fact:release_targets -->7<!-- /fact -->-target release asset sizes, and WASM bundle sizes and speed) and writes one schema-v2 JSON result file. |
+| `tools/bench/suite.py` | Runs the full benchmark suite (12 Weavon vs <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> workloads, which are the cold start and <!-- fact:wall_count -->11<!-- /fact --> conversions, 5-engine PDF comparison, <!-- fact:release_targets -->7<!-- /fact -->-target release asset sizes, and WASM bundle sizes and speed) and writes one schema-v2 JSON result file. |
 | `tools/bench/verify_results.py` | Validates schema-v2 result files: required fields, sample-to-median and spread arithmetic, and repository input SHA-256 digests. |
 | `tools/bench/run.py` | Runs the benchmarks, writes the raw data, compares two programs. |
 | `tools/bench/make_inputs.py` | Writes the files in `benchmarks/inputs/`. |

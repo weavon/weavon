@@ -372,6 +372,7 @@ def parse_bench_result(root: Path, rel: str) -> dict:
             "distWasmCmMs": float(wasm["wasm-cm-html"]["weavon-wasm-dist-wasm"]["median_ms"]),
         },
         "measuredVersion": weavon_version[1],
+        "measuredPandocVersion": versions["pandoc"],
         "releaseVersion": str(release["tag"]).lstrip("v"),
         "releaseAssets": [
             {
@@ -750,6 +751,7 @@ def load_repo_facts(root: Path = ROOT) -> dict:
         "wasmBundles": head["wasmBundles"],
         "wasmSpeed": head["wasmSpeed"],
         "measuredVersion": head["measuredVersion"],
+        "measuredPandocVersion": head["measuredPandocVersion"],
         "releaseBinaryVersion": head["releaseVersion"],
         "releaseBinarySizes": release_binary_sizes,
         "releaseAssets": release_assets_raw,
@@ -808,6 +810,7 @@ BINARY_BYTES = _REPO["binaryBytes"]
 HEADLINE_BINARY_BYTES = _REPO["headlineBinaryBytes"]
 BENCHMARKED_BINARY_BYTES = _REPO["benchmarkedBinaryBytes"]
 MEASURED_VERSION = _REPO["measuredVersion"]
+MEASURED_PANDOC_VERSION = _REPO["measuredPandocVersion"]
 RELEASE_BINARY_VERSION = _REPO["releaseBinaryVersion"]
 RELEASE_BINARY_SIZES = _REPO["releaseBinarySizes"]
 WASM_BUNDLES = _REPO["wasmBundles"]

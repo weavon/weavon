@@ -45,10 +45,13 @@ ROBOTS = "index,follow,max-image-preview:large,max-snippet:-1"
 INDEXNOW_KEY = "a8d3f6c2e9417b50d4f8c1e3a6b9072d"
 GSC_FILE = "google2f74e80c9b2d96cd.html"
 LICENSES = ["https://spdx.org/licenses/MIT.html", "https://spdx.org/licenses/Apache-2.0.html"]
+(MEASURED_PANDOC,) = {
+    json.loads(path.read_text(encoding="utf-8"))["pandocVersion"] for path in (SITE / "data").glob("benchmarks-*.json")
+}
 
 EXPECTED_PAGES = {
-    "index.html": "Weavon, Pandoc 3.14 compatible document converter in Rust",
-    "pandoc-rust.html": "Pandoc in Rust, fast and Pandoc 3.14 compatible",
+    "index.html": "Weavon, Pandoc 3.15 compatible document converter in Rust",
+    "pandoc-rust.html": "Pandoc in Rust, fast and Pandoc 3.15 compatible",
     "weavon-vs-carta.html": "Weavon vs Carta: scope and packaging compared",
     "weavon-vs-ferrodoc.html": "Weavon vs ferrodoc: format and runtime scope compared",
     "docx-to-markdown.html": "Convert Word DOCX to Markdown fast in Rust with Weavon",
@@ -69,10 +72,10 @@ EXPECTED_PAGES = {
     "pandoc-server-rust.html": "Rust pandoc-server replacement for HTTP and CGI",
     "pandoc-wasm-browser.html": "Run Pandoc in the browser with WebAssembly using Weavon",
     "pandoc-python-node-bindings.html": "Python and Node.js bindings for Pandoc conversion without subprocesses",
-    "benchmarks.html": "Weavon benchmarks against Pandoc 3.14",
+    "benchmarks.html": f"Weavon benchmarks against Pandoc {MEASURED_PANDOC}",
     "install.html": "Install Weavon on macOS, Linux, and Windows",
     "playground.html": "Weavon playground, convert documents in your browser",
-    "dashboard.html": "Weavon compatibility report for Pandoc 3.14",
+    "dashboard.html": "Weavon compatibility report for Pandoc 3.15",
     "proof.html": "Weavon proof, each number with its result file and command",
 }
 
@@ -1269,17 +1272,17 @@ class SiteSeoTests(unittest.TestCase):
     def test_parity_rings(self) -> None:
         latest = load("data/latest.json")
         s = latest["summary"]
-        expected = [
-            f"{s['conformance']['passing']:,} of {s['conformance']['total']:,} equal",
-            f"{s['lua']['equal']:,} of {s['lua']['total']:,} equal",
-            f"{s['server']['matrixEqual']:,} of {s['server']['matrixTotal']:,} equal",
-            f"{s['corpus']['passing']:,} of {s['corpus']['total']:,} equal",
+        rings = [
+            (s["conformance"]["passing"], s["conformance"]["total"]),
+            (s["lua"]["equal"], s["lua"]["total"]),
+            (s["server"]["matrixEqual"], s["server"]["matrixTotal"]),
+            (s["corpus"]["passing"], s["corpus"]["total"]),
         ]
         raw = (SITE / "dashboard.html").read_text(encoding="utf-8")
         self.assertEqual(raw.count('<li class="ring"'), 4)
-        self.assertEqual(re.findall(r'<span class="ring-count">([^<]*)</span>', raw), expected)
-        for share in re.findall(r'class="ring" style="--p:([0-9.]+)', raw):
-            self.assertTrue(0.99 <= float(share) <= 1.0, share)
+        self.assertEqual(re.findall(r'<span class="ring-count">([^<]*)</span>', raw), [f"{equal:,} of {total:,} equal" for equal, total in rings])
+        shares = re.findall(r'class="ring" style="--p:([0-9.]+)', raw)
+        self.assertEqual(shares, [f"{equal / total:.4f}" for equal, total in rings])
 
     def test_paragraphs_are_short(self) -> None:
         """A visible paragraph has at most two sentences and 40 words. Folds may hold method notes."""
@@ -1314,9 +1317,9 @@ class SiteSeoTests(unittest.TestCase):
         for widget in ('id="hero"', 'id="v03"', 'id="bench"', 'id="try"', 'id="spec"', 'id="install"', 'id="wb-input"', 'id="wb-preview"', 'id="secDock"', 'id="palBtn"'):
             self.assertEqual(raw.count(widget), 1, widget)
         self.assertEqual(re.findall(r'<a href="#([a-z0-9]+)" data-sec=', raw), ["hero", "v03", "bench", "try", "spec", "install"])
-        self.assertIn("Pandoc 3.14", raw)
+        self.assertIn(f"Pandoc {MEASURED_PANDOC}", raw)
         units = load_repo("spec/capabilities.json")["summary"]["units"]
-        self.assertIn(f"Stored Pandoc 3.14 conformance tests passed, {units['regressions']} regressions", raw)
+        self.assertIn(f"Stored Pandoc 3.15 conformance tests passed, {units['regressions']} regressions", raw)
         self.assertNotIn("100% drop-in", raw.lower())
         race = json.loads(html.unescape(re.search(r'data-bench="([^"]*)"', raw).group(1)))
         bench = load(f"data/benchmarks-{measured_version()}.json")
@@ -1428,20 +1431,19 @@ class SiteSeoTests(unittest.TestCase):
         latest = load("data/latest.json")
         version = latest["weavonVersion"]
         measured = measured_version()
-        pandoc = latest["pandocVersion"]
         bench = load(f"data/benchmarks-{measured}.json")
         self.assertEqual(len(bench["releaseBinaries"]), 7)
         release, _ = published_release.load_release(published_release.load_records(ROOT))
         self.assertEqual({row["version"] for row in bench["releaseBinaries"]}, {release.version})
         index_raw = (SITE / "index.html").read_text(encoding="utf-8")
         bench_raw = (SITE / "benchmarks.html").read_text(encoding="utf-8")
-        self.assertIn(f"Weavon {measured} · Pandoc {pandoc}", index_raw)
-        self.assertIn(f"Weavon {measured} · Pandoc {pandoc}", bench_raw)
+        self.assertIn(f"Weavon {measured} · Pandoc {MEASURED_PANDOC}", index_raw)
+        self.assertIn(f"Weavon {measured} · Pandoc {MEASURED_PANDOC}", bench_raw)
         index_bench = json.loads(html.unescape(re.search(r'data-bench="([^"]+)"', index_raw).group(1)))
         race_bench = json.loads(html.unescape(re.search(r'data-race="([^"]+)"', bench_raw).group(1)))
         for payload in (index_bench, race_bench):
             self.assertEqual(payload["tools"][0]["v"], measured)
-            self.assertEqual(payload["tools"][-1]["v"], pandoc)
+            self.assertEqual(payload["tools"][-1]["v"], MEASURED_PANDOC)
         og_svg = (SITE / "assets/og-card.svg").read_text(encoding="utf-8")
         self.assertIn(f"Weavon {version}", og_svg)
         self.assertIn(f'{bench["releaseBinaries"][0]["binaryBytes"] / 1e6:.2f} MB', og_svg)

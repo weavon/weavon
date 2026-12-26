@@ -1125,6 +1125,21 @@ class TestSingleSourceFacts(unittest.TestCase):
                     self.assertLessEqual(expected, {f"v{version}", f"Weavon v{version}"}, prefix)
                 self.assertFalse([f for f in stale if f.fact == "measured_version"])
 
+    def test_benchmark_spans_name_the_measured_pandoc(self) -> None:
+        """A benchmark sentence keeps the Pandoc version of the result file, not the version of the declared oracle."""
+        import re
+
+        path = self.tmp_root / "README.md"
+        span = re.compile(r"(<!-- fact:measured_pandoc -->)Pandoc [0-9.]+(<!-- /fact -->)")
+        line = next(n for n, text in enumerate(path.read_text(encoding="utf-8").splitlines(), 1) if span.search(text))
+        self._mutate_file("README.md", lambda text: span.sub(r"\g<1>Pandoc 9.99\g<2>", text, count=1))
+        _, findings = check_facts.check_repo(self.tmp_root)
+        measured = D.HEADLINE_BENCH["versions"]["pandoc"]
+        self.assertIn(
+            ("README.md", line, "Pandoc 9.99", f"Pandoc {measured}"),
+            [(f.path, f.line, f.found, f.expected) for f in findings if f.status == "stale" and f.fact == "measured_pandoc"],
+        )
+
     def test_bump_each_fact(self) -> None:
         """Bumping each fact source leaves zero unreported non-record/non-history lines holding the old value."""
         results = self._run_bump_each_fact_audit(self.tmp_root)
