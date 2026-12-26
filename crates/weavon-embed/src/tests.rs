@@ -392,7 +392,7 @@ fn invalid_utf8_and_unreadable_file_urls_are_fatal() {
             &mut ctx
         ),
         Err(Error::Io(
-            "/path%20with%20space.png: withBinaryFile: does not exist (No such file or directory)"
+            "/path with space.png: withBinaryFile: does not exist (No such file or directory)"
                 .into()
         ))
     );
