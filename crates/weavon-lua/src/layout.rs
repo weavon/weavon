@@ -11,6 +11,7 @@ use crate::push;
 use crate::typed::{HostType, host, new_host};
 
 const LIMIT: usize = 256 << 20;
+const CONCAT_NODE_BYTES: usize = 96;
 
 #[derive(Clone)]
 struct LiveBytes {
@@ -27,19 +28,108 @@ impl Default for LiveBytes {
     }
 }
 
-pub(crate) struct LuaDoc {
-    doc: Doc,
+enum DocKind {
+    Empty,
+    Leaf(Doc),
+    Concat(Rc<DocNode>, Rc<DocNode>),
+}
+
+struct DocNode {
+    kind: DocKind,
+    is_empty: bool,
+    own_bytes: usize,
+    expanded_bytes: usize,
     live: LiveBytes,
-    bytes: usize,
     _alloc: Option<crate::tree::AstAlloc>,
 }
 
-impl Drop for LuaDoc {
+impl Drop for DocNode {
     fn drop(&mut self) {
         self.live
             .used
-            .set(self.live.used.get().saturating_sub(self.bytes));
+            .set(self.live.used.get().saturating_sub(self.own_bytes));
+        let kind = std::mem::replace(&mut self.kind, DocKind::Empty);
+        if let DocKind::Concat(left, right) = kind {
+            let mut stack = vec![left, right];
+            while let Some(node) = stack.pop() {
+                if let Ok(mut inner) = Rc::try_unwrap(node)
+                    && let DocKind::Concat(l, r) =
+                        std::mem::replace(&mut inner.kind, DocKind::Empty)
+                {
+                    stack.push(l);
+                    stack.push(r);
+                }
+            }
+        }
     }
+}
+
+impl DocNode {
+    fn materialize(&self, lua: &Lua) -> Peek<Doc> {
+        match &self.kind {
+            DocKind::Empty => Ok(layout::empty()),
+            DocKind::Leaf(doc) => {
+                check_doc_budget(lua, self.expanded_bytes)?;
+                Ok(doc.clone())
+            }
+            DocKind::Concat(..) => {
+                check_doc_budget(lua, self.expanded_bytes)?;
+                let mut leaves = Vec::new();
+                let mut stack = vec![self];
+                while let Some(node) = stack.pop() {
+                    match &node.kind {
+                        DocKind::Empty => {}
+                        DocKind::Leaf(doc) => leaves.push(doc.clone()),
+                        DocKind::Concat(left, right) => {
+                            stack.push(right);
+                            stack.push(left);
+                        }
+                    }
+                }
+                Ok(layout::hcat(leaves))
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+struct DocConstants {
+    empty: Rc<DocNode>,
+    space: Rc<DocNode>,
+    cr: Rc<DocNode>,
+    blankline: Rc<DocNode>,
+}
+
+impl DocConstants {
+    fn new(live: &LiveBytes) -> Self {
+        let constant = |doc: Doc| {
+            let is_empty = doc.is_empty();
+            let expanded_bytes = if is_empty { 0 } else { doc_heap_bytes(&doc) };
+            let kind = if is_empty {
+                DocKind::Empty
+            } else {
+                DocKind::Leaf(doc)
+            };
+            Rc::new(DocNode {
+                kind,
+                is_empty,
+                own_bytes: 0,
+                expanded_bytes,
+                live: live.clone(),
+                _alloc: None,
+            })
+        };
+        Self {
+            empty: constant(layout::empty()),
+            space: constant(layout::space()),
+            cr: constant(layout::cr()),
+            blankline: constant(layout::blankline()),
+        }
+    }
+}
+
+pub(crate) struct LuaDoc {
+    node: Rc<DocNode>,
 }
 
 impl HostType for LuaDoc {
@@ -69,7 +159,7 @@ fn doc_heap_bytes(doc: &Doc) -> usize {
 
 fn peek_doc_bytes(lua: &Lua, value: &Value) -> usize {
     if let Some(doc) = host::<LuaDoc>(lua, value) {
-        return doc.bytes;
+        return doc.node.expanded_bytes;
     }
     if let Value::String(s) = value {
         return s.as_bytes().len().saturating_mul(2).saturating_add(64);
@@ -86,6 +176,33 @@ fn live_bytes(lua: &Lua) -> LiveBytes {
             live
         }
     }
+}
+
+fn doc_constants(lua: &Lua) -> DocConstants {
+    match lua.app_data_ref::<DocConstants>() {
+        Some(constants) => constants.clone(),
+        None => {
+            let live = live_bytes(lua);
+            let constants = DocConstants::new(&live);
+            lua.set_app_data(constants.clone());
+            constants
+        }
+    }
+}
+
+fn check_expanded_limit(lua: &Lua, expanded: usize) -> Peek<()> {
+    let live = live_bytes(lua);
+    if expanded > live.limit {
+        return Err(size_error());
+    }
+    if let Some(limit) = lua
+        .app_data_ref::<crate::runtime::RuntimeLimits>()
+        .and_then(|limits| limits.max_memory)
+        && expanded > limit
+    {
+        return Err(PeekError::memory("not enough memory".into()));
+    }
+    Ok(())
 }
 
 fn check_doc_budget(lua: &Lua, extra: usize) -> Peek<()> {
@@ -118,9 +235,8 @@ fn render_limit(lua: &Lua) -> usize {
     live_limit.min(rem)
 }
 
-pub(crate) fn userdata(lua: &Lua, doc: Doc) -> Peek<Value> {
+fn alloc_node_bytes(lua: &Lua, bytes: usize) -> Peek<(LiveBytes, Option<crate::tree::AstAlloc>)> {
     let live = live_bytes(lua);
-    let bytes = doc_heap_bytes(&doc);
     if bytes > live.limit {
         return Err(size_error());
     }
@@ -136,33 +252,99 @@ pub(crate) fn userdata(lua: &Lua, doc: Doc) -> Peek<Value> {
     }
     let alloc = crate::tree::alloc_lua(lua, bytes)?;
     live.used.set(total);
-    new_host(
-        lua,
-        LuaDoc {
-            doc,
-            live,
-            bytes,
-            _alloc: alloc,
-        },
-    )
+    Ok((live, alloc))
+}
+
+fn leaf_node(lua: &Lua, doc: Doc) -> Peek<Rc<DocNode>> {
+    if doc.is_empty() {
+        return Ok(doc_constants(lua).empty);
+    }
+    let bytes = doc_heap_bytes(&doc);
+    let (live, alloc) = alloc_node_bytes(lua, bytes)?;
+    Ok(Rc::new(DocNode {
+        kind: DocKind::Leaf(doc),
+        is_empty: false,
+        own_bytes: bytes,
+        expanded_bytes: bytes,
+        live,
+        _alloc: alloc,
+    }))
+}
+
+fn join_nodes(lua: &Lua, left: Rc<DocNode>, right: Rc<DocNode>) -> Peek<Rc<DocNode>> {
+    if left.is_empty {
+        return Ok(right);
+    }
+    if right.is_empty {
+        return Ok(left);
+    }
+    let expanded_bytes = left.expanded_bytes.saturating_add(right.expanded_bytes);
+    check_expanded_limit(lua, expanded_bytes)?;
+    crate::runtime::charge_host_work(lua, 16)?;
+    let (live, alloc) = alloc_node_bytes(lua, CONCAT_NODE_BYTES)?;
+    Ok(Rc::new(DocNode {
+        kind: DocKind::Concat(left, right),
+        is_empty: false,
+        own_bytes: CONCAT_NODE_BYTES,
+        expanded_bytes,
+        live,
+        _alloc: alloc,
+    }))
+}
+
+fn join_with_sep(lua: &Lua, a: Rc<DocNode>, b: Rc<DocNode>, sep: Rc<DocNode>) -> Peek<Rc<DocNode>> {
+    if a.is_empty {
+        return Ok(b);
+    }
+    if b.is_empty {
+        return Ok(a);
+    }
+    let left = join_nodes(lua, a, sep)?;
+    join_nodes(lua, left, b)
+}
+
+fn node_userdata(lua: &Lua, node: Rc<DocNode>) -> Peek<Value> {
+    new_host(lua, LuaDoc { node })
+}
+
+pub(crate) fn userdata(lua: &Lua, doc: Doc) -> Peek<Value> {
+    let node = leaf_node(lua, doc)?;
+    node_userdata(lua, node)
 }
 
 pub(crate) fn install_constants(lua: &Lua, table: &Table) -> Peek<()> {
-    for (name, doc) in [
-        ("empty", layout::empty()),
-        ("space", layout::space()),
-        ("cr", layout::cr()),
-        ("blankline", layout::blankline()),
+    let constants = doc_constants(lua);
+    for (name, node) in [
+        ("empty", constants.empty),
+        ("space", constants.space),
+        ("cr", constants.cr),
+        ("blankline", constants.blankline),
     ] {
-        let value = userdata(lua, doc)?;
+        let value = node_userdata(lua, node)?;
         crate::push::raw_set_value(table, name, value)?;
     }
     Ok(())
 }
 
+fn read_node(cx: &Cx, value: &Value) -> Peek<Rc<DocNode>> {
+    if let Some(doc) = host::<LuaDoc>(cx.lua, value) {
+        Ok(Rc::clone(&doc.node))
+    } else if matches!(
+        value,
+        Value::String(_) | Value::Integer(_) | Value::Number(_)
+    ) {
+        let text = cx.text(value)?;
+        let bytes = text.len().saturating_mul(2).saturating_add(64);
+        check_doc_budget(cx.lua, bytes)?;
+        leaf_node(cx.lua, layout::literal(text))
+    } else {
+        Err(mismatch(cx.lua, "Doc", value))
+    }
+}
+
 pub(crate) fn read(cx: &Cx, value: &Value) -> Peek<Doc> {
     if let Some(doc) = host::<LuaDoc>(cx.lua, value) {
-        Ok(doc.doc.clone())
+        doc.node.materialize(cx.lua)
     } else if matches!(
         value,
         Value::String(_) | Value::Integer(_) | Value::Number(_)
@@ -183,7 +365,8 @@ pub(crate) fn read_result(cx: &Cx, value: &Value) -> Peek<Doc> {
         name: "",
         arguments: std::slice::from_ref(value),
     };
-    concat(&call).map_err(|error| error.pop_context().pop_context())
+    let node = concat_node(&call).map_err(|error| error.pop_context().pop_context())?;
+    node.materialize(cx.lua)
 }
 
 fn bounded_number(number: i64) -> usize {
@@ -213,15 +396,28 @@ fn color(cx: &Cx, value: &Value) -> Peek<Color> {
     })
 }
 
+fn with_doc<R>(
+    call: &Call,
+    parameter: &str,
+    value: &Value,
+    f: impl FnOnce(&Doc) -> Peek<R>,
+) -> Peek<R> {
+    if let Some(doc) = host::<LuaDoc>(call.cx.lua, value) {
+        return match &doc.node.kind {
+            DocKind::Empty => f(&layout::empty()),
+            DocKind::Leaf(inner) => f(inner),
+            DocKind::Concat(..) => {
+                let owned = doc.node.materialize(call.cx.lua)?;
+                f(&owned)
+            }
+        };
+    }
+    let owned = call.required(0, parameter, |v| read(call.cx, v))?;
+    f(&owned)
+}
+
 fn render(call: &Call, value: &Value) -> Peek<Value> {
-    let borrow = host::<LuaDoc>(call.cx.lua, value);
-    let owned;
-    let doc = if let Some(doc) = &borrow {
-        &doc.doc
-    } else {
-        owned = call.required(0, "doc", |value| read(call.cx, value))?;
-        &owned
-    };
+    call.required(0, "doc", |v| validate_doc_arg(call.cx.lua, v))?;
     let width = call
         .optional(1, "colwidth", |v| call.cx.integral(v))?
         .map(bounded_number);
@@ -238,80 +434,54 @@ fn render(call: &Call, value: &Value) -> Peek<Value> {
             }
         })?
         .unwrap_or(false);
-    let limit = render_limit(call.cx.lua);
-    let text = if ansi {
-        doc.render_ansi_limited(width, limit)
-    } else {
-        doc.render_limited_width(width, limit)
-    }
-    .ok_or_else(size_error)?;
-    crate::runtime::charge_host_work(call.cx.lua, (text.len() as u64).saturating_mul(4).max(1))?;
-    push::text(call.cx.lua, &text)
+    with_doc(call, "doc", value, |doc| {
+        let limit = render_limit(call.cx.lua);
+        let text = if ansi {
+            doc.render_ansi_limited(width, limit)
+        } else {
+            doc.render_limited_width(width, limit)
+        }
+        .ok_or_else(size_error)?;
+        crate::runtime::charge_host_work(
+            call.cx.lua,
+            (text.len() as u64).saturating_mul(4).max(1),
+        )?;
+        push::text(call.cx.lua, &text)
+    })
 }
 
-fn equal(lua: &Lua, a: &Value, b: &Value) -> bool {
-    if let (Some(a), Some(b)) = (host::<LuaDoc>(lua, a), host::<LuaDoc>(lua, b)) {
-        a.doc == b.doc
-    } else {
-        false
-    }
-}
-
-fn concat(call: &Call) -> Peek<Doc> {
-    let cx = call.cx;
-    // Estimate total bytes BEFORE cloning any Doc so doubling loops cannot spike
-    // past the combined Lua + host memory limit.
-    let est_bytes = Cell::new(0usize);
-    let est_count = Cell::new(0usize);
-    let sep_arg = call.argument(1);
-    let sep_est = if crate::peek::is_none_or_nil(&sep_arg) {
-        0
-    } else {
-        peek_doc_bytes(cx.lua, &sep_arg)
+fn equal(lua: &Lua, a: &Value, b: &Value) -> Peek<bool> {
+    let (Some(a), Some(b)) = (host::<LuaDoc>(lua, a), host::<LuaDoc>(lua, b)) else {
+        return Ok(false);
     };
-    call.required(0, "docs", |v| {
-        cx.list(v, |item| {
-            let next = est_bytes.get().saturating_add(peek_doc_bytes(cx.lua, item));
-            est_bytes.set(next);
-            est_count.set(est_count.get().saturating_add(1));
-            Ok(())
-        })
-    })?;
-    let sep_total = est_count.get().saturating_sub(1).saturating_mul(sep_est);
-    let planned = est_bytes.get().saturating_add(sep_total);
-    check_doc_budget(cx.lua, planned)?;
-
-    let bytes = Cell::new(0usize);
-    let docs = call.required(0, "docs", |v| {
-        cx.list(v, |v| {
-            let doc = read(cx, v)?;
-            let total = bytes.get().saturating_add(doc_heap_bytes(&doc));
-            if total > LIMIT {
-                return Err(size_error());
-            }
-            bytes.set(total);
-            Ok(doc)
-        })
-    })?;
-    let sep = call
-        .optional(1, "sep", |v| read(cx, v))?
-        .unwrap_or_else(layout::empty);
-    let separators = docs
-        .len()
-        .saturating_sub(1)
-        .saturating_mul(doc_heap_bytes(&sep));
-    let final_bytes = bytes.get().saturating_add(separators);
-    if final_bytes > LIMIT {
-        return Err(size_error());
+    if Rc::ptr_eq(&a.node, &b.node) {
+        return Ok(true);
     }
-    check_doc_budget(cx.lua, final_bytes)?;
-    Ok(layout::hcat(docs.into_iter().enumerate().flat_map(
-        |(index, doc)| {
-            [(index > 0).then(|| sep.clone()), Some(doc)]
-                .into_iter()
-                .flatten()
-        },
-    )))
+    if a.node.is_empty || b.node.is_empty {
+        return Ok(a.node.is_empty == b.node.is_empty);
+    }
+    match (&a.node.kind, &b.node.kind) {
+        (DocKind::Leaf(da), DocKind::Leaf(db)) => Ok(da == db),
+        (DocKind::Leaf(da), _) => Ok(da == &b.node.materialize(lua)?),
+        (_, DocKind::Leaf(db)) => Ok(&a.node.materialize(lua)? == db),
+        _ => Ok(a.node.materialize(lua)? == b.node.materialize(lua)?),
+    }
+}
+
+fn concat_node(call: &Call) -> Peek<Rc<DocNode>> {
+    let cx = call.cx;
+    let docs = call.required(0, "docs", |v| cx.list(v, |item| read_node(cx, item)))?;
+    let sep = call.optional(1, "sep", |v| read_node(cx, v))?;
+    let mut acc = doc_constants(cx.lua).empty;
+    for (index, doc) in docs.into_iter().enumerate() {
+        if index > 0
+            && let Some(sep) = &sep
+        {
+            acc = join_nodes(cx.lua, acc, Rc::clone(sep))?;
+        }
+        acc = join_nodes(cx.lua, acc, doc)?;
+    }
+    Ok(acc)
 }
 
 fn simple(name: &str) -> Peek<fn(Doc) -> Doc> {
@@ -364,29 +534,25 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
                 call.cx.lua,
                 &call.argument(0),
                 &call.argument(1),
-            )));
+            )?));
         }
         "literal" => layout::literal(document_text(call, "text")?),
         "after_break" => layout::after_break(&document_text(call, "text")?),
         "blanklines" => layout::blanklines(magnitude(call, 0, "n")?),
-        "concat" => concat(call)?,
+        "concat" => return node_userdata(cx.lua, concat_node(call)?),
         "render" => return render(call, &call.argument(0)),
         "real_length" => return Ok(Value::Integer(layout::real_length(&text(0, "str")?) as i64)),
         op @ ("__concat" | "__add" | "__div" | "__idiv") => {
             let operands = Call { name: "", ..*call };
-            operands.required(0, "a", |v| validate_doc_arg(cx.lua, v))?;
-            operands.required(1, "b", |v| validate_doc_arg(cx.lua, v))?;
-            let extra = peek_doc_bytes(cx.lua, &call.argument(0))
-                .saturating_add(peek_doc_bytes(cx.lua, &call.argument(1)));
-            check_doc_budget(cx.lua, extra)?;
-            let a = operands.required(0, "a", |v| read(cx, v))?;
-            let b = operands.required(1, "b", |v| read(cx, v))?;
-            weavon_ast::match_name! { op,
-                "__add" => a.spaced(b),
-                "__div" => a.above(b),
-                "__idiv" => a.above_blank(b),
-                _ => a + b,
-            }
+            let a = operands.required(0, "a", |v| read_node(cx, v))?;
+            let b = operands.required(1, "b", |v| read_node(cx, v))?;
+            let node = weavon_ast::match_name! { op,
+                "__add" => join_with_sep(cx.lua, a, b, doc_constants(cx.lua).space)?,
+                "__div" => join_with_sep(cx.lua, a, b, doc_constants(cx.lua).cr)?,
+                "__idiv" => join_with_sep(cx.lua, a, b, doc_constants(cx.lua).blankline)?,
+                _ => join_nodes(cx.lua, a, b)?,
+            };
+            return node_userdata(cx.lua, node);
         }
         name => {
             let parameter = match name {
@@ -399,59 +565,56 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
                 return userdata(cx.lua, layout::vfill(&border));
             }
             let arg0 = call.argument(0);
-            // Borrow LuaDoc in place for read-only and block-rendering operations
-            // so we never deep-clone just to inspect or render.
+            if name == "is_empty" {
+                if let Some(doc) = host::<LuaDoc>(cx.lua, &arg0) {
+                    return Ok(Value::Boolean(doc.node.is_empty));
+                }
+                let doc = call.required(0, parameter, |v| read(cx, v))?;
+                return Ok(Value::Boolean(doc.is_empty()));
+            }
             if weavon_ast::is_name!(
                 name,
                 "cblock"
                     | "lblock"
                     | "rblock"
                     | "height"
-                    | "is_empty"
                     | "min_offset"
                     | "offset"
                     | "tostring"
                     | "update_column"
             ) {
-                let borrow = host::<LuaDoc>(cx.lua, &arg0);
-                let owned;
-                let doc = if let Some(ref doc) = borrow {
-                    &doc.doc
-                } else {
-                    owned = call.required(0, parameter, |v| read(cx, v))?;
-                    &owned
-                };
-                weavon_ast::match_name! { name,
-                    "cblock" | "lblock" | "rblock" => {
-                        let width = bounded_number(call.integral(1, "width")?);
-                        let limit = render_limit(cx.lua);
-                        let built = match name {
-                            "cblock" => layout::cblock_limited(width, doc, limit),
-                            "lblock" => layout::lblock_limited(width, doc, limit),
-                            _ => layout::rblock_limited(width, doc, limit),
-                        }
-                        .ok_or_else(size_error)?;
-                        crate::runtime::charge_host_work(
-                            cx.lua,
-                            (built.estimated_size() as u64).max(1),
-                        )?;
-                        return userdata(cx.lua, built);
-                    },
-                    "height" => {
-                        return Ok(Value::Integer(
-                            rendered(cx.lua, doc)?.bytes().filter(|&b| b == b'\n').count() as i64 + 1,
-                        ));
-                    },
-                    "is_empty" => return Ok(Value::Boolean(doc.is_empty())),
-                    "min_offset" => return Ok(Value::Integer(doc.min_offset() as i64)),
-                    "offset" => return Ok(Value::Integer(doc.offset() as i64)),
-                    "tostring" => return push::text(cx.lua, &rendered(cx.lua, doc)?),
-                    "update_column" => {
-                        let column = call.integral(1, "i")? as isize;
-                        return Ok(Value::Integer(doc.update_column_signed(column) as i64));
-                    },
-                    _ => unreachable!(),
-                }
+                return with_doc(call, parameter, &arg0, |doc| {
+                    weavon_ast::match_name! { name,
+                        "cblock" | "lblock" | "rblock" => {
+                            let width = bounded_number(call.integral(1, "width")?);
+                            let limit = render_limit(cx.lua);
+                            let built = match name {
+                                "cblock" => layout::cblock_limited(width, doc, limit),
+                                "lblock" => layout::lblock_limited(width, doc, limit),
+                                _ => layout::rblock_limited(width, doc, limit),
+                            }
+                            .ok_or_else(size_error)?;
+                            crate::runtime::charge_host_work(
+                                cx.lua,
+                                (built.estimated_size() as u64).max(1),
+                            )?;
+                            userdata(cx.lua, built)
+                        },
+                        "height" => {
+                            Ok(Value::Integer(
+                                rendered(cx.lua, doc)?.bytes().filter(|&b| b == b'\n').count() as i64 + 1,
+                            ))
+                        },
+                        "min_offset" => Ok(Value::Integer(doc.min_offset() as i64)),
+                        "offset" => Ok(Value::Integer(doc.offset() as i64)),
+                        "tostring" => push::text(cx.lua, &rendered(cx.lua, doc)?),
+                        "update_column" => {
+                            let column = call.integral(1, "i")? as isize;
+                            Ok(Value::Integer(doc.update_column_signed(column) as i64))
+                        },
+                        _ => unreachable!(),
+                    }
+                });
             }
             call.required(0, parameter, |v| validate_doc_arg(cx.lua, v))?;
             let mut extra = peek_doc_bytes(cx.lua, &arg0);
@@ -623,5 +786,67 @@ mod tests {
             "#,
         )
         .exec()
+    }
+
+    #[test]
+    fn concatenation_scales_linearly_and_preserves_layout_semantics() -> mlua::Result<()> {
+        let limits = crate::RuntimeLimits {
+            max_instructions: Some(50_000_000),
+            max_memory: Some(64 << 20),
+        };
+        let runtime = crate::LuaRuntime::with_limits(crate::Mode::Sandboxed, limits).unwrap();
+        let lua = runtime.lua();
+        crate::module::install(lua, 128)?;
+
+        lua.load(
+            r#"
+            local L = pandoc.layout
+            local acc = L.empty
+            for _ = 1, 2000 do
+                acc = acc .. L.literal('word') .. L.space
+            end
+            local rendered = L.render(acc, 80)
+            assert(#rendered == 9999, 'unexpected length: ' .. #rendered)
+
+            -- Operator and equality semantics across empty and non-empty operands.
+            local a = L.literal('hello') .. L.space .. L.literal('world')
+            local b = L.literal('hello') .. (L.space .. L.literal('world'))
+            assert(a == b, 'concat must be associative under ==')
+            assert(L.is_empty(L.empty .. L.empty))
+            assert(not L.is_empty(a))
+            assert(L.render(L.empty + L.literal('x')) == 'x')
+            assert(L.render(L.literal('x') + L.empty) == 'x')
+            assert(L.render(L.literal('a') + L.literal('b')) == 'a b')
+            assert(L.render(L.literal('a') / L.literal('b')) == 'a\nb')
+            assert(L.render(L.literal('a') // L.literal('b')) == 'a\n\nb')
+            assert(L.render(L.concat({L.literal('a'), L.literal('b'), L.literal('c')}, L.literal(','))) == 'a,b,c')
+            assert(L.offset(a) == 11)
+            assert(L.min_offset(a) == 5)
+            assert(L.height(L.literal('a') / L.literal('b')) == 2)
+            assert(L.update_column(a, 3) == 14)
+            assert(L.render(L.nest(L.literal('a') / L.literal('b'), 2)) == '  a\n  b')
+            assert(L.render(L.prefixed(L.literal('a') / L.literal('b'), '> ')) == '> a\n> b')
+            assert(L.render(L.cblock(a, 13)) == ' hello world')
+
+            local deep = L.empty
+            for _ = 1, 20000 do
+                deep = deep .. L.literal('x')
+            end
+            assert(#L.render(deep) == 20000)
+            deep = nil
+            collectgarbage()
+            "#,
+        )
+        .exec()?;
+
+        let total_bytes = lua
+            .app_data_ref::<crate::tree::AstMemory>()
+            .unwrap()
+            .total_allocated_bytes();
+        assert!(
+            total_bytes < (16 << 20),
+            "layout concats allocated {total_bytes} bytes (quadratic growth)"
+        );
+        Ok(())
     }
 }
