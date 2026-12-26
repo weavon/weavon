@@ -173,7 +173,8 @@ fn process_citations_inner(
         },
         None => None,
     };
-    let locale = crate::loader::style_locale(context, &style, lang.as_ref())?;
+    let (locale, locator_locale) =
+        crate::loader::style_and_locator_locales(context, &style, lang.as_ref())?;
 
     let mut ris_ids = Vec::new();
     let loaded_refs = load_references(context, doc, &mut hooks, Some(&mut ris_ids))?;
@@ -187,7 +188,7 @@ fn process_citations_inner(
         None => None,
     };
 
-    let terms = locator_terms(&locale, &LOCATOR_NAMES);
+    let terms = locator_terms(&locator_locale, &LOCATOR_NAMES);
     let (mut citations, places) = collect_citations(doc, &terms);
     let mut nocite = ris_ids;
     if let Some(value) = doc.meta.get("nocite") {
@@ -607,6 +608,121 @@ mod tests {
         ] {
             assert_eq!(note_citation(input, place, None, 100).ok(), Some(expected));
         }
+    }
+
+    #[test]
+    fn non_english_locale_does_not_parse_english_locator_terms() -> Result<()> {
+        let cite_text =
+            |lang: Option<&str>, csl: Option<&str>, suffix: &str, mode| -> Result<String> {
+                let mut host = weavon_core::PureHost::sandboxed();
+                if let Some(xml) = csl {
+                    host.files
+                        .insert(weavon_ast::Text::new("custom.csl"), xml.as_bytes().to_vec());
+                }
+                let mut context = Context::new(host.boxed()).with_compat(mode);
+                let mut doc = Pandoc::default();
+                if let Some(tag) = lang {
+                    doc.meta.insert("lang", MetaValue::MetaString(tag.into()));
+                }
+                if csl.is_some() {
+                    doc.meta
+                        .insert("csl", MetaValue::MetaString("custom.csl".into()));
+                }
+                doc.meta.insert(
+                    "references",
+                    MetaValue::MetaList(vec![MetaValue::MetaMap(
+                        [
+                            ("id".into(), MetaValue::MetaString("a".into())),
+                            ("type".into(), MetaValue::MetaString("book".into())),
+                            ("title".into(), MetaValue::MetaString("T".into())),
+                        ]
+                        .into(),
+                    )]),
+                );
+                let citation = weavon_ast::Citation {
+                    id: "a".into(),
+                    prefix: Vec::new(),
+                    suffix: vec![Inline::Str(suffix.into())],
+                    mode: weavon_ast::CitationMode::NormalCitation,
+                    note_num: 0,
+                    hash: 0,
+                };
+                doc.blocks = vec![Block::Para(vec![Inline::cite(vec![citation], Vec::new())])];
+                let hooks = Hooks {
+                    find_resource: &mut |ctx, name| {
+                        ctx.host().file_exists(name).then(|| name.to_owned())
+                    },
+                    yaml_references: &mut |_, _, _| Ok(Vec::new()),
+                    bib_references: None,
+                };
+                process_citations(&mut context, &mut doc, hooks)?;
+                let Block::Para(inlines) = &doc.blocks[0] else {
+                    panic!("expected citation paragraph");
+                };
+                Ok(weavon_core::shared::stringify(inlines).into_string())
+            };
+
+        let marked_csl = |default_locale: &str, extra_locale: &str| {
+            format!(
+                r#"<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0"{default_locale}>{extra_locale}<citation><layout prefix="(" suffix=")"><group delimiter=", "><text variable="title"/><group prefix="{{" suffix="}}" delimiter=" "><label variable="locator" form="short"/><text variable="locator"/></group></group></layout></citation></style>"#
+            )
+        };
+        let plain_csl = marked_csl("", "");
+        let de_style = marked_csl(r#" default-locale="de-DE""#, "");
+        let custom_de = marked_csl(
+            r#" default-locale="de-DE""#,
+            r#"<locale xml:lang="de"><terms><term name="page" form="short">X.</term></terms></locale>"#,
+        );
+
+        for mode in [
+            weavon_core::CompatMode::Pandoc,
+            weavon_core::CompatMode::Native,
+        ] {
+            assert_eq!(
+                cite_text(Some("de-DE"), Some(&plain_csl), ", p. 3", mode)?,
+                "(T, p. 3)"
+            );
+            assert_eq!(
+                cite_text(Some("de-DE"), Some(&plain_csl), ", S. 3", mode)?,
+                "(T, {S. 3})"
+            );
+            assert_eq!(
+                cite_text(Some("de-DE"), Some(&plain_csl), ", chap. 2", mode)?,
+                "(T, chap. 2)"
+            );
+            assert_eq!(
+                cite_text(Some("de-DE"), Some(&plain_csl), ", Kap. 2", mode)?,
+                "(T, {Kap. 2})"
+            );
+            assert_eq!(
+                cite_text(None, Some(&de_style), ", p. 3", mode)?,
+                "(T, p. 3)"
+            );
+            assert_eq!(
+                cite_text(None, Some(&de_style), ", S. 3", mode)?,
+                "(T, {S. 3})"
+            );
+            assert_eq!(
+                cite_text(None, Some(&custom_de), ", X. 3", mode)?,
+                "(T, {X. 3})"
+            );
+            assert_eq!(
+                cite_text(None, Some(&custom_de), ", p. 3", mode)?,
+                "(T, p. 3)"
+            );
+            for lang in ["fr-FR", "ja-JP", "zh-CN", "ar"] {
+                assert_eq!(
+                    cite_text(Some(lang), Some(&plain_csl), ", pp. 12-16", mode)?,
+                    "(T, pp. 12-16)",
+                    "{lang}"
+                );
+            }
+            assert_eq!(
+                cite_text(Some("xx-YY"), Some(&plain_csl), ", p. 3", mode)?,
+                "(T, {p. 3})"
+            );
+        }
+        Ok(())
     }
 
     #[test]

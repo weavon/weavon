@@ -306,6 +306,14 @@ pub fn style_locale(
     style: &Style,
     requested: Option<&Lang>,
 ) -> Result<Locale, Error> {
+    Ok(style_and_locator_locales(context, style, requested)?.0)
+}
+
+pub(crate) fn style_and_locator_locales(
+    context: &mut Context,
+    style: &Style,
+    requested: Option<&Lang>,
+) -> Result<(Locale, Locale), Error> {
     let language = effective_language(requested, style);
     let code = locale_code(&language);
     let primary = primary_dialect(&language)
@@ -315,14 +323,15 @@ pub fn style_locale(
     let file = get_locale(&language, &mut |code| read_locale_file(context, code))?;
     let exact = builtin_locale(&code);
     let dialect = primary.as_deref().and_then(builtin_locale);
-    let base = if matches!(file, Some(Err(_)))
+    let (full_base, locator_base) = if matches!(file, Some(Err(_)))
         || (file.is_none() && exact.is_none() && dialect.is_none())
     {
         // A missing or malformed locale falls back to en-US.
-        read_locale(context, "en-US")?
+        let fallback = read_locale(context, "en-US")?
             .and_then(Result::ok)
             .or_else(|| builtin_locale("en-US").cloned())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        (fallback.clone(), fallback)
     } else {
         let base = match (file, exact) {
             (Some(Ok(file)), exact) => merge_builtin(file, exact),
@@ -330,12 +339,16 @@ pub fn style_locale(
         };
         let base = merge_builtin(base, dialect);
         if code == "en-US" || primary.as_deref() == Some("en-US") {
-            base
+            (base.clone(), base)
         } else {
-            merge_builtin(base, builtin_locale("en-US"))
+            let full = merge_builtin(base.clone(), builtin_locale("en-US"));
+            (full, base)
         }
     };
-    Ok(merge_locales(style, &language, &base))
+    Ok((
+        merge_locales(style, &language, &full_base),
+        merge_locales(style, &language, &locator_base),
+    ))
 }
 
 pub(crate) mod bibliography {
