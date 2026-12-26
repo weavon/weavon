@@ -333,11 +333,11 @@ dependencies = [
 
 [[package]]
 name = "weavon-alloc"
-version = "0.3.2"
+version = "0.3.3"
 
 [[package]]
 name = "weavon-archive"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "flate2",
  "weavon-ast",
@@ -347,21 +347,21 @@ dependencies = [
 
 [[package]]
 name = "weavon-ast"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "weavon-ast-core",
 ]
 
 [[package]]
 name = "weavon-ast-core"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "compact_str",
 ]
 
 [[package]]
 name = "weavon-buildutil"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "flate2",
  "zopfli",
@@ -369,7 +369,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-commonmark"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "weavon-ast",
  "weavon-commonmark-cold",
@@ -378,7 +378,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-commonmark-cold"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "weavon-ast",
  "weavon-core",
@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-core"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "cpu-time",
  "exacl",
@@ -406,7 +406,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-data"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "flate2",
  "weavon-buildutil",
@@ -414,14 +414,14 @@ dependencies = [
 
 [[package]]
 name = "weavon-layout"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "weavon-layout-core",
 ]
 
 [[package]]
 name = "weavon-layout-core"
-version = "0.3.2"
+version = "0.3.3"
 
 [[package]]
 name = "weavon-plugin-apiref"
@@ -576,14 +576,14 @@ dependencies = [
 
 [[package]]
 name = "weavon-scene"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "weavon-ast",
 ]
 
 [[package]]
 name = "weavon-templates"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "weavon-ast",
  "weavon-layout",
@@ -591,7 +591,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-wasm-filter"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "weavon-ast",
  "weavon-core",
@@ -599,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-yaml"
-version = "0.3.2"
+version = "0.3.3"
 
 [[package]]
 name = "winapi"

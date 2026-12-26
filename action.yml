@@ -7,9 +7,9 @@ branding:
 
 inputs:
   version:
-    description: The release to install, for example v0.3.2, or latest for the newest release
+    description: The release to install, for example v0.3.3, or latest for the newest release
     required: false
-    default: v0.3.2
+    default: v0.3.3
   as-pandoc:
     description: Also put a pandoc command on the PATH that runs weavon, so Pandoc, Quarto and Make steps use Weavon with no change
     required: false
@@ -17,7 +17,7 @@ inputs:
 
 outputs:
   version:
-    description: The installed version, for example 0.3.2
+    description: The installed version, for example 0.3.3
     value: ${{ steps.check.outputs.version }}
   path:
     description: The full path of the installed weavon program
@@ -42,7 +42,7 @@ runs:
           version="${url##*/}"
         fi
         if ! [[ "$version" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-          echo "::error title=weavon::version must be latest or a tag such as v0.3.2, not '$WEAVON_INPUT_VERSION'."
+          echo "::error title=weavon::version must be latest or a tag such as v0.3.3, not '$WEAVON_INPUT_VERSION'."
           exit 1
         fi
         case "$version" in

@@ -1,6 +1,6 @@
 # Weavon complete reference
 
-> Weavon is an independent document converter in Rust compatible with Pandoc 3.15. This file describes version 0.3.2. Weavon is free software under the MIT licence or the Apache License 2.0. The source is at https://github.com/weavon/weavon and the website is at https://weavon.org/. Weavon owes its design to John MacFarlane and the Pandoc contributors, and is not affiliated with or endorsed by John MacFarlane or the Pandoc project.
+> Weavon is an independent document converter in Rust compatible with Pandoc 3.15. This file describes version 0.3.3. Weavon is free software under the MIT licence or the Apache License 2.0. The source is at https://github.com/weavon/weavon and the website is at https://weavon.org/. Weavon owes its design to John MacFarlane and the Pandoc contributors, and is not affiliated with or endorsed by John MacFarlane or the Pandoc project.
 
 ## What Weavon is
 
@@ -8,7 +8,7 @@ Weavon reads and writes the formats of Pandoc 3.15, and it accepts the same comm
 
 ## Measured compatibility
 
-These results were measured for Weavon v0.3.2 against Pandoc 3.15 on 2026-12-21, except where a line names an earlier release. Equal means the same output, the same warnings, and the same exit code.
+These results were measured for Weavon v0.3.3 against Pandoc 3.15 on 2026-12-26, except where a line names an earlier release. Equal means the same output, the same warnings, and the same exit code.
 
 - In the conformance harness, 67,395 of 67,395 units are equal (100.00%). 67,262 units are byte-identical, 0 units are skipped, 0 units differ on purpose, and 0 units regress. Each deliberate unit is an oracle crash or a Haskell stack trace.
 - 52 of 52 input formats pass. The partial ones are none.
@@ -17,7 +17,7 @@ These results were measured for Weavon v0.3.2 against Pandoc 3.15 on 2026-12-21,
 - 108 of 109 options pass. The partial ones are none, and the ones that do not apply are bash-completion.
 - 2,387 of 2,419 Pandoc 3.15 test suite tests pass. Of the 32 failures, 0 are regressions against the test suite baseline, and `docs/PANDOC_TESTSUITE.md` gives the cause of each failure. The Pandoc test tree has 4,417 tests. 1,998 of them are Haskell unit tests inside Pandoc, which are not applicable to a black-box run, so these numbers do not count them.
 - 678 of 690 real-document conversions are equal, over 230 open-licence documents and the 3 output formats html, json, and markdown.
-- These server results were recorded for v0.3.2 against Pandoc 3.15. 17 of 18 server contract cases pass, and 94 of 98 parity groups pass over HTTP and CGI (190 of 197 checks). Each unit of the other groups, checks, and contract cases that differs is deliberate. The full server matrix has 68,137 of 68,150 equal units, and the 13 other units are deliberate.
+- These server results were recorded for v0.3.3 against Pandoc 3.15. 17 of 18 server contract cases pass, and 94 of 98 parity groups pass over HTTP and CGI (190 of 197 checks). Each unit of the other groups, checks, and contract cases that differs is deliberate. The full server matrix has 68,137 of 68,150 equal units, and the 13 other units are deliberate.
   - I-JSON-01 covers 4 units. The oracle crashes in the Haskell library scientific on extreme JSON integer exponents.
   - I-SERVER-04 covers 8 units. The server nesting limit of Weavon stops input that Pandoc reads without a limit.
   - I-CLI-09 covers 1 units. The version text names Weavon.
@@ -40,7 +40,7 @@ The output formats are ansi, asciidoc, asciidoc_legacy, asciidoctor, bbcode, bbc
 - Limits. Weavon stops with an error at limits for nesting depth, input size, table size, and archive size. Pandoc can use all memory or run without end on such input.
 - Error messages. Compat mode prints the Haskell call stack lines of Pandoc only for uncaught file errors, the JSON integer stop and the `mdoc` stop. Some JSON and YAML error texts differ.
 - Native Office round trips. Same-format conversion can preserve unchanged package parts. Edited content can require regeneration. Cross-format conversion can lose Office-specific features. To work around it, check the output after a conversion that changes the document.
-- Embedded PDF and PDF input. The embedded engine supports a subset of LaTeX. The PDF reader has no OCR (optical character recognition) model for scanned pages. To work around it, use `lualatex` for unsupported LaTeX. For scans, install the offline OCR pack once with `weavon setup ocr`, and `weavon extract` uses it. You can also pass `--ocr CMD`.
+- Embedded PDF and PDF input. The embedded engine supports a subset of LaTeX. The PDF reader has no OCR (optical character recognition) model for scanned pages. To work around it, use `lualatex` for unsupported LaTeX. For scans, pass your own OCR program to `weavon extract` with `--ocr CMD`.
 
 ## Compat mode and native mode
 
@@ -52,7 +52,7 @@ The output formats are ansi, asciidoc, asciidoc_legacy, asciidoctor, bbcode, bbc
 - `weavon init --template NAME` scaffolds complete starter projects (`paper`, `resume`, `book`, `slides`, `invoice`, `report`).
 - `weavon build` converts folders or multi-target `weavon.yaml` book projects (`pdf`, `epub`, `docx`, `html`, and `search.json`) in parallel with `-j N`, and supports live CSV, TSV, XLSX, and JSON tables via `x_include`.
 - `weavon preview FILE` serves a local hot-reload browser preview for HTML, slides, or PDF, updating automatically when inputs or includes change.
-- `weavon extract INPUT` extracts Office files, multi-column PDFs, HTML, or web URLs (`--allow-network`) to Markdown, JSON, or RAG chunks, and reads scanned PDF pages with the offline OCR pack of `weavon setup ocr` or with `--ocr CMD`.
+- `weavon extract INPUT` extracts Office files, multi-column PDFs, HTML, or web URLs (`--allow-network`) to Markdown, JSON, or RAG chunks, and reads scanned PDF pages with your own OCR program through `--ocr CMD`.
 - `weavon redact INPUT` deterministically scrubs PII, API secrets, custom terms, glob patterns, and EXIF, PNG, or GIF image metadata, with text or JSON audit reports.
 - `weavon diff OLD NEW` performs semantic block and word diffing into Word tracked changes, PDF redlines, CriticMarkup, HTML, Markdown, or JSON, alongside lossless DOCX and PPTX round-trip (`--track-changes=accept|reject|all`).
 - `weavon chunk` writes JSON Lines chunks for RAG, with `heading_path`, `markdown`, `token_estimate`, `char_count`, `block_start`, and `block_end`.
@@ -71,7 +71,7 @@ The output formats are ansi, asciidoc, asciidoc_legacy, asciidoctor, bbcode, bbc
 
 ## PDF reader
 
-Weavon reads born-digital PDFs in native mode. A tagged PDF gives its blocks from the structure tree, and an untagged multi-column page uses an XY-cut layout engine to recover reading order, headings, paragraphs, lists, and tables. Scanned image pages emit `W_PDF_SCANNED_PAGE_NEEDS_OCR` unless `weavon extract` has OCR. It uses the offline OCR pack that `weavon setup ocr` installs, or the command that you pass with `--ocr CMD`.
+Weavon reads born-digital PDFs in native mode. A tagged PDF gives its blocks from the structure tree, and an untagged multi-column page uses an XY-cut layout engine to recover reading order, headings, paragraphs, lists, and tables. Scanned image pages emit `W_PDF_SCANNED_PAGE_NEEDS_OCR` unless `weavon extract` has OCR. Pass your own OCR program with `--ocr CMD`. This build has no official root key for signed packs, so `weavon setup ocr` needs `--from DIR` and `--root-key FILE` from a source that you trust.
 
 ## Bindings and embedding
 

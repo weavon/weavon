@@ -253,7 +253,7 @@ def build_v2_articles(helpers: dict) -> dict[str, dict]:
     ("tree", "Tagged PDF tree", None, "Reads `/StructTreeRoot` headings, lists, paragraphs, and tables directly when present.", None),
     ("layers", "Multi-column XY-cut", None, "Splits multi-column academic and report layouts into natural reading order on untagged PDFs.", None),
     ("chunk", "Direct RAG chunks", "weavon extract --format chunks", "Emits JSON Lines records with `heading_path` and token estimates in one pass.", "./llm-rag-pipeline.html"),
-    ("search", "Offline OCR", "weavon setup ocr", "Reads scanned image pages with the signed OCR pack, or with your own command through `--ocr CMD`.", None),
+    ("search", "OCR for scans", "weavon extract --ocr CMD", "Reads scanned image pages with your own OCR program, for example Tesseract.", None),
 ])}
 </section>
 <section id="extract-cli" aria-labelledby="extract-cli-title">
@@ -266,7 +266,7 @@ weavon extract scan.pdf --ocr "tesseract stdin stdout" -o scan.md</code></pre>
 <section id="limits" aria-labelledby="limits-title">
 <h2 id="limits-title">Known limits for PDF extraction</h2>
 <ul class="caveats">
-<li>The [[weavon_mb]] [[binary_release]] binary has no OCR model. Scanned image pages emit <code>W_PDF_SCANNED_PAGE_NEEDS_OCR</code> until you install the OCR pack with <code>weavon setup ocr</code> or pass <code>--ocr CMD</code>.</li>
+<li>The [[weavon_mb]] [[binary_release]] binary has no OCR model. Scanned image pages emit <code>W_PDF_SCANNED_PAGE_NEEDS_OCR</code> until you pass an OCR program with <code>--ocr CMD</code>.</li>
 <li>Complex rotated tables and handwritten annotations may need a dedicated vision pipeline.</li>
 </ul>
 </section>
@@ -287,12 +287,12 @@ weavon extract scan.pdf --ocr "tesseract stdin stdout" -o scan.md</code></pre>
             "steps": [
                 {"id": "step-md", "name": "Extract clean Markdown", "text": "Run `weavon extract` on a born-digital PDF to get heading-structured Markdown.", "code": "weavon extract report.pdf --format markdown -o report.md"},
                 {"id": "step-chunks", "name": "Emit RAG JSON Lines", "text": "Switch `--format` to `chunks` for token-bounded retrieval records.", "code": "weavon extract report.pdf --format chunks --max-tokens 512 -o chunks.jsonl"},
-                {"id": "step-ocr", "name": "Add OCR for scans", "text": "Install the offline OCR pack once with `weavon setup ocr`, and `weavon extract` reads scanned pages with it. To use another recognizer, pass `--ocr CMD`.", "code": 'weavon extract scanned.pdf --ocr "tesseract stdin stdout" -o scanned.md'},
+                {"id": "step-ocr", "name": "Add OCR for scans", "text": "Pass your own OCR program with `--ocr CMD`, and `weavon extract` reads scanned pages with it.", "code": 'weavon extract scanned.pdf --ocr "tesseract stdin stdout" -o scanned.md'},
             ],
         },
         "faqs": [
             ("How does Weavon handle multi-column PDFs?", "When a PDF is tagged, Weavon reads the logical structure tree. For untagged PDFs, Weavon applies an XY-cut layout pass to reconstruct multi-column reading order."),
-            ("Does Weavon do OCR on scanned PDFs?", "The [[weavon_mb]] [[binary_release]] binary has no OCR model. `weavon setup ocr` installs a signed offline OCR pack, and `weavon extract` uses it for scanned pages. You can also pass `--ocr CMD` to run Tesseract or another local recognizer."),
+            ("Does Weavon do OCR on scanned PDFs?", "The [[weavon_mb]] [[binary_release]] binary has no OCR model. Pass `--ocr CMD` to `weavon extract` to run Tesseract or another local recognizer on the scanned pages."),
             ("Can I convert PDFs to Markdown in the browser?", "Yes. The `weavon-wasm` build with `--features pdf` reads born-digital PDFs locally in the playground with no file upload."),
             ("What output formats does weavon extract support?", "`weavon extract` writes `markdown`, `json` (Pandoc AST), or `chunks` (JSON Lines for RAG)."),
         ],

@@ -7,12 +7,12 @@ Weavon fits into the tools you already use. Each section below takes one step, a
 Add one step to a workflow. It installs `weavon` on Linux, macOS and Windows runners and puts it on the PATH for the steps that follow.
 
 ```yaml
-- uses: weavon/weavon@v0.3.2
+- uses: weavon/weavon@v0.3.3
   with:
     as-pandoc: true
 ```
 
-With `as-pandoc: true`, the step also puts a `pandoc` command on the PATH that runs Weavon. Your existing Pandoc, Quarto and Make steps then use Weavon with no other change. The `version` input picks a release, for example `v0.3.2` or `latest`. The step sets two outputs, `version` with the installed version and `path` with the full path of the program.
+With `as-pandoc: true`, the step also puts a `pandoc` command on the PATH that runs Weavon. Your existing Pandoc, Quarto and Make steps then use Weavon with no other change. The `version` input picks a release, for example `v0.3.3` or `latest`. The step sets two outputs, `version` with the installed version and `path` with the full path of the program.
 
 ## Homebrew
 
@@ -84,7 +84,7 @@ Add the Weavon hooks to `.pre-commit-config.yaml`. The hooks run the `weavon` pr
 ```yaml
 repos:
   - repo: https://github.com/weavon/weavon
-    rev: v0.3.2
+    rev: v0.3.3
     hooks:
       - id: weavon-lint
       - id: weavon-fmt
@@ -241,8 +241,8 @@ export function exportPdf(weavonBin, inputPath, outputPath, cjkFontPath) {
 Download the release checksums. Set `SOURCE_SHA256` to the SHA-256 of the source tarball for the tag. Set `RELEASE_DATE` to the release date in `YYYY-MM-DD` format.
 
 ```sh
-gh release download v0.3.2 --pattern SHA256SUMS.txt
-python3 packaging/update_manifests.py v0.3.2 SHA256SUMS.txt \
+gh release download v0.3.3 --pattern SHA256SUMS.txt
+python3 packaging/update_manifests.py v0.3.3 SHA256SUMS.txt \
   --source-sha256 "$SOURCE_SHA256" --release-date "$RELEASE_DATE"
 ```
 

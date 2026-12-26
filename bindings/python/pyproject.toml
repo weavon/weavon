@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "weavon"
-version = "0.3.2"
+version = "0.3.3"
 description = "Pandoc 3.15 compatible document converter in Rust for Python. Convert 153 formats, diff Word DOCX files, export PDF without TeX, chunk for RAG, and run typed AST filters in process."
 readme = "README.md"
 license = "MIT OR Apache-2.0"

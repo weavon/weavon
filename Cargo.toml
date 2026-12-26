@@ -110,7 +110,7 @@ exclude = [
 ]
 
 [workspace.package]
-version = "0.3.2"
+version = "0.3.3"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
@@ -121,80 +121,80 @@ keywords = ["pandoc", "markdown", "document", "converter", "pdf"]
 categories = ["command-line-utilities", "text-processing"]
 
 [workspace.dependencies]
-weavon-ast-core = { path = "crates/weavon-ast-core", version = "=0.3.2" }
-weavon-ast = { path = "crates/weavon-ast", version = "0.3.2" }
-weavon-layout-core = { path = "crates/weavon-layout-core", version = "=0.3.2" }
-weavon-layout = { path = "crates/weavon-layout", version = "0.3.2" }
-weavon-templates = { path = "crates/weavon-templates", version = "0.3.2" }
-weavon-data = { path = "crates/weavon-data", version = "0.3.2" }
-weavon-core = { path = "crates/weavon-core", version = "0.3.2" }
-weavon-scene = { path = "crates/weavon-scene", version = "0.3.2" }
-weavon-pages = { path = "crates/weavon-pages", version = "0.3.2" }
-weavon-cos = { path = "crates/weavon-cos", version = "0.3.2" }
-weavon-trust = { path = "crates/weavon-trust", version = "0.3.2" }
-weavon-tex = { path = "crates/weavon-tex", version = "0.3.2" }
-weavon-understand = { path = "crates/weavon-understand", version = "0.3.2" }
-weavon-index = { path = "crates/weavon-index", version = "0.3.2" }
-weavon-align = { path = "crates/weavon-align", version = "0.3.2" }
-weavon = { path = "crates/weavon", version = "0.3.2" }
-weavon-cli = { path = "crates/weavon-cli", version = "0.3.2" }
-weavon-latex-core = { path = "crates/weavon-latex-core", version = "=0.3.2" }
-weavon-latex = { path = "crates/weavon-latex", version = "0.3.2" }
-weavon-markdown-writer = { path = "crates/weavon-markdown-writer", version = "0.3.2" }
-weavon-yaml = { path = "crates/weavon-yaml", version = "0.3.2" }
-weavon-html-core = { path = "crates/weavon-html-core", version = "=0.3.2" }
-weavon-html = { path = "crates/weavon-html", version = "0.3.2" }
-weavon-markdown-core = { path = "crates/weavon-markdown-core", version = "=0.3.2" }
-weavon-markdown = { path = "crates/weavon-markdown", version = "0.3.2" }
-weavon-native = { path = "crates/weavon-native", version = "0.3.2" }
-weavon-citeproc = { path = "crates/weavon-citeproc", version = "0.3.2" }
-weavon-math = { path = "crates/weavon-math", version = "0.3.2" }
-weavon-html-reader-cold = { path = "crates/weavon-html-reader-cold", version = "=0.3.2" }
-weavon-html-reader = { path = "crates/weavon-html-reader", version = "0.3.2" }
-weavon-commonmark-cold = { path = "crates/weavon-commonmark-cold", version = "=0.3.2" }
-weavon-commonmark = { path = "crates/weavon-commonmark", version = "0.3.2" }
-weavon-latex-reader-core = { path = "crates/weavon-latex-reader-core", version = "=0.3.2" }
-weavon-latex-reader = { path = "crates/weavon-latex-reader", version = "0.3.2" }
-weavon-highlight-core = { path = "crates/weavon-highlight-core", version = "=0.3.2" }
-weavon-highlight = { path = "crates/weavon-highlight", version = "0.3.2" }
-weavon-tagsoup-core = { path = "crates/weavon-tagsoup-core", version = "=0.3.2" }
-weavon-tagsoup = { path = "crates/weavon-tagsoup", version = "0.3.2" }
-weavon-embed = { path = "crates/weavon-embed", version = "0.3.2" }
-weavon-server = { path = "crates/weavon-server", version = "0.3.2", default-features = false }
-weavon-archive = { path = "crates/weavon-archive", version = "0.3.2" }
-weavon-docx = { path = "crates/weavon-docx", version = "0.3.2" }
-weavon-odt = { path = "crates/weavon-odt", version = "0.3.2" }
-weavon-rst = { path = "crates/weavon-rst", version = "0.3.2" }
-weavon-org = { path = "crates/weavon-org", version = "0.3.2" }
-weavon-rtf = { path = "crates/weavon-rtf", version = "0.3.2" }
-weavon-wiki = { path = "crates/weavon-wiki", version = "0.3.2" }
-weavon-xmlformats = { path = "crates/weavon-xmlformats", version = "0.3.2" }
-weavon-epub = { path = "crates/weavon-epub", version = "0.3.2" }
-weavon-bibtex = { path = "crates/weavon-bibtex", version = "0.3.2" }
-weavon-typst = { path = "crates/weavon-typst", version = "0.3.2" }
-weavon-roff = { path = "crates/weavon-roff", version = "0.3.2" }
-weavon-tabular = { path = "crates/weavon-tabular", version = "0.3.2" }
-weavon-pod = { path = "crates/weavon-pod", version = "0.3.2" }
-weavon-asciidoc = { path = "crates/weavon-asciidoc", version = "0.3.2" }
-weavon-ipynb = { path = "crates/weavon-ipynb", version = "0.3.2" }
-weavon-djot = { path = "crates/weavon-djot", version = "0.3.2" }
-weavon-light = { path = "crates/weavon-light", version = "0.3.2" }
-weavon-tail-writers = { path = "crates/weavon-tail-writers", version = "0.3.2" }
-weavon-office = { path = "crates/weavon-office", version = "0.3.2" }
-weavon-font = { path = "crates/weavon-font", version = "0.3.2" }
-weavon-vector = { path = "crates/weavon-vector", version = "0.3.2" }
-weavon-typeset = { path = "crates/weavon-typeset", version = "0.3.2" }
-weavon-pdf = { path = "crates/weavon-pdf", version = "0.3.2" }
-weavon-wasm-filter = { path = "crates/weavon-wasm-filter", version = "0.3.2" }
+weavon-ast-core = { path = "crates/weavon-ast-core", version = "=0.3.3" }
+weavon-ast = { path = "crates/weavon-ast", version = "0.3.3" }
+weavon-layout-core = { path = "crates/weavon-layout-core", version = "=0.3.3" }
+weavon-layout = { path = "crates/weavon-layout", version = "0.3.3" }
+weavon-templates = { path = "crates/weavon-templates", version = "0.3.3" }
+weavon-data = { path = "crates/weavon-data", version = "0.3.3" }
+weavon-core = { path = "crates/weavon-core", version = "0.3.3" }
+weavon-scene = { path = "crates/weavon-scene", version = "0.3.3" }
+weavon-pages = { path = "crates/weavon-pages", version = "0.3.3" }
+weavon-cos = { path = "crates/weavon-cos", version = "0.3.3" }
+weavon-trust = { path = "crates/weavon-trust", version = "0.3.3" }
+weavon-tex = { path = "crates/weavon-tex", version = "0.3.3" }
+weavon-understand = { path = "crates/weavon-understand", version = "0.3.3" }
+weavon-index = { path = "crates/weavon-index", version = "0.3.3" }
+weavon-align = { path = "crates/weavon-align", version = "0.3.3" }
+weavon = { path = "crates/weavon", version = "0.3.3" }
+weavon-cli = { path = "crates/weavon-cli", version = "0.3.3" }
+weavon-latex-core = { path = "crates/weavon-latex-core", version = "=0.3.3" }
+weavon-latex = { path = "crates/weavon-latex", version = "0.3.3" }
+weavon-markdown-writer = { path = "crates/weavon-markdown-writer", version = "0.3.3" }
+weavon-yaml = { path = "crates/weavon-yaml", version = "0.3.3" }
+weavon-html-core = { path = "crates/weavon-html-core", version = "=0.3.3" }
+weavon-html = { path = "crates/weavon-html", version = "0.3.3" }
+weavon-markdown-core = { path = "crates/weavon-markdown-core", version = "=0.3.3" }
+weavon-markdown = { path = "crates/weavon-markdown", version = "0.3.3" }
+weavon-native = { path = "crates/weavon-native", version = "0.3.3" }
+weavon-citeproc = { path = "crates/weavon-citeproc", version = "0.3.3" }
+weavon-math = { path = "crates/weavon-math", version = "0.3.3" }
+weavon-html-reader-cold = { path = "crates/weavon-html-reader-cold", version = "=0.3.3" }
+weavon-html-reader = { path = "crates/weavon-html-reader", version = "0.3.3" }
+weavon-commonmark-cold = { path = "crates/weavon-commonmark-cold", version = "=0.3.3" }
+weavon-commonmark = { path = "crates/weavon-commonmark", version = "0.3.3" }
+weavon-latex-reader-core = { path = "crates/weavon-latex-reader-core", version = "=0.3.3" }
+weavon-latex-reader = { path = "crates/weavon-latex-reader", version = "0.3.3" }
+weavon-highlight-core = { path = "crates/weavon-highlight-core", version = "=0.3.3" }
+weavon-highlight = { path = "crates/weavon-highlight", version = "0.3.3" }
+weavon-tagsoup-core = { path = "crates/weavon-tagsoup-core", version = "=0.3.3" }
+weavon-tagsoup = { path = "crates/weavon-tagsoup", version = "0.3.3" }
+weavon-embed = { path = "crates/weavon-embed", version = "0.3.3" }
+weavon-server = { path = "crates/weavon-server", version = "0.3.3", default-features = false }
+weavon-archive = { path = "crates/weavon-archive", version = "0.3.3" }
+weavon-docx = { path = "crates/weavon-docx", version = "0.3.3" }
+weavon-odt = { path = "crates/weavon-odt", version = "0.3.3" }
+weavon-rst = { path = "crates/weavon-rst", version = "0.3.3" }
+weavon-org = { path = "crates/weavon-org", version = "0.3.3" }
+weavon-rtf = { path = "crates/weavon-rtf", version = "0.3.3" }
+weavon-wiki = { path = "crates/weavon-wiki", version = "0.3.3" }
+weavon-xmlformats = { path = "crates/weavon-xmlformats", version = "0.3.3" }
+weavon-epub = { path = "crates/weavon-epub", version = "0.3.3" }
+weavon-bibtex = { path = "crates/weavon-bibtex", version = "0.3.3" }
+weavon-typst = { path = "crates/weavon-typst", version = "0.3.3" }
+weavon-roff = { path = "crates/weavon-roff", version = "0.3.3" }
+weavon-tabular = { path = "crates/weavon-tabular", version = "0.3.3" }
+weavon-pod = { path = "crates/weavon-pod", version = "0.3.3" }
+weavon-asciidoc = { path = "crates/weavon-asciidoc", version = "0.3.3" }
+weavon-ipynb = { path = "crates/weavon-ipynb", version = "0.3.3" }
+weavon-djot = { path = "crates/weavon-djot", version = "0.3.3" }
+weavon-light = { path = "crates/weavon-light", version = "0.3.3" }
+weavon-tail-writers = { path = "crates/weavon-tail-writers", version = "0.3.3" }
+weavon-office = { path = "crates/weavon-office", version = "0.3.3" }
+weavon-font = { path = "crates/weavon-font", version = "0.3.3" }
+weavon-vector = { path = "crates/weavon-vector", version = "0.3.3" }
+weavon-typeset = { path = "crates/weavon-typeset", version = "0.3.3" }
+weavon-pdf = { path = "crates/weavon-pdf", version = "0.3.3" }
+weavon-wasm-filter = { path = "crates/weavon-wasm-filter", version = "0.3.3" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1"
-weavon-buildutil = { path = "crates/weavon-buildutil", version = "0.3.2" }
-weavon-alloc = { path = "crates/weavon-alloc", version = "0.3.2" }
+weavon-buildutil = { path = "crates/weavon-buildutil", version = "0.3.3" }
+weavon-alloc = { path = "crates/weavon-alloc", version = "0.3.3" }
 zopfli = { version = "0.8.4", default-features = false, features = ["std", "zlib"] }
 flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs"] }
 zip = { version = "=9.5.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-weavon-lua = { path = "crates/weavon-lua", version = "0.3.2" }
+weavon-lua = { path = "crates/weavon-lua", version = "0.3.3" }
 # ADR 11: Lua 5.4.8 comes from the build script of `weavon-lua`, not from `lua-src`.
 mlua = { version = "=0.12.2", default-features = false, features = ["lua54"] }
 mlua-sys = { version = "=0.13.0", default-features = false, features = ["lua54", "external"] }

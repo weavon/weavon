@@ -517,7 +517,7 @@ class TestSingleSourceFacts(unittest.TestCase):
         )
         self._mutate_file(
             "packaging/aur/PKGBUILD",
-            lambda text: text.replace(f"pkgver={D.WEAVON_VERSION}", "pkgver=0.2.0", 1),
+            lambda text: text.replace(f"pkgver={D.RELEASE_BINARY_VERSION}", "pkgver=0.2.0", 1),
         )
         _, findings = check_facts.check_repo(self.tmp_root)
         stale = {(f.fact, f.path) for f in findings if f.status == "stale"}

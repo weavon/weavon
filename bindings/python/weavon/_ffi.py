@@ -512,7 +512,7 @@ class WeavonClient:
         return self._call(symbol, data, len(data), *args, ctypes.byref(options))
 
     def version(self) -> str:
-        """Returns the Weavon version, for example ``"0.3.2"``."""
+        """Returns the Weavon version, for example ``"0.3.3"``."""
         return self._lib.weavon_version().decode("utf-8")
 
     def input_formats(self, mode: CompatMode = CompatMode.NATIVE) -> List[str]:

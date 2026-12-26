@@ -16,12 +16,12 @@ name: Publish
 
 on:
   push:
-    # A prerelease tag (for example v0.3.2-rc.1) never starts this workflow.
+    # A prerelease tag (for example v0.3.3-rc.1) never starts this workflow.
     tags: ['v*', '!v*-*']
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to publish or to check in a dry run (for example v0.3.2)
+        description: Release tag to publish or to check in a dry run (for example v0.3.3)
         type: string
         required: false
         default: ""
