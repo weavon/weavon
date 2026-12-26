@@ -688,3 +688,165 @@ fn partially_kept_tiling_pattern_redacts_secret_and_keeps_outside_text() {
         "KEEPME painted outside the redacted rect should remain painted: {keep_check:?}"
     );
 }
+
+fn colored_tiling_pdf(two: bool, stroke: bool, step: i32) -> Vec<u8> {
+    let mut pdf = Pdf::new();
+    let pat_dict = format!(
+        "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 \
+         /BBox [0 0 100 100] /XStep {step} /YStep {step} /Resources <</Font <</F1 5 0 R>>>>"
+    );
+    let page_ops = match (two, stroke) {
+        (false, false) => "/Pattern cs /P0 scn 10 10 50 50 re f 110 10 50 50 re f",
+        (true, false) => "/Pattern cs /P0 scn 10 10 50 50 re f /P1 scn 110 10 50 50 re f",
+        (false, true) => "/Pattern CS /P0 SCN 10 10 50 50 re S 110 10 50 50 re S",
+        (true, true) => "/Pattern CS /P0 SCN 10 10 50 50 re S /P1 SCN 110 10 50 50 re S",
+    };
+    let pat_res = if two {
+        "/Pattern <</P0 6 0 R /P1 7 0 R>>"
+    } else {
+        "/Pattern <</P0 6 0 R>>"
+    };
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+        .object(2, "<</Type /Pages /Kids [3 0 R] /Count 1>>")
+        .object(
+            3,
+            &format!(
+                "<</Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R \
+                 /Resources <</Font <</F1 5 0 R>> {pat_res}>>>>"
+            ),
+        )
+        .stream(4, "", page_ops.as_bytes())
+        .object(
+            5,
+            "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding>>",
+        )
+        .stream(6, &pat_dict, b"1 0 0 rg 20 20 30 30 re f");
+    if two {
+        pdf.stream(7, &pat_dict, b"0 0 1 rg 20 20 30 30 re f");
+    }
+    pdf.xref_table("/Root 1 0 R");
+    pdf.bytes
+}
+
+fn page_content_bytes(bytes: &[u8]) -> (Vec<u8>, weavon_cos::Dict) {
+    let source = SliceSource(bytes);
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let page = doc.pages().unwrap().into_iter().next().unwrap();
+    let contents = page.dict.get(b"Contents").unwrap();
+    let mut joined = Vec::new();
+    match doc.resolve(contents).unwrap() {
+        weavon_cos::Indirect::Stream(stream) => {
+            joined.extend_from_slice(&doc.decode_stream(&stream).unwrap());
+        }
+        weavon_cos::Indirect::Object(weavon_cos::Object::Array(refs)) => {
+            for item in refs {
+                if let weavon_cos::Indirect::Stream(stream) = doc.resolve(&item).unwrap() {
+                    joined.extend_from_slice(&doc.decode_stream(&stream).unwrap());
+                    joined.push(b'\n');
+                }
+            }
+        }
+        other => panic!("unexpected page Contents: {other:?}"),
+    }
+    let resources = match doc.resolve(page.get(b"Resources").unwrap()).unwrap() {
+        weavon_cos::Indirect::Object(weavon_cos::Object::Dict(dict)) => dict,
+        other => panic!("unexpected page Resources: {other:?}"),
+    };
+    (joined, resources)
+}
+
+#[test]
+fn shared_tiling_pattern_keeps_unselected_shape_for_positive_and_negative_steps() {
+    let region = RedactTarget::Region {
+        page: 1,
+        rect: Rect::new(10.0, 10.0, 60.0, 60.0).unwrap(),
+    };
+    for step in [100, -100] {
+        let base = colored_tiling_pdf(false, false, step);
+        let (out, _) = redacted(
+            &base,
+            std::slice::from_ref(&region),
+            &RedactOptions::default(),
+        );
+        let after = verify_redaction(
+            &SliceSource(out.as_slice()),
+            std::slice::from_ref(&region),
+            no_repair(),
+        )
+        .unwrap();
+        assert!(after.clean, "step={step}: {after:?}");
+
+        let source = SliceSource(out.as_slice());
+        let doc = CosDoc::open(&source, no_repair()).unwrap();
+        let (_, resources) = page_content_bytes(&out);
+        let patterns = match doc.resolve(resources.get(b"Pattern").unwrap()).unwrap() {
+            weavon_cos::Indirect::Object(weavon_cos::Object::Dict(dict)) => dict,
+            other => panic!("step={step}: expected Pattern dict, got {other:?}"),
+        };
+        let pat_stream = match doc.resolve(patterns.get(b"P0").unwrap()).unwrap() {
+            weavon_cos::Indirect::Stream(stream) => doc.decode_stream(&stream).unwrap(),
+            other => panic!("step={step}: expected P0 stream, got {other:?}"),
+        };
+        let pat_text = String::from_utf8_lossy(&pat_stream);
+        assert!(
+            pat_text.contains("20 20 30 30 re"),
+            "step={step}: shared tiling pattern cell lost its drawing used outside the redacted rect: {pat_text:?}"
+        );
+    }
+}
+
+#[test]
+fn removing_one_tiling_pattern_preserves_color_space_for_following_fill_and_stroke_patterns() {
+    let region = RedactTarget::Region {
+        page: 1,
+        rect: Rect::new(10.0, 10.0, 60.0, 60.0).unwrap(),
+    };
+    for (label, stroke, bad_op, next_op) in [
+        ("fill", false, "0 g\n", "/P1 scn"),
+        ("stroke", true, "0 G\n", "/P1 SCN"),
+    ] {
+        let base = colored_tiling_pdf(true, stroke, 100);
+        let (out, _) = redacted(
+            &base,
+            std::slice::from_ref(&region),
+            &RedactOptions::default(),
+        );
+        let after = verify_redaction(
+            &SliceSource(out.as_slice()),
+            std::slice::from_ref(&region),
+            no_repair(),
+        )
+        .unwrap();
+        assert!(after.clean, "{label}: {after:?}");
+
+        let (content, resources) = page_content_bytes(&out);
+        let content_str = String::from_utf8_lossy(&content);
+        let next_pos = content_str
+            .find(next_op)
+            .unwrap_or_else(|| panic!("{label}: missing {next_op} in {content_str:?}"));
+        let before_next = &content_str[..next_pos];
+        assert!(
+            !before_next.contains(bad_op),
+            "{label}: removing /P0 injected {bad_op:?} before {next_op}, clobbering /Pattern color space: {content_str:?}"
+        );
+        assert!(
+            !before_next.contains("/P0"),
+            "{label}: /P0 selection still present in {content_str:?}"
+        );
+
+        let source = SliceSource(out.as_slice());
+        let doc = CosDoc::open(&source, no_repair()).unwrap();
+        let patterns = match doc.resolve(resources.get(b"Pattern").unwrap()).unwrap() {
+            weavon_cos::Indirect::Object(weavon_cos::Object::Dict(dict)) => dict,
+            other => panic!("{label}: expected Pattern dict, got {other:?}"),
+        };
+        assert!(
+            patterns.get(b"P0").is_none(),
+            "{label}: pruned /P0 stayed in /Resources /Pattern"
+        );
+        assert!(
+            patterns.get(b"P1").is_some(),
+            "{label}: kept /P1 missing from /Resources /Pattern"
+        );
+    }
+}
