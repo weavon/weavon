@@ -12,6 +12,7 @@
 use std::collections::HashSet;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -1822,6 +1823,40 @@ fn a_client_that_does_not_read_delays_no_other_client() {
     }
 }
 
+fn watch(input: &Path) -> PreviewHandle {
+    start_preview(PreviewConfig {
+        input: Some(input.to_owned()),
+        from: None,
+        format: PreviewFormat::Html,
+        addr: "127.0.0.1:0".to_owned(),
+    })
+    .unwrap()
+}
+
+/// Returns each different page until a page contains `text` or the time ends.
+fn pages_until(preview: &PreviewHandle, text: &str) -> Vec<String> {
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut pages = Vec::new();
+    while Instant::now() < end {
+        let page = get(preview.local_addr(), "/content");
+        let is_last = page.contains(text);
+        if pages.last() != Some(&page) {
+            pages.push(page);
+        }
+        if is_last {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    pages
+}
+
+fn shows(preview: &PreviewHandle, text: &str) -> bool {
+    pages_until(preview, text)
+        .last()
+        .is_some_and(|page| page.contains(text))
+}
+
 #[cfg(unix)]
 #[test]
 fn a_pipe_in_place_of_the_input_does_not_stop_later_updates() {
@@ -1834,32 +1869,78 @@ fn a_pipe_in_place_of_the_input_does_not_stop_later_updates() {
     let made = Command::new("mkfifo").arg(folder.join("pipe")).status();
     assert!(made.unwrap().success());
 
-    let preview = start_preview(PreviewConfig {
-        input: Some(input.clone()),
-        from: None,
-        format: PreviewFormat::Html,
-        addr: "127.0.0.1:0".to_owned(),
-    })
-    .unwrap();
-    let shows = |text: &str| {
-        let end = Instant::now() + Duration::from_secs(20);
-        while Instant::now() < end {
-            if get(preview.local_addr(), "/content").contains(text) {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        false
-    };
-    assert!(shows("first"));
+    let preview = watch(&input);
+    assert!(shows(&preview, "first"));
     replace_input("pipe");
-    let shows_error = shows("not a regular file");
+    let shows_error = shows(&preview, "not a regular file");
     replace_input("new.md");
-    let shows_new_text = shows("second");
+    let shows_new_text = shows(&preview, "second");
     std::fs::remove_dir_all(&folder).unwrap();
     if !(shows_error && shows_new_text) {
         // A watcher that waits for the pipe never ends, and a drop waits for it.
         std::mem::forget(preview);
         panic!("error: {shows_error}, new text: {shows_new_text}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_place_of_the_input_shows_no_text_of_its_target() {
+    let base = std::env::temp_dir().join(format!("weavon-preview-link-{}", std::process::id()));
+    let folder = base.join("folder");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(base.join("outside.md"), "secret\n").unwrap();
+    let input = folder.join("doc.md");
+    std::fs::write(&input, "first\n").unwrap();
+    let preview = watch(&input);
+    assert!(shows(&preview, "first"));
+    for (target, new_text) in [
+        (base.join("outside.md"), "second"),
+        ("../outside.md".into(), "third"),
+        ("/etc/passwd".into(), "fourth"),
+    ] {
+        std::os::unix::fs::symlink(&target, folder.join("link")).unwrap();
+        std::fs::rename(folder.join("link"), &input).unwrap();
+        let pages = pages_until(&preview, "wv-error");
+        assert!(
+            pages.last().is_some_and(|page| page.contains("wv-error")),
+            "{}: {pages:?}",
+            target.display()
+        );
+        for text in ["secret", "root:"] {
+            assert!(!pages.concat().contains(text), "{pages:?}");
+        }
+        std::fs::write(folder.join("new.md"), new_text).unwrap();
+        std::fs::rename(folder.join("new.md"), &input).unwrap();
+        let pages = pages_until(&preview, new_text);
+        assert!(
+            pages.last().is_some_and(|page| page.contains(new_text)),
+            "{pages:?}"
+        );
+    }
+    drop(preview);
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn an_input_above_the_size_limit_shows_an_error() {
+    const LIMIT: u64 = 64 << 20;
+    let folder = std::env::temp_dir().join(format!("weavon-preview-size-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let input = folder.join("doc.md");
+    std::fs::File::create(&input)
+        .unwrap()
+        .set_len(LIMIT + 1)
+        .unwrap();
+    let preview = watch(&input);
+    let page = get(preview.local_addr(), "/content");
+    std::fs::write(&input, "small\n").unwrap();
+    let shows_new_text = shows(&preview, "small");
+    drop(preview);
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(
+        page.contains("the file is larger than 67108864 bytes"),
+        "{page:.200}"
+    );
+    assert!(shows_new_text);
 }
