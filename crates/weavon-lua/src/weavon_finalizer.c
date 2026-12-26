@@ -123,3 +123,22 @@ void weavon_close_finalizers (lua_State *L) {
   g->gcstp = gcstp;
   luaC_changemode(L, kind);
 }
+
+
+int weavon_has_table_finalizers (lua_State *L) {
+  global_State *g = G(L);
+  GCObject *clibs = NULL;
+  GCObject *o;
+  if (lua_getfield(L, LUA_REGISTRYINDEX, "_CLIBS") == LUA_TTABLE)
+    clibs = gcvalue(s2v(L->top.p - 1));
+  lua_pop(L, 1);
+  for (o = g->finobj; o != NULL; o = o->next) {
+    if (o->tt == LUA_VTABLE && o != clibs)
+      return 1;
+  }
+  for (o = g->tobefnz; o != NULL; o = o->next) {
+    if (o->tt == LUA_VTABLE && o != clibs)
+      return 1;
+  }
+  return 0;
+}

@@ -638,3 +638,124 @@ end",
         assert_eq!(pool_stats().hits, hits);
     }
 }
+
+#[test]
+fn pooled_state_isolates_orphaned_and_global_gc_finalizers() {
+    let _guard = enable_thread_pool();
+    reset_pool_stats();
+    let filter = LuaFilter {
+        path: "gc_leak.lua",
+        source: br"
+function Pandoc(doc)
+  local secret = pandoc.utils.stringify(doc)
+  local seen = tostring(LEAKED) .. '|' .. tostring(LEAKED_GLOBAL)
+  setmetatable({}, { __gc = function() LEAKED = secret end })
+  HOLDER = setmetatable({}, { __gc = function() LEAKED_GLOBAL = secret end })
+  return pandoc.Pandoc({ pandoc.Para({ pandoc.Str(secret .. ' sees ' .. seen) }) })
+end",
+    };
+    let mut env = FilterEnvironment::new("html");
+    env.limits = TEST_LIMITS;
+    let mut ctx = Context::pure();
+    for i in 1..=4 {
+        let mut doc = doc_with_text(&format!("Secret {i}"));
+        apply_filter(&mut doc, &filter, &env, &mut ctx).unwrap();
+        assert_eq!(first_str(&doc), format!("Secret {i} sees nil|nil"));
+    }
+    assert_eq!(pool_stats().hits, 3);
+    assert_eq!(pool_stats().evictions, 0);
+}
+
+#[test]
+fn pooled_state_isolates_chained_and_self_rearming_gc_finalizers() {
+    let _guard = enable_thread_pool();
+    reset_pool_stats();
+    let chained = LuaFilter {
+        path: "gc_chain.lua",
+        source: br"
+function Pandoc(doc)
+  local secret = pandoc.utils.stringify(doc)
+  local seen = tostring(LEAKED)
+  setmetatable({}, {
+    __gc = function()
+      setmetatable({}, {
+        __gc = function()
+          LEAKED = secret
+        end,
+      })
+    end,
+  })
+  return pandoc.Pandoc({ pandoc.Para({ pandoc.Str(seen) }) })
+end",
+    };
+    let mut env = FilterEnvironment::new("html");
+    env.limits = TEST_LIMITS;
+    let mut ctx = Context::pure();
+    for text in ["doc1", "doc2"] {
+        let mut doc = doc_with_text(text);
+        apply_filter(&mut doc, &chained, &env, &mut ctx).unwrap();
+        assert_eq!(first_str(&doc), "nil");
+    }
+
+    reset_pool_stats();
+    let rearming = LuaFilter {
+        path: "gc_rearm.lua",
+        source: br"
+local function arm(secret)
+  setmetatable({}, {
+    __gc = function()
+      LEAKED = secret
+      arm(secret)
+    end,
+  })
+end
+function Pandoc(doc)
+  local secret = pandoc.utils.stringify(doc)
+  local seen = tostring(LEAKED)
+  arm(secret)
+  return pandoc.Pandoc({ pandoc.Para({ pandoc.Str(seen) }) })
+end",
+    };
+    for text in ["doc1", "doc2"] {
+        let mut doc = doc_with_text(text);
+        apply_filter(&mut doc, &rearming, &env, &mut ctx).unwrap();
+        assert_eq!(first_str(&doc), "nil");
+    }
+    assert!(pool_stats().evictions >= 2);
+}
+
+#[test]
+fn pooled_state_evicts_runaway_finalizer_under_instruction_limit() {
+    let _guard = enable_thread_pool();
+    reset_pool_stats();
+    let filter = LuaFilter {
+        path: "gc_loop.lua",
+        source: br"
+function Pandoc(doc)
+  local seen = tostring(LEAKED)
+  if pandoc.utils.stringify(doc) == 'bomb' then
+    setmetatable({}, {
+      __gc = function()
+        LEAKED = 'ran'
+        while true do end
+      end,
+    })
+  end
+  return pandoc.Pandoc({ pandoc.Para({ pandoc.Str(seen) }) })
+end",
+    };
+    let mut env = FilterEnvironment::new("html");
+    env.limits = RuntimeLimits {
+        max_instructions: Some(50_000),
+        max_memory: TEST_LIMITS.max_memory,
+    };
+    let mut ctx = Context::pure();
+    let mut d1 = doc_with_text("bomb");
+    apply_filter(&mut d1, &filter, &env, &mut ctx).unwrap();
+    assert_eq!(first_str(&d1), "nil");
+    assert_eq!(pool_stats().evictions, 1);
+
+    let mut d2 = doc_with_text("clean");
+    apply_filter(&mut d2, &filter, &env, &mut ctx).unwrap();
+    assert_eq!(first_str(&d2), "nil");
+}

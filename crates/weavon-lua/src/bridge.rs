@@ -41,6 +41,7 @@ mod ffi {
         pub(super) fn weavon_refuse_finalizers(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_track_files(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_close_finalizers(state: *mut lua_State);
+        pub(super) fn weavon_has_table_finalizers(state: *mut lua_State) -> std::ffi::c_int;
     }
 
     unsafe extern "C" {
@@ -266,6 +267,23 @@ pub(crate) fn close_finalizers(lua: &Lua) {
     // finalizer in a protected call of its own, as `lua_close` does, so no
     // error leaves it.
     let _ = unsafe { lua.exec_raw::<()>((), |state| ffi::weavon_close_finalizers(state)) };
+}
+
+#[allow(
+    unsafe_code,
+    reason = "reads finalizer lists with `weavon_has_table_finalizers` in `exec_raw`"
+)]
+pub(crate) fn has_table_finalizers(lua: &Lua) -> bool {
+    let mut found = true;
+    // SAFETY: `weavon_has_table_finalizers` only reads `g->finobj` and
+    // `g->tobefnz`, allocates no memory, raises no error, and changes no stack slot.
+    let ok = unsafe {
+        lua.exec_raw::<()>((), |state| {
+            found = ffi::weavon_has_table_finalizers(state) != 0;
+        })
+    }
+    .is_ok();
+    !ok || found
 }
 
 #[allow(unsafe_code, reason = "calls the C function `weavon_stack_left`")]

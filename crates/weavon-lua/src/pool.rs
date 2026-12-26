@@ -272,6 +272,21 @@ fn create_pooled_state(
     Ok(PooledState { key, runtime })
 }
 
+const MAX_FINALIZER_PASSES: usize = 2;
+
+fn run_pool_reset(state: &PooledState, tainted: bool) -> bool {
+    let lua = state.runtime.lua();
+    state
+        .runtime
+        .run_uncounted(|| match push::registry_function(lua, POOL_RESET) {
+            Ok(reset_fn) => matches!(
+                push::call(&reset_fn, vec![Value::Boolean(tainted)]),
+                Ok(Value::Boolean(true))
+            ),
+            Err(_) => false,
+        })
+}
+
 /// Resets `state` after a successful document run. Returns `true` if the state
 /// is completely clean and safe to return to the pool, or `false` if it must
 /// be evicted.
@@ -279,28 +294,38 @@ fn reset_pooled_state(state: &PooledState) -> bool {
     if state.runtime.is_stopped() {
         return false;
     }
-    let tainted = state.runtime.take_taint() || !state.runtime.keeps_host_hook();
+    let tainted = state.runtime.take_taint()
+        || !state.runtime.keeps_host_hook()
+        || state.runtime.restore_locale_if_changed();
     let lua = state.runtime.lua();
-    // Run the internal reset without letting reset instructions trip the user budget.
-    if state
-        .runtime
-        .reset_limits(RuntimeLimits {
-            max_instructions: None,
-            max_memory: state.key.limits.max_memory,
-        })
-        .is_err()
-    {
-        return false;
-    }
-    let healthy = match push::registry_function(lua, POOL_RESET) {
-        Ok(reset_fn) => matches!(
-            push::call(&reset_fn, vec![Value::Boolean(tainted)]),
-            Ok(Value::Boolean(true))
-        ),
-        Err(_) => false,
-    };
+    let healthy = run_pool_reset(state, tainted);
     state.runtime.clear_taint();
     if tainted || !healthy {
+        return false;
+    }
+    if state.runtime.reset_limits(state.key.limits).is_err() {
+        return false;
+    }
+    for _ in 0..MAX_FINALIZER_PASSES {
+        if !crate::bridge::has_table_finalizers(lua) {
+            break;
+        }
+        if lua.gc_collect().is_err() || state.runtime.is_stopped() {
+            return false;
+        }
+        let finalizer_tainted = state.runtime.take_taint()
+            || !state.runtime.keeps_host_hook()
+            || state.runtime.restore_locale_if_changed();
+        let clean = run_pool_reset(state, finalizer_tainted);
+        state.runtime.clear_taint();
+        if finalizer_tainted || !clean {
+            return false;
+        }
+        if state.runtime.reset_limits(state.key.limits).is_err() {
+            return false;
+        }
+    }
+    if crate::bridge::has_table_finalizers(lua) {
         return false;
     }
     if module::reset_runtime_state(lua).is_err() {
@@ -309,7 +334,11 @@ fn reset_pooled_state(state: &PooledState) -> bool {
     if lua.gc_collect().is_err() {
         return false;
     }
-    if state.runtime.restore_locale_if_changed() {
+    if state.runtime.is_stopped()
+        || state.runtime.take_taint()
+        || !state.runtime.keeps_host_hook()
+        || state.runtime.restore_locale_if_changed()
+    {
         return false;
     }
     if state.runtime.reset_limits(state.key.limits).is_err() {

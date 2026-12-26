@@ -110,6 +110,7 @@ local function restore_table(t, snap)
 end
 
 local function reset(tainted)
+  raw_pcall(raw_collectgarbage, "stop")
   raw_pcall(raw_io_input, orig_stdin)
   raw_pcall(raw_io_output, orig_stdout)
   local to_close = {}
