@@ -37,7 +37,6 @@ pub(crate) enum Mark {
         fill_pattern: Option<Name>,
         stroke_pattern: Option<Name>,
     },
-    /// Text painted using an active pattern color space.
     PatternPaint {
         name: Name,
         bounds: Bounds,
@@ -713,8 +712,6 @@ fn is_hyphen_glyph(text: &str) -> bool {
     matches!(text, "-" | "\u{2010}" | "\u{00AD}")
 }
 
-/// Marks each position in `order` whose glyph is a soft hyphen or a hyphen at
-/// the end of a wrapped line.
 pub(crate) fn line_end_hyphens(glyphs: &[Glyph], order: &[usize]) -> Vec<bool> {
     let mut skip = vec![false; order.len()];
     for (pos, &at) in order.iter().enumerate() {
@@ -752,8 +749,6 @@ pub(crate) fn line_end_hyphens(glyphs: &[Glyph], order: &[usize]) -> Vec<bool> {
     skip
 }
 
-/// Extracts decoded page text in `order` while applying `/ActualText` span
-/// replacements, independent of the token-span matcher.
 pub(crate) fn extracted_text(
     glyphs: &[Glyph],
     actual_spans: &[(Range<usize>, String)],

@@ -145,11 +145,7 @@ fn push_folded(text: &str, ignore_case: bool, out: &mut Vec<char>) {
     }
 }
 
-/// Produces normalized tokens from `text` for Unicode forms that downstream
-/// plain-text matchers do not fold on their own (soft hyphen, word joiner,
-/// PDF language escapes, line-end hyphens, Latin ligatures, curly quotes,
-/// Unicode hyphens/en-dashes, sharp S). Emits only tokens that actually change
-/// so unchanged neighboring tokens are never double-counted.
+/// Emits only tokens that change so neighboring unchanged tokens are not double-counted.
 pub(crate) fn canonical_shadow(text: &str) -> Option<String> {
     let chars: Vec<(char, usize)> = text.chars().map(|c| (c, 0)).collect();
     let mut out = String::new();
@@ -560,10 +556,10 @@ impl<'p> CharMatcher<'p> {
                 }
             }
         }
-        if let Some(h) = self.pending_hyphen.take() {
-            if self.feed_char(h) {
-                return true;
-            }
+        if let Some(h) = self.pending_hyphen.take()
+            && self.feed_char(h)
+        {
+            return true;
         }
         self.flush_nfc();
         self.matched
@@ -583,9 +579,7 @@ fn holds_chars(pattern: &Pattern, chars: &mut dyn Iterator<Item = char>) -> bool
     matcher.finish()
 }
 
-/// Matches `text` as it is, percent-decoded, with XML references read, and as
-/// a reader of XML shows it (peeling escaped markup and nested entities up to
-/// [`MAX_DECODE_PASSES`] layers).
+/// Matches `text` as it is, percent-decoded, or after decoding escaped XML.
 #[inline(never)]
 fn holds_text_str(pattern: &Pattern, text: &str) -> bool {
     if holds_chars(pattern, &mut text.chars()) {

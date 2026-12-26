@@ -273,6 +273,7 @@ struct Check<'p> {
     walked: CosSet<u64>,
     work: FormWork,
     forms: CosMap<ObjRef, Option<Form>>,
+    check_areas: bool,
     shows_text: bool,
     draws_images: bool,
 }
@@ -518,6 +519,7 @@ impl Check<'_> {
             };
             join_content(&mut data, &part.unwrap_or_default(), overlay.limits())?;
         }
+        self.check_areas = !areas.is_empty();
         let shown = self.glyphs(
             overlay,
             &data,
@@ -525,8 +527,8 @@ impl Check<'_> {
             &resources,
             Matrix::IDENTITY,
             &mut Vec::new(),
-            !areas.is_empty(),
         )?;
+        self.check_areas = false;
         self.page_text(&shown.glyphs, &shown.actual_spans, &refs);
         let glyphs = shown.glyphs.iter().map(|glyph| glyph.bounds);
         self.area_leaks(areas, shown.painted.iter().copied().chain(glyphs));
@@ -572,15 +574,10 @@ impl Check<'_> {
         self.work = FormWork::default();
         self.forms.clear();
         let stack = &mut vec![r];
-        let shown = self.glyphs(
-            overlay,
-            data,
-            &[r],
-            resources,
-            Matrix::IDENTITY,
-            stack,
-            false,
-        )?;
+        let prev = self.check_areas;
+        self.check_areas = false;
+        let shown = self.glyphs(overlay, data, &[r], resources, Matrix::IDENTITY, stack)?;
+        self.check_areas = prev;
         self.page_text(&shown.glyphs, &shown.actual_spans, &[r]);
         Ok(())
     }
@@ -678,7 +675,6 @@ impl Check<'_> {
         }
     }
 
-    #[expect(clippy::too_many_arguments)]
     fn glyphs(
         &mut self,
         overlay: &Overlay<'_, '_>,
@@ -687,7 +683,6 @@ impl Check<'_> {
         resources: &Dict,
         ctm: Matrix,
         stack: &mut Vec<ObjRef>,
-        check_areas: bool,
     ) -> Result<Shown> {
         let Some((items, unused)) = skip_damage(content::parse_all(data, overlay.limits()))? else {
             self.unchecked.extend(owners.iter().copied());
@@ -719,7 +714,7 @@ impl Check<'_> {
                 _ => None,
             })
             .collect();
-        if check_areas {
+        if self.check_areas {
             for (_, mark) in &found.marks {
                 match mark {
                     Mark::Path {
@@ -733,8 +728,7 @@ impl Check<'_> {
                                 overlay,
                                 resources,
                                 name,
-                                *bounds,
-                                ctm,
+                                (*bounds, ctm),
                                 stack,
                                 &mut painted,
                             )?;
@@ -745,8 +739,7 @@ impl Check<'_> {
                             overlay,
                             resources,
                             name,
-                            *bounds,
-                            ctm,
+                            (*bounds, ctm),
                             stack,
                             &mut painted,
                         )?;
@@ -781,7 +774,7 @@ impl Check<'_> {
             };
             let own = own.unwrap_or_else(|| resources.clone());
             stack.push(*r);
-            let inner = self.glyphs(overlay, &form, &[*r], &own, *ctm, stack, check_areas)?;
+            let inner = self.glyphs(overlay, &form, &[*r], &own, *ctm, stack)?;
             stack.pop();
             let base = out.len();
             out.extend(inner.glyphs);
@@ -818,14 +811,12 @@ impl Check<'_> {
         })
     }
 
-    #[expect(clippy::too_many_arguments)]
     fn pattern_area(
         &mut self,
         overlay: &Overlay<'_, '_>,
         resources: &Dict,
         name: &Name,
-        paint_bounds: Bounds,
-        base_ctm: Matrix,
+        (paint_bounds, base_ctm): (Bounds, Matrix),
         stack: &mut Vec<ObjRef>,
         painted: &mut Vec<Bounds>,
     ) -> Result<()> {
@@ -872,7 +863,7 @@ impl Check<'_> {
                 for tile_ctm in matrices {
                     stack.push(r);
                     let inner =
-                        self.glyphs(overlay, &data, &[r], &pat_resources, tile_ctm, stack, true)?;
+                        self.glyphs(overlay, &data, &[r], &pat_resources, tile_ctm, stack)?;
                     stack.pop();
                     for bounds in inner
                         .glyphs
@@ -891,15 +882,7 @@ impl Check<'_> {
             TileSpan::TooMany => {
                 let single_ctm = tiling.matrix.then(base_ctm);
                 stack.push(r);
-                let inner = self.glyphs(
-                    overlay,
-                    &data,
-                    &[r],
-                    &pat_resources,
-                    single_ctm,
-                    stack,
-                    true,
-                )?;
+                let inner = self.glyphs(overlay, &data, &[r], &pat_resources, single_ctm, stack)?;
                 stack.pop();
                 if !inner.glyphs.is_empty() || !inner.painted.is_empty() {
                     painted.push(paint_bounds);
