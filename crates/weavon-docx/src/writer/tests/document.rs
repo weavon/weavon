@@ -1071,3 +1071,65 @@ fn non_block_abstract_metadata_never_emits_bare_runs_in_body() {
         }
     }
 }
+
+#[test]
+fn header_row_span_never_drops_body_cells_in_docx() {
+    use weavon_ast::{
+        Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, Inline, Pandoc, Row, Table,
+        TableBody, TableFoot, TableHead,
+    };
+    use weavon_core::CompatMode;
+
+    let cell = |text: &str, row_span: i64| Cell {
+        attr: Attr::default(),
+        align: Alignment::AlignDefault,
+        row_span,
+        col_span: 1,
+        content: vec![Block::Plain(vec![Inline::Str(text.into())])],
+    };
+    let doc = Pandoc {
+        blocks: vec![Block::Table(Box::new(Table {
+            attr: Attr::default(),
+            caption: Caption::default(),
+            col_specs: vec![ColSpec {
+                align: Alignment::AlignDefault,
+                width: ColWidth::ColWidthDefault,
+            }],
+            head: TableHead {
+                attr: Attr::default(),
+                rows: vec![Row {
+                    attr: Attr::default(),
+                    cells: vec![cell("Region", 2)],
+                }],
+            },
+            bodies: vec![TableBody {
+                attr: Attr::default(),
+                row_head_columns: 0,
+                head: Vec::new(),
+                body: vec![
+                    Row {
+                        attr: Attr::default(),
+                        cells: vec![cell("North100", 1)],
+                    },
+                    Row {
+                        attr: Attr::default(),
+                        cells: vec![cell("South200", 1)],
+                    },
+                ],
+            }],
+            foot: TableFoot::default(),
+        }))],
+        ..Pandoc::default()
+    };
+    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+        let mut ctx = Context::pure().with_compat(mode);
+        let bytes = super::super::DocxWriter
+            .write(&doc, &WriterOptions::default(), &mut ctx)
+            .unwrap();
+        let xml = document_xml(&bytes, "word/document.xml");
+        assert!(
+            xml.contains("Region") && xml.contains("North100") && xml.contains("South200"),
+            "{mode:?}: body cell dropped:\n{xml}"
+        );
+    }
+}

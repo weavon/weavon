@@ -39,15 +39,15 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             table,
             depth,
             width,
-            height,
+            rows: &rows,
             native,
             imported,
             row_height,
             covering: vec![Merge::default(); width],
             start,
         };
-        for (row_index, row) in rows.into_iter().enumerate() {
-            self.table_row(&mut grid, xml, row_index, row)?;
+        for (row_index, &(row, section_end)) in rows.iter().enumerate() {
+            self.table_row(&mut grid, xml, row_index, section_end, row)?;
         }
         xml.push_str("</a:tbl></a:graphicData></a:graphic></p:graphicFrame>");
         self.wrap_math(xml, start);
@@ -144,9 +144,10 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
 
     fn table_row(
         &mut self,
-        grid: &mut TableGrid<'c>,
+        grid: &mut TableGrid<'_, 'c>,
         xml: &mut String,
         row_index: usize,
+        section_end: usize,
         row: &'c Row,
     ) -> Result<()> {
         weavon_data::push_wrap_i64(xml, "<a:tr h=\"", grid.row_height, "\">");
@@ -159,7 +160,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             if col == grid.width {
                 break;
             }
-            col += self.table_cell(grid, xml, row_index, col, cell)?;
+            col += self.table_cell(grid, xml, row_index, section_end, col, cell)?;
         }
         for &merge in grid.covering.get(col..).unwrap_or_default() {
             if grid.native && merge.end > row_index {
@@ -179,14 +180,24 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
 
     fn table_cell(
         &mut self,
-        grid: &mut TableGrid<'c>,
+        grid: &mut TableGrid<'_, 'c>,
         xml: &mut String,
         row_index: usize,
+        section_end: usize,
         col: usize,
         cell: &'c Cell,
     ) -> Result<usize> {
         let span = (cell.col_span.max(1) as usize).min(grid.width - col);
-        let rowspan = (cell.row_span.max(1) as usize).min(grid.height - row_index);
+        let max_rows = allowed_row_span(
+            grid.native,
+            row_index,
+            section_end,
+            grid.rows,
+            &grid.covering,
+            span,
+            cell.row_span,
+        );
+        let rowspan = (cell.row_span.max(1) as usize).min(max_rows);
         for (offset, merge) in grid
             .covering
             .get_mut(col..col + span)
@@ -354,17 +365,28 @@ impl Merge {
     }
 }
 
-fn table_extent(table: &Table) -> Result<(Vec<&Row>, usize, usize)> {
-    let mut rows: Vec<&Row> = Vec::new();
-    rows.extend(&table.head.rows);
-    for body in &table.bodies {
-        rows.extend(&body.head);
-        rows.extend(&body.body);
+type SectionRow<'a> = (&'a Row, usize);
+type TableExtent<'a> = (Vec<SectionRow<'a>>, usize, usize);
+
+fn table_extent(table: &Table) -> Result<TableExtent<'_>> {
+    let mut rows: Vec<SectionRow<'_>> = Vec::new();
+    for section in std::iter::once(table.head.rows.as_slice())
+        .chain(
+            table
+                .bodies
+                .iter()
+                .flat_map(|body| [body.head.as_slice(), body.body.as_slice()]),
+        )
+        .chain(std::iter::once(table.foot.rows.as_slice()))
+    {
+        let section_end = rows.len() + section.len();
+        for row in section {
+            rows.push((row, section_end));
+        }
     }
-    rows.extend(&table.foot.rows);
     let mut width = table.col_specs.len();
     let mut real_cells = 0usize;
-    for row in &rows {
+    for &(row, _) in &rows {
         real_cells += row.cells.len();
         let mut row_w = 0usize;
         for cell in &row.cells {
@@ -379,11 +401,51 @@ fn table_extent(table: &Table) -> Result<(Vec<&Row>, usize, usize)> {
     Ok((rows, width, real_cells))
 }
 
-struct TableGrid<'c> {
+fn allowed_row_span(
+    native: bool,
+    row_index: usize,
+    section_end: usize,
+    rows: &[(&Row, usize)],
+    covering: &[Merge],
+    col_span: usize,
+    requested: i64,
+) -> usize {
+    let section_left = section_end - row_index;
+    let wanted = usize::try_from(requested.max(1))
+        .unwrap_or(usize::MAX)
+        .min(rows.len() - row_index);
+    if !native || wanted <= section_left {
+        return section_left;
+    }
+    let table_cols = covering.len();
+    let mut allowed = section_left;
+    for (target, &(row, _)) in rows
+        .iter()
+        .enumerate()
+        .take(row_index + wanted)
+        .skip(section_end)
+    {
+        let already_covered = covering.iter().filter(|m| m.end > target).count();
+        let explicit_cols = row.cells.iter().fold(0usize, |acc, c| {
+            acc.saturating_add(usize::try_from(c.col_span.max(1)).unwrap_or(table_cols))
+        });
+        if already_covered
+            .saturating_add(col_span)
+            .saturating_add(explicit_cols)
+            > table_cols
+        {
+            break;
+        }
+        allowed += 1;
+    }
+    allowed
+}
+
+struct TableGrid<'g, 'c> {
     table: &'c Table,
     depth: usize,
     width: usize,
-    height: usize,
+    rows: &'g [(&'c Row, usize)],
     native: bool,
     imported: bool,
     row_height: i64,

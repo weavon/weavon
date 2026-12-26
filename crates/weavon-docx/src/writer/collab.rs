@@ -215,6 +215,66 @@ impl Renderer<'_> {
         self.collab.change = Some(change);
     }
 
+    pub(super) fn write_tr_pr(&mut self, out: &mut Xml, header: bool, row: &weavon_ast::Row) {
+        let row_mark = self.table_row_change(row);
+        if !header && row_mark.is_none() {
+            return;
+        }
+        out.raw("<w:trPr>");
+        if header {
+            out.raw(r#"<w:tblHeader w:val="on" />"#);
+        }
+        if let Some((kind, author, date)) = row_mark {
+            out.fill("<\0", &[Arg::Raw(kind.tag())]);
+            self.change_attributes(out, &author, date.as_deref());
+            out.raw(" />");
+        }
+        out.raw("</w:trPr>");
+    }
+
+    fn table_row_change(
+        &mut self,
+        row: &weavon_ast::Row,
+    ) -> Option<(ChangeKind, String, Option<String>)> {
+        if !self.collab.tracking {
+            return None;
+        }
+        if let Some(change) = &self.collab.change {
+            return Some((change.kind, change.author.clone(), change.date.clone()));
+        }
+        let attr = if ChangeKind::of(&row.attr).is_some() {
+            &row.attr
+        } else {
+            let mut found: Option<(ChangeKind, &Attr)> = None;
+            for cell in &row.cells {
+                if cell.content.is_empty() {
+                    continue;
+                }
+                let [Block::Div(div)] = cell.content.as_slice() else {
+                    return None;
+                };
+                let kind = ChangeKind::of(&div.0)?;
+                match found {
+                    None => found = Some((kind, &div.0)),
+                    Some((prev_kind, prev_attr))
+                        if prev_kind == kind
+                            && prev_attr.get("author") == div.0.get("author")
+                            && prev_attr.get("date") == div.0.get("date") => {}
+                    Some(_) => return None,
+                }
+            }
+            found?.1
+        };
+        let kind = ChangeKind::of(attr)?;
+        let author = attr.get("author").unwrap_or(DEFAULT_AUTHOR).to_owned();
+        let date = if attr.get("date").is_some() {
+            self.date_of(attr)
+        } else {
+            self.collab.date.clone()
+        };
+        Some((kind, author, date))
+    }
+
     /// Writes an `insertion` or `deletion` span as a tracked change.
     /// Returns `false`, and writes nothing, for another span.
     pub(super) fn tracked_span(

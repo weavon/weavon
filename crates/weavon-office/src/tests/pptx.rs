@@ -1978,3 +1978,60 @@ fn pptx_reader_keeps_picture_alt_text() {
         );
     }
 }
+
+#[test]
+fn header_row_span_never_drops_body_cells_in_pptx() {
+    use weavon_ast::{Alignment, Caption, ColSpec, ColWidth, Table, TableBody, TableFoot};
+
+    let cell = |text: &str, row_span: i64| Cell {
+        attr: Attr::default(),
+        align: Alignment::AlignDefault,
+        row_span,
+        col_span: 1,
+        content: vec![Block::Plain(vec![Inline::Str(text.into())])],
+    };
+    let doc = Pandoc {
+        blocks: vec![Block::Table(Box::new(Table {
+            attr: Attr::default(),
+            caption: Caption::default(),
+            col_specs: vec![ColSpec {
+                align: Alignment::AlignDefault,
+                width: ColWidth::ColWidthDefault,
+            }],
+            head: TableHead {
+                attr: Attr::default(),
+                rows: vec![Row {
+                    attr: Attr::default(),
+                    cells: vec![cell("Region", 2)],
+                }],
+            },
+            bodies: vec![TableBody {
+                attr: Attr::default(),
+                row_head_columns: 0,
+                head: Vec::new(),
+                body: vec![
+                    Row {
+                        attr: Attr::default(),
+                        cells: vec![cell("North100", 1)],
+                    },
+                    Row {
+                        attr: Attr::default(),
+                        cells: vec![cell("South200", 1)],
+                    },
+                ],
+            }],
+            foot: TableFoot::default(),
+        }))],
+        ..Pandoc::default()
+    };
+    for mut ctx in [Context::pure(), native()] {
+        let bytes = write(&doc, &WriterOptions::default(), &mut ctx).unwrap();
+        let parts = pptx_parts(&bytes);
+        let slide = pptx_xml(&parts, "ppt/slides/slide1.xml");
+        assert!(
+            slide.contains("Region") && slide.contains("North100") && slide.contains("South200"),
+            "{:?}: body cell dropped:\n{slide}",
+            ctx.compat_mode()
+        );
+    }
+}

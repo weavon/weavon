@@ -742,8 +742,11 @@ impl<'a, 'b> Converter<'a, 'b> {
                     }
                 }
                 KnownTag::Tbl => {
-                    let (table, list_level, sources) = self.parse_table(el, ns, part_path, rels)?;
-                    out.push(BodyItem::Table(table, list_level, sources));
+                    if let Some((table, list_level, sources)) =
+                        self.parse_table(el, ns, part_path, rels)?
+                    {
+                        out.push(BodyItem::Table(table, list_level, sources));
+                    }
                 }
                 KnownTag::Sdt => {
                     if let Some(content) = ns.w_child_tag(el, KnownTag::SdtContent) {

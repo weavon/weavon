@@ -1189,3 +1189,118 @@ fn comments_in_tracked_changes_are_not_lost_when_nested() {
         ["first", "second"]
     );
 }
+
+#[test]
+fn diff_table_rows_emit_trpr_change_marks_and_native_accept_reject_drops_rows() {
+    use weavon_ast::{
+        Alignment, Caption, Cell, ColSpec, ColWidth, Row, TableBody, TableFoot, TableHead,
+    };
+
+    let cell = |text: &str| Cell {
+        attr: Attr::default(),
+        align: Alignment::AlignDefault,
+        row_span: 1,
+        col_span: 1,
+        content: vec![Block::Plain(words(text))],
+    };
+    let row = |a: &str, b: &str| Row {
+        attr: Attr::default(),
+        cells: vec![cell(a), cell(b)],
+    };
+    let make_table = |body_rows: Vec<Row>| {
+        Block::Table(Box::new(Table {
+            attr: Attr::default(),
+            caption: Caption::default(),
+            col_specs: vec![
+                ColSpec {
+                    align: Alignment::AlignDefault,
+                    width: ColWidth::ColWidthDefault,
+                },
+                ColSpec {
+                    align: Alignment::AlignDefault,
+                    width: ColWidth::ColWidthDefault,
+                },
+            ],
+            head: TableHead {
+                attr: Attr::default(),
+                rows: vec![row("a", "b")],
+            },
+            bodies: vec![TableBody {
+                attr: Attr::default(),
+                row_head_columns: 0,
+                head: Vec::new(),
+                body: body_rows,
+            }],
+            foot: TableFoot::default(),
+        }))
+    };
+    let read_native = |bytes: &[u8], track_changes: TrackChanges| {
+        let mut options = ReaderOptions::default();
+        options.track_changes = track_changes;
+        options.native_features = true;
+        crate::convert::read_docx(bytes, &options, &mut native())
+            .unwrap()
+            .blocks
+    };
+
+    let two_rows = doc(vec![make_table(vec![row("1", "2"), row("3", "4")])]);
+    let one_row = doc(vec![make_table(vec![row("1", "2")])]);
+
+    // Added row: <w:trPr><w:ins .../></w:trPr>, reject removes row cleanly.
+    let added_diff = diff_documents(&one_row, &two_rows, &DiffOptions::default()).document;
+    let added_bytes = write_native(&added_diff);
+    let added_xml = document_xml(&added_bytes);
+    assert!(
+        added_xml.contains("<w:trPr><w:ins "),
+        "expected <w:trPr><w:ins .../> on added row:\n{added_xml}"
+    );
+    let rejected = read_native(&added_bytes, TrackChanges::RejectChanges);
+    let [Block::Table(rej_tbl)] = rejected.as_slice() else {
+        panic!("expected one table after reject, got {rejected:?}");
+    };
+    assert_eq!(rej_tbl.bodies[0].body.len(), 1, "{rej_tbl:?}");
+    let accepted = read_native(&added_bytes, TrackChanges::AcceptChanges);
+    let [Block::Table(acc_tbl)] = accepted.as_slice() else {
+        panic!("expected one table after accept, got {accepted:?}");
+    };
+    assert_eq!(acc_tbl.bodies[0].body.len(), 2, "{acc_tbl:?}");
+
+    // Deleted row: <w:trPr><w:del .../></w:trPr>, accept removes row cleanly.
+    let removed_diff = diff_documents(&two_rows, &one_row, &DiffOptions::default()).document;
+    let removed_bytes = write_native(&removed_diff);
+    let removed_xml = document_xml(&removed_bytes);
+    assert!(
+        removed_xml.contains("<w:trPr><w:del "),
+        "expected <w:trPr><w:del .../> on deleted row:\n{removed_xml}"
+    );
+    let accepted = read_native(&removed_bytes, TrackChanges::AcceptChanges);
+    let [Block::Table(acc_tbl)] = accepted.as_slice() else {
+        panic!("expected one table after accept, got {accepted:?}");
+    };
+    assert_eq!(acc_tbl.bodies[0].body.len(), 1, "{acc_tbl:?}");
+    let rejected = read_native(&removed_bytes, TrackChanges::RejectChanges);
+    let [Block::Table(rej_tbl)] = rejected.as_slice() else {
+        panic!("expected one table after reject, got {rejected:?}");
+    };
+    assert_eq!(rej_tbl.bodies[0].body.len(), 2, "{rej_tbl:?}");
+
+    // Entire deleted table: header keeps tblHeader before w:del, accept drops empty table.
+    let only_para = doc(vec![para("after")]);
+    let del_table_diff = diff_documents(
+        &doc(vec![make_table(vec![row("1", "2")]), para("after")]),
+        &only_para,
+        &DiffOptions::default(),
+    )
+    .document;
+    let del_table_bytes = write_native(&del_table_diff);
+    let del_table_xml = document_xml(&del_table_bytes);
+    assert!(
+        del_table_xml.contains(r#"<w:trPr><w:tblHeader w:val="on" /><w:del "#),
+        "expected tblHeader before w:del on deleted header row:\n{del_table_xml}"
+    );
+    let accepted = read_native(&del_table_bytes, TrackChanges::AcceptChanges);
+    assert!(
+        !accepted.iter().any(|b| matches!(b, Block::Table(_))),
+        "accepting a deleted table must leave no empty table: {accepted:?}"
+    );
+}

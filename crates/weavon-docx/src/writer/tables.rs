@@ -13,7 +13,7 @@ use super::xml::{Arg, Xml, block_bookmark_end, bookmark_end};
 
 #[derive(Clone, Copy, Default)]
 struct Span {
-    rows: usize,
+    end: usize,
     cols: usize,
 }
 
@@ -22,7 +22,9 @@ struct RowSpec<'r> {
     row: &'r Row,
     header: bool,
     row_head: usize,
-    rows_left: usize,
+    row_index: usize,
+    section_end: usize,
+    all_rows: &'r [(&'r Row, bool, usize, usize)],
 }
 
 impl Renderer<'_> {
@@ -198,32 +200,35 @@ impl Renderer<'_> {
             tbl.fill("<w:gridCol w:w=\"\0\" />", &[Arg::I64(width as i64)]);
         }
         tbl.raw("</w:tblGrid>");
-        let mut active = vec![Span::default(); cols];
-        let mut remaining_rows = num_rows;
-        let mut emit_section = |rows: &[Row], header: bool, row_head: usize| -> Result<()> {
-            for (index, row) in rows.iter().enumerate() {
-                let spec = RowSpec {
-                    row,
-                    header,
-                    row_head,
-                    rows_left: if self.native {
-                        remaining_rows
-                    } else {
-                        rows.len() - index
-                    },
-                };
-                self.table_row(&mut tbl, table, spec, &mut active, table_flow, depth + 1)?;
-                remaining_rows -= 1;
+        let mut all_rows: Vec<(&Row, bool, usize, usize)> = Vec::with_capacity(num_rows);
+        for (rows, header, row_head) in std::iter::once((table.head.rows.as_slice(), true, 0))
+            .chain(table.bodies.iter().flat_map(|body| {
+                let row_head = span_width(body.row_head_columns, cols, 0);
+                [
+                    (body.head.as_slice(), false, 0),
+                    (body.body.as_slice(), false, row_head),
+                ]
+            }))
+            .chain(std::iter::once((table.foot.rows.as_slice(), false, 0)))
+        {
+            let section_end = all_rows.len() + rows.len();
+            for row in rows {
+                all_rows.push((row, header, row_head, section_end));
             }
-            Ok(())
-        };
-        emit_section(&table.head.rows, true, 0)?;
-        for body in &table.bodies {
-            let row_head = span_width(body.row_head_columns, cols, 0);
-            emit_section(&body.head, false, 0)?;
-            emit_section(&body.body, false, row_head)?;
         }
-        emit_section(&table.foot.rows, false, 0)?;
+
+        let mut active = vec![Span::default(); cols];
+        for (row_index, &(row, header, row_head, section_end)) in all_rows.iter().enumerate() {
+            let spec = RowSpec {
+                row,
+                header,
+                row_head,
+                row_index,
+                section_end,
+                all_rows: &all_rows,
+            };
+            self.table_row(&mut tbl, table, spec, &mut active, table_flow, depth + 1)?;
+        }
         tbl.raw("</w:tbl>");
         Ok(Some(tbl))
     }
@@ -252,20 +257,17 @@ impl Renderer<'_> {
             row,
             header,
             row_head,
-            rows_left,
+            row_index,
+            section_end,
+            all_rows,
         } = spec;
         out.raw("<w:tr>");
-        if header {
-            out.raw(r#"<w:trPr><w:tblHeader w:val="on" /></w:trPr>"#);
-        }
+        self.write_tr_pr(out, header, row);
         let mut column = 0;
         let mut cells = row.cells.iter();
         while column < active.len() {
             let span = active[column];
-            if span.rows > 0 {
-                for entry in active.at_mut(column..column + span.cols) {
-                    entry.rows -= 1;
-                }
+            if span.end > row_index {
                 open_cell(out, span.cols, Some("continue"));
                 out.raw("<w:p><w:pPr /></w:p></w:tc>");
                 column += span.cols;
@@ -288,12 +290,21 @@ impl Renderer<'_> {
                 let cols = span_width(cell.col_span, end - column, 1);
                 let cols = active[column..column + cols]
                     .iter()
-                    .take_while(|entry| entry.rows == 0)
+                    .take_while(|entry| entry.end <= row_index)
                     .count();
+                let rows_left = allowed_row_span(
+                    self.native,
+                    row_index,
+                    section_end,
+                    all_rows,
+                    active,
+                    cols,
+                    cell.row_span,
+                );
                 let rows = span_width(cell.row_span, rows_left, 1);
                 if rows > 1 {
                     active.at_mut(column..column + cols).fill(Span {
-                        rows: rows - 1,
+                        end: row_index + rows,
                         cols,
                     });
                 }
@@ -714,6 +725,46 @@ fn span_width(value: i64, available: usize, minimum: i64) -> usize {
     usize::try_from(value.max(minimum))
         .unwrap_or(usize::MAX)
         .min(available)
+}
+
+fn allowed_row_span(
+    native: bool,
+    row_index: usize,
+    section_end: usize,
+    all_rows: &[(&Row, bool, usize, usize)],
+    active: &[Span],
+    col_span: usize,
+    requested: i64,
+) -> usize {
+    let section_left = section_end - row_index;
+    let wanted = usize::try_from(requested.max(1))
+        .unwrap_or(usize::MAX)
+        .min(all_rows.len() - row_index);
+    if !native || wanted <= section_left {
+        return section_left;
+    }
+    let table_cols = active.len();
+    let mut allowed = section_left;
+    for (target, entry) in all_rows
+        .iter()
+        .enumerate()
+        .take(row_index + wanted)
+        .skip(section_end)
+    {
+        let already_covered = active.iter().filter(|s| s.end > target).count();
+        let explicit_cols = entry.0.cells.iter().fold(0usize, |acc, c| {
+            acc.saturating_add(usize::try_from(c.col_span.max(1)).unwrap_or(table_cols))
+        });
+        if already_covered
+            .saturating_add(col_span)
+            .saturating_add(explicit_cols)
+            > table_cols
+        {
+            break;
+        }
+        allowed += 1;
+    }
+    allowed
 }
 
 /// Returns the width in twips of a grid column as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes it: a

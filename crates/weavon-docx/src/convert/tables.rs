@@ -54,6 +54,8 @@ struct CellGrid {
     skip: Vec<Vec<bool>>,
 }
 
+type ParsedTable = (Box<Table>, Option<i64>, CellSources);
+
 impl<'a, 'b> Converter<'a, 'b> {
     pub(super) fn parse_table(
         &mut self,
@@ -61,7 +63,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         ns: &DocxNs,
         part_path: &str,
         rels: PartRels<'_>,
-    ) -> Result<(Box<Table>, Option<i64>, CellSources)> {
+    ) -> Result<Option<ParsedTable>> {
         // A list in a cell resets deeper lists in the enclosing document.
         // The cell keeps its own item counts.
         let mut list_level = None;
@@ -99,11 +101,19 @@ impl<'a, 'b> Converter<'a, 'b> {
                 self.report_skipped_element(child, ns);
             }
         }
+        let mut dropped_tracked_row = false;
         for tr in collect_table_children(tbl, ns, "tr") {
+            if native && self.row_dropped_by_track_changes(tr, ns) {
+                dropped_tracked_row = true;
+                continue;
+            }
             let (row, explicit_cells) =
                 self.read_table_row(tr, ns, part_path, rels, &mut list_level, &mut next_tc)?;
             table_explicit_cells = table_explicit_cells.saturating_add(explicit_cells);
             raw_rows.push(row);
+        }
+        if dropped_tracked_row && raw_rows.is_empty() {
+            return Ok(None);
         }
 
         let header_count = mark_header_rows(&mut raw_rows, tbl_look_first_row);
@@ -164,7 +174,18 @@ impl<'a, 'b> Converter<'a, 'b> {
             bodies,
             foot: TableFoot::default(),
         });
-        Ok((table, list_level, sources))
+        Ok(Some((table, list_level, sources)))
+    }
+
+    fn row_dropped_by_track_changes(&self, tr: ElemRef<'_>, ns: &DocxNs) -> bool {
+        let Some(tr_pr) = ns.w_child(tr, "trPr") else {
+            return false;
+        };
+        match self.options.track_changes {
+            weavon_core::TrackChanges::AcceptChanges => ns.w_child(tr_pr, "del").is_some(),
+            weavon_core::TrackChanges::RejectChanges => ns.w_child(tr_pr, "ins").is_some(),
+            weavon_core::TrackChanges::AllChanges => false,
+        }
     }
 
     fn table_grid(&self, tbl: ElemRef<'_>, ns: &DocxNs) -> Result<(Vec<f64>, bool)> {
