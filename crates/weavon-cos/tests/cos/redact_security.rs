@@ -181,7 +181,7 @@ fn line_end_hyphenated_names_are_detected_and_redacted() {
 
 #[test]
 fn glyph_name_and_unicode_ligatures_are_detected_and_redacted() {
-    let cases: [(&str, Vec<u8>, &str); 14] = [
+    let cases: [(&str, Vec<u8>, &str); 15] = [
         (
             "ffi glyph name",
             font_page(&["G", "r", "i", "ffi", "n"], None),
@@ -252,7 +252,12 @@ fn glyph_name_and_unicode_ligatures_are_detected_and_redacted() {
             "Waffle",
         ),
         (
-            "ToUnicode U+FB05 and U+FB06",
+            "ToUnicode U+FB05",
+            font_page(&["C", "a", "x"], Some(&["C", "a", "\u{FB05}"])),
+            "Cast",
+        ),
+        (
+            "ToUnicode U+FB06",
             font_page(&["C", "a", "x"], Some(&["C", "a", "\u{FB06}"])),
             "Cast",
         ),
