@@ -647,11 +647,6 @@ impl Cx<'_> {
         }
     }
 
-    /// Reads an `Inline` object as `weavon_ast::Inline`.
-    pub(crate) fn inline(&self, value: &Value) -> Peek<Inline> {
-        self.sinline(value).map(|inline| inline.to_ast())
-    }
-
     /// Reads a shared `Block` object (`O(1)` when unmodified).
     pub(crate) fn sblock(&self, value: &Value) -> Peek<SBlock> {
         let _scope = self.begin_conversion();

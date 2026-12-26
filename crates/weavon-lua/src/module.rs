@@ -660,6 +660,23 @@ fn stringify_value(cx: &Cx, value: &Value) -> Peek<String> {
     let node = node_type_name(cx.lua, value)
         .map(|type_name| cx.object(type_name, value).map_err(PeekError::thrown))
         .transpose()?;
+    if let Some(ref n) = node {
+        let stats = n.stats();
+        crate::runtime::charge_host_work(
+            cx.lua,
+            (stats.expanded_nodes as u64)
+                .saturating_mul(16)
+                .saturating_add(stats.expanded_bytes as u64)
+                .max(1),
+        )?;
+        crate::tree::check_can_alloc_lua(
+            cx.lua,
+            stats
+                .expanded_nodes
+                .saturating_mul(48)
+                .saturating_add(stats.expanded_bytes.saturating_mul(2)),
+        )?;
+    }
     match node {
         Some(Node::Inline(inline)) => Ok((stringify(&[inline.to_ast()])).into_string()),
         Some(Node::Block(block)) => Ok((stringify_blocks(&[block.to_ast()])).into_string()),

@@ -113,6 +113,113 @@ pub(crate) fn writers_table(lua: &Lua, lookup: WriterLookup) -> Peek<Table> {
     Ok(table)
 }
 
+fn clamp_limits_to_memory(limits: &mut weavon_core::Limits, remaining: usize) {
+    let rem_u64 = remaining as u64;
+    limits.max_input_size = limits.max_input_size.min(rem_u64);
+    limits.max_output_size = limits.max_output_size.min(rem_u64);
+    limits.max_archive_size = limits.max_archive_size.min(rem_u64);
+    limits.max_resource_size = limits.max_resource_size.min(rem_u64);
+    limits.max_embedded_size = limits.max_embedded_size.min(rem_u64);
+    limits.max_table_cells = limits.max_table_cells.min(remaining / 256);
+}
+
+fn estimate_read_memory(format: &str, markup: &[Vec<u8>], is_binary: bool) -> usize {
+    let total_bytes: usize = markup.iter().map(Vec::len).sum();
+    let base = total_bytes.saturating_mul(4);
+    if is_binary {
+        return base;
+    }
+    match format {
+        "csv" | "tsv" => {
+            let sep = if format == "tsv" { b'\t' } else { b',' };
+            let mut cells = 1usize;
+            for chunk in markup {
+                for &b in chunk {
+                    if b == sep || b == b'\n' {
+                        cells = cells.saturating_add(1);
+                    }
+                }
+            }
+            base.max(cells.saturating_mul(256))
+        }
+        "html" | "html4" | "html5" | "chunkedhtml" | "xml" | "docbook" | "docbook4"
+        | "docbook5" | "jats" | "tei" | "fb2" | "opml" | "bits" | "endnotexml" => {
+            let mut tags = 0usize;
+            let mut words = 0usize;
+            let mut in_word = false;
+            for chunk in markup {
+                for &b in chunk {
+                    if b == b'<' {
+                        tags = tags.saturating_add(1);
+                        in_word = false;
+                    } else if b.is_ascii_whitespace() || b == b'>' {
+                        in_word = false;
+                    } else if !in_word {
+                        words = words.saturating_add(1);
+                        in_word = true;
+                    }
+                }
+            }
+            base.max(
+                tags.saturating_mul(160)
+                    .saturating_add(words.saturating_mul(96)),
+            )
+        }
+        "json" | "csljson" | "ipynb" => {
+            let mut tokens = 0usize;
+            for chunk in markup {
+                for &b in chunk {
+                    if matches!(b, b',' | b'{' | b'[') {
+                        tokens = tokens.saturating_add(1);
+                    }
+                }
+            }
+            base.max(tokens.saturating_mul(160))
+        }
+        "native" => {
+            let mut tokens = 0usize;
+            for chunk in markup {
+                for &b in chunk {
+                    if matches!(b, b',' | b'[' | b'(') {
+                        tokens = tokens.saturating_add(1);
+                    }
+                }
+            }
+            base.max(tokens.saturating_mul(160))
+        }
+        _ => {
+            let mut words = 0usize;
+            let mut paras = 0usize;
+            let mut in_word = false;
+            let mut prev_nl = false;
+            for chunk in markup {
+                for &b in chunk {
+                    if b == b'\n' {
+                        if prev_nl {
+                            paras = paras.saturating_add(1);
+                        }
+                        prev_nl = true;
+                        in_word = false;
+                    } else if b.is_ascii_whitespace() {
+                        in_word = false;
+                    } else {
+                        prev_nl = false;
+                        if !in_word {
+                            words = words.saturating_add(1);
+                            in_word = true;
+                        }
+                    }
+                }
+            }
+            base.max(
+                words
+                    .saturating_mul(96)
+                    .saturating_add(paras.saturating_mul(160)),
+            )
+        }
+    }
+}
+
 /// `pandoc.read (markup[, format[, reader_options[, read_env]]])`.
 pub(crate) fn read(call: &Call, lookup: ReaderLookup, context: &mut Context) -> Peek<Value> {
     let cx = call.cx;
@@ -137,6 +244,18 @@ pub(crate) fn read(call: &Call, lookup: ReaderLookup, context: &mut Context) -> 
     let Some(reader) = lookup(&format.name) else {
         return Err(thrown(&Error::UnknownReader(format.name)));
     };
+    if crate::tree::remaining_memory(cx.lua).is_some() {
+        let est = estimate_read_memory(
+            format.name.as_str(),
+            &markup,
+            matches!(reader, Reader::Binary(_)),
+        );
+        crate::tree::check_can_alloc_lua(cx.lua, est)?;
+    }
+    let saved_limits = context.limits;
+    if let Some(remaining) = crate::tree::remaining_memory(cx.lua) {
+        clamp_limits_to_memory(&mut context.limits, remaining);
+    }
     let run_reader = |context: &mut Context| -> Peek<weavon_ast::Pandoc> {
         let outer_shadow = context.office_shadow.take();
         let native = context.compat_mode().is_native();
@@ -167,9 +286,11 @@ pub(crate) fn read(call: &Call, lookup: ReaderLookup, context: &mut Context) -> 
         doc
     };
     let doc = match env_files {
-        None => run_reader(context)?,
-        Some(files) => with_read_env(context, files, run_reader)?,
+        None => run_reader(context),
+        Some(files) => with_read_env(context, files, run_reader),
     };
+    context.limits = saved_limits;
+    let doc = doc?;
     let pushed = push::pandoc(cx.lua, &doc)?;
     if let Some(stats) = crate::typed::with_node(cx.lua, &pushed, crate::object::Node::stats) {
         crate::runtime::charge_host_work(
@@ -286,14 +407,41 @@ pub(crate) fn write(call: &Call, lookup: WriterLookup, context: &mut Context) ->
         return Err(thrown(&Error::UnknownWriter(format.name)));
     };
     let levels = sdoc.stats().child_height as usize;
+    if crate::tree::remaining_memory(cx.lua).is_some() {
+        let (indent_work, table_padding) = sdoc.write_work_estimate();
+        let indent_factor = if format.name.as_str() == "native" {
+            10usize
+        } else {
+            4usize
+        };
+        let stack_est = if levels > 128 {
+            levels.saturating_mul(8_192)
+        } else {
+            0
+        };
+        let est_mem = stats
+            .expanded_nodes
+            .saturating_mul(64)
+            .saturating_add(stats.expanded_bytes.saturating_mul(2))
+            .saturating_add(indent_work.saturating_mul(indent_factor))
+            .saturating_add(table_padding)
+            .saturating_add(stack_est);
+        crate::tree::check_can_alloc_lua(cx.lua, est_mem)?;
+    }
+    let saved_limits = context.limits;
+    if let Some(remaining) = crate::tree::remaining_memory(cx.lua) {
+        clamp_limits_to_memory(&mut context.limits, remaining);
+    }
     let doc = sdoc.to_ast();
-    let bytes = crate::bridge::on_enough_stack(levels, || match writer {
+    let result = crate::bridge::on_enough_stack(levels, || match writer {
         Writer::Text(writer) => writer
             .write(&doc, &options, context)
             .map(|text| text.into_string().into_bytes()),
         Writer::Binary(writer) => writer.write(&doc, &options, context),
-    })?
-    .map_err(|error| thrown(&error))?;
+    });
+    context.limits = saved_limits;
+    let bytes = result?.map_err(|error| thrown(&error))?;
+    crate::tree::check_can_alloc_lua(cx.lua, bytes.len())?;
     crate::runtime::charge_host_work(cx.lua, (bytes.len() as u64).saturating_mul(16))?;
     push::bytes(cx.lua, &bytes)
 }
@@ -321,8 +469,19 @@ fn markup(call: &Call, max_bytes: u64) -> Peek<Vec<Vec<u8>>> {
         }
     };
     let remaining = std::cell::Cell::new(max_bytes);
+    let copied = std::cell::Cell::new(0usize);
     let bounded_item = |value: &Value| {
+        let len = match value {
+            Value::String(text) => text.as_bytes().len(),
+            _ => 0,
+        };
+        if len > 0 {
+            let next_copied = copied.get().saturating_add(len);
+            crate::tree::check_can_alloc_lua(cx.lua, next_copied.saturating_mul(2))?;
+        }
         let bytes = item(value)?;
+        let next_copied = copied.get().saturating_add(bytes.len());
+        copied.set(next_copied);
         let left = remaining
             .get()
             .checked_sub(bytes.len() as u64)

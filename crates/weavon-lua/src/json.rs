@@ -77,7 +77,12 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
             let typed = is_none_or_nil(&typed) || !matches!(typed, Value::Boolean(false));
             if typed && may_be_typed_json(text) {
                 crate::runtime::charge_host_work(lua, (text.len() as u64).min(100_000_000))?;
-                crate::tree::check_can_alloc_lua(cx.lua, text.len().saturating_mul(4))?;
+                let values = max_json_values(text);
+                let tape = max_tape_bytes(text, values);
+                crate::tree::check_can_alloc_lua(
+                    cx.lua,
+                    tape.saturating_add(values.saturating_mul(64)),
+                )?;
                 if let Some(value) = decode_typed(cx, text)? {
                     return push::one(value);
                 }
@@ -577,18 +582,22 @@ fn scientific_text(text: &str, shortest: bool) -> String {
 /// value (`Inline`, `Block`, `Pandoc`, `Vec<Inline>`, or `Vec<Block>`).
 fn may_be_typed_json(text: &str) -> bool {
     let bytes = text.as_bytes();
-    let mut i = 0;
-    while matches!(bytes.get(i), Some(b' ' | b'\t' | b'\n' | b'\r')) {
-        i += 1;
-    }
-    match bytes.get(i) {
-        Some(b'{') => true,
-        Some(b'[') => {
+    let skip_ws = |mut i: usize| {
+        while matches!(bytes.get(i), Some(b' ' | b'\t' | b'\n' | b'\r')) {
             i += 1;
-            while matches!(bytes.get(i), Some(b' ' | b'\t' | b'\n' | b'\r')) {
-                i += 1;
+        }
+        i
+    };
+    let i = skip_ws(0);
+    match bytes.get(i) {
+        Some(b'{') => matches!(bytes.get(skip_ws(i + 1)), Some(b'"')),
+        Some(b'[') => {
+            let j = skip_ws(i + 1);
+            match bytes.get(j) {
+                Some(b']') => true,
+                Some(b'{') => matches!(bytes.get(skip_ws(j + 1)), Some(b'"')),
+                _ => false,
             }
-            matches!(bytes.get(i), Some(b'{' | b']'))
         }
         _ => false,
     }

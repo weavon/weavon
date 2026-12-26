@@ -1438,3 +1438,115 @@ fn host_write_loop_stops_within_sandbox_budget() {
         "expected instruction limit stop, got: {err}"
     );
 }
+
+#[test]
+fn host_calls_reject_memory_amplification_before_allocating() {
+    let limits = RuntimeLimits {
+        max_instructions: Some(50_000_000),
+        max_memory: Some(16 << 20),
+    };
+    let mut env = environment();
+    env.mode = Mode::Sandboxed;
+    env.limits = limits;
+    env.readers = weavon::formats::reader;
+    env.writers = weavon::formats::writer;
+
+    let cases = [
+        (
+            "path.split_search_path",
+            "local ok, err = pcall(pandoc.path.split_search_path, (':'):rep(2000000))\n\
+             assert(not ok, 'expected failure')\n\
+             return tostring(err)",
+        ),
+        (
+            "path.split",
+            "local ok, err = pcall(pandoc.path.split, ('/'):rep(2000000))\n\
+             assert(not ok, 'expected failure')\n\
+             return tostring(err)",
+        ),
+        (
+            "blocks_to_inlines",
+            "local s, sep = {}, {}\n\
+             for i = 1, 500 do s[i] = pandoc.Para('x') end\n\
+             for i = 1, 2000 do sep[i] = pandoc.Space() end\n\
+             local ok, err = pcall(pandoc.utils.blocks_to_inlines, s, sep)\n\
+             assert(not ok, 'expected failure')\n\
+             return tostring(err)",
+        ),
+        (
+            "write native deep",
+            "local x = pandoc.Str('x')\n\
+             for _ = 1, 3000 do x = pandoc.Emph{x} end\n\
+             local d = pandoc.Pandoc{pandoc.Para{x, x}}\n\
+             local ok, err = pcall(pandoc.write, d, 'native')\n\
+             assert(not ok, 'expected failure')\n\
+             return tostring(err)",
+        ),
+        (
+            "read csv amplification",
+            "local ok, err = pcall(pandoc.read, ('a,'):rep(500000), 'csv')\n\
+             assert(not ok, 'expected failure')\n\
+             return tostring(err)",
+        ),
+        (
+            "json decode typed amplification",
+            "local s = '[' .. ('{\"t\":\"Space\"},'):rep(300000) .. '{\"t\":\"Space\"}]'\n\
+             local ok, err = pcall(pandoc.json.decode, s)\n\
+             assert(not ok, 'expected failure')\n\
+             return tostring(err)",
+        ),
+    ];
+
+    for (name, body) in cases {
+        let script = format!(
+            "function Pandoc(doc) error({name:?} .. ': ' .. (function() {body} end)()) end"
+        );
+        let filter = LuaFilter {
+            path: "host_mem.lua",
+            source: script.as_bytes(),
+        };
+        let err = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(16 << 20)
+                .spawn_scoped(scope, || {
+                    let mut doc = Pandoc::default();
+                    let mut context = Context::pure();
+                    context.limits.max_nesting_depth = 16_384;
+                    apply_filter(&mut doc, &filter, &env, &mut context)
+                })
+                .unwrap()
+                .join()
+                .unwrap()
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("not enough memory"),
+            "{name}: expected 'not enough memory', got: {err}"
+        );
+    }
+}
+
+#[test]
+fn host_oom_inside_pcall_loop_stops_at_instruction_limit() {
+    let mut env = environment();
+    env.mode = Mode::Sandboxed;
+    env.limits = RuntimeLimits {
+        max_instructions: Some(50_000_000),
+        max_memory: Some(16 << 20),
+    };
+    let filter = LuaFilter {
+        path: "oom_loop.lua",
+        source: b"local s = (':'):rep(2000000)\n\
+                  while true do pcall(pandoc.path.split_search_path, s) end\n",
+    };
+    let mut doc = Pandoc::default();
+    let mut context = Context::pure();
+    let err = apply_filter(&mut doc, &filter, &env, &mut context)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains(crate::INSTRUCTION_LIMIT_MESSAGE),
+        "expected instruction limit stop, got: {err}"
+    );
+}

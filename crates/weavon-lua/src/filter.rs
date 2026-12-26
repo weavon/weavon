@@ -508,6 +508,13 @@ fn run_scoped_op(
                     .saturating_add((stats.expanded_nodes as u64).saturating_mul(128))
                     .saturating_add((stats.expanded_bytes as u64).saturating_mul(4)),
             )?;
+            crate::tree::check_can_alloc_lua(
+                lua,
+                stats
+                    .expanded_nodes
+                    .saturating_mul(64)
+                    .saturating_add(stats.expanded_bytes.saturating_mul(2)),
+            )?;
             let mut doc = sdoc.to_ast();
             let process = environment
                 .citeproc
