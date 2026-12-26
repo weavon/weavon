@@ -1,11 +1,14 @@
 use weavon_ast::walk::{VisitorMut, walk_mut};
 use weavon_ast::{Attr, Block, Inline, Pandoc};
-use weavon_core::shared::{Quotes, escape_html_into};
+use weavon_core::shared::{Quotes, escape_html_into, xml_scan};
 use weavon_tagsoup::{BorrowedTokenKind, tokenize_borrowed};
 
-use super::conform::{MAX_DEPTH, is_xml_name, lowercase_names, split_body};
+use super::conform::{MAX_DEPTH, lowercase_names, split_body};
 use super::elements::is_void;
 use super::page::{Page, attribute};
+
+const XML_NS_PREFIX: &str = "xml";
+const XMLNS_PREFIX: &str = "xmlns";
 
 const EPUB2_HTML4_ATTRS: &[&str] = &[
     "abbr",
@@ -130,10 +133,39 @@ const EPUB2_HTML4_ATTRS: &[&str] = &[
 
 fn is_epub2_attr(key: &str) -> bool {
     if key.starts_with("xml:") {
-        is_xml_name(key)
+        is_xml_qname(key)
     } else {
         EPUB2_HTML4_ATTRS.binary_search(&key).is_ok()
     }
+}
+
+fn is_reserved_ns_prefix(prefix: &str) -> bool {
+    prefix == XML_NS_PREFIX || prefix == XMLNS_PREFIX
+}
+
+fn is_xml_ncname(part: &str) -> bool {
+    !part.contains(':') && xml_scan::is_name(part)
+}
+
+fn is_xml_qname(name: &str) -> bool {
+    match name.split_once(':') {
+        Some((prefix, local)) => is_xml_ncname(prefix) && is_xml_ncname(local),
+        None => is_xml_ncname(name),
+    }
+}
+
+fn is_valid_pi_content(inner: &str) -> bool {
+    if inner.contains("?>") {
+        return false;
+    }
+    let target_end = inner
+        .bytes()
+        .position(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+        .unwrap_or(inner.len());
+    let target = &inner[..target_end];
+    is_xml_ncname(target)
+        && !target.eq_ignore_ascii_case(XML_NS_PREFIX)
+        && inner.chars().all(|c| is_xml_1_0_codepoint(c as u32))
 }
 
 pub(super) fn sanitize_epub2_attributes(doc: &mut Pandoc) {
@@ -210,18 +242,72 @@ fn ensure_well_formed_epub2_page(page: &mut Page) {
     let Some((head, body, tail)) = split_body(&page.text) else {
         return;
     };
-    if is_well_formed_xhtml_body(body) {
+    let inherited_ns = collect_inherited_ns_prefixes(head);
+    if is_well_formed_xhtml_body(body, &inherited_ns) {
         return;
     }
-    let repaired = repair_xhtml_body(body);
+    let repaired = repair_xhtml_body(body, &inherited_ns);
     page.text = weavon_data::concat3(head, &repaired, tail);
 }
 
-fn is_well_formed_xhtml_body(body: &str) -> bool {
+fn collect_inherited_ns_prefixes(head: &str) -> Vec<String> {
+    if !head.contains("xmlns:") {
+        return Vec::new();
+    }
+    let tokens = tokenize_borrowed(head);
+    let mut open: Vec<(&str, usize)> = Vec::new();
+    let mut ns_prefixes: Vec<String> = Vec::new();
+    let mut previous = None;
+    for (index, token) in tokens.tokens.iter().enumerate() {
+        match &token.kind {
+            BorrowedTokenKind::Open(name, attr_range) => {
+                let empty = tokens.tokens.get(index + 1).is_some_and(|next| {
+                    next.bytes == token.bytes && matches!(next.kind, BorrowedTokenKind::Close(_))
+                });
+                previous = empty.then_some(token.bytes);
+                if name.starts_with('?') || name.starts_with('!') {
+                    continue;
+                }
+                let ns_base = ns_prefixes.len();
+                for (key, _) in tokens.attrs(*attr_range) {
+                    if let Some(prefix) = key.strip_prefix("xmlns:")
+                        && is_xml_qname(key)
+                        && !is_reserved_ns_prefix(prefix)
+                    {
+                        ns_prefixes.push(prefix.to_owned());
+                    }
+                }
+                let self_closing = empty || is_void(&name.to_ascii_lowercase());
+                if self_closing {
+                    ns_prefixes.truncate(ns_base);
+                } else {
+                    open.push((name, ns_base));
+                }
+            }
+            BorrowedTokenKind::Close(_) if previous == Some(token.bytes) => {}
+            BorrowedTokenKind::Close(name) => {
+                if let Some(pos) = open
+                    .iter()
+                    .rposition(|(open_name, _)| open_name.eq_ignore_ascii_case(name))
+                {
+                    while open.len() > pos {
+                        if let Some((_, ns_base)) = open.pop() {
+                            ns_prefixes.truncate(ns_base);
+                        }
+                    }
+                }
+            }
+            BorrowedTokenKind::Text(_) | BorrowedTokenKind::Comment(_) => {}
+        }
+    }
+    ns_prefixes
+}
+
+fn is_well_formed_xhtml_body(body: &str, inherited_ns: &[String]) -> bool {
     let bytes = body.as_bytes();
     let mut pos = 0;
     let mut open: Vec<(&str, usize)> = Vec::new();
-    let mut ns_prefixes: Vec<&str> = Vec::new();
+    let mut ns_prefixes: Vec<&str> = inherited_ns.iter().map(String::as_str).collect();
 
     while pos < bytes.len() {
         if bytes[pos] != b'<' {
@@ -253,8 +339,7 @@ fn is_well_formed_xhtml_body(body: &str) -> bool {
             let Some(end) = after.find("?>") else {
                 return false;
             };
-            let target = after[..end].split_ascii_whitespace().next().unwrap_or("");
-            if !is_xml_name(target) {
+            if !is_valid_pi_content(&after[..end]) {
                 return false;
             }
             pos += 2 + end + 2;
@@ -297,7 +382,7 @@ fn parse_close_tag(body: &str, start: usize) -> Option<(&str, usize)> {
         pos += 1;
     }
     let name = &body[start..pos];
-    if !is_xml_name(name) {
+    if !is_xml_qname(name) {
         return None;
     }
     while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
@@ -317,7 +402,7 @@ fn parse_start_tag<'a>(
         pos += 1;
     }
     let name = &body[start..pos];
-    if !is_xml_name(name) {
+    if !is_xml_qname(name) {
         return None;
     }
     let mut attr_names: Vec<&'a str> = Vec::new();
@@ -363,7 +448,7 @@ fn parse_tag_attrs<'a>(
         }
         let attr_name = parse_one_attr(body, pos, attr_names)?;
         if let Some(prefix) = attr_name.strip_prefix("xmlns:") {
-            if matches!(prefix, "xml" | "xmlns") {
+            if is_reserved_ns_prefix(prefix) {
                 return None;
             }
             ns_prefixes.push(prefix);
@@ -387,7 +472,7 @@ fn parse_one_attr<'a>(
         *pos += 1;
     }
     let attr_name = &body[attr_start..*pos];
-    if !is_xml_name(attr_name) || attr_names.contains(&attr_name) {
+    if !is_xml_qname(attr_name) || attr_names.contains(&attr_name) {
         return None;
     }
     attr_names.push(attr_name);
@@ -427,7 +512,7 @@ fn skip_ws(bytes: &[u8], pos: &mut usize) -> bool {
 fn prefix_in_scope(name: &str, ns_prefixes: &[&str]) -> bool {
     match name.split_once(':') {
         None => true,
-        Some(("xml", _)) => true,
+        Some((prefix, _)) if prefix == XML_NS_PREFIX => true,
         Some((prefix, _)) => ns_prefixes.contains(&prefix),
     }
 }
@@ -475,17 +560,28 @@ fn is_xml_1_0_codepoint(code: u32) -> bool {
     matches!(code, 0x09 | 0x0A | 0x0D | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
 }
 
-fn repair_xhtml_body(body: &str) -> String {
+fn repair_xhtml_body(body: &str, inherited_ns: &[String]) -> String {
     let mut tokens = tokenize_borrowed(body);
     lowercase_names(&mut tokens);
     let mut out = String::with_capacity(body.len());
     let mut open: Vec<(&str, usize, bool)> = Vec::new();
-    let mut ns_prefixes: Vec<&str> = Vec::new();
+    let mut ns_prefixes: Vec<&str> = inherited_ns.iter().map(String::as_str).collect();
     let mut previous = None;
 
     for (index, token) in tokens.tokens.iter().enumerate() {
         match &token.kind {
             BorrowedTokenKind::Open(name, attr_range) => {
+                if name.starts_with('?') {
+                    previous = None;
+                    if let Some(raw) = body.get(token.start_byte()..token.end_byte())
+                        && let Some(inner) =
+                            raw.strip_prefix("<?").and_then(|s| s.strip_suffix("?>"))
+                        && is_valid_pi_content(inner)
+                    {
+                        out.push_str(raw);
+                    }
+                    continue;
+                }
                 let empty = tokens.tokens.get(index + 1).is_some_and(|next| {
                     next.bytes == token.bytes && matches!(next.kind, BorrowedTokenKind::Close(_))
                 });
@@ -538,14 +634,14 @@ fn write_repaired_open<'a>(
     ns_prefixes: &mut Vec<&'a str>,
     out: &mut String,
 ) {
-    if !is_xml_name(name) {
+    if !is_xml_qname(name) {
         return;
     }
     let ns_base = ns_prefixes.len();
     for (key, _) in attrs {
         if let Some(prefix) = key.strip_prefix("xmlns:")
-            && is_xml_name(key)
-            && !matches!(prefix, "xml" | "xmlns")
+            && is_xml_qname(key)
+            && !is_reserved_ns_prefix(prefix)
         {
             ns_prefixes.push(prefix);
         }
@@ -565,11 +661,11 @@ fn write_repaired_open<'a>(
     let mut seen: Vec<&str> = Vec::new();
     for (key, value) in attrs {
         let key = &**key;
-        if !is_xml_name(key) || seen.contains(&key) {
+        if !is_xml_qname(key) || seen.contains(&key) {
             continue;
         }
         if let Some(prefix) = key.strip_prefix("xmlns:")
-            && matches!(prefix, "xml" | "xmlns")
+            && is_reserved_ns_prefix(prefix)
         {
             continue;
         }
@@ -602,5 +698,19 @@ mod tests {
         assert!(!is_epub2_attr("custom"));
         assert!(!is_epub2_attr("data-note"));
         assert!(!is_epub2_attr("aria-label"));
+    }
+
+    #[test]
+    fn xml_qname_accepts_unicode_and_rejects_invalid_names() {
+        assert!(is_xml_qname("data-café"));
+        assert!(is_xml_qname("xml:lang"));
+        assert!(is_xml_qname("q:note"));
+        assert!(is_xml_qname("日本語"));
+        assert!(!is_xml_qname("@click"));
+        assert!(!is_xml_qname(":class"));
+        assert!(!is_xml_qname("1a"));
+        assert!(!is_xml_qname("xml:1abc"));
+        assert!(!is_xml_qname("xml:-k"));
+        assert!(!is_xml_qname("a:b:c"));
     }
 }
