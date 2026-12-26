@@ -94,7 +94,7 @@ jobs:
         shell: bash
         run: git config --global core.autocrlf false
 
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -120,7 +120,7 @@ jobs:
           rustup show
           rustup target add "$TARGET"
 
-      - uses: Swatinem/rust-cache@401aff9a7a08acb9d27b64936a90db81024cff97 # v2.8.2
+      - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
         with:
           workspaces: weavon-src -> target
           key: speed-probe-${{ inputs.candidate }}
@@ -237,7 +237,7 @@ jobs:
         run: python -B scripts/gate.py --check bench-results --results bench-results
 
       - name: Upload the speed probe result
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: speed-probe-${{ matrix.platform_id }}-${{ inputs.candidate }}
           path: bench-results/*.json
@@ -279,7 +279,7 @@ jobs:
 
       - name: Upload the samply profiles
         if: inputs.profile
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: speed-probe-profiles-${{ matrix.platform_id }}-${{ inputs.candidate }}
           path: speed-profiles
