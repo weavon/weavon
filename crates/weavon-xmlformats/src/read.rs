@@ -153,7 +153,8 @@ fn format_xml_error(dialect: Dialect, error: XmlError, input: &str) -> crate::Bo
     {
         let line = weavon_data::usize_str(start.line);
         let col = weavon_data::usize_str(start.column.saturating_add(2));
-        let prefix = input.get(..start.offset).unwrap_or("");
+        let end = input.char_indices().nth(start.offset);
+        let prefix = end.map_or(input, |(end, _)| weavon_core::shared::str_to(input, end));
         let (expected, seen_root) = open_tag_at(prefix);
         let message = if let Some(expected) = expected {
             weavon_data::concat_slices(&[
