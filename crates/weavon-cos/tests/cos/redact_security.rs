@@ -1104,3 +1104,109 @@ fn compound_hyphens_and_numeric_ranges_are_not_stripped_at_line_breaks() {
     assert_eq!(stats.glyphs, 10, "well-known should remove all 10 glyphs");
     assert!(report(&out, &["well-known"]).clean);
 }
+
+#[test]
+fn tiling_pattern_area_check_counts_only_tiles_intersecting_requested_rect() {
+    let tiled_pdf = |width: i32, matrix: &str| {
+        let mut pdf = Pdf::new();
+        pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+            .object(2, "<</Type /Pages /Kids [3 0 R] /Count 1>>")
+            .object(
+                3,
+                "<</Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R \
+                 /Resources <</Font <</F1 5 0 R>> /Pattern <</P0 6 0 R>>>>>>",
+            )
+            .stream(
+                4,
+                "",
+                format!("/Pattern cs /P0 scn 1 1 {width} 190 re f").as_bytes(),
+            )
+            .object(
+                5,
+                "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding>>",
+            )
+            .stream(
+                6,
+                &format!(
+                    "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 \
+                     /BBox [0 0 14 12] /XStep 15 /YStep 13 {matrix} \
+                     /Resources <</Font <</F1 5 0 R>>>>"
+                ),
+                b"BT /F1 3 Tf 2 4 Td (A) Tj ET",
+            );
+        pdf.xref_table("/Root 1 0 R");
+        pdf.bytes
+    };
+
+    let blank_gap = RedactTarget::Region {
+        page: 1,
+        rect: Rect::new(10.0, 10.0, 11.0, 11.0).unwrap(),
+    };
+    let on_glyph = RedactTarget::Region {
+        page: 1,
+        rect: Rect::new(1.0, 3.0, 5.0, 7.0).unwrap(),
+    };
+    let full_fill = RedactTarget::Region {
+        page: 1,
+        rect: Rect::new(1.0, 1.0, 280.0, 190.0).unwrap(),
+    };
+
+    for width in [210, 280] {
+        let base = tiled_pdf(width, "");
+        let gap_report = verify_redaction(
+            &SliceSource(base.as_slice()),
+            std::slice::from_ref(&blank_gap),
+            no_repair(),
+        )
+        .unwrap();
+        assert!(
+            gap_report.clean,
+            "width={width}: blank gap outside painted tile glyphs must pass: {gap_report:?}"
+        );
+
+        let glyph_report = verify_redaction(
+            &SliceSource(base.as_slice()),
+            std::slice::from_ref(&on_glyph),
+            no_repair(),
+        )
+        .unwrap();
+        assert!(
+            !glyph_report.clean
+                && glyph_report
+                    .leaks
+                    .iter()
+                    .any(|leak| leak.place == LeakPlace::Area { page: 1 }),
+            "width={width}: tile glyph inside rect must fail as confirmed Area leak: {glyph_report:?}"
+        );
+    }
+
+    let wide = tiled_pdf(280, "");
+    let full_report = verify_redaction(
+        &SliceSource(wide.as_slice()),
+        std::slice::from_ref(&full_fill),
+        no_repair(),
+    )
+    .unwrap();
+    assert!(
+        !full_report.clean
+            && full_report
+                .leaks
+                .iter()
+                .any(|leak| leak.place == LeakPlace::Area { page: 1 }),
+        "wide rect over >256 tiles containing glyphs must report confirmed Area leak: {full_report:?}"
+    );
+
+    let singular = tiled_pdf(280, "/Matrix [1 2 2 4 0 0]");
+    let singular_report = verify_redaction(
+        &SliceSource(singular.as_slice()),
+        std::slice::from_ref(&blank_gap),
+        no_repair(),
+    )
+    .unwrap();
+    assert!(
+        !singular_report.clean
+            && singular_report.leaks.is_empty()
+            && !singular_report.unchecked.is_empty(),
+        "undecidable singular tiling pattern must report unchecked, not a confirmed Area leak: {singular_report:?}"
+    );
+}
