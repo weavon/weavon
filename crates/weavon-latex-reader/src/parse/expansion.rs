@@ -432,7 +432,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         let mut characters = name.chars();
         if let (Some(symbol), None) = (characters.next(), characters.next())
-            && !symbol.is_alphabetic()
+            && is_symbol_command(symbol)
         {
             self.skip_word_spaces();
             let tok = self.synthetic(Kind::Symbol(symbol), &weavon_ast::join_text!("\\", name))?;
@@ -871,6 +871,30 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         self.tokens_text_checked(&expanded)
     }
+}
+
+/// True for the character of a control symbol that Pandoc knows, such as `\&`.
+/// Pandoc does not know the command of another character in `\csname`.
+fn is_symbol_command(c: char) -> bool {
+    matches!(
+        c,
+        '"' | '$'
+            | '&'
+            | '\''
+            | '('
+            | ','
+            | '-'
+            | '.'
+            | '/'
+            | '='
+            | '@'
+            | '['
+            | '^'
+            | '_'
+            | '`'
+            | '|'
+            | '~'
+    )
 }
 
 /// The tokens of a macro body with its parameters replaced by arguments.
