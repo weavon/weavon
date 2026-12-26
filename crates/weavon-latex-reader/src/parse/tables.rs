@@ -146,7 +146,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.skip_options()?;
         let spec = self.argument_tokens().unwrap_or_default();
         let cell_limit = self.context.limits.max_table_cells;
-        let specifications = column_specifications(
+        let (specifications, _) = column_specifications(
             &spec,
             cell_limit,
             self.max_depth.min(64),
@@ -450,6 +450,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     false,
                     (self.input, &self.pool),
                 )?
+                .0
                 .first()
                 .map_or(Alignment::AlignDefault, |(spec, _)| spec.align);
                 let content = self.argument_tokens().unwrap_or_default();
@@ -673,27 +674,29 @@ fn fit_section(rows: Vec<Vec<Cell>>, columns: usize, simple: bool) -> Vec<Row> {
     out
 }
 
-/// The columns of a table, and true for a column of math. A strict list with
-/// a token that Pandoc does not take in a list, such as `&`, makes the table
-/// an environment that Pandoc does not know.
+/// The columns of a table with true for a column of math, and true when the
+/// last column still takes a group. Each column takes one group after it, on
+/// the same line or on the next one, and the group can hold its width. A strict
+/// list with a token that Pandoc does not take in a list, such as `&`, makes
+/// the table an environment that Pandoc does not know.
 fn column_specifications(
     spec: &[Tok],
     limit: usize,
     depth: usize,
     is_strict: bool,
     (input, pool): (&str, &TextPool),
-) -> R<Vec<(ColSpec, bool)>> {
+) -> R<(Vec<(ColSpec, bool)>, bool)> {
     if depth == 0 {
         return Err(Stop::TooDeep);
     }
     let not_a_column = || Err(Stop::Unexpected("unexpected column".into_text()));
-    let mut after_column = false;
     let mut columns = Vec::new();
+    let mut takes_group = false;
     let mut iter = spec.iter();
     let mut math_prefix = false;
     let mut math_suffix = false;
     while let Some(tok) = iter.next() {
-        let follows_column = std::mem::take(&mut after_column);
+        let follows_column = std::mem::take(&mut takes_group);
         match tok.kind() {
             Kind::Letters => {
                 for letter in tok.text(input, pool).chars() {
@@ -705,25 +708,21 @@ fn column_specifications(
                         _ if is_strict => return not_a_column(),
                         _ => continue,
                     };
-                    after_column = !matches!(letter, 'p' | 'm' | 'b');
-                    let width = if !after_column {
-                        let mut text = Text::default();
-                        read_token_group(&mut iter, |tok| text.push_str(tok.text(input, pool)));
-                        relative_column_width(&text)
-                    } else {
-                        ColWidth::ColWidthDefault
-                    };
                     if columns.len() == limit {
                         return Err(Stop::TableLimit);
                     }
+                    let width = ColWidth::ColWidthDefault;
                     columns.push((ColSpec { align, width }, std::mem::take(&mut math_prefix)));
                     math_suffix = false;
+                    takes_group = true;
                 }
             }
             Kind::Other('*') => {
                 let mut count = Text::default();
+                skip_column_gap(&mut iter);
                 read_token_group(&mut iter, |tok| count.push_str(tok.text(input, pool)));
                 let mut repeating = Vec::new();
+                skip_column_gap(&mut iter);
                 read_token_group(&mut iter, |tok| repeating.push(*tok));
                 let Some(count) = count
                     .trim()
@@ -733,14 +732,19 @@ fn column_specifications(
                 else {
                     continue;
                 };
+                // Pandoc knows no repeat that starts with another repeat.
+                if is_strict && repeating.first().is_some_and(|tok| tok.is_other('*')) {
+                    return not_a_column();
+                }
                 let available = limit - columns.len();
-                let repeating = column_specifications(
+                let (repeating, repeated_takes_group) = column_specifications(
                     &repeating,
                     available / count,
                     depth - 1,
                     is_strict,
                     (input, pool),
                 )?;
+                takes_group = repeated_takes_group;
                 if !repeating.is_empty() {
                     columns.reserve(repeating.len() * count);
                     for _ in 0..count {
@@ -761,20 +765,29 @@ fn column_specifications(
             }
             Kind::Other('@') => read_token_group(&mut iter, |_| {}),
             Kind::Other('!') if !is_strict => read_token_group(&mut iter, |_| {}),
-            Kind::Other('|')
-            | Kind::Space
-            | Kind::Newline
-            | Kind::Par
-            | Kind::Comment
-            | Kind::Close => {}
-            Kind::Open if is_strict && follows_column => {
-                read_token_group(&mut std::iter::once(tok).chain(&mut iter), |_| {});
+            Kind::Space | Kind::Newline | Kind::Comment => takes_group = follows_column,
+            Kind::Other('|') | Kind::Par | Kind::Close => {}
+            Kind::Open if follows_column => {
+                let mut text = Text::default();
+                let mut group = std::iter::once(tok).chain(&mut iter);
+                read_token_group(&mut group, |tok| text.push_str(tok.text(input, pool)));
+                if let Some((column, _)) = columns.last_mut() {
+                    column.width = relative_column_width(&text);
+                }
             }
             _ if is_strict => return not_a_column(),
             _ => {}
         }
     }
-    Ok(columns)
+    Ok((columns, takes_group))
+}
+
+fn skip_column_gap(tokens: &mut std::slice::Iter<'_, Tok>) {
+    while (tokens.as_slice().first())
+        .is_some_and(|tok| matches!(tok.kind(), Kind::Space | Kind::Newline | Kind::Comment))
+    {
+        tokens.next();
+    }
 }
 
 pub(super) fn read_token_group<'a>(
