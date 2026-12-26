@@ -253,7 +253,7 @@ fn render_and_write_row(
             plan.relative
         ));
     }
-    write_bytes_atomic(&target_path, &bytes)?;
+    crate::convert::replace_atomically(&target_path, &bytes)?;
     Ok(bytes.len())
 }
 

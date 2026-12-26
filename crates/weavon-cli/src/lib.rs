@@ -38,6 +38,7 @@ mod pack_loader;
 mod runtime_helpers;
 mod selftest;
 pub mod settings;
+mod staged;
 mod stderr;
 mod steps;
 pub mod subcommands;

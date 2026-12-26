@@ -28,13 +28,13 @@ mod links;
 mod output_plan;
 mod paths;
 mod target_steps;
+mod writes;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::fmt::Write as _;
-use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 use weavon::Host as _;
@@ -92,10 +92,11 @@ use paths::{
     check_metadata_css, metadata_css_key, normalized_css, resolve_metadata_css,
     validate_book_input_paths,
 };
-pub(super) use paths::{ensure_within_root, resolve_real_path, write_bytes_atomic};
+pub(super) use paths::{ensure_within_root, resolve_real_path};
 use target_steps::{BookFilters, expand_target_figures};
 use weavon::shared::is_scheme_url as is_url_like;
 use weavon::shared::{Quotes, escape_html};
+pub(super) use writes::{write_output, write_state};
 
 /// The largest default number of threads.
 const MAX_DEFAULT_JOBS: usize = 8;
@@ -176,7 +177,7 @@ struct BookHashes {
 }
 
 fn write_and_hash(path: &Path, bytes: &[u8]) -> Result<String> {
-    write_bytes_atomic(path, bytes)?;
+    write_output(path, bytes)?;
     Ok(weavon::shared::sha256_hex(bytes))
 }
 

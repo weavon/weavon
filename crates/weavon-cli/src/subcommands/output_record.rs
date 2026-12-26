@@ -27,7 +27,7 @@ use weavon::ast::slicing::SliceExt as _;
 
 use weavon::ast::SortCold as _;
 
-use super::batch::{resolve_real_path, write_bytes_atomic};
+use super::batch::{resolve_real_path, write_state};
 use super::document::note;
 
 pub(super) const RECORD_FILE: &str = ".weavon-generated";
@@ -344,7 +344,7 @@ impl OutputRecord {
             }
         }
         let pending = self.root.join(PENDING_FILE);
-        write_bytes_atomic(&pending, body.as_bytes())?;
+        write_state(&pending, body.as_bytes())?;
         let file = std::fs::OpenOptions::new()
             .append(true)
             .open(&pending)
@@ -382,7 +382,7 @@ impl OutputRecord {
             .iter()
             .map(|rel| weavon::ast::join_text!(escape(rel), "\n"))
             .collect();
-        let _ = write_bytes_atomic(&pending, body.as_bytes());
+        let _ = write_state(&pending, body.as_bytes());
     }
 
     fn save(&self) -> Result<()> {
@@ -402,7 +402,7 @@ impl OutputRecord {
                 entry.source.as_deref().map(escape).unwrap_or_default()
             );
         }
-        write_bytes_atomic(&record, body.as_bytes())
+        write_state(&record, body.as_bytes())
     }
 
     fn source_is_gone(&self, entry: &Entry) -> bool {

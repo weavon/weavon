@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 
 use weavon::ast::join_text;
 
-use super::document::temp_path;
 use crate::native::hints::{native_io_error, native_write_error};
+use crate::staged::{TEMPORARY, temp_path};
 
 pub(super) enum Destination<'a> {
     Copy(PathBuf),
@@ -125,7 +125,7 @@ impl Wording {
     }
 
     fn stage(&self, dest: &Path, bytes: &[u8]) -> Result<TempFile> {
-        let path = temp_path(dest).map_err(|error| (self.error)(error.to_string()))?;
+        let path = temp_path(TEMPORARY, dest).map_err(|error| (self.error)(error.to_string()))?;
         let (temp, mut file) = at(dest, TempFile::create(path))?;
         at(dest, file.write_all(bytes).and_then(|()| file.sync_all()))?;
         Ok(temp)

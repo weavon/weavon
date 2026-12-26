@@ -405,7 +405,7 @@ impl AssetOptimizer {
             "optimized asset",
             &dest_path.to_string_lossy(),
         )?;
-        super::batch::write_bytes_atomic(&dest_path, bytes)
+        super::batch::write_output(&dest_path, bytes)
     }
 
     fn read_local_asset(&self, rel_path: &str, source_dir: &Path) -> Result<Option<Vec<u8>>> {

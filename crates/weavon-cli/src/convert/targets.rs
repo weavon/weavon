@@ -48,6 +48,9 @@ pub(super) fn check(settings: &Settings, inputs: &[String]) -> Result<()> {
         };
         return Err(opt_err!("weavon: the output {} {}", output, problem));
     }
+    for output in outputs {
+        crate::staged::replaced_permissions(Path::new(&output.path), output::OUTPUT_NEEDS)?;
+    }
     if !outputs.is_empty() && settings.native.loss_report.is_some() {
         return Err(opt_err!(
             "weavon: --loss-report needs one output. Give one -o."

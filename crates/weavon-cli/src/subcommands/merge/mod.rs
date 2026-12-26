@@ -36,7 +36,7 @@ use weavon::{
 use weavon_templates::Val;
 
 use super::args::{Arg, Args};
-use super::batch::{output_extension, resolve_real_path, write_bytes_atomic};
+use super::batch::{output_extension, resolve_real_path};
 use super::document::{note, note_diagnostics};
 use crate::convert::{decode, format_from_extension, native_format_spec};
 use data::{DataLoadOptions, MAX_DATA_FILE_BYTES, MergeRow, MergeValue, load_dataset};

@@ -102,7 +102,7 @@ pub(super) fn mark_weavon_output_dir(output_root: &Path, project_root: Option<&P
         return;
     }
     if output_root.is_dir() {
-        let _ = write_bytes_atomic(&output_root.join(MARKER_FILE), MARKER_TEXT.as_bytes());
+        let _ = write_state(&output_root.join(MARKER_FILE), MARKER_TEXT.as_bytes());
     }
 }
 
