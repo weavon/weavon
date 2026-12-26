@@ -66,6 +66,7 @@ impl Reading {
             ends: Vec::with_capacity(text.len()),
         };
         let mut is_new = false;
+        let mut word = 0;
         let mut start = 0;
         while let Some(ch) = str_from(text, start).chars().next() {
             let rest = str_from(text, start);
@@ -84,7 +85,7 @@ impl Reading {
             let space = str_to(rest, end - start);
             if divided != Divided::Apart && out.is_divided(str_to(text, start), next) {
                 is_new |= match divided {
-                    Divided::Whole => out.drop_dividing_hyphen(next),
+                    Divided::Whole => out.drop_dividing_hyphen(word, next),
                     _ => true,
                 };
             } else if space.is_ascii() {
@@ -96,6 +97,7 @@ impl Reading {
                 is_new |= divided == Divided::Apart;
                 out.push(' ', start, end);
             }
+            word = out.text.len();
             start = end;
         }
         is_new.then_some(out)
@@ -110,10 +112,10 @@ impl Reading {
             && next.starts_with(char::is_alphanumeric)
     }
 
-    fn drop_dividing_hyphen(&mut self, next: &str) -> bool {
-        let word = self.text.rsplit(char::is_whitespace).next();
-        let drops = word
-            .and_then(|word| word.strip_suffix('-'))
+    /// Drops the hyphen at the end if it only divides the word at `word`.
+    fn drop_dividing_hyphen(&mut self, word: usize, next: &str) -> bool {
+        let drops = str_from(&self.text, word)
+            .strip_suffix('-')
             .is_some_and(|stem| should_dehyphenate_line_break(stem, next));
         if drops {
             self.text.pop();

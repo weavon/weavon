@@ -3,6 +3,8 @@
 
 #![allow(clippy::unwrap_used, reason = "a fixture error must stop the test")]
 
+use std::time::{Duration, Instant};
+
 use weavon::MediaBag;
 use weavon::ast::{Attr, Block, Pandoc};
 use weavon::redact::{
@@ -221,4 +223,19 @@ fn text_near_a_unicode_space_or_dash_stays() {
         redacted("a\u{A0}\u{AD}Bob\u{AD}\u{A0}b", &term("Bob")),
         "a\u{A0}\u{AD}[REDACTED]\u{AD}\u{A0}b"
     );
+}
+
+#[test]
+fn a_text_of_many_divided_words_takes_linear_time() {
+    let text = "A- ".repeat(40_000);
+    let start = Instant::now();
+    assert_eq!(redacted(&text, &term("B")), text);
+    assert!(leaks(&text, &term("B"), &[]).is_empty());
+    let elapsed = start.elapsed();
+    if std::env::var_os("WEAVON_TIMING").is_some() {
+        assert!(
+            elapsed < Duration::from_secs(4),
+            "40,000 divided words took {elapsed:?}"
+        );
+    }
 }
