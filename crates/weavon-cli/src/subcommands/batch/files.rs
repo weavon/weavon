@@ -109,9 +109,28 @@ pub(super) fn mark_weavon_output_dir(output_root: &Path, project_root: Option<&P
 /// Adds the relative paths of files below `root` to `found` in order.
 /// Hidden entries, the output folder, common build folders (`dist`, `target`,
 /// `node_modules`), folders marked as earlier Weavon output directories, and
-/// links to folders or to files outside the tree are skipped.
+/// links to folders are skipped. File links must stay in the working folder
+/// or, for an input outside it, in that input folder.
 pub(super) fn walk(root: &Path, prefix: &str, skip: Option<&Path>, found: &mut Vec<String>) {
-    let Ok(read_dir) = std::fs::read_dir(root.join(prefix)) else {
+    let Ok(source) = root.canonicalize() else {
+        return;
+    };
+    let boundary = std::env::current_dir()
+        .and_then(|dir| dir.canonicalize())
+        .ok()
+        .filter(|dir| source.starts_with(dir))
+        .unwrap_or(source);
+    walk_dir(root, prefix, skip, found, &boundary);
+}
+
+fn walk_dir(
+    dir: &Path,
+    prefix: &str,
+    skip: Option<&Path>,
+    found: &mut Vec<String>,
+    boundary: &Path,
+) {
+    let Ok(read_dir) = std::fs::read_dir(dir) else {
         return;
     };
     let mut entries: Vec<(String, PathBuf, std::fs::FileType)> = Vec::new();
@@ -136,7 +155,7 @@ pub(super) fn walk(root: &Path, prefix: &str, skip: Option<&Path>, found: &mut V
         };
         if kind.is_symlink() {
             if let Ok(target) = path.canonicalize()
-                && root.canonicalize().is_ok_and(|base| target.starts_with(base))
+                && target.starts_with(boundary)
                 && target.is_file()
             {
                 found.push(relative);
@@ -148,7 +167,7 @@ pub(super) fn walk(root: &Path, prefix: &str, skip: Option<&Path>, found: &mut V
                     std::fs::canonicalize(&path).is_ok_and(|path| path == skip)
                 });
             if !is_output {
-                walk(root, &relative, skip, found);
+                walk_dir(&path, &relative, skip, found, boundary);
             }
         } else if kind.is_file() {
             found.push(relative);
