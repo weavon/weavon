@@ -366,8 +366,11 @@ fn stamps(input: Stamp, state: &State) -> Stamps {
     Stamps { input, deps }
 }
 
+/// Refuses a pipe, because a read of a pipe can wait for ever.
 fn contents(path: &Path) -> Result<Vec<u8>, String> {
-    std::fs::read(path).map_err(|error| error.to_string())
+    std::fs::canonicalize(path)
+        .and_then(|path| weavon_core::read_regular_nofollow_file(&path, None))
+        .map_err(|error| error.to_string())
 }
 
 struct Watch {
