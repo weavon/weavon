@@ -1,5 +1,7 @@
 use weavon_core::byte_source::SliceSource;
-use weavon_cos::{CosDoc, LeakPlace, RedactOptions, RedactTarget, remaining_text};
+use weavon_cos::{
+    CosDoc, LeakPlace, Rect, RedactOptions, RedactTarget, remaining_text, verify_redaction,
+};
 
 use crate::common::{Pdf, no_repair};
 use crate::poppler::pdftotext;
@@ -537,4 +539,152 @@ fn escaped_xmp_markup_and_percent_encoded_uris_are_detected_and_redacted() {
             "{label}: URI fragment leaked: {joined_after:?}"
         );
     }
+}
+
+fn tiling_pattern_page(page_content: &[u8]) -> Vec<u8> {
+    let pattern_stream =
+        b"BT /F1 12 Tf 200 400 Td (SECRETX) Tj ET\nBT /F1 12 Tf 200 600 Td (KEEPME) Tj ET\n";
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+        .object(2, "<</Type /Pages /Kids [3 0 R] /Count 1>>")
+        .object(
+            3,
+            "<</Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+             /Resources <</Font <</F1 5 0 R>> /Pattern <</P0 6 0 R>>>>>>",
+        )
+        .stream(4, "", page_content)
+        .object(
+            5,
+            "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding>>",
+        )
+        .stream(
+            6,
+            "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 \
+             /BBox [0 0 612 792] /XStep 612 /YStep 792 /Resources <</Font <</F1 5 0 R>>>>",
+            pattern_stream,
+        );
+    pdf.xref_table("/Root 1 0 R");
+    pdf.bytes
+}
+
+#[test]
+fn tiling_pattern_rect_redaction_purges_pattern_stream_and_verifies() {
+    let base = tiling_pattern_page(b"/Pattern cs /P0 scn 190 390 100 30 re f");
+    let secret_region = RedactTarget::Region {
+        page: 1,
+        rect: Rect::new(190.0, 390.0, 280.0, 420.0).unwrap(),
+    };
+    let unpainted_region = RedactTarget::Region {
+        page: 1,
+        rect: Rect::new(190.0, 590.0, 280.0, 620.0).unwrap(),
+    };
+
+    let before = verify_redaction(
+        &SliceSource(base.as_slice()),
+        std::slice::from_ref(&secret_region),
+        no_repair(),
+    )
+    .unwrap();
+    assert!(
+        !before.clean,
+        "verify-redaction --rect must detect tiling pattern text inside region: {before:?}"
+    );
+    assert!(
+        before
+            .leaks
+            .iter()
+            .any(|leak| leak.place == LeakPlace::Area { page: 1 }),
+        "expected Area leak on page 1: {before:?}"
+    );
+
+    let unpainted = verify_redaction(
+        &SliceSource(base.as_slice()),
+        std::slice::from_ref(&unpainted_region),
+        no_repair(),
+    )
+    .unwrap();
+    assert!(
+        unpainted.clean,
+        "unpainted part of tiling pattern cell must not trigger Area leak: {unpainted:?}"
+    );
+
+    let (out, _) = redacted(
+        &base,
+        std::slice::from_ref(&secret_region),
+        &RedactOptions::default(),
+    );
+    let after = verify_redaction(
+        &SliceSource(out.as_slice()),
+        std::slice::from_ref(&secret_region),
+        no_repair(),
+    )
+    .unwrap();
+    assert!(
+        after.clean,
+        "after region redaction verify-redaction must be clean: {after:?}"
+    );
+    assert!(
+        !out.windows(b"SECRETX".len()).any(|w| w == b"SECRETX"),
+        "SECRETX raw bytes leaked into output PDF"
+    );
+    let secret_check = report(&out, &["SECRETX"]);
+    assert!(
+        secret_check.clean,
+        "SECRETX survived in pattern stream after region redaction: {secret_check:?}"
+    );
+}
+
+#[test]
+fn partially_kept_tiling_pattern_redacts_secret_and_keeps_outside_text() {
+    let base = tiling_pattern_page(b"/Pattern cs /P0 scn 190 390 100 30 re f 190 590 100 30 re f");
+    let secret_region = RedactTarget::Region {
+        page: 1,
+        rect: Rect::new(190.0, 390.0, 280.0, 420.0).unwrap(),
+    };
+    let keep_region = RedactTarget::Region {
+        page: 1,
+        rect: Rect::new(190.0, 590.0, 280.0, 620.0).unwrap(),
+    };
+
+    let before = verify_redaction(
+        &SliceSource(base.as_slice()),
+        std::slice::from_ref(&secret_region),
+        no_repair(),
+    )
+    .unwrap();
+    assert!(
+        !before.clean,
+        "verify-redaction --rect must fail before redaction: {before:?}"
+    );
+
+    let (out, _) = redacted(
+        &base,
+        std::slice::from_ref(&secret_region),
+        &RedactOptions::default(),
+    );
+    let after = verify_redaction(
+        &SliceSource(out.as_slice()),
+        std::slice::from_ref(&secret_region),
+        no_repair(),
+    )
+    .unwrap();
+    assert!(
+        after.clean,
+        "after region redaction verify-redaction --rect must be clean: {after:?}"
+    );
+    let secret_check = report(&out, &["SECRETX"]);
+    assert!(
+        secret_check.clean,
+        "SECRETX survived in partially kept tiling pattern stream: {secret_check:?}"
+    );
+    let keep_check = verify_redaction(
+        &SliceSource(out.as_slice()),
+        std::slice::from_ref(&keep_region),
+        no_repair(),
+    )
+    .unwrap();
+    assert!(
+        !keep_check.clean,
+        "KEEPME painted outside the redacted rect should remain painted: {keep_check:?}"
+    );
 }
