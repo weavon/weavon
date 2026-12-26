@@ -588,7 +588,7 @@ fn unit_power<'a>(
 
 fn unit_prefix(tok: &Tok, input: &str, pool: &TextPool) -> Option<&'static str> {
     let name = tok.word(input, pool)?;
-    Some(weavon_ast::match_name! { name,
+    command_text! { name,
         "yocto" => "y",
         "zepto" => "z",
         "atto" => "a",
@@ -608,8 +608,7 @@ fn unit_prefix(tok: &Tok, input: &str, pool: &TextPool) -> Option<&'static str> 
         "exa" => "E",
         "zetta" => "Z",
         "yotta" => "Y",
-        _ => return None,
-    })
+    }
 }
 
 fn append_unit_word(out: &mut Inlines, name: &str) {
@@ -644,7 +643,10 @@ fn unit_symbol(name: &str) -> &str {
         | "meV" | "eV" | "keV" | "MeV" | "GeV" | "TeV"
         | "Pa" | "kPa" | "MPa" | "GPa" | "mN" | "N" | "kN" | "MN"
         | "K" | "L" | "l" | "mL" | "ml" | "hL" | "hl"
-        | "fF" | "pF" | "F" | "dB" | "mmHg" | "bar" => name,
+        | "fF" | "pF" | "F" | "dB" | "mmHg" | "bar" => return name,
+        _ => {},
+    }
+    command_text! { name,
         "ug" => "μg",
         "um" => "μm",
         "us" => "μs",
@@ -714,6 +716,7 @@ fn unit_symbol(name: &str) -> &str {
         "angstrom" => "Å",
         "percent" => "%",
         "celsius" | "degreeCelsius" => "°C",
-        _ => letter_symbol(name).unwrap_or_default(),
     }
+    .or_else(|| letter_symbol(name))
+    .unwrap_or_default()
 }

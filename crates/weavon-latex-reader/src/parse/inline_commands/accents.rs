@@ -31,7 +31,7 @@ pub(crate) fn letter_symbol(name: &str) -> Option<&'static str> {
     ) {
         return None;
     }
-    Some(weavon_ast::match_name! { name,
+    command_text! { name,
         "ss" => "\u{df}",
         "o" => "\u{f8}",
         "O" => "\u{d8}",
@@ -73,8 +73,7 @@ pub(crate) fn letter_symbol(name: &str) -> Option<&'static str> {
         "bar" => "|",
         "slash" => "/",
         "sep" => ",",
-        _ => return None,
-    })
+    }
 }
 
 pub(in super::super) fn code_inlines_into(content: &mut Vec<Inline>, out: &mut Inlines) {

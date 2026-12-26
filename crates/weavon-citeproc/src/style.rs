@@ -108,13 +108,11 @@ impl StyleParser {
         };
         let cattr = |name: &str| citation_node.attr(name);
         let battr = |name: &str| bibliography_node.and_then(|b| b.attr(name));
-        let rule = match cattr("givenname-disambiguation-rule") {
-            Some("all-names") => GivenNameDisambiguationRule::AllNames,
-            Some("all-names-with-initials") => GivenNameDisambiguationRule::AllNamesWithInitials,
-            Some("primary-name") => GivenNameDisambiguationRule::PrimaryName,
-            Some("primary-name-with-initials") => {
-                GivenNameDisambiguationRule::PrimaryNameWithInitials
-            }
+        let rule = weavon_ast::match_name! { cattr("givenname-disambiguation-rule").unwrap_or_default(),
+            "all-names" => GivenNameDisambiguationRule::AllNames,
+            "all-names-with-initials" => GivenNameDisambiguationRule::AllNamesWithInitials,
+            "primary-name" => GivenNameDisambiguationRule::PrimaryName,
+            "primary-name-with-initials" => GivenNameDisambiguationRule::PrimaryNameWithInitials,
             _ => GivenNameDisambiguationRule::ByCite,
         };
         let disambiguation = DisambiguationStrategy {
@@ -136,18 +134,18 @@ impl StyleParser {
         let options = StyleOptions {
             is_note_style: matches!(attr("class"), Some("note") | None),
             default_locale,
-            demote_non_dropping_particle: match attr("demote-non-dropping-particle") {
-                Some("never") => DemoteNonDroppingParticle::Never,
-                Some("sort-only") => DemoteNonDroppingParticle::SortOnly,
+            demote_non_dropping_particle: weavon_ast::match_name! { attr("demote-non-dropping-particle").unwrap_or_default(),
+                "never" => DemoteNonDroppingParticle::Never,
+                "sort-only" => DemoteNonDroppingParticle::SortOnly,
                 _ => DemoteNonDroppingParticle::DisplayAndSort,
             },
             initialize_with_hyphen: attr("initialize-with-hyphen").is_none_or(|v| v == "true"),
-            page_range_format: match attr("page-range-format") {
-                Some("chicago" | "chicago-15") => Some(PageRangeFormat::Chicago15),
-                Some("chicago-16") => Some(PageRangeFormat::Chicago16),
-                Some("expanded") => Some(PageRangeFormat::Expanded),
-                Some("minimal") => Some(PageRangeFormat::Minimal),
-                Some("minimal-two") => Some(PageRangeFormat::MinimalTwo),
+            page_range_format: weavon_ast::match_name! { attr("page-range-format").unwrap_or_default(),
+                "chicago" | "chicago-15" => Some(PageRangeFormat::Chicago15),
+                "chicago-16" => Some(PageRangeFormat::Chicago16),
+                "expanded" => Some(PageRangeFormat::Expanded),
+                "minimal" => Some(PageRangeFormat::Minimal),
+                "minimal-two" => Some(PageRangeFormat::MinimalTwo),
                 _ => None,
             },
             page_range_delimiter: attr("page-range-delimiter").map(str::to_owned),
@@ -159,16 +157,16 @@ impl StyleParser {
             line_spacing: battr("line-spacing").and_then(read_as_int),
             entry_spacing: battr("entry-spacing").and_then(read_as_int),
             hanging_indent: battr("hanging-indent") == Some("true"),
-            second_field_align: match battr("second-field-align") {
-                Some("flush") => Some(SecondFieldAlign::Flush),
-                Some("margin") => Some(SecondFieldAlign::Margin),
+            second_field_align: weavon_ast::match_name! { battr("second-field-align").unwrap_or_default(),
+                "flush" => Some(SecondFieldAlign::Flush),
+                "margin" => Some(SecondFieldAlign::Margin),
                 _ => None,
             },
             subsequent_author_substitute: battr("subsequent-author-substitute").map(|text| {
-                let rule = match battr("subsequent-author-substitute-rule") {
-                    Some("complete-each") => SubsequentAuthorSubstituteRule::CompleteEach,
-                    Some("partial-each") => SubsequentAuthorSubstituteRule::PartialEach,
-                    Some("partial-first") => SubsequentAuthorSubstituteRule::PartialFirst,
+                let rule = weavon_ast::match_name! { battr("subsequent-author-substitute-rule").unwrap_or_default(),
+                    "complete-each" => SubsequentAuthorSubstituteRule::CompleteEach,
+                    "partial-each" => SubsequentAuthorSubstituteRule::PartialEach,
+                    "partial-first" => SubsequentAuthorSubstituteRule::PartialFirst,
                     _ => SubsequentAuthorSubstituteRule::CompleteAll,
                 };
                 (text.to_owned(), rule)
@@ -238,9 +236,9 @@ impl StyleParser {
         for name in ["if", "else-if", "else"] {
             for branch in node.children_named(name) {
                 branches.push(ChooseBranch {
-                    matching: match branch.attr("match") {
-                        Some("any") => Match::Any,
-                        Some("none") => Match::None,
+                    matching: weavon_ast::match_name! { branch.attr("match").unwrap_or_default(),
+                        "any" => Match::Any,
+                        "none" => Match::None,
                         _ => Match::All,
                     },
                     conditions: conditions(branch),
@@ -258,7 +256,7 @@ impl StyleParser {
         let mut names = NamesFormat::default();
         let mut substitute = Vec::new();
         for child in node.elements() {
-            match child.name.local.as_str() {
+            weavon_ast::match_name! { child.name.local.as_str(),
                 "label" => {
                     names.label = Some((
                         term_form(child.attr("form")),
@@ -266,14 +264,14 @@ impl StyleParser {
                         formatting(child),
                     ));
                     names.label_before_name = names.name.is_none();
-                }
+                },
                 "substitute" => substitute = self.elements(child)?,
                 "et-al" => {
                     names.et_al = Some((
                         child.attr("term").unwrap_or("et-al").to_owned(),
                         formatting(child),
                     ));
-                }
+                },
                 "name" => names.name = Some((name_format(child), formatting(child))),
                 other => {
                     return fail(weavon_data::concat3(
@@ -306,11 +304,11 @@ impl StyleParser {
         let elements = self.elements(layout)?;
         let attr = |name: &str| node.attr(name);
         let options = LayoutOptions {
-            collapse: match attr("collapse") {
-                Some("citation-number") => Some(Collapsing::CitationNumber),
-                Some("year") => Some(Collapsing::Year),
-                Some("year-suffix") => Some(Collapsing::YearSuffix),
-                Some("year-suffix-ranged") => Some(Collapsing::YearSuffixRanged),
+            collapse: weavon_ast::match_name! { attr("collapse").unwrap_or_default(),
+                "citation-number" => Some(Collapsing::CitationNumber),
+                "year" => Some(Collapsing::Year),
+                "year-suffix" => Some(Collapsing::YearSuffix),
+                "year-suffix-ranged" => Some(Collapsing::YearSuffixRanged),
                 _ => None,
             },
             year_suffix_delimiter: attr("year-suffix-delimiter")
@@ -434,20 +432,17 @@ fn conditions(node: &XmlElement) -> Vec<Condition> {
     push_variables(&mut out, "is-uncertain-date", Condition::IsUncertainDate);
     push_variables(&mut out, "locator", Condition::HasLocatorType);
     if let Some(positions) = node.attr("position") {
-        // Upstream matches the `Variable` of each word, so letter case does not count.
-        const POSITIONS: [(&str, Position); 5] = [
-            ("first", Position::First),
-            ("ibid", Position::Ibid),
-            ("ibid-with-locator", Position::IbidWithLocator),
-            ("subsequent", Position::Subsequent),
-            ("near-note", Position::NearNote),
-        ];
-        out.extend(split_vars(positions).into_iter().filter_map(|word| {
-            POSITIONS
-                .iter()
-                .find(|(name, _)| Variable::new(name) == word)
-                .map(|(_, position)| Condition::HasPosition(*position))
-        }));
+        for word in haskell_words(positions) {
+            let position = weavon_ast::match_name! { crate::case_fold::fold(word).as_str(),
+                "first" => Position::First,
+                "ibid" => Position::Ibid,
+                "ibid-with-locator" => Position::IbidWithLocator,
+                "subsequent" => Position::Subsequent,
+                "near-note" => Position::NearNote,
+                _ => continue,
+            };
+            out.push(Condition::HasPosition(position));
+        }
     }
     if let Some(types) = node.attr("type") {
         out.push(Condition::HasType(
@@ -459,10 +454,10 @@ fn conditions(node: &XmlElement) -> Vec<Condition> {
 }
 
 fn number(node: &XmlElement) -> CiteResult<Element> {
-    let form = match node.attr("form") {
-        Some("ordinal") => NumberForm::Ordinal,
-        Some("long-ordinal") => NumberForm::LongOrdinal,
-        Some("roman") => NumberForm::Roman,
+    let form = weavon_ast::match_name! { node.attr("form").unwrap_or_default(),
+        "ordinal" => NumberForm::Ordinal,
+        "long-ordinal" => NumberForm::LongOrdinal,
+        "roman" => NumberForm::Roman,
         _ => NumberForm::Numeric,
     };
     match node.attr("variable") {
@@ -475,9 +470,9 @@ fn number(node: &XmlElement) -> CiteResult<Element> {
 }
 
 fn pluralize(node: &XmlElement) -> Pluralize {
-    match node.attr("plural") {
-        Some("always") => Pluralize::Always,
-        Some("never") => Pluralize::Never,
+    weavon_ast::match_name! { node.attr("plural").unwrap_or_default(),
+        "always" => Pluralize::Always,
+        "never" => Pluralize::Never,
         _ => Pluralize::Contextual,
     }
 }
@@ -507,9 +502,9 @@ fn text(node: &XmlElement) -> CiteResult<Element> {
     } else if let Some(name) = attr("term") {
         TextType::Term(Term {
             form: term_form(attr("form")),
-            number: match attr("plural") {
-                Some("true") => Some(TermNumber::Plural),
-                Some("false") => Some(TermNumber::Singular),
+            number: weavon_ast::match_name! { attr("plural").unwrap_or_default(),
+                "true" => Some(TermNumber::Plural),
+                "false" => Some(TermNumber::Singular),
                 _ => None,
             },
             ..Term::named(name)
@@ -526,44 +521,44 @@ fn text(node: &XmlElement) -> CiteResult<Element> {
 }
 
 fn and_style(value: Option<&str>) -> Option<TermForm> {
-    match value {
-        Some("text") => Some(TermForm::Long),
-        Some("symbol") => Some(TermForm::Symbol),
+    weavon_ast::match_name! { value.unwrap_or_default(),
+        "text" => Some(TermForm::Long),
+        "symbol" => Some(TermForm::Symbol),
         _ => None,
     }
 }
 
 fn precedes(value: Option<&str>) -> Option<DelimiterPrecedes> {
-    match value {
-        Some("after-inverted-name") => Some(DelimiterPrecedes::AfterInvertedName),
-        Some("always") => Some(DelimiterPrecedes::Always),
-        Some("never") => Some(DelimiterPrecedes::Never),
-        Some("contextual") => Some(DelimiterPrecedes::Contextual),
+    weavon_ast::match_name! { value.unwrap_or_default(),
+        "after-inverted-name" => Some(DelimiterPrecedes::AfterInvertedName),
+        "always" => Some(DelimiterPrecedes::Always),
+        "never" => Some(DelimiterPrecedes::Never),
+        "contextual" => Some(DelimiterPrecedes::Contextual),
         _ => None,
     }
 }
 
 fn true_false(value: Option<&str>) -> Option<bool> {
-    match value {
-        Some("true") => Some(true),
-        Some("false") => Some(false),
+    weavon_ast::match_name! { value.unwrap_or_default(),
+        "true" => Some(true),
+        "false" => Some(false),
         _ => None,
     }
 }
 
 fn name_form(value: Option<&str>) -> Option<NameForm> {
-    match value {
-        Some("short") => Some(NameForm::Short),
-        Some("count") => Some(NameForm::Count),
-        Some("long") => Some(NameForm::Long),
+    weavon_ast::match_name! { value.unwrap_or_default(),
+        "short" => Some(NameForm::Short),
+        "count" => Some(NameForm::Count),
+        "long" => Some(NameForm::Long),
         _ => None,
     }
 }
 
 fn sort_order(value: Option<&str>) -> Option<NameAsSortOrder> {
-    match value {
-        Some("all") => Some(NameAsSortOrder::All),
-        Some("first") => Some(NameAsSortOrder::First),
+    weavon_ast::match_name! { value.unwrap_or_default(),
+        "all" => Some(NameAsSortOrder::All),
+        "first" => Some(NameAsSortOrder::First),
         _ => None,
     }
 }
@@ -571,13 +566,23 @@ fn sort_order(value: Option<&str>) -> Option<NameAsSortOrder> {
 /// The name options that `style`, `citation`, `bibliography` and a sort key
 /// pass down (`getInheritableNameFormat`).
 fn inheritable_name_format<'a>(attr: &dyn Fn(&str) -> Option<&'a str>) -> NameFormat {
+    name_options(
+        attr,
+        attr("name-delimiter").or_else(|| attr("names-delimiter")),
+        attr("name-form"),
+    )
+}
+
+fn name_options<'a>(
+    attr: &dyn Fn(&str) -> Option<&'a str>,
+    delimiter: Option<&str>,
+    form: Option<&str>,
+) -> NameFormat {
     NameFormat {
         given_formatting: None,
         family_formatting: None,
         and_style: and_style(attr("and")),
-        delimiter: attr("name-delimiter")
-            .or_else(|| attr("names-delimiter"))
-            .map(str::to_owned),
+        delimiter: delimiter.map(str::to_owned),
         delimiter_precedes_et_al: precedes(attr("delimiter-precedes-et-al")),
         delimiter_precedes_last: precedes(attr("delimiter-precedes-last")),
         et_al_min: attr("et-al-min").and_then(read_as_int),
@@ -585,7 +590,7 @@ fn inheritable_name_format<'a>(attr: &dyn Fn(&str) -> Option<&'a str>) -> NameFo
         et_al_subsequent_use_first: attr("et-al-subsequent-use-first").and_then(read_as_int),
         et_al_subsequent_min: attr("et-al-subsequent-min").and_then(read_as_int),
         et_al_use_last: true_false(attr("et-al-use-last")),
-        form: name_form(attr("name-form")),
+        form: name_form(form),
         initialize: true_false(attr("initialize")),
         initialize_with: attr("initialize-with").map(str::to_owned),
         as_sort_order: sort_order(attr("name-as-sort-order")),
@@ -595,7 +600,7 @@ fn inheritable_name_format<'a>(attr: &dyn Fn(&str) -> Option<&'a str>) -> NameFo
 
 /// The options of a `name` element (`pName`).
 fn name_format(node: &XmlElement) -> NameFormat {
-    let attr = |name| node.attr(name);
+    let attr = |name: &str| node.attr(name);
     let part = |which: &str| {
         node.children_named("name-part")
             .find(|p| p.attr("name") == Some(which))
@@ -604,20 +609,7 @@ fn name_format(node: &XmlElement) -> NameFormat {
     NameFormat {
         given_formatting: part("given"),
         family_formatting: part("family"),
-        and_style: and_style(attr("and")),
-        delimiter: attr("delimiter").map(str::to_owned),
-        delimiter_precedes_et_al: precedes(attr("delimiter-precedes-et-al")),
-        delimiter_precedes_last: precedes(attr("delimiter-precedes-last")),
-        et_al_min: attr("et-al-min").and_then(read_as_int),
-        et_al_use_first: attr("et-al-use-first").and_then(read_as_int),
-        et_al_subsequent_use_first: attr("et-al-subsequent-use-first").and_then(read_as_int),
-        et_al_subsequent_min: attr("et-al-subsequent-min").and_then(read_as_int),
-        et_al_use_last: true_false(attr("et-al-use-last")),
-        form: name_form(attr("form")),
-        initialize: true_false(attr("initialize")),
-        initialize_with: attr("initialize-with").map(str::to_owned),
-        as_sort_order: sort_order(attr("name-as-sort-order")),
-        sort_separator: attr("sort-separator").map(str::to_owned),
+        ..name_options(&attr, attr("delimiter"), attr("form"))
     }
 }
 

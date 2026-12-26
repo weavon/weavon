@@ -359,11 +359,13 @@ fn series_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Result<()
 }
 
 fn publication_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Result<()> {
-    let genre = record.get("type").or(match record.entry.kind.as_str() {
-        "phdthesis" => Some("phdthesis"),
-        "mastersthesis" => Some("mathesis"),
-        _ => None,
-    });
+    let genre = record
+        .get("type")
+        .or(weavon_ast::match_name! { record.entry.kind.as_str(),
+            "phdthesis" => Some("phdthesis"),
+            "mastersthesis" => Some("mathesis"),
+            _ => None,
+        });
     if let Some(genre) = genre {
         string(map, "genre", bibstring(genre));
     }
@@ -388,7 +390,7 @@ fn publication_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Resu
         match kind {
             "article-journal" => issue = record.field(number, false)?,
             _ => {
-                let part = !matches!(kind, "report" | "patent" | "legislation")
+                let part = !weavon_ast::is_name!(kind, "report" | "patent" | "legislation")
                     && record.get("series").is_some();
                 let target = if part { "collection-number" } else { "number" };
                 insert(map, target, record.field(number, false)?);
@@ -519,7 +521,7 @@ fn titles(record: &Record<'_>, map: &mut Fields, kind: &str) -> Result<()> {
     } else {
         record.compound(["journal", "journalsubtitle", "journaltitleaddon"], false)?
     };
-    if matches!(record.entry.kind.as_str(), "periodical" | "suppperiodical") {
+    if weavon_ast::is_name!(record.entry.kind.as_str(), "periodical" | "suppperiodical") {
         container = record.compound(["title", "subtitle", "titleaddon"], false)?;
         title = record.compound(["issuetitle", "issuesubtitle", "issuetitleaddon"], true)?;
     }

@@ -792,12 +792,7 @@ fn with_citation_hooks<T>(
     let mut yaml = yaml_lookup(options);
     let saved = sandbox.then(|| context.replace_host(weavon::NativeHost.boxed()));
     let guard = RestoreHost { context, saved };
-    let lang = language
-        .as_deref()
-        .and_then(|tag| weavon_citeproc::parse_lang(tag).ok());
-    let mut bib = |context: &mut Context, text: &str, file: &str, format| {
-        weavon_bibtex::references_with_language(context, text, file, format, lang.as_ref())
-    };
+    let mut bib = bib_lookup(language.as_deref());
     let hooks = weavon_citeproc::filter::Hooks {
         find_resource: &mut find,
         yaml_references: &mut yaml,
@@ -814,6 +809,20 @@ fn resource_lookup<'a>(
 ) -> impl FnMut(&mut Context, &str) -> Option<String> + 'a {
     move |context: &mut Context, name: &str| {
         find_citation_resource(context, name, resource_path, abbrev_name)
+    }
+}
+
+fn bib_lookup(
+    language: Option<&str>,
+) -> impl FnMut(
+    &mut Context,
+    &str,
+    &str,
+    weavon_citeproc::filter::BibFormat,
+) -> weavon::Result<Vec<MetaValue>> {
+    let lang = language.and_then(|tag| weavon_citeproc::parse_lang(tag).ok());
+    move |context, text, file, format| {
+        weavon_bibtex::references_with_language(context, text, file, format, lang.as_ref())
     }
 }
 

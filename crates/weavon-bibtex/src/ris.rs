@@ -103,7 +103,7 @@ fn tag_value<'a>(
 
 /// Returns the name of the field that takes the first value of `tag`.
 fn field_name(tag: &str) -> Option<&'static str> {
-    Some(match tag {
+    Some(weavon_ast::match_name! { tag,
         "TY" => "type",
         "ID" => "id",
         "PY" | "Y1" => "issued",
