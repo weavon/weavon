@@ -165,6 +165,9 @@ fn code_into(content: &mut Vec<Inline>, code: &mut Text, out: &mut Inlines) {
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(in super::super) fn accent(&mut self, accent: char, out: &mut Inlines) -> R<()> {
+        if accent == '|' {
+            return self.letter_accent("|", out);
+        }
         self.commit_body();
         let combining = match accent {
             '\'' => '\u{301}',
@@ -305,10 +308,29 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             "k" => '\u{328}',
             "d" => '\u{323}',
             "t" => '\u{361}',
+            "|" => '\u{30d}',
             _ => '\u{331}',
         };
+        // Only a control word takes the spaces after it.
+        let spaced = name == "|"
+            && self
+                .peek_raw()
+                .is_some_and(|tok| tok.tag() == KindTag::Space);
         if !self.accent_argument_ahead()? {
             out.push_char(mark);
+            if spaced {
+                out.push(Inline::Space);
+            }
+            return Ok(());
+        }
+        // The text of these commands is in the token after the word. Pandoc
+        // puts no accent on code.
+        let is_code = |word| matches!(word, "verb" | "lstinline" | "mintinline");
+        if self
+            .peek_raw()
+            .and_then(|tok| self.tok_word(tok))
+            .is_some_and(is_code)
+        {
             return Ok(());
         }
         // A quote mark in this position is one character.
