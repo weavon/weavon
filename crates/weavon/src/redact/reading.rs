@@ -3,14 +3,13 @@
 //! A document can write one value in many ways. A Markdown reader puts a
 //! no-break space after `Mr.`, a Word file keeps `123-45-6789` on one line with
 //! no-break hyphens, and a PDF divides a number at the end of a line. The
-//! search and the check of the output read the same forms from here, so the
-//! check finds a value that the search misses.
+//! search and the check of the output both read these forms from here.
 
 use std::borrow::Cow;
 
 use weavon_cos::should_dehyphenate_line_break;
 
-use crate::shared::{str_from, str_to};
+use crate::shared::{str_from, str_range, str_to};
 
 use super::pii::{SOFT_HYPHEN, percent_decoded, plain};
 
@@ -29,30 +28,55 @@ enum Divided {
 /// The start and the end of the part of a text that one byte of a reading stands for.
 pub(super) type Span = (usize, usize);
 
-/// Calls `visit` with each text that `text` also stands for. These are the text
-/// in plain characters, the text with each divided word as one word, and the
-/// percent-decoded text, so `alice%40example.com` in a URL is found.
+/// Calls `visit` with each text that a part of `text` also stands for, and with
+/// the spans of that text. The detectors are slow, so they get only the lines
+/// that have another reading and the line before and after them a second time.
 pub(super) fn each_reading(text: &str, visit: &mut dyn FnMut(&str, &[Span])) {
-    let mut decoded = (
-        text.to_owned(),
-        (0..text.len()).map(|at| (at, at + 1)).collect::<Vec<_>>(),
-    );
-    let mut rounds = 0;
-    loop {
+    let (mut part, mut start, mut reads) = (0, 0, false);
+    for line in text.split_inclusive('\n').chain([""]) {
+        let end = start + line.len();
+        if has_reading(line) {
+            reads = true;
+        } else if line.is_empty() || !line.trim_ascii().is_empty() {
+            if reads {
+                read_part(str_range(text, part, end), part, visit);
+            }
+            (part, reads) = (start, false);
+        }
+        start = end;
+    }
+}
+
+fn has_reading(line: &str) -> bool {
+    let mut last = ' ';
+    line.chars().any(|ch| {
+        let is_divided = ch.is_whitespace() && last == '-';
+        last = ch;
+        is_divided || matches!(ch, '%' | '+') || plain(ch) != Some(ch)
+    })
+}
+
+/// Reads `text` in plain characters, with each divided word as one word, and
+/// percent-decoded, so `alice%40example.com` in a URL is found.
+fn read_part(text: &str, at: usize, visit: &mut dyn FnMut(&str, &[Span])) {
+    let spans: Vec<Span> = (at..at + text.len()).map(|at| (at, at + 1)).collect();
+    let mut decoded = (text.to_owned(), spans);
+    // Two rounds also decode a double-encoded value such as `%2540`.
+    for round in 0..3 {
+        if round > 0 {
+            let Some((next, mut spans)) = percent_decoded(&decoded.0) else {
+                return;
+            };
+            rebase(&mut spans, &decoded.1);
+            visit(&next, &spans);
+            decoded = (next, spans);
+        }
         for divided in [Divided::Apart, Divided::Joined, Divided::Whole] {
             if let Some((reading, mut spans)) = read(&decoded.0, divided) {
                 rebase(&mut spans, &decoded.1);
                 visit(&reading, &spans);
             }
         }
-        // Two rounds also decode a double-encoded value such as `%2540`.
-        rounds += 1;
-        let Some((next, mut spans)) = percent_decoded(&decoded.0).filter(|_| rounds < 3) else {
-            return;
-        };
-        rebase(&mut spans, &decoded.1);
-        visit(&next, &spans);
-        decoded = (next, spans);
     }
 }
 
@@ -74,9 +98,6 @@ pub(super) fn source_of(spans: &[Span], (start, end): Span) -> Span {
 /// Returns one reading of `text` with its spans, or `None` when a reading
 /// before it in [`Divided`], or `text` itself, already gives the same.
 fn read(text: &str, divided: Divided) -> Option<(String, Vec<Span>)> {
-    if text.is_ascii() && (divided == Divided::Apart || !text.contains('-')) {
-        return None;
-    }
     let mut out = String::with_capacity(text.len());
     let mut spans = Vec::with_capacity(text.len());
     let mut is_new = false;

@@ -226,6 +226,20 @@ fn text_near_a_unicode_space_or_dash_stays() {
 }
 
 #[test]
+fn a_value_between_other_lines_is_removed_at_its_place() {
+    let text = "one\ntwo\n\nSSN 123\u{2011}45\u{2011}6789 a%40b.org\nthree\nfour 555-\n\n867-5309 five\nsix\n";
+    assert_eq!(
+        redacted(text, &detectors()),
+        "one\ntwo\n\nSSN [REDACTED:SSN] [REDACTED:EMAIL]\nthree\nfour [REDACTED:PHONE] five\nsix\n"
+    );
+    assert_eq!(
+        leaks(text, &detectors(), &[]),
+        ["SSN", "EMAIL", "PHONE"],
+        "{text:?}"
+    );
+}
+
+#[test]
 fn a_text_of_many_divided_words_takes_linear_time() {
     let text = "A- ".repeat(40_000);
     let start = Instant::now();
