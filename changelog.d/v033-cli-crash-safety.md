@@ -11,4 +11,4 @@
 - `weavon preview` sends a scroll or cursor position from a WebSocket client to the other clients only when the message is valid JSON with a valid line number.
 - `weavon /dev/stdin < FILE` gives the same output as `weavon - < FILE` on macOS. Before, the output was empty. Commands with more than one output, and paths such as `/dev/fd/3`, are also correct.
 - A command with more than one output that must read a pipe such as `/dev/stdin` two times now stops with an error that asks for a file. Standard input as `-` gives the same error.
-- With `--compat=pandoc`, the program ends with exit code 1 when the reader of its output closes the pipe, as Pandoc 3.15 does.
+- With `--compat=pandoc`, the program ends with exit code 1 when the reader of its output closes the pipe, as Pandoc does.

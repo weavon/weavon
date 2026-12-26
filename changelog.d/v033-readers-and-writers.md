@@ -9,7 +9,7 @@
 - Read a list marker alone between two HTML tags as text in Markdown.
 - Read an emoji that a double-quoted YAML string writes as two `\u` escapes.
 - `--bibliography`, `--csl` and `--citation-abbreviations` accept `file:` addresses and escaped paths.
-- Read the locator words of a citation, such as `p.` or `ch.`, in the language of the document, as Pandoc 3.15 does.
+- Read the locator words of a citation, such as `p.` or `ch.`, in the language of the document, as Pandoc does.
 - An EPUB 2 output with `--compat=pandoc` leaves out the attributes that EPUB 2 does not permit and stays well-formed.
 - An EPUB 3 output has the property `svg` only on a page with an inline SVG image.
 - A DOCX output with `dir: rtl` in compatibility mode writes right-to-left runs, also in footnotes.

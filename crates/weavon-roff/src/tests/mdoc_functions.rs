@@ -1,5 +1,5 @@
 //! Checks `.Fo` functions and the SYNOPSIS section of the mdoc reader. The expected results are
-//! those of Pandoc 3.15.
+//! those of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use weavon_ast::{Block, Inline};
 use weavon_core::{CompatMode, Context, Sources};

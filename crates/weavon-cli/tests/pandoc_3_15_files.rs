@@ -357,7 +357,7 @@ fn the_sandbox_has_the_time_of_the_run() {
     assert!(pdf.windows(date.len()).any(|bytes| bytes == date));
 }
 
-/// Pandoc 3.15 keeps up to 8191 bytes in a buffer and does not report a
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps up to 8191 bytes in a buffer and does not report a
 /// failed write of that buffer at its end. A larger output stops with code 1.
 #[cfg(unix)]
 #[test]

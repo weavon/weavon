@@ -1,4 +1,4 @@
-//! Checks the tables of the man and ms writers. The expected layouts are those of Pandoc 3.15.
+//! Checks the tables of the man and ms writers. The expected layouts are those of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use weavon_ast::{
     Attr, Block, Cell, ColSpec, Inline, Pandoc, Row, Table, TableBody, TableFoot, TableHead,

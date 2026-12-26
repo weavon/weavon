@@ -179,7 +179,7 @@ fn is_temporary(name: &str) -> bool {
     let nonce = name
         .strip_prefix(TEMPORARY)
         .and_then(|rest| rest.strip_suffix(".tmp"));
-    // Version 0.3.2 and earlier versions made `.NAME.weavon-tmp-PROCESS-COUNT`.
+    // Earlier versions made `.NAME.weavon-tmp-PROCESS-COUNT`.
     let old = name
         .strip_prefix('.')
         .and_then(|rest| rest.rsplit_once(".weavon-tmp-"))

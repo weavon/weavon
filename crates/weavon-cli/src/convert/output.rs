@@ -99,7 +99,7 @@ pub(super) fn write_output(
     }
 }
 
-/// Pandoc 3.15 keeps a shorter output in a buffer, and does not report a failed
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps a shorter output in a buffer, and does not report a failed
 /// write of that buffer at its end.
 const PANDOC_BUFFER_BYTES: usize = 8 << 10;
 

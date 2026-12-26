@@ -641,7 +641,7 @@ fn row_line_end(scan: &Scan<'_>, at: usize, close: usize, region_end: &mut usize
     stop
 }
 
-/// What Pandoc 3.15 does not accept at the start of a row.
+/// What <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does not accept at the start of a row.
 enum Refusal {
     Char(usize),
     /// A template argument such as `{{{x}}}`.
