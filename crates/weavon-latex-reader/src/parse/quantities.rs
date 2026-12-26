@@ -58,13 +58,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         self.ends_inside("unexpected ()")?;
                         None
                     }
-                    Some(Kind::Open) => {
-                        let tokens = self.argument_tokens();
-                        if self.late.get() {
-                            return Err(Stop::Late);
-                        }
-                        tokens
-                    }
+                    Some(Kind::Open) => Some(self.argument_closed_or("unexpected ()")?),
                     Some(_) => {
                         let mut tokens = Vec::new();
                         let mut nesting = 0usize;

@@ -686,7 +686,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn texorpdfstring_command(&mut self, out: &mut Inlines) -> R<()> {
         let content = self.argument_inlines()?;
         self.require_text_argument()?;
-        self.argument_tokens();
+        self.argument_closed_or("unexpected ()")?;
         out.append(Inlines(content));
         Ok(())
     }

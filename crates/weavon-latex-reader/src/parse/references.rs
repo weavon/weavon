@@ -33,9 +33,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     } else {
                         let url = self.argument_text()?;
                         self.as_ref().require_group_arg(true, true)?;
-                        self.argument_tokens();
+                        self.closed_argument()?;
                         self.as_ref().require_group_arg(true, true)?;
-                        self.argument_tokens();
+                        self.closed_argument()?;
                         self.require_text_argument()?;
                         url.into_string()
                     }
@@ -133,7 +133,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 } else {
                     None
                 };
-                let mut path = self.argument_text_with(false, without_comments())?;
+                let mut path = self.argument_text_with(without_comments())?;
                 if !path.is_empty()
                     && std::path::Path::new(&path).extension().is_none()
                     && !self.context.host().file_exists(&path)

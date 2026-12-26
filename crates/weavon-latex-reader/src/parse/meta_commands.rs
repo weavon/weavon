@@ -10,7 +10,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 if self.as_ref().argument_holds_block_at(0) {
                     MetaValue::MetaBlocks(self.argument_blocks()?)
                 } else {
-                    let tokens = self.argument_tokens().unwrap_or_default();
+                    let tokens = self.argument_closed_or("unexpected ()")?;
                     MetaValue::MetaInlines(self.inlines_of_untrimmed(tokens)?)
                 }
             }
@@ -45,7 +45,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if self.as_ref().argument_holds_block_at(0) {
             return Ok(MetaValue::MetaBlocks(self.argument_blocks()?));
         }
-        let tokens = self.argument_tokens().unwrap_or_default();
+        let tokens = self.argument_closed_or("unexpected ()")?;
         Ok(MetaValue::MetaInlines(self.inlines_of_untrimmed(tokens)?))
     }
 
@@ -86,6 +86,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 }
                 _ => tokens.push(tok),
             }
+        }
+        if close_tok.is_none() {
+            self.ends_inside("unexpected end of input")?;
         }
         if tokens.is_empty() {
             return Ok(MetaValue::MetaList(Vec::new()));
@@ -155,11 +158,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             idx += 1;
         }
-        if after_and {
-            if let Some(tok) = close_tok {
-                return Err(self.error_at(&tok, "unexpected }"));
-            }
-            self.ends_inside("unexpected end of input")?;
+        if after_and && let Some(tok) = close_tok {
+            return Err(self.error_at(&tok, "unexpected }"));
         }
         let mut authors = Vec::with_capacity(parts.len());
         for (i, part) in parts.into_iter().enumerate() {
@@ -193,9 +193,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(super) fn newcolumntype_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
         self.start_record();
         self.bump();
-        self.argument_tokens();
+        self.closed_argument()?;
         self.skip_options()?;
-        self.argument_tokens();
+        self.closed_argument()?;
         let raw = self.stop_record();
         if self.raw_tex() {
             push_raw_latex(blocks, raw);
@@ -208,9 +208,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.bump();
         self.star();
         self.skip_options()?;
-        self.argument_tokens();
+        self.closed_argument()?;
         self.skip_options()?;
-        self.argument_tokens();
+        self.closed_argument()?;
         let raw = self.stop_record();
         if self.raw_tex() {
             push_raw_latex(blocks, raw);
@@ -223,13 +223,13 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.bump();
         let starred = self.star();
         if starred {
-            self.argument_tokens();
-            self.argument_tokens();
+            self.closed_argument()?;
+            self.closed_argument()?;
         } else {
-            self.argument_tokens();
+            self.closed_argument()?;
             let _ = self.skip_bracket_tokens()?;
             for _ in 0..4 {
-                self.argument_tokens();
+                self.closed_argument()?;
             }
             if self.skip_bracket_tokens()? {
                 self.skip_word_spaces();
@@ -287,6 +287,13 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 return Err(self.unexpected_word());
             }
         }
-        Err(self.unexpected_word())
+        let error = self.unexpected_word();
+        while self
+            .peek_raw()
+            .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
+        {
+            self.closed_argument()?;
+        }
+        Err(error)
     }
 }

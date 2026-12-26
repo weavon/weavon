@@ -386,7 +386,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     fn parbox_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
         self.start_command_options()?;
-        self.argument_tokens();
+        self.closed_argument()?;
         self.as_ref().require_group_arg(false, true)?;
         blocks.extend(self.argument_blocks()?);
         Ok(true)
@@ -539,7 +539,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     return Ok(true);
                 }
                 Some(Kind::Open) => {
-                    let folder = self.argument_text_with(false, |_| true)?;
+                    let folder = self.argument_text_with(|_| true)?;
                     self.context.state.resource_path.push(folder);
                 }
                 Some(_) => return Err(self.unexpected_word()),
@@ -556,13 +556,13 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.bump();
         self.skip_word_spaces();
         self.star();
-        self.argument_tokens();
+        self.closed_argument()?;
         let check = self.as_ref().require_group_arg(true, false);
         if let Err(err) = check {
             let _ = self.stop_record();
             return Err(err);
         }
-        self.argument_tokens();
+        self.closed_argument()?;
         let raw = self.stop_record();
         if self.raw_tex() && !self.in_preamble {
             push_raw_latex(blocks, raw);
@@ -738,7 +738,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         {
             self.bare_file_name()
         } else {
-            self.argument_text_with(false, |tok| tok.tag() != KindTag::Comment)?
+            self.argument_text_with(|tok| tok.tag() != KindTag::Comment)?
         };
         if self.field.is_some() {
             return Ok(());
@@ -873,11 +873,14 @@ impl Cold<'_, '_, '_> {
                 "unexpected ()"
             })?;
         }
-        let tokens = self.argument_tokens().unwrap_or_default();
+        let (tokens, closed) = self.argument_and_end()?;
         if let Some(blank) = tokens.iter().find(|tok| tok.tag() == KindTag::Par) {
             // Pandoc stops at the line after the first blank line.
             let (line, _) = self.tok_position(blank);
             self.stop_at(line + 2, 1, "unexpected ()")?;
+        }
+        if !closed {
+            self.ends_inside("unexpected ()")?;
         }
         Ok(tokens)
     }

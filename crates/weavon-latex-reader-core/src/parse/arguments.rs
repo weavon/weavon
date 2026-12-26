@@ -323,19 +323,31 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// The tokens of an argument, or none at the end of the input. Pandoc
     /// stops when the input ends inside the braces of the argument.
     pub fn closed_argument(&mut self) -> R<Vec<Tok>> {
+        self.argument_closed_or("unexpected end of input")
+    }
+
+    /// [`Self::closed_argument`], with the MESSAGE of the error at the end of
+    /// the input.
+    pub fn argument_closed_or(&mut self, message: &str) -> R<Vec<Tok>> {
+        let (tokens, closed) = self.argument_and_end()?;
+        if !closed {
+            self.ends_inside(message)?;
+        }
+        Ok(tokens)
+    }
+
+    /// The tokens of an argument, and false when the input ends inside its
+    /// braces.
+    pub fn argument_and_end(&mut self) -> R<(Vec<Tok>, bool)> {
         self.skip_spaces();
         if !self
             .peek_raw()
             .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
         {
-            return Ok(self.argument_tokens().unwrap_or_default());
+            return Ok((self.argument_tokens().unwrap_or_default(), true));
         }
         self.bump();
-        let (tokens, closed) = self.tokens_until_close_or_end_checked()?;
-        if !closed {
-            self.ends_inside("unexpected end of input")?;
-        }
-        Ok(tokens)
+        self.tokens_until_close_or_end_checked()
     }
 
     /// The tokens up to the `}` that closes the current group, which it consumes.
@@ -514,14 +526,10 @@ impl<'a, 'c> Parser<'a, 'c> {
                 return Ok(text_from(self.input.at(start_byte..end_byte)));
             }
         }
-        self.argument_text_with(false, |_| true)
+        self.argument_text_with(|_| true)
     }
 
-    pub fn argument_text_with(
-        &mut self,
-        required_end: bool,
-        mut keep: impl FnMut(&Tok) -> bool,
-    ) -> R<Text> {
+    pub fn argument_text_with(&mut self, mut keep: impl FnMut(&Tok) -> bool) -> R<Text> {
         self.skip_spaces();
         if !self
             .peek_raw()
@@ -548,9 +556,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 text.push_str(self.tok_text(&tok));
             }
         }
-        if required_end {
-            self.ends_inside("unexpected ()")?;
-        }
+        self.ends_inside("unexpected end of input")?;
         Ok(text)
     }
 
