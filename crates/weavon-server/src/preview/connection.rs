@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher as _, Hasher as _};
 use std::io::{self, Read as _};
@@ -5,6 +6,7 @@ use std::net::TcpStream;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use weavon::ast::json::JsonTape;
 use weavon_archive::media::decode_percent_bytes;
 
 use crate::http::{Deadline, RequestReader};
@@ -13,8 +15,8 @@ use crate::ws;
 
 use super::client::{Channel, Client, event, frame};
 use super::{
-    MAX_SSE_CLIENTS, MAX_SYNC_BODY_BYTES, MAX_WS_CLIENTS, PreviewFormat, SSE_KEEPALIVE, State,
-    WS_IDLE, WS_PING, document_csp, json_error, slides_csp,
+    MAX_SSE_CLIENTS, MAX_SYNC_BODY_BYTES, MAX_SYNC_JSON_VALUES, MAX_WS_CLIENTS, PreviewFormat,
+    SSE_KEEPALIVE, State, WS_IDLE, WS_PING, document_csp, json_error, slides_csp,
 };
 
 #[inline(never)]
@@ -74,6 +76,30 @@ fn last_query_value(query: &str, name: &str) -> Option<String> {
         let is_named = decode(key)?.eq_ignore_ascii_case(name);
         is_named.then(|| decode(value).unwrap_or_default())
     })
+}
+
+/// Returns the event of a position that a WebSocket client sends, or `None` for
+/// each other text.
+fn position_event(json: &str) -> Option<(&'static str, Channel)> {
+    let tape = JsonTape::parse_with_max_values(json.as_bytes(), MAX_SYNC_JSON_VALUES).ok()?;
+    let root = tape.root();
+    State::parse_line_range(root).ok()?;
+    State::parse_opt_str(root, "file", "").ok()?;
+    State::parse_opt_str(root, "source", "").ok()?;
+    let has_jump_flag = root
+        .lookup("jump")
+        .is_none_or(|jump| jump.is_null() || jump.as_bool().is_some());
+    // `lookup` gives the first of two equal keys, but `JSON.parse` in the page
+    // gives the last.
+    let mut keys = HashSet::new();
+    if !has_jump_flag || !root.entries().all(|(key, _)| keys.insert(key)) {
+        return None;
+    }
+    match root.lookup("type")?.as_str()? {
+        "scroll" => Some(("scroll", Channel::All)),
+        "cursor" => Some(("cursor", Channel::CursorOnly)),
+        _ => None,
+    }
 }
 
 impl State {
@@ -328,10 +354,10 @@ impl State {
             };
             seen = Instant::now();
             if opcode == ws::TEXT {
-                if payload.starts_with(br#"{"type":"scroll""#) {
-                    self.relay(Some(client.id), "scroll", Channel::All, &payload);
-                } else if payload.starts_with(br#"{"type":"cursor""#) {
-                    self.relay(Some(client.id), "cursor", Channel::CursorOnly, &payload);
+                // An event stream cannot hold a line break in its data.
+                let json = String::from_utf8_lossy(&payload).replace(['\r', '\n'], " ");
+                if let Some((name, channel)) = position_event(&json) {
+                    self.relay(Some(client.id), name, channel, json.as_bytes());
                 }
                 continue;
             }
