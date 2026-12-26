@@ -561,6 +561,16 @@ fn mcp_http_answers_a_health_probe() {
     let (status, head, _) = probe("POST", "/healthz", &own);
     assert_eq!(status, 405, "{head}");
     assert!(head.contains("Allow: GET, HEAD"), "{head}");
+    let payload = "x".repeat(256 * 1024);
+    for (method, want) in [("POST", 405), ("GET", 200), ("HEAD", 200)] {
+        let (status, head, body) = http(&addr, method, "/healthz", &[], &payload);
+        assert_eq!(status, want, "{head}");
+        if method == "POST" {
+            assert_eq!(header(&head, "Allow"), Some("GET, HEAD"));
+        } else {
+            assert_eq!(body.is_empty(), method == "HEAD");
+        }
+    }
     for (headers, want) in [
         ("Host: evil.example\r\n".to_owned(), 403),
         (format!("{own}Origin: http://evil.example\r\n"), 403),

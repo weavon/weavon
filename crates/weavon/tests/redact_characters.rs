@@ -253,3 +253,85 @@ fn a_text_of_many_divided_words_takes_linear_time() {
         );
     }
 }
+
+#[test]
+fn only_harvested_values_need_three_visible_characters() {
+    let options = RedactOptions::default();
+    let values = [
+        "\u{200b}a",
+        "猫犬",
+        "\u{feff} x \u{ad}",
+        "\u{ad}",
+        "\u{200b}XYZ",
+    ]
+    .map(String::from);
+    let mut verifier = RedactionVerifier::new(&options, &values, &values).unwrap();
+    let mut found = Vec::new();
+    verifier.scan_metadata_text("meta", "a 猫犬 x ", &mut found);
+    assert!(found.is_empty(), "{found:?}");
+    verifier.scan_metadata_text("meta", "XYZ", &mut found);
+    assert_eq!(
+        found
+            .iter()
+            .map(|l| l.category.as_str())
+            .collect::<Vec<_>>(),
+        ["REDACTED_TOKEN", "METADATA"]
+    );
+    assert_removed("cat", &term("a"), "c[REDACTED]t", "TERM");
+    for value in ["", "\u{ad}", "\u{200b} \u{feff}"] {
+        assert!(matches!(
+            RedactionVerifier::new(&term(value), &[], &[]),
+            Err(weavon::Error::Option(_))
+        ));
+    }
+}
+
+#[test]
+fn invisible_characters_around_a_line_break_do_not_split_a_value() {
+    for gap in [
+        "-\n\u{200b}",
+        "-\n\u{feff}",
+        "-\n\u{ad}",
+        "-%0A%E2%80%8B",
+        "\u{200b}\u{feff}-\u{200b}\u{ad}\n\u{ad}\u{feff}\u{200b}",
+        "-\u{200b} \u{200b}\n\u{200b} \u{200b}",
+        "%252D%250A%25E2%2580%258B",
+    ] {
+        assert_removed(
+            &format!("value 123{gap}45-6789 end"),
+            &detectors(),
+            "value [REDACTED:SSN] end",
+            "SSN",
+        );
+        assert_removed(
+            &format!("key sk-live{gap}4eC39HqLyjWZjp3T2XyabcdEFGH1234 end"),
+            &detectors(),
+            "key [REDACTED:SECRET] end",
+            "SECRET",
+        );
+        assert_removed(
+            &format!("code SECRET{gap}CODE end"),
+            &term("SECRETCODE"),
+            "code [REDACTED] end",
+            "TERM",
+        );
+    }
+    assert_removed(
+        "Secret\u{ad}\ncode",
+        &term("Secretcode"),
+        "[REDACTED]",
+        "TERM",
+    );
+    assert_eq!(
+        redacted("Smith-\n\u{200b}Jones", &term("SmithJones")),
+        "Smith-\n\u{200b}Jones"
+    );
+}
+
+#[test]
+fn decoded_spans_keep_the_bytes_on_both_sides_of_a_match() {
+    let padding = "é".repeat(32_767);
+    let input = format!("{padding}%E2%80%8B%25EF%25BC%25A1X%2D%0A%EF%BB%BF12%E2%80%8B{padding}");
+    let expected = format!("{padding}%E2%80%8B[REDACTED]%E2%80%8B{padding}");
+    assert!(redacted(&input, &term("AX-12")) == expected);
+}

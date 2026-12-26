@@ -68,6 +68,10 @@ impl Drop for Work {
 }
 
 fn docx(body: &str) -> Vec<u8> {
+    docx_paragraph(&format!("<w:r>{body}</w:r>"))
+}
+
+fn docx_paragraph(body: &str) -> Vec<u8> {
     let mut zip = ArchiveWriter::new();
     for (part, text) in [
         (
@@ -77,7 +81,7 @@ fn docx(body: &str) -> Vec<u8> {
         (
             "word/document.xml",
             format!(
-                r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r>{body}</w:r></w:p></w:body></w:document>"#
+                r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>{body}</w:p></w:body></w:document>"#
             ),
         ),
     ] {
@@ -237,4 +241,41 @@ fn an_odt_space_divides_two_words_and_an_epub_strikeout_does_not() {
             assert_eq!(report.passed, passes, "{format} {term}: {report:?}");
         }
     }
+}
+
+#[test]
+fn a_deleted_word_must_have_three_visible_characters_to_fail_verification() {
+    let work = Work::new("deletion");
+    for (token, code) in [("\u{200b}a", 0), ("猫犬", 0), ("\u{200b}Secret", 1)] {
+        let body = format!(
+            "<w:del><w:r><w:delText>{token}</w:delText></w:r></w:del><w:r><w:t>hello banana 猫犬 Secret</w:t></w:r>"
+        );
+        work.write("in.docx", &docx_paragraph(&body));
+        let out = work.weavon(&[
+            "redact",
+            "in.docx",
+            "--profile",
+            "metadata",
+            "--verify",
+            "-o",
+            "out.docx",
+        ]);
+        assert_eq!(out.status.code(), Some(code), "{token:?}: {out:?}");
+        if code == 0 {
+            assert_eq!(work.plain("out.docx").trim(), "hello banana 猫犬 Secret");
+        } else {
+            assert!(String::from_utf8_lossy(&out.stderr).contains("REDACTED_TOKEN"));
+        }
+    }
+}
+
+#[test]
+fn a_word_break_followed_by_an_invisible_character_keeps_the_number_together() {
+    let work = Work::new("break");
+    let bytes = docx("<w:t>123-</w:t><w:br/><w:t>\u{200b}45-6789</w:t>");
+    assert_verify_fails(&bytes, "docx", &RedactOptions::default(), "SSN");
+    work.write("in.docx", &bytes);
+    let out = work.weavon(&["redact", "in.docx", "--verify", "-o", "out.docx"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(work.plain("out.docx").trim(), "[REDACTED]");
 }

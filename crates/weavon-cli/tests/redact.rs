@@ -772,6 +772,7 @@ fn an_empty_term_is_refused_and_writes_no_output() {
         ("empty.txt", ""),
         ("blank.txt", "\u{feff}\n  \n\t\n"),
         ("hidden.txt", "\u{ad}\u{200b}\n"),
+        ("spaces.txt", "\u{200b} \u{feff}\n"),
         ("names.txt", "\n  \njane@example.org\n\n"),
     ];
     for (name, text) in files {
@@ -783,6 +784,7 @@ fn an_empty_term_is_refused_and_writes_no_output() {
         (" ", "--term needs a value."),
         ("\t\u{a0}", "--term needs a value."),
         ("\u{ad}\u{200b}", hidden),
+        ("\u{200b} \u{feff}", hidden),
     ] {
         let args = ["in.md", "--term", value, "--verify", "-o", "out.md"];
         assert_eq!(work.stderr(&args, 6).trim_end(), message);
@@ -794,6 +796,7 @@ fn an_empty_term_is_refused_and_writes_no_output() {
         ("empty.txt", "The terms file has no terms."),
         ("blank.txt", "The terms file has no terms."),
         ("hidden.txt", hidden),
+        ("spaces.txt", hidden),
     ] {
         let args = ["in.md", "--terms-file", file, "--verify", "-o", "out.md"];
         assert_eq!(work.stderr(&args, 6).trim_end(), message, "{file}");
