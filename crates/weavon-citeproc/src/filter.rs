@@ -190,38 +190,7 @@ fn process_citations_inner(
 
     let terms = locator_terms(&locator_locale, &LOCATOR_NAMES);
     let (mut citations, places) = collect_citations(doc, &terms);
-    let mut nocite = ris_ids;
-    if let Some(value) = doc.meta.get("nocite") {
-        walk::query_inlines(value, |inline| {
-            if let Inline::Cite(b) = inline {
-                let (citations, _) = &**b;
-                nocite.extend(citations.iter().map(|c| c.id.to_string()));
-            }
-        });
-    }
-    let all = nocite.iter().any(|id| id == "*");
-    // A `nocite` key with no reference gives no warning (oracle).
-    let known: HashSet<&str> = references.iter().map(|r| r.id.as_str()).collect();
-    let nocite_items: Vec<CitationItem> = nocite
-        .iter()
-        .filter(|id| known.contains(id.as_str()))
-        .map(|id| CitationItem::new(id))
-        .collect();
-    if !nocite_items.is_empty() {
-        citations.push(Citation {
-            items: nocite_items,
-            ..Citation::default()
-        });
-    }
-    let cited: HashSet<&str> = citations
-        .iter()
-        .flat_map(|c| &c.items)
-        .map(|i| i.id.as_str())
-        .collect();
-    let references: Vec<Reference<Vec<Inline>>> = references
-        .into_iter()
-        .filter(|r| all || cited.contains(r.id.as_str()))
-        .collect();
+    let references = filter_cited_references(doc, ris_ids, references, &mut citations);
     resolve_aliases(&references, &mut citations);
     let show_bibliography =
         style.bibliography.is_some() && !meta_flag(doc, "suppress-bibliography").unwrap_or(false);
@@ -305,6 +274,45 @@ fn process_citations_inner(
         }
     }
     Ok(())
+}
+
+fn filter_cited_references(
+    doc: &Pandoc,
+    mut nocite: Vec<String>,
+    references: Vec<Reference<Vec<Inline>>>,
+    citations: &mut Vec<Citation>,
+) -> Vec<Reference<Vec<Inline>>> {
+    if let Some(value) = doc.meta.get("nocite") {
+        walk::query_inlines(value, |inline| {
+            if let Inline::Cite(b) = inline {
+                let (citations, _) = &**b;
+                nocite.extend(citations.iter().map(|c| c.id.to_string()));
+            }
+        });
+    }
+    let all = nocite.iter().any(|id| id == "*");
+    // A `nocite` key with no reference gives no warning (oracle).
+    let known: HashSet<&str> = references.iter().map(|r| r.id.as_str()).collect();
+    let nocite_items: Vec<CitationItem> = nocite
+        .iter()
+        .filter(|id| known.contains(id.as_str()))
+        .map(|id| CitationItem::new(id))
+        .collect();
+    if !nocite_items.is_empty() {
+        citations.push(Citation {
+            items: nocite_items,
+            ..Citation::default()
+        });
+    }
+    let cited: HashSet<&str> = citations
+        .iter()
+        .flat_map(|c| &c.items)
+        .map(|i| i.id.as_str())
+        .collect();
+    references
+        .into_iter()
+        .filter(|r| all || cited.contains(r.id.as_str()))
+        .collect()
 }
 
 /// Replaces each alias from the variable `other-ids` in the citations by the
