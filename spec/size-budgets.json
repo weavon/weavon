@@ -3,17 +3,16 @@
   "growth_limit": 16000,
   "growth_exception": {
     "from": {
-      "aarch64-apple-darwin": 10897840,
-      "x86_64-unknown-linux-gnu": 14140296
+      "aarch64-apple-darwin": 11051024
     },
-    "reason": "I-SIZE-01. The fourth joined set of v0.4.0 adds page layout for CJK, Word and Excel sources, PDF signatures, PDF checks and comparison commands"
+    "reason": "I-SIZE-01. The parity with Pandoc 3.15 adds number formats and charts of XLSX input, list styles of DOCX and PPTX input, Typst math, more man and mdoc input, and the new default CSL style"
   },
   "goal_from": "0.4.0",
   "reference_from": "0.4.0",
   "reference_record": "benchmarks/results/size-reference/4aad83e-macos-arm64.json",
   "measured_record": "benchmarks/results/41bbdc4-macos-arm64.json",
   "targets": {
-    "aarch64-apple-darwin": {"budget": {"default": 11051024, "next": 11051024}, "goal": 11470000, "reference": 8979200, "issue": "I-SIZE-01"},
+    "aarch64-apple-darwin": {"budget": {"default": 11149520, "next": 11149520}, "goal": 11470000, "reference": 8979200, "issue": "I-SIZE-01"},
     "x86_64-apple-darwin": {"budget": {"default": 15444000, "next": 15444000}, "goal": 15500000, "reference": 11821952, "issue": "I-SIZE-01"},
     "aarch64-unknown-linux-gnu": {"budget": {"default": 11506160, "next": 11506160}, "goal": 12300000, "reference": 9195640, "issue": "I-SIZE-01"},
     "aarch64-unknown-linux-musl": {"budget": {"default": 11418088, "next": 11418088}, "goal": 12100000, "reference": 9076176, "issue": "I-SIZE-01"},
