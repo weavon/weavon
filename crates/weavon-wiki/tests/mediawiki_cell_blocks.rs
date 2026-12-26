@@ -95,7 +95,7 @@ fn an_attribute_without_a_second_pipe_is_cell_text() {
     for text in ["a=b \"x", "a=b 'x", "a=b more", "a=b"] {
         let doc = reader
             .read(
-                &Sources::from_text(&format!("{{|\n| {text}\n|}}\n")),
+                &Sources::from_text(format!("{{|\n| {text}\n|}}\n")),
                 &ReaderOptions::default(),
                 &mut Context::pure(),
             )
