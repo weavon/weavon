@@ -86,7 +86,7 @@ fn part_text(root: &XmlElement, boxes_only: bool) -> String {
         let content = is_wml_element(elem, "txbxContent");
         let reader = match reader {
             Reader::Body if is_wml_element(elem, "r") => Reader::Run,
-            Reader::Run if is_wml_element(elem, "pict") => continue,
+            Reader::Run if is_wml_element(elem, "pict object") => continue,
             Reader::Run if is_wml_element(elem, "drawing") => Reader::Drawing,
             Reader::Drawing
                 if matches!(elem.name.local.as_str(), "anchor" | "inline")
@@ -111,20 +111,21 @@ fn part_text(root: &XmlElement, boxes_only: bool) -> String {
                 && elem.name.ns.as_deref()
                     == Some("http://schemas.microsoft.com/office/word/2010/wordprocessingShape");
         if active {
-            if is_wml_element(elem, "t")
-                || elem.name.local == "t"
-                    && matches!(
-                        elem.name.ns.as_deref(),
-                        Some(
-                            "http://schemas.openxmlformats.org/drawingml/2006/main"
-                                | "http://purl.oclc.org/ooxml/drawingml/main"
-                        )
-                    )
-            {
+            let drawing = matches!(
+                elem.name.ns.as_deref(),
+                Some(
+                    "http://schemas.openxmlformats.org/drawingml/2006/main"
+                        | "http://purl.oclc.org/ooxml/drawingml/main"
+                )
+            );
+            if is_wml_element(elem, "t") || drawing && elem.name.local == "t" {
                 text.push_str(&elem.text());
             } else if is_wml_element(elem, "tab") {
                 text.push('\t');
-            } else if is_wml_element(elem, "br cr") || !text.is_empty() && is_wml_element(elem, "p")
+            } else if is_wml_element(elem, "br cr")
+                || drawing && elem.name.local == "br"
+                || !text.is_empty()
+                    && (is_wml_element(elem, "p") || drawing && elem.name.local == "p")
             {
                 text.push('\n');
             }
