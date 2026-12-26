@@ -1196,8 +1196,7 @@ mod tests {
     #[test]
     fn rule_and_centerline_follow_pandoc_315_block_and_inline_rules() {
         let both = RawKind::Command(CommandClass::BlockOrInline);
-        assert_eq!(command_class("rule"), CommandClass::BlockOrInline);
-        assert_eq!(command_class("centerline"), CommandClass::BlockOrInline);
+        let block = RawKind::Command(CommandClass::Block);
         assert_eq!(
             raw_tex_block(r"\rule{1}{2}{b} c"),
             Some((11, r"\rule{1}{2}".into()))
@@ -1231,5 +1230,27 @@ mod tests {
         );
         assert_eq!(raw(r"\centerline"), None);
         assert_eq!(raw_tex_block(r"\centerline"), None);
+        for (source, length, kind) in [
+            (r"\rule{\textwidth}{1pt} x", 22, block),
+            (r"\rule{0.5\linewidth}{1pt} x", 25, block),
+            (r"\rule 1 2", 9, block),
+            (r"\rule{1cm}{2pt} x", 15, both),
+        ] {
+            assert_eq!(
+                raw(source).map(|found| (found.0, found.2)),
+                Some((length, kind)),
+                "{source}"
+            );
+        }
+        assert_eq!(
+            raw_tex_block("\\centerline%\n{a} x"),
+            Some((16, "\\centerline%\n{a}".into()))
+        );
+    }
+
+    #[test]
+    fn expandafter_before_an_open_group_is_not_raw_tex() {
+        assert_eq!(raw(r"\expandafter{ a"), None);
+        assert!(raw(r"\expandafter{a} b").is_some());
     }
 }
