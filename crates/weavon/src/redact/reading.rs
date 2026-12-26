@@ -70,7 +70,8 @@ impl Reading {
         while let Some(ch) = str_from(text, start).chars().next() {
             let rest = str_from(text, start);
             let next = rest.trim_start();
-            if next.len() == rest.len() {
+            let end = text.len() - next.len();
+            if start == end {
                 let end = start + ch.len_utf8();
                 let plain = plain(ch);
                 is_new |= divided == Divided::Apart && plain != Some(ch);
@@ -80,43 +81,46 @@ impl Reading {
                 start = end;
                 continue;
             }
-            let end = text.len() - next.len();
-            let run = str_to(rest, rest.len() - next.len());
-            if divided != Divided::Apart && next.starts_with(char::is_alphanumeric) {
-                let word = out
-                    .text
-                    .rsplit(char::is_whitespace)
-                    .next()
-                    .unwrap_or_default();
-                let stem = word.strip_suffix('-');
-                if stem.unwrap_or(word).ends_with(char::is_alphanumeric)
-                    && (stem.is_some() || str_to(text, start).ends_with(SOFT_HYPHEN))
-                {
-                    is_new |= divided == Divided::Joined;
-                    if divided == Divided::Whole
-                        && stem.is_some_and(|stem| should_dehyphenate_line_break(stem, next))
-                    {
-                        is_new = true;
-                        out.text.pop();
-                        out.starts.pop();
-                        out.ends.pop();
-                    }
-                    start = end;
-                    continue;
-                }
-            }
-            // One no-break space next to a space is one space on the page.
-            if run.is_ascii() {
-                for (at, ch) in run.char_indices() {
+            let space = str_to(rest, end - start);
+            if divided != Divided::Apart && out.is_divided(str_to(text, start), next) {
+                is_new |= match divided {
+                    Divided::Whole => out.drop_dividing_hyphen(next),
+                    _ => true,
+                };
+            } else if space.is_ascii() {
+                for (at, ch) in space.char_indices() {
                     out.push(ch, start + at, start + at + 1);
                 }
             } else {
+                // A no-break space next to a space is one space on the page.
                 is_new |= divided == Divided::Apart;
                 out.push(' ', start, end);
             }
             start = end;
         }
         is_new.then_some(out)
+    }
+
+    /// Returns `true` if a hyphen at the end of `source`, which gave this
+    /// reading, divides a word that goes on with `next`.
+    fn is_divided(&self, source: &str, next: &str) -> bool {
+        let stem = self.text.strip_suffix('-');
+        (stem.is_some() || source.ends_with(SOFT_HYPHEN))
+            && stem.unwrap_or(&self.text).ends_with(char::is_alphanumeric)
+            && next.starts_with(char::is_alphanumeric)
+    }
+
+    fn drop_dividing_hyphen(&mut self, next: &str) -> bool {
+        let word = self.text.rsplit(char::is_whitespace).next();
+        let drops = word
+            .and_then(|word| word.strip_suffix('-'))
+            .is_some_and(|stem| should_dehyphenate_line_break(stem, next));
+        if drops {
+            self.text.pop();
+            self.starts.pop();
+            self.ends.pop();
+        }
+        drops
     }
 
     fn push(&mut self, ch: char, start: usize, end: usize) {

@@ -3,7 +3,6 @@
 use super::super::docx_parts::{open_docx, read_xml_part};
 use super::markup::walk_xml_elements;
 use super::*;
-use crate::lists::CollectVec as _;
 use weavon::ast::slicing::EditExt as _;
 use weavon::shared::IntoText;
 use weavon_archive::xml::XmlBudget;
