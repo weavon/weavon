@@ -85,18 +85,14 @@ impl Parser<'_> {
         let second = self.num_braced()?;
         let pre2 = self.optional_bracket_arg(false)?;
         self.skip_space()?;
-        let units = if self.peek() == Some('{') {
+        let (unit1, unit2) = if self.peek() == Some('{') {
             let unit_pos = self.pos;
             let unit1 = self.unit_braced()?;
             self.pos = unit_pos;
             let unit2 = self.unit_braced()?;
-            Some((unit1, unit2))
+            (Some(unit1), Some(unit2))
         } else {
-            None
-        };
-        let (unit1, unit2) = match units {
-            Some((u1, u2)) => (Some(u1), Some(u2)),
-            None => (None, None),
+            (None, None)
         };
         let mut out = Vec::with_capacity(9);
         if let Some(pre) = pre1 {
