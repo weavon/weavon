@@ -1,0 +1,264 @@
+//! Checks `.Fo` functions and the SYNOPSIS section of the mdoc reader. The expected results are
+//! those of Pandoc 3.15.
+
+use weavon_ast::{Block, Inline};
+use weavon_core::{CompatMode, Context, Sources};
+
+use super::{parse, read};
+
+/// Writes a code as `<Class text>`, a line block as `L line / line` and a paragraph as `P text`.
+fn short(blocks: &[Block]) -> Vec<String> {
+    let line = |items: &[Inline]| items.iter().map(short_inline).collect::<String>();
+    blocks
+        .iter()
+        .map(|block| match block {
+            Block::Para(items) => format!("P {}", line(items)),
+            Block::Plain(items) => format!("p {}", line(items)),
+            Block::Header(header) => format!("H{} {}", header.0, line(&header.2)),
+            Block::CodeBlock(code) => format!("C {}", code.1),
+            Block::LineBlock(lines) => {
+                let lines = lines.iter().map(|items| line(items)).collect::<Vec<_>>();
+                format!("L {}", lines.join(" / "))
+            }
+            Block::BulletList(items) => {
+                let items = items.iter().map(|item| short(item).join(" "));
+                format!("U[{}]", items.collect::<Vec<_>>().join("; "))
+            }
+            Block::DefinitionList(items) => {
+                let items = items
+                    .iter()
+                    .map(|(term, body)| format!("{} = {}", line(term), short(&body[0]).join(" ")));
+                format!("T[{}]", items.collect::<Vec<_>>().join("; "))
+            }
+            Block::Table(table) => {
+                let cells = table.bodies[0].body[0].cells.iter();
+                let cells = cells.map(|cell| short(&cell.content).join(" "));
+                format!("G[{}]", cells.collect::<Vec<_>>().join(" | "))
+            }
+            other => format!("{other:?}"),
+        })
+        .collect()
+}
+
+fn short_inline(item: &Inline) -> String {
+    match item {
+        Inline::Str(text) => text.to_string(),
+        Inline::Space => " ".into(),
+        Inline::LineBreak => "\\".into(),
+        Inline::Code(code) => format!("<{} {}>", code.0.classes.join("."), code.1),
+        other => format!("{other:?}"),
+    }
+}
+
+fn native() -> Context {
+    Context::pure().with_compat(CompatMode::Native)
+}
+
+#[test]
+fn mdoc_fo_block_gives_a_function() {
+    for (input, expected) in [
+        (
+            ".Fo f\n.Fa a\n.Fa b\n.Fc\n",
+            "P <Fn f>(<variable a>, <variable b>)",
+        ),
+        (".Fo f\n.Fc\n", "P <Fn f>()"),
+        (
+            ".Fo f\n.Fa \"int a\"\n.Fc ;\nx\n",
+            "P <Fn f>(<variable int a>) ; x",
+        ),
+        (
+            ".Fo f\n.Fa a b\n.Fa\n.Fa c ,\n.Fc .\n",
+            "P <Fn f>(<variable a b>, , <variable c>,) .",
+        ),
+        (
+            ".Ft int\n.Fo open\n.Fa a\n.Fc\n",
+            "P <variable int> <Fn open>(<variable a>)",
+        ),
+        (
+            ".Ft int Fo open\n.Fa a\n.Fc\n",
+            "P <variable int> <Fn open>(<variable a>)",
+        ),
+        (
+            ".Op Ar x Fo open\n.Fa a\n.Fc ;\n",
+            "P [<variable x> <Fn open>(<variable a>)];",
+        ),
+        (
+            "call\n.Fo f\n.\n.Fa a\n.Fc Ns ,\nthen\n",
+            "P call <Fn f>(<variable a>), then",
+        ),
+        (
+            ".Fo Ar\n.Fa a\n.Fc Ar b\n",
+            "P <Fn Ar>(<variable a>) <variable b>",
+        ),
+        (".Pq Fo f\n.Fa b\n.Fc .\n", "P (<Fn f>(<variable b>))."),
+        (".Oo Fo f\n.Fa b\n.Fc\n.Oc\n", "P [<Fn f>(<variable b>)]"),
+        (
+            ".Bl -bullet\n.It\n.Fo f\n.Fa b\n.Fc\n.El\n",
+            "U[P <Fn f>(<variable b>)]",
+        ),
+        (
+            ".Bl -tag\n.It Fo f\n.Fa b\n.Fc\nx\n.El\n",
+            "T[<Fn f>(<variable b>) = P x]",
+        ),
+        (
+            ".Bl -column a b\n.It Fo f\n.Fa b\n.Fc\n.Ta x\n.El\n",
+            "G[p <Fn f>(<variable b>) | p x]",
+        ),
+        (".Bd -literal\n.Fo f\n.Fa a\n.Fc\n.Ed\n", "C f(a)\n"),
+        ("a\n.Fc\n", "P a"),
+    ] {
+        let doc = parse("mdoc", &format!(".Sh D\n{input}"));
+        assert_eq!(short(&doc.blocks), ["H1 D", expected], "{input:?}");
+    }
+}
+
+#[test]
+fn mdoc_fo_block_errors_give_the_token_of_pandoc_3_15() {
+    for (input, expected) in [
+        (
+            ".Fo f g\n.Fc\n",
+            "(line 2, column 7):\nunexpected Lit \"g\" (line 2, column 7)\n.Fo f g\n      ^",
+        ),
+        (
+            ".Fo f ,\n.Fc\n",
+            "(line 2, column 7):\nunexpected Delim Close \",\" (line 2, column 7)\n.Fo f ,\n      ^",
+        ),
+        (
+            ".Fo \"f\" \"g h\"\n.Fc\n",
+            "(line 2, column 9):\nunexpected Lit \"g h\" (line 2, column 9)\n.Fo \"f\" \"g h\"\n        ^",
+        ),
+        (
+            ".Fo f\nhello\n.Fc\n",
+            "(line 3, column 1):\nunexpected Str \"hello\" (line 3, column 1)\nhello\n^",
+        ),
+        (
+            ".Fo f\n\n.Fc\n",
+            "(line 3, column 1):\nunexpected Blank (line 3, column 1)\n\n^",
+        ),
+        (
+            ".Fo f\n.Ar x\n.Fc\n",
+            "(line 3, column 2):\nunexpected Macro \"Ar\" (line 3, column 2)\n.Ar x\n ^",
+        ),
+        (
+            ".Fo f\n.Fa a\n",
+            "(line 4, column 1):\nunexpected Blank (line 4, column 1)\n\n^",
+        ),
+        (
+            ".Fo f\n.Fa a Ar b\n.Fc\n",
+            "(line 3, column 7):\nunexpected Macro \"Ar\" (line 3, column 7)\nexpecting end of input\n.Fa a Ar b\n      ^",
+        ),
+    ] {
+        let text = Sources::from_text(format!(".Sh D\n{input}"));
+        let error = read("mdoc", &text, &mut Context::pure()).unwrap_err();
+        assert_eq!(error.exit_code(), 64, "{input:?}");
+        assert_eq!(
+            error.to_string(),
+            format!("Error at {expected}"),
+            "{input:?}"
+        );
+    }
+    let no_name = Sources::from_text(".Sh D\n.Fo\n.Fa a\n.Fc\n");
+    assert!(read("mdoc", &no_name, &mut Context::pure()).is_err());
+}
+
+#[test]
+fn mdoc_native_mode_ends_a_fo_block_at_other_text() {
+    for (input, expected) in [
+        (".Fo f\n.Fa a\nhello\n.Fc\n", "P <Fn f>(<variable a>) hello"),
+        (".Fo f\n.Ar x\n.Fc\n", "P <Fn f>() <variable x>"),
+        (".Fo f\n.Fa a\n", "P <Fn f>(<variable a>)"),
+        (
+            ".Fo f g\n.Fa a\n.Fc\n",
+            "P <Fn f>(<variable g>, <variable a>)",
+        ),
+    ] {
+        let text = Sources::from_text(format!(".Sh D\n{input}"));
+        let doc = read("mdoc", &text, &mut native()).unwrap();
+        assert_eq!(short(&doc.blocks), ["H1 D", expected], "{input:?}");
+    }
+    let no_name = Sources::from_text(".Sh D\n.Fo\n.Fc\nx\n");
+    assert!(read("mdoc", &no_name, &mut native()).is_ok());
+}
+
+#[test]
+fn mdoc_synopsis_groups_lines_as_pandoc_3_15() {
+    for (input, expected) in [
+        (
+            ".Nm\n.Op Fl a\n.Ar x\n",
+            vec!["L <Nm > [<Fl -a>] <variable x>"],
+        ),
+        (".Nm a\n.Nm b\n.Pp\nx\n", vec!["L <Nm a> / <Nm b>", "P x"]),
+        (".Nm\n.br\n.Bk\n.Op a\n.Ek\n", vec!["L <Nm >\\[a]"]),
+        (
+            ".In a.h\n.In b.h\n.Ft int\n.Fn f a b\n.Ft void\n.Fn g\n",
+            vec![
+                "L <In <a.h>> / <In <b.h>>",
+                "L <variable int> / <Fn f>(<variable a>, <variable b>);",
+                "L <variable void> / <Fn g>();",
+            ],
+        ),
+        (
+            ".In a.h\n.Ft int\n.Fo f\n.Fa a\n.Fc\n.Ft void\n.Fo g\n.Fa b\n.Fc\n",
+            vec![
+                "L <In <a.h>>",
+                "L <variable int> / <Fn f>(<variable a>);",
+                "L <variable void> / <Fn g>(<variable b>);",
+            ],
+        ),
+        (
+            ".Ft int\n.Fn f , .\n",
+            vec!["L <variable int> / <Fn f>(),.;"],
+        ),
+        (
+            ".Ft int\ntext\n.Fn f\n",
+            vec!["L <variable int> text", "P <Fn f>()"],
+        ),
+        (".Fn f\n.Fn g\n", vec!["P <Fn f>() <Fn g>()"]),
+        ("text\n.Nm\n", vec!["P text <Nm >"]),
+        (".Ss One\n.Nm a\n", vec!["H2 One", "L <Nm a>"]),
+        (
+            ".Ss One\n.Ss Two\n.Nm a\n.Op x\n",
+            vec!["H2 One", "H2 Two", "L <Nm a> [x]"],
+        ),
+    ] {
+        let doc = parse("mdoc", &format!(".Sh SYNOPSIS\n{input}"));
+        let blocks = short(&doc.blocks);
+        assert_eq!(blocks[0], "H1 SYNOPSIS");
+        assert_eq!(blocks[1..], expected, "{input:?}");
+    }
+}
+
+#[test]
+fn mdoc_synopsis_refuses_a_later_subsection() {
+    for (input, line, expecting) in [
+        (
+            ".Nm\n.Ss b\n",
+            3,
+            "synopsis inlines, end of input or text lines or inline macros",
+        ),
+        (
+            ".Nm\n.Pp\n.Ss b\n",
+            4,
+            "end of input or text lines or inline macros",
+        ),
+        (
+            ".Ss a\n.Pp\n.Ss b\n",
+            4,
+            "end of input or text lines or inline macros",
+        ),
+        (
+            ".Ss a\nx\n.Ss b\n",
+            4,
+            "text lines or inline macros or end of input",
+        ),
+    ] {
+        let text = Sources::from_text(format!(".Sh SYNOPSIS\n{input}"));
+        let error = read("mdoc", &text, &mut Context::pure()).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "Error at (line {line}, column 2):\nunexpected Macro \"Ss\" (line {line}, column 2)\nexpecting {expecting}\n.Ss b\n ^"
+            )
+        );
+    }
+}

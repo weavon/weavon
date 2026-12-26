@@ -323,6 +323,59 @@ fn man_logs_skipped_number_register_with_column() {
 }
 
 #[test]
+fn man_line_that_becomes_empty_does_not_end_the_paragraph() {
+    let para = |text: &[&str]| {
+        let words = text.iter().map(|word| Inline::Str((*word).into()));
+        let mut items = Vec::new();
+        for word in words {
+            if !items.is_empty() {
+                items.push(Inline::Space);
+            }
+            items.push(word);
+        }
+        Block::Para(items)
+    };
+    for input in [
+        "The\n\\n(XX\nend\n",
+        ".nr XX 1\nThe\n\\n(XX\nend\n",
+        "The\n\\n(XX \\n[a]\nend\n",
+        "The\n\\*x\nend\n",
+        ".ds x \"\nThe\n\\*x\nend\n",
+        ".de m\nThe\n\\\\$1\nend\n..\n.m \"\"\n",
+    ] {
+        assert_eq!(
+            parse("man", input).blocks,
+            vec![para(&["The", "end"])],
+            "{input:?}"
+        );
+    }
+    for input in ["The\n\nend\n", "The\n\\n(XX\n\nend\n"] {
+        assert_eq!(
+            parse("man", input).blocks,
+            vec![para(&["The"]), para(&["end"])],
+            "{input:?}"
+        );
+    }
+    assert_eq!(
+        parse("man", ".nf\na\n\\n(XX\nb\n.fi\n").blocks,
+        vec![Block::code_block(Attr::default(), "a\nb".into())]
+    );
+    let doc = parse("man", ".TS\nl.\na\n\\n(XX\nb\n.TE\n");
+    let [Block::Table(table)] = doc.blocks.as_slice() else {
+        panic!("expected a table, found {:?}", doc.blocks);
+    };
+    assert_eq!(table.bodies[0].body.len(), 3);
+    for blank in ["\\n(XX", "", " "] {
+        let doc = parse("mdoc", &format!(".Sh D\nThe\n{blank}\nend\n"));
+        assert_eq!(
+            doc.blocks[1..],
+            [para(&["The"]), para(&["end"])],
+            "{blank:?}"
+        );
+    }
+}
+
+#[test]
 fn mdoc_allows_os_arguments_xo_xc_outside_it_ig_and_eof_synopsis() {
     let os_doc = parse(
         "mdoc",

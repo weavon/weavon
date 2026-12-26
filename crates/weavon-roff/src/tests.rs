@@ -1,5 +1,7 @@
 mod limits;
+mod mdoc_functions;
 mod pandoc315;
+mod tables;
 
 use weavon_ast::{
     Alignment, Attr, Block, ColSpec, Inline, MathType, Pandoc, Row, Table, TableBody,
