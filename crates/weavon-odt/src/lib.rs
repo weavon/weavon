@@ -8,6 +8,7 @@ mod gather;
 mod ns;
 mod ods;
 mod reader;
+mod xml_encoding;
 
 pub use ods::sheet_cells;
 
@@ -60,7 +61,20 @@ struct PackageReader {
 impl BinaryReader for PackageReader {
     fn read(&self, bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
         check_mode(self.body, &self.name, context)?;
-        reader::read_package(self.body, bytes, options, context).map_err(Into::into)
+        match reader::read_package(self.body, bytes, options, context) {
+            Ok(doc) => Ok(doc),
+            Err(err) => {
+                let err: Error = err.into();
+                if matches!(err, Error::Fatal(_) | Error::Xml { .. })
+                    && let Some(repacked) =
+                        xml_encoding::transcode_package(bytes, self.body, context)
+                {
+                    return reader::read_package(self.body, &repacked, options, context)
+                        .map_err(Into::into);
+                }
+                Err(err)
+            }
+        }
     }
 }
 

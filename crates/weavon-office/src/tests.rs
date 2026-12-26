@@ -385,3 +385,4 @@ mod pptx_smartart;
 mod pptx_svg;
 mod pptx_table_header;
 mod xlsx;
+mod xml_encoding;

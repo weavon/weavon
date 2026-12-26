@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use weavon_archive::xml::{self, XmlBudget, XmlElement, XmlNode, XmlOptions};
+use weavon_archive::xml::{XmlBudget, XmlElement, XmlNode, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveLimits};
 use weavon_core::Context;
 use weavon_core::locator::{Cell, ColNo, RowNo};
@@ -36,13 +36,16 @@ fn read_sheets(bytes: &[u8], context: &Context) -> Result<Vec<(String, Cells)>> 
         .read("content.xml")
         .map_err(|error| ods_error(&error))?
         .ok_or_else(|| ods_error(&"The file has no content.xml"))?;
-    let text = xml::decode_utf8(&content).map_err(|error| ods_error(&error.format_pandoc()))?;
+    let text = crate::xml_encoding::decode_xml_bytes(&content)
+        .map_err(|error| ods_error(&error.format_pandoc()))?;
     let budget = XmlBudget::for_document(context);
-    let document = budget.parse(text, XmlOptions::default()).map_err(|error| {
-        error
-            .native_refusal("ODS")
-            .unwrap_or_else(|| ods_error(&error.format_pandoc()))
-    })?;
+    let document = budget
+        .parse(&text, XmlOptions::default())
+        .map_err(|error| {
+            error
+                .native_refusal("ODS")
+                .unwrap_or_else(|| ods_error(&error.format_pandoc()))
+        })?;
     let spreadsheet = document
         .root
         .child(OFFICE, "body")

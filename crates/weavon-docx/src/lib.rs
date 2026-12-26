@@ -660,6 +660,98 @@ mod tests {
         let keys: Vec<&str> = doc.meta.0.keys().map(weavon_ast::Text::as_str).collect();
         assert_eq!(keys, vec!["author", "date", "subtitle", "title"]);
     }
+
+    fn encode_utf16(text: &str, big_endian: bool, bom: bool) -> Vec<u8> {
+        let mut out = Vec::with_capacity(text.len() * 2 + 2);
+        if bom {
+            out.extend_from_slice(if big_endian {
+                &[0xFE, 0xFF]
+            } else {
+                &[0xFF, 0xFE]
+            });
+        }
+        for unit in text.encode_utf16() {
+            out.extend_from_slice(&if big_endian {
+                unit.to_be_bytes()
+            } else {
+                unit.to_le_bytes()
+            });
+        }
+        out
+    }
+
+    #[test]
+    fn docx_reader_decodes_utf16_and_iso8859_1_xml_parts() {
+        const NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        const HELLO: &str = "h\u{00e9}llo";
+        const LATIN1_PAIR: &str = "\u{00c3}\u{00a9}";
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-16"?><w:document xmlns:w="{NS}"><w:body><w:p><w:r><w:t>{HELLO}</w:t></w:r></w:p></w:body></w:document>"#
+        );
+        for (big_endian, bom) in [(false, true), (true, true), (false, false), (true, false)] {
+            let doc_bytes = encode_utf16(&xml, big_endian, bom);
+            let bytes = build_docx(&[
+                ("_rels/.rels", ROOT_RELS),
+                ("word/document.xml", &doc_bytes),
+            ]);
+            let mut ctx = Context::pure();
+            let doc = convert::read_docx(&bytes, &ReaderOptions::default(), &mut ctx)
+                .expect("UTF-16 document.xml should parse");
+            assert_eq!(
+                doc.blocks,
+                vec![Block::Para(vec![Inline::Str(HELLO.into())])]
+            );
+        }
+
+        let styles_xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-16"?><w:styles xmlns:w="{NS}"><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/></w:style></w:styles>"#
+        );
+        let rels = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+        </Relationships>"#;
+        let heading_doc = format!(
+            r#"<w:document xmlns:w="{NS}"><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Head</w:t></w:r></w:p></w:body></w:document>"#
+        );
+        let bytes = build_docx(&[
+            ("_rels/.rels", ROOT_RELS),
+            ("word/_rels/document.xml.rels", rels),
+            ("word/styles.xml", &encode_utf16(&styles_xml, false, true)),
+            ("word/document.xml", heading_doc.as_bytes()),
+        ]);
+        let mut ctx = Context::pure();
+        let doc = convert::read_docx(&bytes, &ReaderOptions::default(), &mut ctx)
+            .expect("UTF-16 styles.xml should parse");
+        assert!(matches!(doc.blocks.first(), Some(Block::Header(b)) if b.0 == 1));
+
+        let mut latin1 = format!(
+            r#"<?xml version="1.0" encoding="ISO-8859-1"?><w:document xmlns:w="{NS}"><w:body><w:p><w:r><w:t>h"#
+        )
+        .into_bytes();
+        latin1.extend_from_slice(&[0xE9, b'l', b'l', b'o', b' ', 0xC3, 0xA9]);
+        latin1.extend_from_slice(b"</w:t></w:r></w:p></w:body></w:document>");
+        let bytes = build_docx(&[("_rels/.rels", ROOT_RELS), ("word/document.xml", &latin1)]);
+        let mut ctx = Context::pure();
+        let doc = convert::read_docx(&bytes, &ReaderOptions::default(), &mut ctx)
+            .expect("ISO-8859-1 document.xml should parse");
+        assert_eq!(
+            doc.blocks,
+            vec![Block::Para(vec![
+                Inline::Str(HELLO.into()),
+                Inline::Space,
+                Inline::Str(LATIN1_PAIR.into()),
+            ])]
+        );
+
+        let ascii_bad = format!(
+            r#"<?xml version="1.0" encoding="US-ASCII"?><w:document xmlns:w="{NS}"><w:body><w:p><w:r><w:t>{HELLO}</w:t></w:r></w:p></w:body></w:document>"#
+        );
+        let bytes = build_docx(&[
+            ("_rels/.rels", ROOT_RELS),
+            ("word/document.xml", ascii_bad.as_bytes()),
+        ]);
+        let mut ctx = Context::pure();
+        assert!(convert::read_docx(&bytes, &ReaderOptions::default(), &mut ctx).is_err());
+    }
 }
 
 #[cfg(test)]
