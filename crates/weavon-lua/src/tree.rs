@@ -752,8 +752,6 @@ impl SPandoc {
         }
     }
 
-    /// Memoized `O(unique nodes)` estimate of writer indentation amplification
-    /// and wide-table padding bytes before expanding shared AST nodes.
     pub(crate) fn write_work_estimate(&self) -> (usize, usize) {
         use std::collections::HashMap;
 

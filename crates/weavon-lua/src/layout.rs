@@ -808,7 +808,6 @@ mod tests {
             local rendered = L.render(acc, 80)
             assert(#rendered == 9999, 'unexpected length: ' .. #rendered)
 
-            -- Operator and equality semantics across empty and non-empty operands.
             local a = L.literal('hello') .. L.space .. L.literal('world')
             local b = L.literal('hello') .. (L.space .. L.literal('world'))
             assert(a == b, 'concat must be associative under ==')

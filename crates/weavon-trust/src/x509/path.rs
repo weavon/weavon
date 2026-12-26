@@ -16,7 +16,6 @@ const MAX_SIGNATURE_CHECKS: usize = 100;
 #[derive(Debug, Clone, Default)]
 pub struct TrustAnchors(Vec<Certificate>);
 
-/// What a certificate path is checked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Purpose {
     Document,

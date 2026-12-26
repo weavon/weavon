@@ -1,5 +1,3 @@
-//! Strict well-formedness check for PDF `/Metadata` XMP/XML streams.
-
 use std::borrow::Cow;
 
 const MAX_XML_DEPTH: usize = 128;
