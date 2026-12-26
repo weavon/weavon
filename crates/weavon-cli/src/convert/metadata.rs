@@ -878,6 +878,41 @@ pub(crate) fn yaml_references(
 mod tests {
     use super::*;
 
+    #[test]
+    fn bibliography_titles_use_the_entry_language_then_the_document_language() {
+        for (lang, field, title) in [
+            ("de-DE", "", "Die Welt als Wille und Vorstellung"),
+            (
+                "en-US",
+                ", langid={ngerman}",
+                "Die Welt als Wille und Vorstellung",
+            ),
+            (
+                "de-DE",
+                ", langid={english}",
+                "Die Welt Als Wille Und Vorstellung",
+            ),
+            ("en-US", "", "Die Welt Als Wille Und Vorstellung"),
+        ] {
+            let input = format!("---\nlang: {lang}\n---\n\n[@s]\n");
+            let bib = format!(
+                "@book{{s, title={{Die Welt als Wille und Vorstellung}}, year={{1819}}{field}}}"
+            );
+            let (result, _) = super::super::tests::convert_files(
+                &[("in.md", &input), ("r.bib", &bib)],
+                &["in.md"],
+                |settings| {
+                    settings.from = Some("markdown".into());
+                    settings.to = Some("plain".into());
+                    settings.bibliography = vec!["r.bib".into()];
+                    settings.filters = vec![crate::settings::Filter::Citeproc];
+                },
+            );
+            let text = result.unwrap();
+            assert!(text.contains(title), "{lang} {field} {text}");
+        }
+    }
+
     /// The sandbox host must be restored after the citation run returns and
     /// also when it unwinds from a panic.
     #[test]

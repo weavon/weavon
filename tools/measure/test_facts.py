@@ -295,6 +295,12 @@ class TestSingleSourceFacts(unittest.TestCase):
         _, after = check_facts.check_repo(self.tmp_root)
         self.assertEqual([f for f in after if f.status == "stale"], [])
 
+    def test_rust_data_tables_are_checked_for_stale_bound_facts(self) -> None:
+        rel = "crates/weavon-core/data/schemes_table.rs"
+        self._mutate_file(rel, lambda _: "//! <!-- fact:pandoc_version -->Pandoc 0.0<!-- /fact -->\n")
+        _, findings = check_facts.check_repo(self.tmp_root)
+        self.assertTrue(any(f.status == "stale" and f.path == rel and f.fact == "pandoc_version" for f in findings))
+
     def test_point1_unknown_and_unclosed_bound_spans_fail(self) -> None:
         """Point 1: unknown fact keys and unclosed markers fail check."""
         self._mutate_file(

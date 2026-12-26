@@ -961,6 +961,45 @@ mod tests {
     }
 
     #[test]
+    fn localized_numeric_dates_separate_only_the_parts_present() {
+        let xml = format!(
+            r#"<style {NS} version="1.0"><citation><layout delimiter="; "><date variable="issued" form="numeric"/></layout></citation></style>"#
+        );
+        let mut context = Context::pure();
+        let style = crate::loader::parse_style(&mut context, &xml).unwrap();
+        let citations = [citation(&["a", "b", "c"])];
+        for (lang, expected) in [
+            ("zh-CN", "2000; 2000-02; 2000-02-03"),
+            ("ja-JP", "2000年; 2000年2月; 2000年2月3日"),
+        ] {
+            let language = crate::parse_lang(lang).unwrap();
+            let locale = crate::style_locale(&mut context, &style, Some(&language)).unwrap();
+            let references = [("a", "2000"), ("b", "2000-02"), ("c", "2000-02-03")]
+                .into_iter()
+                .map(|(id, date)| {
+                    let mut r = reference(id, "");
+                    r.variables.insert(
+                        Variable::new("issued"),
+                        Val::Date(crate::reference::raw_date_edtf(date).unwrap()),
+                    );
+                    r
+                })
+                .collect();
+            let input = Input {
+                style: &style,
+                locale: &locale,
+                collator: Collator::root(),
+                abbreviations: None,
+                references,
+                citations: &citations,
+                max_depth: 100,
+            };
+            let result = citeproc(RenderOptions::default(), input).unwrap();
+            assert_eq!(output::stringify(&result.citations[0]), expected, "{lang}");
+        }
+    }
+
+    #[test]
     fn literal_date_ranges_render_in_citations_and_the_bibliography() {
         let style = format!(
             r#"<style {NS} version="1.0"><citation><layout delimiter="; "><date variable="issued"><date-part name="year"/></date></layout></citation><bibliography><layout><date variable="issued"><date-part name="year"/></date></layout></bibliography></style>"#
