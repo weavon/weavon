@@ -194,9 +194,14 @@ impl Diff<'_> {
             }
             [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)]
         };
-        let width = (right - left).max(DEFAULT_ICON_SIZE);
-        let height = (top - bottom).max(DEFAULT_ICON_SIZE);
-        Ok(Rect::new(left, top - height, left + width, top))
+        let pad_x = (DEFAULT_ICON_SIZE - (right - left)).max(0.0);
+        let pad_y = (DEFAULT_ICON_SIZE - (top - bottom)).max(0.0);
+        Ok(Rect::new(
+            left - pad_x,
+            bottom - pad_y,
+            right + pad_x,
+            top + pad_y,
+        ))
     }
 
     fn default_lines(

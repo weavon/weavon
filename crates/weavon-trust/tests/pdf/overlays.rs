@@ -270,6 +270,39 @@ fn a_reader_draws_some_annotations_that_have_no_look() {
 }
 
 #[test]
+fn zero_size_icon_annotations_cover_both_upward_and_downward_placement() {
+    let mut base = Base::contract();
+    base.stream(
+        CONTENT_1,
+        "",
+        "BT /F1 20 Tf 72 700 Td (Contract) Tj ET\n\
+         BT /F1 12 Tf 72 672 Td (Pay Alice $10.) Tj ET\n",
+    );
+    let signed = sign(&base.build());
+    let check_annot = |annot: &str| {
+        findings(&update(&signed, |u| {
+            u.annotate(PAGE_1, &format!("<</Type/Annot/F 4{annot}>>"));
+        }))
+    };
+
+    for hit in [
+        "/Subtype/Text/Rect[72 665 72 665]",
+        "/Subtype/FileAttachment/Rect[72 665 72 665]",
+        "/Subtype/Text/Rect[72 694 72 694]",
+        "/Subtype/FileAttachment/Rect[72 694 72 694]",
+    ] {
+        assert_eq!(check_annot(hit), [Kind::Overlay], "{hit}");
+    }
+
+    for miss in [
+        "/Subtype/Text/Rect[72 620 72 620]",
+        "/Subtype/FileAttachment/Rect[400 665 400 665]",
+    ] {
+        assert_eq!(check_annot(miss), [], "{miss}");
+    }
+}
+
+#[test]
 fn the_icon_of_a_note_can_have_a_look_that_hides_text() {
     let file = update(&sign(&Base::contract().build()), |u| {
         let look = u.add_stream(&look(24, 24), "1 g 0 0 24 24 re f");
