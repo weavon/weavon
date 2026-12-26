@@ -688,12 +688,14 @@ fn run_checked(
                 return run_native_with_origin(program, arguments, compat_explicit, false, json);
             }
             if let Some(command) = subcommands::Subcommand::from_name(name) {
+                let _sandbox_walk = reset_sandbox_walk();
                 return subcommands::run_with_mode(command, arguments, json);
             }
             if let Some((command, option)) = subcommands::Subcommand::from_alias(name) {
                 let arguments: Vec<String> = std::iter::once(option.to_owned())
                     .chain(arguments.iter().cloned())
                     .collect_vec();
+                let _sandbox_walk = reset_sandbox_walk();
                 return subcommands::run_with_mode(command, &arguments, json);
             }
         }
@@ -747,6 +749,7 @@ fn run_native_with_origin(
     allow_subcommand_hint: bool,
     json: JsonMode,
 ) -> Result<i32> {
+    let _sandbox_walk = reset_sandbox_walk();
     let (run, after_separator) = native_settings_with_origin(
         program,
         rest,
@@ -896,10 +899,31 @@ fn native_settings_with_origin(
         return Ok((NativeRun::Exit(0), false));
     }
     let after_separator = parsed.first_positional_after_separator;
+    SANDBOX_WALK.with(|flag| flag.set(settings.sandbox));
     Ok((
         NativeRun::Convert(Box::new(settings), parsed.positional),
         after_separator,
     ))
+}
+
+thread_local! {
+    static SANDBOX_WALK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct SandboxWalkGuard(bool);
+
+impl Drop for SandboxWalkGuard {
+    fn drop(&mut self) {
+        SANDBOX_WALK.with(|flag| flag.set(self.0));
+    }
+}
+
+fn reset_sandbox_walk() -> SandboxWalkGuard {
+    SandboxWalkGuard(SANDBOX_WALK.with(|flag| flag.replace(false)))
+}
+
+pub(crate) fn sandbox_walk_active() -> bool {
+    SANDBOX_WALK.with(std::cell::Cell::get)
 }
 
 /// Returns the host of a conversion without `--sandbox`: the real system,

@@ -109,18 +109,80 @@ pub(super) fn mark_weavon_output_dir(output_root: &Path, project_root: Option<&P
 /// Adds the relative paths of files below `root` to `found` in order.
 /// Hidden entries, the output folder, common build folders (`dist`, `target`,
 /// `node_modules`), folders marked as earlier Weavon output directories, and
-/// links to folders are skipped. File links must stay in the working folder
-/// or, for an input outside it, in that input folder.
+/// links to folders are skipped. Under `--sandbox`, file links stay inside
+/// `root` and a symlinked `root` pointing outside the working folder is
+/// skipped; otherwise file links stay in the working folder or `root`.
 pub(super) fn walk(root: &Path, prefix: &str, skip: Option<&Path>, found: &mut Vec<String>) {
+    walk_with_sandbox(root, prefix, skip, found, crate::sandbox_walk_active());
+}
+
+fn walk_with_sandbox(
+    root: &Path,
+    prefix: &str,
+    skip: Option<&Path>,
+    found: &mut Vec<String>,
+    sandbox: bool,
+) {
     let Ok(source) = root.canonicalize() else {
         return;
     };
-    let boundary = std::env::current_dir()
+    let cwd = std::env::current_dir()
         .and_then(|dir| dir.canonicalize())
-        .ok()
-        .filter(|dir| source.starts_with(dir))
-        .unwrap_or(source);
+        .ok();
+    if sandbox {
+        if cwd.as_deref().is_none_or(|dir| !source.starts_with(dir)) && path_has_symlink(root) {
+            return;
+        }
+        walk_dir(root, prefix, skip, found, &source);
+        return;
+    }
+    let boundary = cwd.filter(|dir| source.starts_with(dir)).unwrap_or(source);
     walk_dir(root, prefix, skip, found, &boundary);
+}
+
+fn path_has_symlink(path: &Path) -> bool {
+    let mut current = PathBuf::new();
+    let mut after_root = false;
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => current.push(prefix.as_os_str()),
+            Component::RootDir => {
+                current.push(component.as_os_str());
+                after_root = true;
+            }
+            Component::CurDir => {}
+            Component::ParentDir => {
+                current.push(component.as_os_str());
+                after_root = false;
+            }
+            Component::Normal(segment) => {
+                let first_after_root = after_root;
+                after_root = false;
+                current.push(segment);
+                if std::fs::symlink_metadata(&current)
+                    .is_ok_and(|meta| meta.file_type().is_symlink())
+                    && !(first_after_root && is_macos_system_alias(&current))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn is_macos_system_alias(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(std::ffi::OsStr::to_str) else {
+        return false;
+    };
+    matches!(name, "tmp" | "var" | "etc")
+        && std::fs::read_link(path).is_ok_and(|target| target == Path::new("private").join(name))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_macos_system_alias(_path: &Path) -> bool {
+    false
 }
 
 fn walk_dir(
