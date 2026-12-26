@@ -37,3 +37,6 @@
 ### Deprecated
 
 - `weavon_core::Error::uncaught_io` returns the error as it is. Remove the call.
+- Flat ODT output declares the MathML namespace before the attributes of a formula.
+- In compat mode, a small column letter in a cell reference of an XLSX file gives the same column as in Pandoc.
+- A `Div` and the heading that starts it become one section in linear time, also with many classes and attributes.
