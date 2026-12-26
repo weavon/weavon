@@ -288,7 +288,6 @@ fn two_outputs_that_reach_one_new_file_through_links_are_refused() {
     symlink("new.html", work.0.join("one.html")).unwrap();
     symlink("../one.html", work.0.join("sub/two.html")).unwrap();
     symlink(work.0.join("new.html"), work.0.join("full.html")).unwrap();
-    symlink("loop.html", work.0.join("loop.html")).unwrap();
     for pair in [
         ["new.html", "one.html"],
         ["one.html", "new.html"],
@@ -302,8 +301,86 @@ fn two_outputs_that_reach_one_new_file_through_links_are_refused() {
         assert!(stderr(&run).contains(&want), "{pair:?} {}", stderr(&run));
         assert!(!work.exists("new.html"), "{pair:?}");
     }
-    let run = work.run(&["in.md", "-o", "new.html", "-o", "loop.html"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn outputs_keep_their_access_mode_and_a_link_or_a_read_only_file_is_refused() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let work = Work::new("modes");
+    work.write("in.md", b"Text.\n");
+    let set_mode = |name: &str, mode: u32| {
+        work.write(name, b"old");
+        fs::set_permissions(work.0.join(name), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let mode = |name: &str| {
+        let metadata = fs::metadata(work.0.join(name)).unwrap();
+        metadata.permissions().mode() & 0o777
+    };
+    set_mode("private.html", 0o600);
+    set_mode("shared.txt", 0o664);
+    let run = work.run(&["in.md", "-o", "private.html", "-o", "shared.txt"]);
     assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(work.text("private.html"), "<p>Text.</p>\n");
+    assert_eq!(work.text("shared.txt"), "Text.\n");
+    assert_eq!((mode("private.html"), mode("shared.txt")), (0o600, 0o664));
+
+    set_mode("locked.html", 0o444);
+    work.write("target.html", b"target");
+    symlink("target.html", work.0.join("link.html")).unwrap();
+    symlink("missing.html", work.0.join("dangling.html")).unwrap();
+    symlink("loop.html", work.0.join("loop.html")).unwrap();
+    for (output, code, want) in [
+        ("locked.html", 1, "locked.html: withFile: permission denied"),
+        ("link.html", 6, "link.html is a symbolic link"),
+        ("dangling.html", 6, "dangling.html is a symbolic link"),
+        ("loop.html", 6, "loop.html is a symbolic link"),
+        ("/dev/null", 6, "a regular file, not '/dev/null'"),
+    ] {
+        let options: &[&str] = if output == "/dev/null" {
+            &["-t", "html"]
+        } else {
+            &[]
+        };
+        let args = [&["in.md", "-o", "first.html", "-o", output], options].concat();
+        let run = work.run(&args);
+        assert_eq!(run.status.code(), Some(code), "{output}: {}", stderr(&run));
+        assert!(stderr(&run).contains(want), "{output}: {}", stderr(&run));
+        assert!(!work.exists("first.html"), "{output}");
+    }
+    assert_eq!(
+        (work.text("locked.html"), mode("locked.html")),
+        ("old".into(), 0o444)
+    );
+    assert_eq!(work.text("target.html"), "target");
+    assert!(!work.exists("missing.html"));
+    assert_no_temporary_files(&work);
+}
+
+#[cfg(unix)]
+#[test]
+fn two_outputs_in_a_linked_folder_are_written() {
+    let work = Work::new("linked-folder");
+    work.write("in.md", b"Text.\n");
+    fs::create_dir(work.0.join("real")).unwrap();
+    std::os::unix::fs::symlink("real", work.0.join("site")).unwrap();
+    let run = work.run(&["in.md", "-o", "site/a.html", "-o", "site/b.txt"]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(work.text("real/a.html"), "<p>Text.</p>\n");
+    assert_eq!(work.text("real/b.txt"), "Text.\n");
+}
+
+#[test]
+fn an_output_name_near_the_limit_of_the_file_system_is_written() {
+    let work = Work::new("long-name");
+    work.write("in.md", b"Text.\n");
+    let long = format!("{}.html", "n".repeat(235));
+    for _ in 0..2 {
+        let run = work.run(&["in.md", "-o", &long, "-o", "b.txt"]);
+        assert!(run.status.success(), "{}", stderr(&run));
+    }
+    assert_eq!(work.text(&long), "<p>Text.</p>\n");
 }
 
 #[test]
