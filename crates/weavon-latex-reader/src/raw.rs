@@ -151,6 +151,7 @@ fn raw_tex_with_letters(
                     scan.rule_inline()?;
                     class = CommandClass::BlockOrInline;
                 }
+                "expandafter" if scan.group_is_open() => return None,
                 "par" => {
                     scan.spaces();
                     scan.options_with_spaces();
@@ -500,6 +501,11 @@ impl<'t, 'c> Scan<'t, 'c> {
             };
             rest = comment.trim_start_matches(|c| c != '\n');
         }
+    }
+
+    /// True when a group without its end follows.
+    fn group_is_open(&mut self) -> bool {
+        self.rest().starts_with('{') && self.group_len().is_none()
     }
 
     fn required_arguments(&mut self, count: usize) -> Option<()> {
