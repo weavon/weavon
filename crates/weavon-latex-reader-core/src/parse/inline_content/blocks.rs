@@ -7,6 +7,17 @@ thread_local! {
     pub static RETURNED_BLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Runs a rule that adds to `blocks`. On an error, `blocks` holds only the
+/// blocks from before the rule.
+pub fn add_blocks(blocks: &mut Vec<Block>, rule: impl FnOnce(&mut Vec<Block>) -> R<()>) -> R<()> {
+    let before = blocks.len();
+    let result = rule(blocks);
+    if result.is_err() {
+        blocks.truncate(before);
+    }
+    result
+}
+
 impl<'a, 'c> Parser<'a, 'c> {
     pub fn blocks(&mut self, end: End) -> R<Vec<Block>> {
         let mut blocks = if matches!(end, End::Input | End::Environment("document")) {
@@ -127,35 +138,36 @@ impl<'a, 'c> Parser<'a, 'c> {
                         } else {
                             End::BlockGroup
                         };
-                        let inner = self.group(|parser| parser.blocks(inner_end))?;
-                        if inner_end == End::BlockGroup {
-                            match self.peek_raw() {
-                                Some(tok) if tok.tag() == KindTag::Close => {
-                                    self.bump();
-                                }
-                                Some(tok)
-                                    if self.is_word(tok, "end")
-                                        && self.is_env_name_ahead("document") => {}
-                                None => {
-                                    let message = if mode == GroupMode::UnclosedNoBlock {
-                                        "unexpected ()\nexpecting \\end{document}"
-                                    } else {
-                                        "unexpected end of input\nexpecting \\end{document}"
-                                    };
-                                    self.ends_inside(message)?;
-                                }
-                                Some(_) => {}
-                            }
-                        } else {
-                            self.close_group()?;
-                        }
-                        blocks.extend(inner);
+                        add_blocks(blocks, |blocks| self.group_blocks(blocks, inner_end, mode))?;
                     }
                 }
                 _ => self.paragraph(blocks)?,
             }
         }
         self.finish_span_round(span_round, blocks);
+        Ok(())
+    }
+
+    /// The blocks of a group after its opening, up to its end.
+    fn group_blocks(&mut self, blocks: &mut Vec<Block>, end: End, mode: GroupMode) -> R<()> {
+        self.group(|parser| parser.blocks_into(blocks, end))?;
+        if end != End::BlockGroup {
+            return self.close_group();
+        }
+        match self.peek_raw() {
+            Some(tok) if tok.tag() == KindTag::Close => {
+                self.bump();
+            }
+            Some(_) => {}
+            None => {
+                let message = if mode == GroupMode::UnclosedNoBlock {
+                    "unexpected ()\nexpecting \\end{document}"
+                } else {
+                    "unexpected end of input\nexpecting \\end{document}"
+                };
+                self.ends_inside(message)?;
+            }
+        }
         Ok(())
     }
 

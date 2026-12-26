@@ -212,6 +212,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.skip_word_spaces();
         self.star();
         self.skip_blank();
+        if matches!(name, "mbox" | "hbox" | "vbox") {
+            self.argument_blocks_into(blocks)?;
+            return Ok(true);
+        }
         let mut body = if name == "texttt" {
             self.code_text += 1;
             let res = self.argument_blocks();
@@ -220,14 +224,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         } else {
             self.argument_blocks()?
         };
-        if !matches!(name, "mbox" | "hbox" | "vbox") {
-            let wrap = BlockInlineWrap::from_name(name);
-            walk_blocks_mut(&mut body, |block| {
-                if let Block::Para(inlines) | Block::Plain(inlines) = block {
-                    wrap.apply(inlines);
-                }
-            });
-        }
+        let wrap = BlockInlineWrap::from_name(name);
+        walk_blocks_mut(&mut body, |block| {
+            if let Block::Para(inlines) | Block::Plain(inlines) = block {
+                wrap.apply(inlines);
+            }
+        });
         blocks.extend(body);
         Ok(true)
     }
@@ -404,7 +406,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.start_command_options()?;
         self.closed_argument()?;
         self.as_ref().require_group_arg(false, true)?;
-        blocks.extend(self.argument_blocks()?);
+        self.argument_blocks_into(blocks)?;
         Ok(true)
     }
 

@@ -333,7 +333,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 self.append_meta("abstract", content);
             }
             EnvironmentKind::Proof => blocks.push(self.proof(name)?),
-            EnvironmentKind::Sloppy => blocks.extend(self.blocks(End::Environment(name))?),
+            EnvironmentKind::Sloppy => add_blocks(blocks, |blocks| {
+                self.blocks_into(blocks, End::Environment(name))
+            })?,
             EnvironmentKind::OtherLanguage => {
                 // Pandoc reads the language from an option or group after
                 // spaces, comments, and at most one line end. Otherwise the
@@ -364,11 +366,13 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     _ => return self.unknown_environment(name, blocks),
                 }
                 let language = babel_language(&self.argument_text()?, self.native_features);
-                let content = self.blocks(End::Environment(name))?;
                 if let Some(language) = language {
+                    let content = self.blocks(End::Environment(name))?;
                     blocks.push(Block::div(language_attr(language), content));
                 } else {
-                    blocks.extend(content);
+                    add_blocks(blocks, |blocks| {
+                        self.blocks_into(blocks, End::Environment(name))
+                    })?;
                 }
             }
             EnvironmentKind::Alltt => {

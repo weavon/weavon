@@ -2,34 +2,44 @@ use super::*;
 use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
-    fn blocks_of(&mut self, tokens: Vec<Tok>) -> R<Vec<Block>> {
-        self.scope(|parser| parser.with_tokens(tokens, |parser| parser.blocks(End::Input)))
-    }
-
     /// The blocks of a required argument, read in place.
     pub(super) fn argument_blocks(&mut self) -> R<Vec<Block>> {
-        self.skip_spaces();
-        if self
-            .peek_raw()
-            .is_some_and(|tok| tok.tag() == KindTag::Open)
-        {
-            self.bump();
-            self.skip_stream_noops();
-            let blocks = if self.whole_group_after(0) {
-                self.group(|parser| parser.argument_blocks())?
-            } else {
-                self.group(|parser| parser.blocks(End::Close))?
-            };
-            if self.peek_raw().is_none() {
-                self.ends_inside("unexpected end of input")?;
+        let mut blocks = Vec::new();
+        self.argument_blocks_into(&mut blocks)?;
+        #[cfg(test)]
+        RETURNED_BLOCKS.set(RETURNED_BLOCKS.get() + blocks.len());
+        Ok(blocks)
+    }
+
+    /// Adds the blocks of a required argument to `blocks`. A command that
+    /// passes them on uses this rule, so that commands in commands do not
+    /// move the inner blocks once for each level.
+    pub(super) fn argument_blocks_into(&mut self, blocks: &mut Vec<Block>) -> R<()> {
+        add_blocks(blocks, |blocks| {
+            self.skip_spaces();
+            if self
+                .peek_raw()
+                .is_some_and(|tok| tok.tag() == KindTag::Open)
+            {
+                self.bump();
+                self.skip_stream_noops();
+                if self.whole_group_after(0) {
+                    self.group(|parser| parser.argument_blocks_into(blocks))?;
+                } else {
+                    self.group(|parser| parser.blocks_into(blocks, End::Close))?;
+                }
+                if self.peek_raw().is_none() {
+                    self.ends_inside("unexpected end of input")?;
+                }
+                return self.close_group();
             }
-            self.close_group()?;
-            return Ok(blocks);
-        }
-        let tokens = self
-            .unrecorded(|parser| parser.argument_tokens())
-            .unwrap_or_default();
-        self.blocks_of(tokens)
+            let tokens = self
+                .unrecorded(|parser| parser.argument_tokens())
+                .unwrap_or_default();
+            self.scope(|parser| {
+                parser.with_tokens(tokens, |parser| parser.blocks_into(blocks, End::Input))
+            })
+        })
     }
 }
 

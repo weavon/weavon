@@ -21,9 +21,9 @@ pub use arguments::{
 pub use conditional_marks::{BranchEnd, CondMark, ConditionalMarks, FiProfile, Nesting, Role};
 pub use groups::{GroupDepths, GroupEnds};
 pub use inline_content::{
-    URL_ESCAPES, is_declaration, is_env_word, plain_cell_inlines, push_extracting_spaces_from,
-    scan_plain_group_inlines, scan_plain_inlines, scan_plain_inlines_end, scan_plain_source_group,
-    skip_table_ws, unescape, unescape_checked,
+    URL_ESCAPES, add_blocks, is_declaration, is_env_word, plain_cell_inlines,
+    push_extracting_spaces_from, scan_plain_group_inlines, scan_plain_inlines,
+    scan_plain_inlines_end, scan_plain_source_group, skip_table_ws, unescape, unescape_checked,
 };
 pub use known_words::is_maybe_known_word;
 pub use macros::{BodyFacts, Macro};

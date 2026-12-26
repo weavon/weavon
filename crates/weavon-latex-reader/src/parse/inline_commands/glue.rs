@@ -207,7 +207,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return Ok(false);
         }
         self.restore(content);
-        blocks.extend(self.argument_blocks()?);
+        self.argument_blocks_into(blocks)?;
         Ok(true)
     }
 
