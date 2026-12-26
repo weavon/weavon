@@ -500,3 +500,20 @@ fn highlight_options(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Failure, compat_mode};
+
+    #[test]
+    fn compat_mode_error_names_pandoc_alias() {
+        assert!(compat_mode(Some("pandoc")).unwrap().is_compat());
+        let Failure::InvalidArg(message) = compat_mode(Some("bogus")).unwrap_err() else {
+            panic!("expected InvalidArg");
+        };
+        assert!(
+            message.contains("\"pandoc\""),
+            "expected \"pandoc\" in error: {message}"
+        );
+    }
+}

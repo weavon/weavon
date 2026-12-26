@@ -597,3 +597,67 @@ fn compat_extract_media_overwrites_regular_files_while_protecting_inputs_and_har
     }
     Ok(())
 }
+
+#[test]
+fn check_injection_accepts_native_only_input_formats() -> io::Result<()> {
+    let work = Work::new("check-native-formats")?;
+    fs::write(
+        work.0.join("a.vtt"),
+        "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n",
+    )?;
+    for format in [
+        "webvtt",
+        "vtt",
+        "srt",
+        "ics",
+        "icalendar",
+        "vcf",
+        "vcard",
+        "ods",
+        "fods",
+        "odp",
+        "fodp",
+        "llm-markdown",
+    ] {
+        let out = work.run(&["check", "a.vtt", "--from", format, "--checks", "injection"])?;
+        assert!(out.status.success(), "{format}: {out:?}");
+    }
+    let unknown = work.run(&["check", "a.vtt", "--from", "nope", "--checks", "injection"])?;
+    assert_eq!(unknown.status.code(), Some(6), "{unknown:?}");
+    assert!(
+        String::from_utf8_lossy(&unknown.stderr).contains("unknown --from format 'nope'"),
+        "{unknown:?}"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn check_caps_dev_stdin_stream_at_64_mib() -> io::Result<()> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let chunk = vec![b'a'; 1 << 20];
+    for checks in ["lint,injection", "injection"] {
+        let mut child = Command::new(WEAVON)
+            .args(["check", "/dev/stdin", "--checks", checks])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut pipe = child
+            .stdin
+            .take()
+            .ok_or_else(|| io::Error::other("missing stdin"))?;
+        for _ in 0..66 {
+            if pipe.write_all(&chunk).is_err() {
+                break;
+            }
+        }
+        drop(pipe);
+        let out = child.wait_with_output()?;
+        assert_eq!(out.status.code(), Some(1), "{checks}: {out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("67108864"), "{checks}: {stderr}");
+    }
+    Ok(())
+}
