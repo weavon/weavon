@@ -188,6 +188,8 @@ const MAX_SSE_CLIENTS: usize = 16;
 const MAX_WS_CLIENTS: usize = 16;
 /// Maximum JSON body accepted by `/sync`, `/scroll`, and `/cursor`.
 const MAX_SYNC_BODY_BYTES: usize = 64 << 10;
+/// Maximum size of the input file.
+const MAX_PREVIEW_INPUT_BYTES: usize = 64 << 20;
 /// Maximum number of JSON values parsed in sync/cursor payloads.
 const MAX_SYNC_JSON_VALUES: usize = 1024;
 const POLL: Duration = Duration::from_millis(10);
@@ -350,7 +352,7 @@ struct Stamps {
 }
 
 fn stamp(path: &PathBuf) -> Stamp {
-    let meta = std::fs::metadata(path).ok()?;
+    let meta = std::fs::symlink_metadata(path).ok()?;
     Some((meta.modified().ok()?, meta.len()))
 }
 
@@ -366,10 +368,12 @@ fn stamps(input: Stamp, state: &State) -> Stamps {
     Stamps { input, deps }
 }
 
-/// Refuses a pipe, because a read of a pipe can wait for ever.
+/// Refuses a symbolic link, because its target can be a file that the user did
+/// not choose. Also refuses a pipe, because a read of a pipe can wait for ever,
+/// and a file above [`MAX_PREVIEW_INPUT_BYTES`]. Links in the folders of `path`
+/// are permitted.
 fn contents(path: &Path) -> Result<Vec<u8>, String> {
-    std::fs::canonicalize(path)
-        .and_then(|path| weavon_core::read_regular_nofollow_file(&path, None))
+    weavon_core::read_regular_nofollow_file(path, Some(MAX_PREVIEW_INPUT_BYTES))
         .map_err(|error| error.to_string())
 }
 
