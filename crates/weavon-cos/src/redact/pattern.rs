@@ -174,7 +174,6 @@ pub(crate) fn contains(pattern: &Pattern, text: &str) -> bool {
     holds_chars(pattern, &mut text.chars())
 }
 
-/// Matches `text` as it is, percent-decoded, or after decoding escaped XML.
 #[inline(never)]
 fn holds_text_str(pattern: &Pattern, text: &str) -> bool {
     if holds_chars(pattern, &mut text.chars()) {

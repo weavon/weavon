@@ -129,9 +129,7 @@ impl Check<'_> {
                 TileSpan::TooMany => {
                     self.check_many_tiles(
                         overlay,
-                        r,
-                        &data,
-                        &pat_resources,
+                        (r, &data, &pat_resources),
                         &tiling,
                         (paint_bounds, hit, base_ctm),
                         stack,
@@ -143,16 +141,10 @@ impl Check<'_> {
         Ok(())
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "tiling pattern overflow check needs overlay, object ref, stream bytes, resources, tiling geometry, bounds, cycle stack, and output sink"
-    )]
     fn check_many_tiles(
         &mut self,
         overlay: &Overlay<'_, '_>,
-        r: ObjRef,
-        data: &[u8],
-        pat_resources: &Dict,
+        (r, data, pat_resources): (ObjRef, &[u8], &Dict),
         tiling: &TilingPattern,
         (paint_bounds, hit, base_ctm): (Bounds, Bounds, Matrix),
         stack: &mut Vec<ObjRef>,

@@ -74,7 +74,11 @@ impl Redactor<'_> {
                     .collect();
                 if !dropped.is_empty()
                     && self.redact_kept_pattern(
-                        overlay, resources, &name, &dropped, &kept, ctm, regions,
+                        overlay,
+                        resources,
+                        &name,
+                        (&dropped, &kept),
+                        (ctm, regions),
                     )?
                 {
                     changed = true;
@@ -84,19 +88,13 @@ impl Redactor<'_> {
         Ok((changed, pruned_patterns))
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "kept tiling pattern redaction needs document overlay, resources, pattern name, dropped and kept bounds, CTM, and target regions"
-    )]
     fn redact_kept_pattern(
         &mut self,
         overlay: &mut Overlay<'_, '_>,
         resources: &mut Dict,
         name: &Name,
-        dropped: &[Bounds],
-        kept: &[Bounds],
-        base_ctm: Matrix,
-        regions: &[Bounds],
+        (dropped, kept): (&[Bounds], &[Bounds]),
+        (base_ctm, regions): (Matrix, &[Bounds]),
     ) -> Result<bool> {
         let Some(mut patterns) = overlay.dict(resources.get(b"Pattern"))? else {
             return Ok(false);
