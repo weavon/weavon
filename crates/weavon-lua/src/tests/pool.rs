@@ -759,3 +759,40 @@ end",
     apply_filter(&mut d2, &filter, &env, &mut ctx).unwrap();
     assert_eq!(first_str(&d2), "nil");
 }
+
+#[test]
+fn has_table_finalizers_reads_registry_without_metamethods_or_allocation() {
+    let runtime = crate::LuaRuntime::with_limits(Mode::Full, TEST_LIMITS).unwrap();
+    let lua = runtime.lua();
+    assert!(!crate::bridge::has_table_finalizers(lua));
+
+    let debug = crate::bridge::debug_library(lua).unwrap();
+    lua.globals().set("debug", debug).unwrap();
+    lua.load(
+        r"
+        _G.victim = setmetatable({}, { __gc = function() end })
+        local reg = debug.getregistry()
+        reg._CLIBS = nil
+        collectgarbage()
+        debug.setmetatable(reg, {
+          __index = function(_, k)
+            _G.reg_index_called = k
+            return _G.victim
+          end,
+        })
+        ",
+    )
+    .exec()
+    .unwrap();
+
+    assert!(crate::bridge::has_table_finalizers(lua));
+    let called: mlua::Value = lua.globals().get("reg_index_called").unwrap();
+    assert!(
+        called.is_nil(),
+        "has_table_finalizers invoked registry __index for {called:?}"
+    );
+
+    let bare = mlua::Lua::new();
+    let _ = bare.set_memory_limit(bare.used_memory().max(1));
+    assert!(!crate::bridge::has_table_finalizers(&bare));
+}

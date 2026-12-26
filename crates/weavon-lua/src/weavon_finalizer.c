@@ -125,13 +125,29 @@ void weavon_close_finalizers (lua_State *L) {
 }
 
 
+static GCObject *weavon_find_clibs (global_State *g) {
+  static const char key[] = "_CLIBS";
+  size_t len = sizeof(key) - 1;
+  stringtable *tb = &g->strt;
+  unsigned int h;
+  TString *ts;
+  if (!ttistable(&g->l_registry) || tb->size <= 0)
+    return NULL;
+  h = luaS_hash(key, len, g->seed);
+  for (ts = tb->hash[lmod(h, tb->size)]; ts != NULL; ts = ts->u.hnext) {
+    if (ts->shrlen == len && memcmp(getshrstr(ts), key, len) == 0) {
+      const TValue *v = luaH_getshortstr(hvalue(&g->l_registry), ts);
+      return ttistable(v) ? gcvalue(v) : NULL;
+    }
+  }
+  return NULL;
+}
+
+
 int weavon_has_table_finalizers (lua_State *L) {
   global_State *g = G(L);
-  GCObject *clibs = NULL;
+  GCObject *clibs = weavon_find_clibs(g);
   GCObject *o;
-  if (lua_getfield(L, LUA_REGISTRYINDEX, "_CLIBS") == LUA_TTABLE)
-    clibs = gcvalue(s2v(L->top.p - 1));
-  lua_pop(L, 1);
   for (o = g->finobj; o != NULL; o = o->next) {
     if (o->tt == LUA_VTABLE && o != clibs)
       return 1;

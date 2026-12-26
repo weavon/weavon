@@ -275,8 +275,10 @@ pub(crate) fn close_finalizers(lua: &Lua) {
 )]
 pub(crate) fn has_table_finalizers(lua: &Lua) -> bool {
     let mut found = true;
-    // SAFETY: `weavon_has_table_finalizers` only reads `g->finobj` and
-    // `g->tobefnz`, allocates no memory, raises no error, and changes no stack slot.
+    // SAFETY: `weavon_has_table_finalizers` only reads `g->strt`,
+    // `g->l_registry`, `g->finobj`, and `g->tobefnz`. It allocates no memory,
+    // triggers no GC, runs no metamethods, raises no error, and changes no
+    // stack slot.
     let ok = unsafe {
         lua.exec_raw::<()>((), |state| {
             found = ffi::weavon_has_table_finalizers(state) != 0;
