@@ -465,7 +465,7 @@ fn sandboxed_citeproc_redacts_parse_errors_across_all_formats() -> io::Result<()
             "SECRET_ABBREV_LEAK_42",
         ),
     ];
-    for (key, file, content, secret) in cases {
+    for (key, file, content, marker) in cases {
         fs::write(work.0.join(file), content)?;
         fs::write(
             work.0.join("doc.md"),
@@ -475,8 +475,8 @@ fn sandboxed_citeproc_redacts_parse_errors_across_all_formats() -> io::Result<()
         assert!(!out.status.success(), "{file}: {out:?}");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
-            !stderr.contains(secret),
-            "{file} leaked {secret} in stderr: {stderr}"
+            !stderr.contains(marker),
+            "{file} leaked {marker} in stderr: {stderr}"
         );
     }
     Ok(())

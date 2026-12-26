@@ -207,6 +207,11 @@ fn the_cover_is_a_plain_path() {
         ];
         work.fails(&args, 1, &missing("c.png"));
     }
+    let path_error = if cfg!(windows) {
+        "invalid argument (Invalid argument)"
+    } else {
+        MISSING
+    };
     work.fails(
         &[
             COMPAT,
@@ -216,7 +221,7 @@ fn the_cover_is_a_plain_path() {
             "--epub-cover-image=file:dir/c.png",
         ],
         1,
-        &missing("file:dir/c.png"),
+        &format!("file:dir/c.png: openBinaryFile: {path_error}"),
     );
     work.fails(
         &[COMPAT, "in.md", "--sandbox", "--epub-cover-image=c.png"],

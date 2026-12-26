@@ -5,7 +5,7 @@
 use crate::Result;
 use crate::lists::CollectVec as _;
 use weavon::ast::slicing::SliceExt as _;
-use weavon::ast::{Block, Inline, MetaValue, Pandoc};
+use weavon::ast::{Block, Inline, MetaValue, Pandoc, Text};
 use weavon::shared::IntoText;
 use weavon::{Context, Error, FormatId, LogMessage};
 use weavon_templates::{CompileError, Context as Variables, Template, Val};
@@ -107,6 +107,13 @@ pub(crate) fn bundled_template(name: &str, format: &str, native: bool) -> Option
     Some(source.into_owned())
 }
 
+fn template_dirs<'a>(user: &'a str, extra: &'a [Text]) -> impl Iterator<Item = &'a str> {
+    (user != crate::NO_FOLDER)
+        .then_some(user)
+        .into_iter()
+        .chain(extra.iter().map(Text::as_str))
+}
+
 /// Returns the default template of an output format: the file of the user
 /// data folder, else the template of `weavon-data`. A format without a
 /// default template (`json`, `native`) gives an empty template. A file of
@@ -131,14 +138,9 @@ pub fn default_template(
             is_file: false,
         });
     }
-    let extra_dirs: Vec<String> = context
-        .state
-        .data_dirs
-        .iter()
-        .map(|d| d.as_str().to_owned())
-        .collect_vec();
+    let extra_dirs = context.state.data_dirs.clone();
     let mut text = None;
-    for dir in std::iter::once(files.data_dir).chain(extra_dirs.iter().map(String::as_str)) {
+    for dir in template_dirs(files.data_dir, &extra_dirs) {
         if let Ok(bytes) = files.read(&crate::convert::data_path(dir, &name), context) {
             crate::convert::check_utf8(&name, &bytes)?;
             text =
@@ -289,9 +291,8 @@ pub(crate) fn compile_with_refs(
         } else {
             Vec::new()
         };
-        candidates.push((crate::convert::data_path(files.data_dir, &data_path), false));
-        for dir in &context.state.data_dirs {
-            candidates.push((crate::convert::data_path(dir.as_str(), &data_path), false));
+        for dir in template_dirs(files.data_dir, &context.state.data_dirs) {
+            candidates.push((crate::convert::data_path(dir, &data_path), false));
         }
         for (candidate, is_local) in candidates {
             match files.read(&candidate, context) {
@@ -709,12 +710,6 @@ pub(crate) fn find_template(
     files: &TemplateFiles,
     context: &mut Context,
 ) -> Result<(weavon_templates::Template, TemplateRefs)> {
-    let extra_dirs: Vec<String> = context
-        .state
-        .data_dirs
-        .iter()
-        .map(|d| d.as_str().to_owned())
-        .collect_vec();
     let mode = context.compat_mode();
     let names = template_names(name, format);
     // The first file of a name that can be read is the one attempt for that
@@ -726,7 +721,7 @@ pub(crate) fn find_template(
             tried,
             &resource,
             files.data_dir,
-            &extra_dirs,
+            &context.state.data_dirs,
             files.resource_path,
         ) {
             let attempt = match files.read(&candidate.path, context) {
@@ -835,7 +830,7 @@ fn candidates_of_name(
     name: &str,
     resource: &str,
     data_dir: &str,
-    extra_data_dirs: &[String],
+    extra_data_dirs: &[Text],
     resource_path: &VecDeque<String>,
 ) -> Vec<TemplateCandidate> {
     let mut candidates = Vec::new();
@@ -846,7 +841,7 @@ fn candidates_of_name(
             in_data_dir: false,
         });
     }
-    for dir in std::iter::once(data_dir).chain(extra_data_dirs.iter().map(String::as_str)) {
+    for dir in template_dirs(data_dir, extra_data_dirs) {
         candidates.push(TemplateCandidate {
             path: data_path(dir, &weavon_data::concat2("templates/", file_name(name))),
             name: name.to_owned(),
@@ -1186,6 +1181,23 @@ mod tests {
             resource_path: &RESOURCE_PATH,
             depfile: None,
         }
+    }
+
+    #[test]
+    fn a_disabled_user_folder_cannot_supply_an_empty_template() {
+        let files = TemplateFiles {
+            data_dir: crate::NO_FOLDER,
+            ..files()
+        };
+        let device = data_path(crate::NO_FOLDER, "templates/x.html");
+        let mut context = context_with(&[(&device, ""), ("/extra/templates/x.html", "extra")]);
+        assert!(matches!(
+            find_template("x", "html", &files, &mut context),
+            Err(error) if error.exit_code() == 97
+        ));
+        context.state.data_dirs.push("/extra".into());
+        let (template, _) = find_template("x", "html", &files, &mut context).unwrap();
+        assert_eq!(template.render(&Variables::new()).render(None), "extra");
     }
 
     fn file(path: &str, text: &str) -> TemplateText {

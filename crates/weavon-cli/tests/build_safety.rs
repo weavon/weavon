@@ -12,7 +12,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+#[cfg(unix)]
+use std::time::Duration;
+use std::time::Instant;
 
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
@@ -343,36 +345,47 @@ fn builds_of_one_output_folder_at_the_same_time_run_one_after_the_other() {
 #[cfg(unix)]
 #[test]
 fn a_build_waits_for_a_running_build_and_says_so() {
+    use std::io::{BufRead, BufReader, Write};
+
     let work = Work::new("waits");
     work.write("docs/a.md", "# A\n");
     work.write(
         "wait.lua",
         "function Pandoc(doc)
   io.open('started', 'w'):close()
-  while not io.open('go') do end
+  assert(io.read(1) == 'g')
 end
 ",
     );
-    let first = work
+    let mut first = work
         .command(&["build", "docs", "--lua-filter", "wait.lua"])
+        .stdin(Stdio::piped())
         .spawn()
         .unwrap();
     wait_for(&work.0.join("started"));
     let mut second = work.command(&["build", "docs"]).spawn().unwrap();
-    std::thread::sleep(Duration::from_millis(500));
+    let stderr_pipe = second.stderr.take().unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut message = String::new();
+        BufReader::new(stderr_pipe).read_line(&mut message).unwrap();
+        let _ = sender.send(message);
+    });
+    let message = receiver.recv_timeout(Duration::from_secs(60));
     let ended = second.try_wait().unwrap();
     work.write("docs/a.md", "# A\n\nnewest\n");
-    work.write("go", "");
+    first.stdin.take().unwrap().write_all(b"g").unwrap();
     let first = first.wait_with_output().unwrap();
     let second = second.wait_with_output().unwrap();
-    assert!(ended.is_none(), "{}", stderr(&second));
+    reader.join().unwrap();
+    let message = message.unwrap();
+    assert!(ended.is_none(), "{message}");
     for run in [&first, &second] {
         assert_eq!(run.status.code(), Some(0), "{}", stderr(run));
     }
     assert!(
-        stderr(&second).contains("another build writes to 'dist'"),
-        "{}",
-        stderr(&second)
+        message.contains("another build writes to 'dist'"),
+        "{message}"
     );
     assert!(work.text("dist/a.html").contains("newest"));
 }

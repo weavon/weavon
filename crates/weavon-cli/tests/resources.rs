@@ -29,7 +29,7 @@ fn resource_reads_follow_the_matrix_of_pandoc() {
 /// tools (`tools/yaml_texts.py`), read through `weavon-yaml`.
 #[test]
 fn defaults_and_metadata_texts_give_the_result_of_pandoc() {
-    replay(include_str!("data/yaml-texts.json"), "yaml", 3);
+    replay(include_str!("data/yaml-texts.json"), "yaml", 7);
 }
 
 #[test]

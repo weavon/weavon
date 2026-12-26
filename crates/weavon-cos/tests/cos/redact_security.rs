@@ -633,10 +633,10 @@ fn tiling_pattern_rect_redaction_purges_pattern_stream_and_verifies() {
         !out.windows(b"SECRETX".len()).any(|w| w == b"SECRETX"),
         "SECRETX raw bytes leaked into output PDF"
     );
-    let secret_check = report(&out, &["SECRETX"]);
+    let probe_result = report(&out, &["SECRETX"]);
     assert!(
-        secret_check.clean,
-        "SECRETX survived in pattern stream after region redaction: {secret_check:?}"
+        probe_result.clean,
+        "SECRETX survived in pattern stream after region redaction: {probe_result:?}"
     );
 }
 
@@ -678,10 +678,10 @@ fn partially_kept_tiling_pattern_redacts_secret_and_keeps_outside_text() {
         after.clean,
         "after region redaction verify-redaction --rect must be clean: {after:?}"
     );
-    let secret_check = report(&out, &["SECRETX"]);
+    let probe_result = report(&out, &["SECRETX"]);
     assert!(
-        secret_check.clean,
-        "SECRETX survived in partially kept tiling pattern stream: {secret_check:?}"
+        probe_result.clean,
+        "SECRETX survived in partially kept tiling pattern stream: {probe_result:?}"
     );
     let keep_check = verify_redaction(
         &SliceSource(out.as_slice()),

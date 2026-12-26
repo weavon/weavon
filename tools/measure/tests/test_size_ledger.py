@@ -316,6 +316,17 @@ class Growth(unittest.TestCase):
             self.assertEqual(over.returncode, 1)
             self.assertIn(f"FAIL: stripped size {40_001:,} B, budget {40_000:,} B", over.stderr)
 
+    def test_growth_exception_matches_the_base_budget_of_each_feature_set(self):
+        previous = {"default": 21000, "next": 22000}
+        exception = {"from": {TARGET: previous}, "reason": "One layout engine"}
+        with Checkout(raw=budgets(growth_exception=exception)) as c:
+            base = str(c.binary("base/weavon", 20000))
+            for features in previous:
+                for value in previous.values():
+                    with self.subTest(features=features, value=value):
+                        result = c.check(37000, "--features", features, "--base-binary", base, "--base-budget", str(value))
+                        self.assertEqual(result.returncode, 0 if value == previous[features] else 1, result.stderr)
+
     def test_the_growth_exception_needs_a_higher_budget_and_its_own_target(self):
         for numbers in ({TARGET: 40000}, {WINDOWS: 21000}):
             exception = {"from": numbers, "reason": "x"}
@@ -332,6 +343,7 @@ class Growth(unittest.TestCase):
             ({"from": 1, "reason": "x"}, "the base budget of one or more targets"),
             ({"from": {}, "reason": "x"}, "the base budget of one or more targets"),
             ({"from": {"other": 1}, "reason": "x"}, "the base budget of one or more targets"),
+            ({"from": {TARGET: {"next": 1}}, "reason": "x"}, "feature sets"),
             ({"from": {TARGET: "1"}, "reason": "x"}, "must be a whole number of bytes"),
             ({"from": {TARGET: 1}, "reason": ""}, "reason must be a text"),
         ):

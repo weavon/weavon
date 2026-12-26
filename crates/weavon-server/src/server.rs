@@ -186,7 +186,7 @@ struct Shared {
     jobs: ActiveJobs,
     /// Set when the server stops: an idle persistent connection closes.
     stopping: AtomicBool,
-    /// The connections that have a connection worker.
+    /// Connections that have a worker or a reservation for the first byte.
     active: AtomicUsize,
     /// The connections that keep their worker for a next request.
     keep_alive: AtomicUsize,
@@ -506,17 +506,21 @@ impl Service {
                             continue;
                         }
                         let first_byte = accepted + timeout.min(IDLE_FIRST_BYTE_TIMEOUT);
-                        let stream = if self.shared.active.load(Ordering::Acquire)
-                            < MAX_ACTIVE_FOR_KEEP_ALIVE
-                        {
+                        let stream = if crate::try_increment_below(
+                            &self.shared.active,
+                            MAX_ACTIVE_FOR_KEEP_ALIVE,
+                        ) {
                             let connection = Connection {
                                 first_byte: Some(first_byte),
                                 ..Connection::new(stream, deadline, accepted)
                             };
-                            match connections.try_send(connection) {
-                                Ok(()) => continue,
-                                Err(TrySendError::Full(connection)) => connection.stream,
-                                Err(TrySendError::Disconnected(_)) => {
+                            let Err(error) = connections.try_send(connection) else {
+                                continue;
+                            };
+                            self.shared.active.fetch_sub(1, Ordering::AcqRel);
+                            match error {
+                                TrySendError::Full(connection) => connection.stream,
+                                TrySendError::Disconnected(_) => {
                                     return Err(io::Error::other("Connection workers stopped."));
                                 }
                             }

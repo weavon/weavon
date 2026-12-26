@@ -20,7 +20,7 @@ it gives the bytes of each crate (see size_breakdown.py).
 
 growth_exception in spec/size-budgets.json lets one change grow the binary past
 growth_limit. It applies only to the change that raises the budget of a target
-from the number in its from list, which --base-budget gives.
+from the previous budget that --base-budget gives for the selected feature set.
 
 tools/measure/size_compare.py writes DIR/TARGET.json, one record for each target.
 --probes FILE reads more probes from a file outside the repository. It has the
@@ -75,7 +75,7 @@ class Probe:
 
 @dataclass(frozen=True)
 class GrowthException:
-    base_budgets: dict[str, int]
+    base_budgets: dict[tuple[str, str], int]
     reason: str
 
 
@@ -136,7 +136,15 @@ def parse_growth_exception(raw: object, targets: Collection[str]) -> GrowthExcep
         raise BudgetError("growth_exception.from must give the base budget of one or more targets")
     if not isinstance(raw["reason"], str) or not raw["reason"]:
         raise BudgetError("growth_exception.reason must be a text")
-    return GrowthException({t: _int(size, f"growth_exception.from.{t}") for t, size in raw["from"].items()}, raw["reason"])
+    previous = {}
+    for target, value in raw["from"].items():
+        where = f"growth_exception.from.{target}"
+        if isinstance(value, dict) and sorted(value) != sorted(FEATURE_SETS):
+            raise BudgetError(f"{where} must have the feature sets {', '.join(FEATURE_SETS)}")
+        for features in FEATURE_SETS:
+            size = value[features] if isinstance(value, dict) else value
+            previous[target, features] = _int(size, f"{where}.{features}")
+    return GrowthException(previous, raw["reason"])
 
 
 def parse_budgets(raw: dict) -> Budgets:
@@ -289,7 +297,7 @@ def size_verdicts(
         exception = budgets.growth_exception
         excepted = (
             exception is not None and base_budget is not None
-            and exception.base_budgets.get(target) == base_budget < budget
+            and exception.base_budgets.get((target, features)) == base_budget < budget
         )
         if excepted:
             text += f", passed by growth_exception: {exception.reason}"

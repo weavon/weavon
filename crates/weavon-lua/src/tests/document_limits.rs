@@ -1454,7 +1454,7 @@ fn host_calls_reject_memory_amplification_before_allocating() {
     let cases = [
         (
             "path.split_search_path",
-            "local ok, err = pcall(pandoc.path.split_search_path, (':'):rep(2000000))\n\
+            "local ok, err = pcall(pandoc.path.split_search_path, pandoc.path.search_path_separator:rep(2000000))\n\
              assert(not ok, 'expected failure')\n\
              return tostring(err)",
         ),
@@ -1476,7 +1476,7 @@ fn host_calls_reject_memory_amplification_before_allocating() {
         (
             "write native deep",
             "local x = pandoc.Str('x')\n\
-             for _ = 1, 3000 do x = pandoc.Emph{x} end\n\
+             for _ = 1, 1000 do x = pandoc.Emph{x} end\n\
              local d = pandoc.Pandoc{pandoc.Para{x, x}}\n\
              local ok, err = pcall(pandoc.write, d, 'native')\n\
              assert(not ok, 'expected failure')\n\
@@ -1521,7 +1521,7 @@ fn host_calls_reject_memory_amplification_before_allocating() {
         .unwrap_err()
         .to_string();
         assert!(
-            err.contains("not enough memory"),
+            err.contains(&format!("{name}: ")) && err.contains("not enough memory"),
             "{name}: expected 'not enough memory', got: {err}"
         );
     }
@@ -1537,7 +1537,7 @@ fn host_oom_inside_pcall_loop_stops_at_instruction_limit() {
     };
     let filter = LuaFilter {
         path: "oom_loop.lua",
-        source: b"local s = (':'):rep(2000000)\n\
+        source: b"local s = pandoc.path.search_path_separator:rep(2000000)\n\
                   while true do pcall(pandoc.path.split_search_path, s) end\n",
     };
     let mut doc = Pandoc::default();

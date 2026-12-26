@@ -146,7 +146,11 @@ pub(super) fn serve_connection(
         accepted,
         first_byte,
     } = connection;
-    let _active = shared.enter();
+    let _active = if first_byte.is_some() {
+        Slot(&shared.active)
+    } else {
+        shared.enter()
+    };
     if stream.set_nonblocking(false).is_err() {
         return;
     }
