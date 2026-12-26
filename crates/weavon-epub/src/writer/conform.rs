@@ -828,12 +828,16 @@ fn is_custom(key: &str) -> bool {
 }
 
 pub(super) fn is_xml_name(name: &str) -> bool {
-    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        && !name.ends_with(':')
-        && name.matches(':').count() < 2
-        && name
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"-_.:".contains(&c))
+    let is_ncname = |part: &str| {
+        part.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && part
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+    };
+    match name.split_once(':') {
+        Some((prefix, local)) => is_ncname(prefix) && is_ncname(local),
+        None => is_ncname(name),
+    }
 }
 
 fn list_label(number: u64, style: &str) -> String {

@@ -1043,6 +1043,9 @@ fn compat_epub2_strips_invalid_xml_attribute_names() {
                     ("@click".into(), "f".into()),
                     (":class".into(), "g".into()),
                     ("v-on:click".into(), "h".into()),
+                    ("xml:1abc".into(), "i".into()),
+                    ("xml:-k".into(), "j".into()),
+                    ("xml:lang".into(), "en".into()),
                     ("title".into(), "ok".into()),
                 ],
             ),
@@ -1063,6 +1066,9 @@ fn compat_epub2_strips_invalid_xml_attribute_names() {
     assert!(!chapter.contains("@click"), "{chapter}");
     assert!(!chapter.contains(":class"), "{chapter}");
     assert!(!chapter.contains("v-on:click"), "{chapter}");
+    assert!(!chapter.contains("xml:1abc"), "{chapter}");
+    assert!(!chapter.contains("xml:-k"), "{chapter}");
+    assert!(chapter.contains("xml:lang=\"en\""), "{chapter}");
     assert!(chapter.contains("title=\"ok\""), "{chapter}");
 }
 
