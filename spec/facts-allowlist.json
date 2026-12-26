@@ -218,7 +218,7 @@
     },
     {
       "path": "README.md",
-      "text": "Weavon targets a sub-10 MB binary by `v0.4.0`.",
+      "text": "Weavon targets a sub-10 MB binary on Apple silicon by `v0.4.0`.",
       "class": "not-a-fact",
       "reason": "planned v0.4.0 binary size target (Owner Decision 43)"
     },
