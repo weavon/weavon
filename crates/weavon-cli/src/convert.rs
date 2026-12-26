@@ -637,7 +637,7 @@ pub(crate) fn run_with(
                     write_chunked_html_dir(dir, &bytes)
                 }
                 (path, Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes)) => {
-                    write_output(path, &bytes)
+                    write_output(settings.native.mode, path, &bytes)
                 }
                 (_, Converted::Streamed) => Ok(()),
             }

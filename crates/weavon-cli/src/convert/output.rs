@@ -77,7 +77,11 @@ fn create_dir_if_missing(dir: &str) -> Result<()> {
 }
 
 /// Writes the output to a file or to standard output.
-pub(super) fn write_output(output: Option<&str>, bytes: &[u8]) -> Result<()> {
+pub(super) fn write_output(
+    mode: weavon::CompatMode,
+    output: Option<&str>,
+    bytes: &[u8],
+) -> Result<()> {
     match output {
         // The output file is written also in sandbox mode, so it bypasses the host.
         Some(path) => {
@@ -86,7 +90,33 @@ pub(super) fn write_output(output: Option<&str>, bytes: &[u8]) -> Result<()> {
             create_parent_dirs(path)?;
             std::fs::write(path, bytes).map_err(|error| write_error(path, "withFile", &error))
         }
-        None => Ok(crate::write_stdout(bytes)?),
+        None => {
+            crate::memory::end_watch_before_output();
+            let mut stdout = std::io::stdout().lock();
+            let written = stdout.write_all(bytes).and_then(|()| stdout.flush());
+            stdout_result(mode, written, bytes.len())
+        }
+    }
+}
+
+/// Pandoc 3.15 keeps a shorter output in a buffer, and does not report a failed
+/// write of that buffer at its end.
+const PANDOC_BUFFER_BYTES: usize = 8 << 10;
+
+/// The result of a write of `len` bytes of output to standard output. Only
+/// compat mode reports a closed pipe.
+fn stdout_result(mode: weavon::CompatMode, written: std::io::Result<()>, len: usize) -> Result<()> {
+    match written {
+        Err(error)
+            if error.kind() == std::io::ErrorKind::BrokenPipe
+                && !mode.is_native()
+                && len >= PANDOC_BUFFER_BYTES =>
+        {
+            Err(crate::io_err(
+                "<stdout>: hPutBuf: resource vanished (Broken pipe)",
+            ))
+        }
+        written => crate::stdout_result(written),
     }
 }
 
@@ -181,6 +211,7 @@ fn stdout_stream() -> std::io::Result<std::io::StdoutLock<'static>> {
 /// Streams Pandoc JSON directly into a 64 KiB buffered writer without
 /// materializing the full JSON string while the `Pandoc` AST is still live.
 pub(super) fn stream_json_output(
+    mode: weavon::CompatMode,
     doc: &Pandoc,
     output: Option<&str>,
     standalone: bool,
@@ -202,9 +233,40 @@ pub(super) fn stream_json_output(
                 .map_err(|error| write_error(path, "withFile", &error))?;
             stream_json(doc, trailer, file).map_err(|error| write_error(path, "withFile", &error))
         }
-        None => crate::stdout_result(
-            stdout_stream().and_then(|stdout| stream_json(doc, trailer, stdout)),
-        ),
+        None => {
+            let output = match stdout_stream() {
+                Ok(output) => output,
+                Err(error) => return crate::stdout_result(Err(error)),
+            };
+            let mut stdout = Counted {
+                output,
+                accepted: 0,
+                offered: 0,
+            };
+            let written = stream_json(doc, trailer, &mut stdout);
+            stdout_result(mode, written, stdout.offered)
+        }
+    }
+}
+
+/// Counts the bytes that `output` accepted. `offered` also has the bytes of the
+/// last write, which can fail.
+struct Counted<W> {
+    output: W,
+    accepted: usize,
+    offered: usize,
+}
+
+impl<W: std::io::Write> std::io::Write for Counted<W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.offered = self.accepted.saturating_add(bytes.len());
+        let taken = self.output.write(bytes)?;
+        self.accepted = self.accepted.saturating_add(taken);
+        Ok(taken)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.output.flush()
     }
 }
 

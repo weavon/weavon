@@ -1429,7 +1429,14 @@ fn json_output_probe() {
         crate::memory::OnStop::Report(b"stopped by the watcher\n".to_vec().into()),
     )
     .unwrap();
-    super::stream_json_output(&Pandoc::default(), path.to_str(), false, Eol::Lf).unwrap();
+    super::stream_json_output(
+        weavon::CompatMode::Native,
+        &Pandoc::default(),
+        path.to_str(),
+        false,
+        Eol::Lf,
+    )
+    .unwrap();
     let grown = vec![1_u8; 6 << 20];
     std::thread::sleep(std::time::Duration::from_millis(100));
     std::hint::black_box(&grown);
