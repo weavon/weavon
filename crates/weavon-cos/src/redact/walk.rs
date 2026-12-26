@@ -888,4 +888,18 @@ impl TilingPattern {
         }
         TileSpan::Tiles(out)
     }
+
+    pub(crate) fn cell_regions(&self, bounds: Bounds, base_ctm: Matrix) -> Option<Vec<Bounds>> {
+        let TileSpan::Tiles(matrices) = self.tile_matrices(bounds, base_ctm) else {
+            return None;
+        };
+        let mut cells = Vec::with_capacity(matrices.len());
+        for tile_ctm in matrices {
+            let inv = tile_ctm.invert()?;
+            if let Some(clipped) = inv.bounds(bounds).intersection(self.bbox) {
+                cells.push(clipped);
+            }
+        }
+        Some(cells)
+    }
 }
