@@ -85,7 +85,11 @@ impl Socket {
     }
 
     fn pong(&mut self, payload: &[u8]) {
-        let mut frame = vec![0x80 | ws::PONG, 0x80 | u8::try_from(payload.len()).unwrap()];
+        self.send(ws::PONG, payload);
+    }
+
+    fn send(&mut self, opcode: u8, payload: &[u8]) {
+        let mut frame = vec![0x80 | opcode, 0x80 | u8::try_from(payload.len()).unwrap()];
         frame.extend(MASK);
         frame.extend(payload.iter().zip(MASK.iter().cycle()).map(|(a, b)| a ^ b));
         self.0.write_all(&frame).unwrap();
@@ -1726,6 +1730,45 @@ fn the_page_and_its_header_have_the_same_version() {
             "{raw}"
         );
         assert!(raw.contains(&format!("Paragraph {count}.")), "{raw}");
+    }
+}
+
+#[test]
+fn a_client_gets_only_the_positions_of_a_different_client() {
+    let handle = preview();
+    let addr = handle.local_addr();
+    let mut sender = Socket::open(addr, "/ws?patch");
+    let mut receiver = Socket::open(addr, "/ws?patch");
+    for socket in [&mut sender, &mut receiver] {
+        assert_eq!(socket.any_message()["type"], "connected");
+    }
+    for ignored in [
+        "{\"type\":\"scroll\" NOT VALID JSON \0",
+        r#"{"type":"scroll""#,
+        r#"{"type":"scroll"}"#,
+        r#"{"type":"scroll","line":0}"#,
+        r#"{"type":"scroll","line":"3"}"#,
+        r#"{"type":"scroll","line":3,"endLine":2}"#,
+        r#"{"type":"scroll","line":3,"file":7}"#,
+        r#"{"type":"scroll","line":3} {}"#,
+        r#"{"type":"scroll","line":3,"type":"reload","version":99}"#,
+        r#"{"type":"cursor","line":-1}"#,
+        r#"{"type":"cursor","line":3,"jump":"yes"}"#,
+        r#"{"type":"reload","version":99}"#,
+        r#"[{"type":"scroll","line":3}]"#,
+        "3",
+    ] {
+        sender.send(ws::TEXT, ignored.as_bytes());
+        let position = json!({"type": "scroll", "line": 5});
+        sender.send(ws::TEXT, position.to_string().as_bytes());
+        assert_eq!(receiver.any_message(), position, "after {ignored}");
+    }
+    for position in [
+        json!({"type": "scroll", "line": 3, "endLine": 4, "file": "doc.md"}),
+        json!({"type": "cursor", "line": 3, "source": "preview", "jump": true}),
+    ] {
+        sender.send(ws::TEXT, position.to_string().as_bytes());
+        assert_eq!(receiver.any_message(), position);
     }
 }
 
