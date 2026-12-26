@@ -20,56 +20,48 @@ struct SectionGrid<'a> {
     rows: Vec<Vec<GridSlot<'a>>>,
 }
 
+/// Puts each cell in the next free slot of its row.
+///
+/// A span stops at the last free column and at the last row, so the size of the grid does not
+/// come from the spans. A cell with no free slot is dropped.
 fn layout_section<'a>(
     rows: &'a [Row],
-    min_cols: usize,
+    columns: usize,
     remaining_cells: &mut usize,
-) -> Result<(Vec<Vec<GridSlot<'a>>>, usize)> {
-    let mut grid: Vec<Vec<Option<GridSlot<'a>>>> =
-        (0..rows.len()).map(|_| vec![None; min_cols]).collect();
-    let mut max_cols = min_cols;
+) -> Result<Vec<Vec<GridSlot<'a>>>> {
+    for row in rows {
+        charge_cells(columns.saturating_sub(row.cells.len()), remaining_cells)?;
+    }
+    let mut grid = vec![vec![GridSlot::Padding; columns]; rows.len()];
     for (r, row) in rows.iter().enumerate() {
-        charge_cells(min_cols.saturating_sub(row.cells.len()), remaining_cells)?;
-        let mut c = 0usize;
+        let Some((slots, below)) = grid[r..].split_first_mut() else {
+            break;
+        };
+        let mut start = 0;
         for cell in &row.cells {
-            while c < grid[r].len() && grid[r][c].is_some() {
-                c += 1;
+            let taken = slots[start..]
+                .iter()
+                .take_while(|slot| !matches!(slot, GridSlot::Padding));
+            start += taken.count();
+            let col_span = slots[start..]
+                .iter()
+                .take(cell.col_span.max(1) as usize)
+                .take_while(|slot| matches!(slot, GridSlot::Padding))
+                .count();
+            if col_span == 0 {
+                break;
             }
-            let cs = cell.col_span.max(1) as usize;
-            let rs = (cell.row_span.max(1) as usize).min(rows.len() - r);
-            let needed = c.saturating_add(cs);
-            if needed > max_cols {
-                charge_cells(needed.saturating_sub(max_cols), remaining_cells)?;
-                max_cols = needed;
+            let end = start + col_span;
+            slots[start..end].fill(GridSlot::HSpan);
+            slots[start] = GridSlot::Cell { cell, col_span };
+            for row in below.iter_mut().take(cell.row_span.max(1) as usize - 1) {
+                row[start..end].fill(GridSlot::HSpan);
+                row[start] = GridSlot::VSpan;
             }
-            for target in &mut grid[r..r + rs] {
-                if target.len() < max_cols {
-                    target.resize(max_cols, None);
-                }
-            }
-            grid[r][c] = Some(GridSlot::Cell { cell, col_span: cs });
-            for slot in &mut grid[r][c + 1..c + cs] {
-                *slot = Some(GridSlot::HSpan);
-            }
-            for target in &mut grid[r + 1..r + rs] {
-                target[c] = Some(GridSlot::VSpan);
-                for slot in &mut target[c + 1..c + cs] {
-                    *slot = Some(GridSlot::HSpan);
-                }
-            }
-            c += cs;
+            start = end;
         }
     }
-    let finalized = grid
-        .into_iter()
-        .map(|mut row| {
-            row.resize(max_cols, None);
-            row.into_iter()
-                .map(|slot| slot.unwrap_or(GridSlot::Padding))
-                .collect()
-        })
-        .collect();
-    Ok((finalized, max_cols))
+    Ok(grid)
 }
 
 fn format_row(
@@ -128,52 +120,39 @@ impl Renderer<'_> {
             .collect::<Vec<_>>();
         let fixed = widths.iter().any(|width| *width > 0.0);
 
-        let head_non_empty = table
-            .head
-            .rows
+        let body_parts = table
+            .bodies
             .iter()
-            .any(|row| row.cells.iter().any(|cell| !cell.content.is_empty()));
-        let mut sections: Vec<SectionGrid<'_>> = Vec::new();
-        let mut ncols = table.col_specs.len();
-        if head_non_empty {
-            let (rows, cols) = layout_section(&table.head.rows, ncols, &mut self.cells)?;
-            ncols = ncols.max(cols);
+            .flat_map(|body| [&body.head, &body.body])
+            .chain([&table.foot.rows]);
+        let mut columns = table.col_specs.len();
+        if self.ctx.compat_mode().is_native() {
+            // Native mode adds columns for the cells that Pandoc drops.
+            let rows = body_parts.clone().flatten().chain(&table.head.rows);
+            columns = rows.fold(columns, |columns, row| columns.max(row.cells.len()));
+            widths.resize(columns, 0.0);
+        }
+        let mut sections = Vec::new();
+        let head = layout_section(&table.head.rows, columns, &mut self.cells)?;
+        let head_has_text = head
+            .iter()
+            .flatten()
+            .any(|slot| matches!(slot, GridSlot::Cell { cell, .. } if !cell.content.is_empty()));
+        if head_has_text {
             sections.push(SectionGrid {
                 is_head: true,
-                rows,
+                rows: head,
             });
         }
-        for body in &table.bodies {
-            for part in [&body.head, &body.body] {
-                if !part.is_empty() {
-                    let (rows, cols) = layout_section(part, ncols, &mut self.cells)?;
-                    ncols = ncols.max(cols);
-                    sections.push(SectionGrid {
-                        is_head: false,
-                        rows,
-                    });
-                }
-            }
-        }
-        if !table.foot.rows.is_empty() {
-            let (rows, cols) = layout_section(&table.foot.rows, ncols, &mut self.cells)?;
-            ncols = ncols.max(cols);
+        for part in body_parts {
             sections.push(SectionGrid {
                 is_head: false,
-                rows,
+                rows: layout_section(part, columns, &mut self.cells)?,
             });
-        }
-        widths.resize(ncols, 0.0);
-        for section in &mut sections {
-            for row in &mut section.rows {
-                if row.len() < ncols {
-                    row.resize(ncols, GridSlot::Padding);
-                }
-            }
         }
 
         let mut format_lines = Vec::new();
-        if ncols > 0 {
+        if columns > 0 {
             for section in &sections {
                 for row in &section.rows {
                     format_lines.push(format_row(row, section.is_head, table, &widths, fixed, ms));
@@ -185,7 +164,7 @@ impl Renderer<'_> {
                 format_lines.pop();
             }
         }
-        let columns = if format_lines.is_empty() {
+        let formats = if format_lines.is_empty() {
             let mut line = String::new();
             for (c, col) in table.col_specs.iter().enumerate() {
                 if !line.is_empty() {
@@ -226,20 +205,21 @@ impl Renderer<'_> {
                 ".TS\ntab(@);"
             },
         );
-        self.line(start, &columns);
+        self.line(start, &formats);
 
-        if ncols > 0 {
+        if columns > 0 {
             for section in &sections {
                 let limits = ms && fixed && !section.is_head;
-                if section.is_head && self.ctx.compat_mode().is_compat() {
+                let outer_font = self.heading_font;
+                if section.is_head {
                     self.heading_font = Font::BOLD;
                 }
                 for row in &section.rows {
                     self.cr();
                     self.emit_row(row, &widths, limits)?;
                 }
+                self.heading_font = outer_font;
                 if section.is_head {
-                    self.heading_font = Font::ROMAN;
                     self.line(start, "_");
                 }
             }
