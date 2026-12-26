@@ -24,10 +24,21 @@ pub(crate) fn is_sequence_part(c: char) -> bool {
     matches!(c, '\u{1F1E6}'..='\u{1F1FF}' | '\u{20E3}')
 }
 
+/// One glyph emitted by [`sequence_glyphs`], with optional `GPOS` mark
+/// attachment offsets relative to the current pen.
+pub(crate) struct SequenceGlyph {
+    pub(crate) index: usize,
+    pub(crate) glyph: GlyphId,
+    pub(crate) x_offset: i16,
+    pub(crate) y_offset: i16,
+    pub(crate) zero_advance: bool,
+}
+
 /// Returns the glyphs that the font has for the full emoji sequence `chars`,
-/// from `GSUB` or else from `morx`. Each glyph has the index of its first
-/// character. The result is `None` when the font has no such glyphs.
-pub(crate) fn sequence_glyphs(face: &Face<'_>, chars: &[char]) -> Option<Vec<(usize, GlyphId)>> {
+/// from `GSUB` or else from `morx`, with `GPOS` `mark` attachment applied when
+/// the sequence expands to more than one glyph. Each glyph has the index of
+/// its first character. The result is `None` when the font has no such glyphs.
+pub(crate) fn sequence_glyphs(face: &Face<'_>, chars: &[char]) -> Option<Vec<SequenceGlyph>> {
     if chars.len() > MAX_SEQUENCE {
         return None;
     }
@@ -67,13 +78,46 @@ pub(crate) fn sequence_glyphs(face: &Face<'_>, chars: &[char]) -> Option<Vec<(us
         let glyphs = read(selectors)?;
         let known = |&(_, glyph): &(usize, u16)| glyph != 0 && glyph < face.num_glyphs();
         let joined = !glyphs.is_empty() && glyphs.len() <= plain.len() && glyphs != plain;
-        (joined && glyphs.iter().all(known)).then(|| {
-            let glyphs = glyphs.into_iter();
-            glyphs
-                .map(|(index, glyph)| (index, GlyphId(glyph)))
-                .collect()
-        })
+        (joined && glyphs.iter().all(known)).then(|| position_sequence(face, glyphs))
     })
+}
+
+fn position_sequence(face: &Face<'_>, glyphs: Vec<(usize, u16)>) -> Vec<SequenceGlyph> {
+    let gpos = face.opt_table(face.idx.gpos);
+    let lookups = if glyphs.len() > 1 && !gpos.is_empty() {
+        otl::feature_lookups(gpos, *b"mark")
+    } else {
+        Vec::new()
+    };
+    let mut out = Vec::with_capacity(glyphs.len());
+    let mut base: Option<(u16, i32)> = None;
+    for (index, raw) in glyphs {
+        let glyph = GlyphId(raw);
+        if !lookups.is_empty()
+            && let Some((base_glyph, adv_since_base)) = base
+            && let Some((dx, dy)) = otl::mark_to_base(gpos, &lookups, base_glyph, raw)
+        {
+            let x_offset = (i32::from(dx) - adv_since_base)
+                .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+            out.push(SequenceGlyph {
+                index,
+                glyph,
+                x_offset,
+                y_offset: dy,
+                zero_advance: true,
+            });
+            continue;
+        }
+        base = Some((raw, i32::from(face.advance(glyph))));
+        out.push(SequenceGlyph {
+            index,
+            glyph,
+            x_offset: 0,
+            y_offset: 0,
+            zero_advance: false,
+        });
+    }
+    out
 }
 
 fn ligate(gsub: &[u8], glyphs: &mut Vec<(usize, u16)>) {

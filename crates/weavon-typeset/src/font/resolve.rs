@@ -303,6 +303,10 @@ impl Fonts {
             let raw_adv = f64::from(glyph.advance) / upem;
             let raw_kern = f64::from(glyph.kern) / upem;
             entry.raw_kern = raw_kern;
+            entry.offset = [
+                f64::from(glyph.x_offset) / upem,
+                f64::from(glyph.y_offset) / upem,
+            ];
             if scale == 1.0 {
                 entry.advance = raw_adv;
                 entry.kern = raw_kern;

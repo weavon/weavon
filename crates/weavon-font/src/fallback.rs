@@ -184,13 +184,18 @@ pub(crate) fn resolve_cluster_in_faces<'a>(
     } else {
         &heap_buf
     };
+    let wants_picture = prefers_picture(cluster);
+    let mut fallback = None;
     for (idx, face_data) in faces.enumerate() {
         let face = face_data.face();
         if needed.iter().all(|&c| face.glyph(c).is_some()) {
-            return Some(idx);
+            if face.has_pictures() == wants_picture {
+                return Some(idx);
+            }
+            fallback.get_or_insert(idx);
         }
     }
-    None
+    fallback
 }
 
 impl ScriptId {

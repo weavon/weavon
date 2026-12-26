@@ -9,7 +9,8 @@ use crate::emoji::{is_sequence_part, sequence_glyphs};
 use crate::face::{Face, GlyphId};
 use crate::facedata::FaceData;
 use crate::fallback::{
-    grapheme_clusters, is_ignorable_char, is_preserved_variation_or_tag, resolve_cluster_in_faces,
+    grapheme_clusters, is_ignorable_char, is_preserved_variation_or_tag, prefers_picture,
+    resolve_cluster_in_faces,
 };
 use crate::grapheme::is_extended_pictographic;
 use crate::nfc::nfc_clusters;
@@ -40,14 +41,25 @@ impl FontStack {
     /// sequence, for example a digit of a keycap. The function ignores a glyph
     /// without an image, unless `c` is a space.
     pub fn resolve_char(&self, c: char) -> Option<(usize, GlyphId)> {
-        self.faces.iter().enumerate().find_map(|(i, f)| {
+        let wants_picture = prefers_picture(c.encode_utf8(&mut [0; 4]));
+        let mut fallback = None;
+        for (i, f) in self.faces.iter().enumerate() {
             let face = f.face();
-            let glyph = face.glyph(c)?;
+            let Some(glyph) = face.glyph(c) else {
+                continue;
+            };
             let visible = !face.is_bitmap_only()
                 || c.is_whitespace()
                 || face.glyph_bitmap(glyph, 0).is_some();
-            visible.then_some((i, glyph))
-        })
+            if !visible {
+                continue;
+            }
+            if face.has_pictures() == wants_picture {
+                return Some((i, glyph));
+            }
+            fallback.get_or_insert((i, glyph));
+        }
+        fallback
     }
 
     /// Returns the index of the first font that covers every visible
@@ -71,6 +83,10 @@ pub struct ShapedGlyph {
     /// The kerning in font units between this glyph and the next glyph in
     /// visual order (negative moves the next glyph closer).
     pub kern: i16,
+    /// Horizontal offset from the current pen position, in font units.
+    pub x_offset: i16,
+    /// Vertical offset from the baseline, in font units.
+    pub y_offset: i16,
     /// `true` when an RTL paired bracket or symbol was mirrored to its
     /// `Bidi_Mirroring_Glyph` while [`ShapedGlyph::cluster`] keeps the
     /// logical character.
@@ -327,6 +343,9 @@ struct Item {
     ch: char,
     form: Option<Form>,
     ligature_group: usize,
+    x_offset: i16,
+    y_offset: i16,
+    zero_advance: bool,
     mirrored: bool,
 }
 
@@ -455,13 +474,7 @@ pub fn shape(run: &str, stack: &FontStack, dir: Direction) -> ShapedRun {
     let items = merge_arabic_ligatures(items, &faces, &arabic);
     let mut glyphs = position_glyphs(&items, &faces);
     if dir == Direction::Rtl {
-        glyphs.reverse();
-        // The kerning of a logical pair now sits on its right glyph; move it
-        // to the left glyph of the visual pair.
-        let kerns: Vec<i16> = glyphs.iter().map(|g| g.kern).collect();
-        for (j, g) in glyphs.iter_mut().enumerate() {
-            g.kern = kerns.get(j + 1).copied().unwrap_or(0);
-        }
+        reverse_rtl(&items, &mut glyphs);
     }
     ShapedRun {
         direction: dir,
@@ -510,9 +523,8 @@ fn itemize(
         // base letter plus combining mark or an emoji sequence), pick the first
         // face in `stack` that covers every visible code point in the cluster.
         let visible_count = group.iter().filter(|(_, c)| !ignorable(*c)).count();
-        // U+FE0F asks for the picture of a character, so a font with pictures
-        // comes first.
-        let wants_picture = group.iter().any(|(_, c)| *c == '\u{FE0F}');
+        let cluster_text = run.get(cluster_range.clone()).unwrap_or_default();
+        let wants_picture = prefers_picture(cluster_text);
         let is_emoji = group.len() > 1
             && (cluster_has_pictograph || group.iter().any(|(_, c)| is_sequence_part(*c)));
         let atomic_face = if visible_count > 1 || is_emoji {
@@ -520,9 +532,11 @@ fn itemize(
                 let mut visible = group.iter().filter(|(_, c)| !ignorable(*c));
                 visible.all(|(_, c)| face.glyph(*c).is_some())
             };
-            let pictures = |face: &Face<'_>| wants_picture && covers(face) && face.has_pictures();
-            let picture = faces.iter().position(pictures);
-            picture.or_else(|| faces.iter().position(covers))
+            let preferred = |face: &Face<'_>| covers(face) && face.has_pictures() == wants_picture;
+            faces
+                .iter()
+                .position(preferred)
+                .or_else(|| faces.iter().position(covers))
         } else {
             None
         };
@@ -535,16 +549,19 @@ fn itemize(
             if let Some(glyphs) = sequence_glyphs(data, &sequence) {
                 char_to_item.push(Some(items.len()));
                 char_to_item.resize(char_cursor, None);
-                for (k, &(index, glyph)) in glyphs.iter().enumerate() {
-                    let next = glyphs.get(k + 1).and_then(|&(next, _)| group.get(next));
+                for (k, seq) in glyphs.iter().enumerate() {
+                    let next = glyphs.get(k + 1).and_then(|next| group.get(next.index));
                     let end = next.map_or(cluster_range.end, |(span, _)| span.start);
                     items.push(Item {
                         face,
-                        glyph,
-                        cluster: group.at(index).0.start..end,
-                        ch: group.at(index).1,
+                        glyph: seq.glyph,
+                        cluster: group.at(seq.index).0.start..end,
+                        ch: group.at(seq.index).1,
                         ligature_group,
                         form: None,
+                        x_offset: seq.x_offset,
+                        y_offset: seq.y_offset,
+                        zero_advance: seq.zero_advance,
                         mirrored: false,
                     });
                 }
@@ -617,6 +634,9 @@ fn itemize(
                 ch: c,
                 ligature_group,
                 form: None,
+                x_offset: 0,
+                y_offset: 0,
+                zero_advance: false,
                 mirrored,
             });
             last_item_in_cluster = Some(idx);
@@ -751,21 +771,79 @@ fn position_glyphs(items: &[Item], faces: &[Face<'_>]) -> Vec<ShapedGlyph> {
         let Some(face) = faces.get(item.face) else {
             continue;
         };
-        let kern = match items.get(k + 1) {
-            Some(next) if next.face == item.face => {
-                let lookups = kern_lookups.get(item.face).map_or(&[][..], Vec::as_slice);
-                kern_with(face, lookups, item.glyph, next.glyph)
+        let advance = face.advance(item.glyph);
+        let kern = if item.zero_advance {
+            (-i32::from(advance)).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
+        } else {
+            match items.get(k + 1) {
+                Some(next) if next.face == item.face && !next.zero_advance => {
+                    let lookups = kern_lookups.get(item.face).map_or(&[][..], Vec::as_slice);
+                    kern_with(face, lookups, item.glyph, next.glyph)
+                }
+                _ => 0,
             }
-            _ => 0,
         };
         glyphs.push(ShapedGlyph {
             face: item.face,
             glyph: item.glyph,
             cluster: item.cluster.clone(),
-            advance: face.advance(item.glyph),
+            advance,
             kern,
+            x_offset: item.x_offset,
+            y_offset: item.y_offset,
             mirrored: item.mirrored,
         });
     }
     glyphs
+}
+
+fn reverse_rtl(items: &[Item], glyphs: &mut Vec<ShapedGlyph>) {
+    if !items.iter().any(|item| item.zero_advance) || items.len() != glyphs.len() {
+        glyphs.reverse();
+        // The kerning of a logical pair now sits on its right glyph; move it
+        // to the left glyph of the visual pair.
+        let kerns: Vec<i16> = glyphs.iter().map(|g| g.kern).collect();
+        for (j, g) in glyphs.iter_mut().enumerate() {
+            g.kern = kerns.get(j + 1).copied().unwrap_or(0);
+        }
+        return;
+    }
+    let mut groups: Vec<Range<usize>> = Vec::new();
+    let mut start = 0;
+    for (idx, item) in items.iter().enumerate().skip(1) {
+        if !item.zero_advance {
+            groups.push(start..idx);
+            start = idx;
+        }
+    }
+    if start < glyphs.len() {
+        groups.push(start..glyphs.len());
+    }
+    let pair_kerns: Vec<i16> = groups
+        .iter()
+        .map(|range| {
+            if range.len() == 1 {
+                glyphs[range.start].kern
+            } else {
+                0
+            }
+        })
+        .collect();
+    let mut visual = Vec::with_capacity(glyphs.len());
+    for rev_idx in (0..groups.len()).rev() {
+        let range = groups[rev_idx].clone();
+        let next_kern = rev_idx
+            .checked_sub(1)
+            .and_then(|prev| pair_kerns.get(prev).copied())
+            .unwrap_or(0);
+        let single = range.len() == 1;
+        for idx in range {
+            let mut glyph = glyphs[idx].clone();
+            if single {
+                glyph.kern = next_kern;
+            }
+            visual.push(glyph);
+        }
+    }
+    *glyphs = visual;
 }
