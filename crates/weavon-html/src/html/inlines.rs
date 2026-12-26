@@ -640,7 +640,10 @@ impl Html<'_> {
                 self.close("eq");
             }
             HtmlMathMethod::WebTex(url) => {
-                let tex = tex.trim();
+                // Pandoc keeps the characters that end a line in Unicode.
+                let tex = tex.trim_matches(|c: char| {
+                    c.is_whitespace() && !matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}')
+                });
                 let style = match kind {
                     MathType::InlineMath => "\\textstyle",
                     MathType::DisplayMath => "\\displaystyle",
