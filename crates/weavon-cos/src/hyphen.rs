@@ -50,3 +50,35 @@ pub fn should_dehyphenate_line_break(stem: &str, after: &str) -> bool {
         && after.chars().next().is_some_and(char::is_lowercase)
         && !should_preserve_compound_hyphen(stem, after)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numeric_prefix_compounds_preserve_line_end_hyphens() {
+        for (stem, after, preserve) in [
+            ("10-year", "old", true),
+            ("5-a", "side", true),
+            ("(10-year", "old", true),
+            ("10\u{2010}year", "old", true),
+            ("5\u{2010}a", "side", true),
+            ("mother\u{2010}in", "law", true),
+            ("-doc", "ument", false),
+            ("-foo", "bar", false),
+            ("doc", "ument", false),
+            ("well", "known", true),
+        ] {
+            assert_eq!(
+                should_preserve_compound_hyphen(stem, after),
+                preserve,
+                "stem={stem:?} after={after:?}"
+            );
+            assert_eq!(
+                should_dehyphenate_line_break(stem, after),
+                !preserve,
+                "dehyphenate stem={stem:?} after={after:?}"
+            );
+        }
+    }
+}

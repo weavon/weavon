@@ -414,4 +414,21 @@ mod tests {
             assert_eq!(plain(&inlines), expected, "{first_text} + {second_text}");
         }
     }
+
+    #[test]
+    fn preserves_numeric_prefix_compound_hyphens_across_line_breaks() {
+        for (first_text, second_text, expected) in [
+            ("10-year-", "old", "10-year-old"),
+            ("5-a-", "side", "5-a-side"),
+            ("(10-year-", "old)", "(10-year-old)"),
+            ("10\u{2010}year\u{2010}", "old", "10\u{2010}year\u{2010}old"),
+            ("-doc-", "ument", "-document"),
+            ("doc-", "ument", "document"),
+        ] {
+            let first = run(first_text, 0.0, 100.0, 60.0, false);
+            let second = run(second_text, 0.0, 86.0, 40.0, false);
+            let inlines = assemble(&[&first, &second], Ignore::default());
+            assert_eq!(plain(&inlines), expected, "{first_text} + {second_text}");
+        }
+    }
 }
