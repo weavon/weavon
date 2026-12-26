@@ -7,7 +7,7 @@ that you can inspect. It is an engineering record, not legal advice.
 ## How is Weavon developed?
 
 Weavon is an independent Rust implementation of the behaviour of
-<!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. Contributors write code from the Pandoc manual, documented
+<!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. Contributors write code from the Pandoc manual, documented
 interfaces, public format specifications, and the output of the Pandoc
 binary. The Pandoc binary is a black-box test oracle. The tests compare its
 output with the output of Weavon.
@@ -31,7 +31,7 @@ output with the output of Weavon.
   - Ignored parity tests in 20 test files of 19 crates run fixtures of
     `test/` and `data/default.csl` against Weavon and the oracle. The weekly
     workflow `.github/workflows/ignored-tests.yml` runs them with the `test`
-    and `data` folders of the `jgm/pandoc` tag `3.14`.
+    and `data` folders of the `jgm/pandoc` tag `3.15`.
   - `crates/weavon-html/tools/classes.py` and
     `tools/measure/suites/defaults.py` read `MANUAL.txt`, the Pandoc manual.
 

@@ -131,18 +131,14 @@ The tool has three kinds of test:
 ## Results
 
 The numbers come from [`spec/pandoc-testsuite.json`](../spec/pandoc-testsuite.json),
-with the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> oracle (arm64) and the source tree in `$WEAVON_PANDOC_SRC`.
-The oracle fails 14 tests of that tree, so in these tests the tree differs
-from the test suite of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
-[`exclusions.json`](../tools/pandoc-testsuite/exclusions.json) lists them by
-identifier. With `--oracle`, these tests compare with the output of the
-oracle (see [Tests that compare with the oracle](#tests-that-compare-with-the-oracle)).
+with the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> oracle (arm64) and the source tree in `$WEAVON_PANDOC_SRC`.
+The oracle passes each test of that tree that runs as a command.
 
-The Pandoc test tree has <!-- fact:pandoc_testsuite_units -->4,170<!-- /fact --> tests. <!-- fact:pandoc_testsuite_not_applicable -->1,939<!-- /fact --> of them are Haskell unit
+The Pandoc test tree has <!-- fact:pandoc_testsuite_units -->4,417<!-- /fact --> tests. <!-- fact:pandoc_testsuite_not_applicable -->1,998<!-- /fact --> of them are Haskell unit
 tests inside Pandoc. They are not applicable to a black-box run, and the
 numbers in this section do not count them. The tool counts them from the
 Haskell test modules, so this number is an estimate (see the second table
-below). The other <!-- fact:pandoc_testsuite_total -->2,231<!-- /fact --> tests run as commands.
+below). The other <!-- fact:pandoc_testsuite_total -->2,419<!-- /fact --> tests run as commands.
 
 Most of these Haskell tests give their input or their expected result as
 Haskell values, or call functions of the Pandoc library. The 139 archive
@@ -156,14 +152,16 @@ with the oracle instead.
 
 | Program | Run | Pass | Fail | Not applicable to a black-box run |
 | --- | ---: | ---: | ---: | ---: |
-| Oracle | 2,231 | 2,217 | 14 | 1,939 |
-| Weavon | 2,231 | 2,228 | 3 | 1,939 |
+| Oracle | 2,419 | 2,419 | 0 | 1,998 |
+| Weavon | 2,419 | 2,382 | 37 | 1,998 |
 
 These tests fail in Weavon:
 
 | Test | Cause |
 | --- | --- |
 | `command/4321d7b6b73130a9`, `command/19156be4be225979`, `command/4dbf9efcffd49b53` | Pandoc's completion scripts are GPL text that Weavon does not copy. |
+| `command/0e9af7ed364628e9`, `command/2f5ce99aaa9288ba`, `command/340feb4ee98e6bb3`, `command/391e5c64caba010c`, `command/3ff9e5bf94f8668d`, `command/442c2712b1f28ba7`, `command/602cbea184131374`, `command/695e357b7cb84555`, `command/69e0a706f752bfb4`, `command/73833f3ff0004ef0`, `command/79f1c9e2cd5c816c`, `command/829ad88c49517279`, `command/85bf02a1d467379d`, `command/8794e9938408ef8c`, `command/8d502d53cc13d329`, `command/926a07e7c9ec38f2`, `command/96d0a4e54ea03408`, `command/a093427f4d00741b`, `command/a5d874820768f117`, `command/b6f345a824f622c8`, `command/bd0e067f7b65c519`, `command/c4cb569ecee31aca`, `command/c720013fdc0663ee`, `command/cd39b301b64cd142`, `command/ce27367273a42dde`, `command/dc17e83367e8c3f9`, `command/e92653711666ed8f`, `command/f3305dc6215e45c5`, `command/f4cee681e62e6030`, `command/f75b7d9488266155`, `command/fa8440097da5bf55`, `command/fe73255b28d29839`, `command/ffb08c5f4a0e239f` | The LaTeX reader gives a different document. See `I-LTXR-81` in [ISSUES.md](ISSUES.md). |
+| `command/de527452b88afc1f` | The Markdown reader gives a different document for raw TeX. See `I-LTXR-81`. |
 
 `spec/pandoc-testsuite.json` records the totals and the identifiers of the
 passing, failing and excluded tests. `spec/pandoc-testsuite-baseline.json`
@@ -171,29 +169,33 @@ holds the passing identifiers that a run must keep.
 
 ### Supported tests and unsupported groups
 
+The group `hs/Data` is new in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. Its tests are not studied, so it is
+not known if a black-box run can do a part of them.
+
 | Group | Tests | Run | Pass | Excluded |
 |---|---:|---:|---:|---:|
-| `command` | 1884 | 1884 | 1881 | 0 |
+| `command` | 2048 | 2048 | 2011 | 0 |
 | `old` | 174 | 174 | 174 | 0 |
-| `readers/docx` | 105 | 105 | 105 | 0 |
+| `readers/docx` | 108 | 108 | 108 | 0 |
 | `readers/fb2` | 6 | 6 | 6 | 0 |
-| `readers/odt` | 44 | 44 | 44 | 0 |
-| `readers/pptx` | 1 | 1 | 1 | 0 |
-| `readers/rtf` | 16 | 16 | 16 | 0 |
-| `readers/xlsx` | 1 | 1 | 1 | 0 |
+| `readers/odt` | 45 | 45 | 45 | 0 |
+| `readers/pptx` | 12 | 12 | 12 | 0 |
+| `readers/rtf` | 17 | 17 | 17 | 0 |
+| `readers/xlsx` | 9 | 9 | 9 | 0 |
 
 | Group | Tests | Reason |
 |---|---:|---|
+| `hs/Data` | 18 | not studied |
 | `hs/ImageSize` | 62 | the tests call internal Haskell functions |
-| `hs/MediaBag` | 4 | the tests call internal Haskell functions |
+| `hs/MediaBag` | 5 | the tests call internal Haskell functions |
 | `hs/Readers/Creole` | 51 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |
 | `hs/Readers/DokuWiki` | 75 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |
 | `hs/Readers/EPUB` | 6 | the tests inspect the media bag of the reader, which the command line does not show |
 | `hs/Readers/HTML` | 30 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |
 | `hs/Readers/JATS` | 14 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |
 | `hs/Readers/Jira` | 37 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |
-| `hs/Readers/LaTeX` | 90 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |
-| `hs/Readers/Man` | 30 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |
+| `hs/Readers/LaTeX` | 91 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |
+| `hs/Readers/Man` | 66 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |
 | `hs/Readers/Markdown` | 112 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |
 | `hs/Readers/Mdoc` | 103 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |
 | `hs/Readers/Muse` | 240 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |
@@ -215,7 +217,7 @@ holds the passing identifiers that a run must keep.
 | `hs/Shared` | 15 | the tests call internal Haskell functions |
 | `hs/Writers/AnnotatedTable` | 7 | QuickCheck properties of an internal Haskell module |
 | `hs/Writers/AsciiDoc` | 12 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |
-| `hs/Writers/BBCode` | 75 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |
+| `hs/Writers/BBCode` | 76 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |
 | `hs/Writers/ConTeXt` | 8 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |
 | `hs/Writers/DocBook` | 26 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |
 | `hs/Writers/Docx` | 48 | the tests compare the XML parts of the output archive with a Haskell normalization |
@@ -232,7 +234,7 @@ holds the passing identifiers that a run must keep.
 | `hs/Writers/ODT` | 1 | the test calls the FODT writer in Haskell and checks the image references in the XML output |
 | `hs/Writers/Org` | 8 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |
 | `hs/Writers/Plain` | 1 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |
-| `hs/Writers/Powerpoint` | 90 | the tests compare the XML parts of the output archive with a Haskell normalization |
+| `hs/Writers/Powerpoint` | 92 | the tests compare the XML parts of the output archive with a Haskell normalization |
 | `hs/Writers/RST` | 21 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |
 | `hs/Writers/TEI` | 5 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |
 | `hs/Writers/Txt2Tags` | 34 | the tests give Haskell values (Pandoc builders) that only Haskell can evaluate |
@@ -249,18 +251,15 @@ tests of `Tests/Readers/Docx.hs`, which the tool runs in part.
 
 ### Tests that compare with the oracle
 
-`tools/pandoc-testsuite/exclusions.json` lists the tests where the test tree
+`tools/pandoc-testsuite/exclusions.json` can list tests where the test tree
 differs from the oracle, each with a reason. The list has
-<!-- fact:pandoc_testsuite_excluded -->14<!-- /fact --> tests. The oracle,
-<!-- fact:pandoc_testsuite_oracle -->Pandoc 3.14<!-- /fact -->, fails each of them.
-With `--oracle`, the tool runs each of these tests against the output of the
+<!-- fact:pandoc_testsuite_excluded -->0<!-- /fact --> tests, because the oracle,
+<!-- fact:pandoc_testsuite_oracle -->Pandoc 3.15<!-- /fact -->, passes each test of the tree.
+With `--oracle`, the tool runs a test of the list against the output of the
 oracle for the same command, not against the expected text of the tree. A
 command test compares the text, a golden test compares the standard output,
 and a reader test compares the JSON of both programs for the same input.
-Without `--oracle`, the run counts these tests as skipped.
-Weavon gives the output of the oracle in each test except
-the PPTX reader test `readers/pptx/b1ab7aa030ba8cf2`, where the words of a
-SmartArt list differ.
+Without `--oracle`, the run counts such a test as skipped.
 
 ## Limits
 

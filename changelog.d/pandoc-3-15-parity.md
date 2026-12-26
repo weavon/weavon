@@ -19,7 +19,19 @@
 - The man and mdoc readers accept more input, for example a table with no `.TE`, `.ig` blocks and a `SYNOPSIS` section at the end of the file. Man and ms output changed for lists, table cells, table spans, header rows and notes.
 - HTML, Markdown and LaTeX output keep a comment at the end of inline math and write math environments on their own lines.
 - MediaWiki templates at the start of a table row, `include` directives of reStructuredText in nested folders, and implicit closing tags in `markdown_strict` give the document tree of Pandoc.
-- A DocBook, JATS or FictionBook file with an end tag that does not match gives the position and the names of the two tags.
+- A DocBook, JATS or FictionBook file with an end tag that does not match gives the position and the names of the two tags. An entity without a declaration gives its name and position. When the file has an external DTD, the entity gives no text.
+- The metadata of reStructuredText, Org, Typst and txt2tags input has the order of Pandoc. Metadata options replace a value in its place. The DocBook reader keeps the copyright as text, and it reads the attributes of index terms.
+- The XLSX reader shows numbers and dates in their number formats and reads charts as tables. The PPTX reader takes the bullets and the numbers of a list from the slide layout and the slide master.
+- The DOCX reader finds the numbering that a list style defines and joins the paragraphs of a code block with a custom style. A paragraph whose numbering has no level continues the open list item.
+- The RTF reader takes the list of a paragraph from its style and reads numbering groups that come before a paragraph.
+- The mdoc reader keeps the words, the spaces and the punctuation of nested macros. The notebook reader removes the terminal colours of an error message.
+- MediaWiki tables keep the text around a closing tag with no start tag, and an empty table has one empty row.
+- MathML input keeps the `mathvariant` of letters and styles, and the letters of the mathematical alphabets.
+- EPUB output keeps the sections of an EPUB or HTML input. OpenDocument output encodes the names of custom styles.
+- Typst math puts the scripts of a relation above and below it. A symbol with an argument is an accent, a pair of delimiters or a function, as in Pandoc. The math spaces, the letters of the mathematical alphabets and the widths of `#h` have their TeX or Unicode forms. Parentheses can hold rows with alignment points, and an element with an empty body stays in the document.
+- Text in the header row of a man or ms table is bold. With `--ascii`, man and ms output has a groff escape for each character outside ASCII.
+- In a Markdown table caption, attributes directly after a span, a link or inline code belong to that element and not to the table.
+- LaTeX output repeats the caption of a table with the class `repeat-caption` also when the caption is below the table.
 
 ### Deprecated
 
