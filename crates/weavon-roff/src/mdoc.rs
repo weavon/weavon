@@ -28,6 +28,7 @@ pub(crate) fn read(sources: &Sources, _: &ReaderOptions, ctx: &mut Context) -> R
         spacing: true,
         seams: Vec::new(),
         after_text: false,
+        unspaced: false,
         author_split: false,
         compat: ctx.compat_mode().is_compat(),
     };
@@ -71,6 +72,8 @@ struct Parser<'a> {
     seams: Vec<usize>,
     /// Whether the last line of the open paragraph is a text line.
     after_text: bool,
+    /// Whether `Sm off` applies outside each enclosure.
+    unspaced: bool,
     author_split: bool,
     compat: bool,
 }
@@ -151,6 +154,21 @@ fn attach(out: &mut Vec<Inline>, incoming: Vec<Inline>, space: bool) {
             _ => out.push(inline),
         }
     }
+}
+
+/// Removes the spaces of `inlines` at the places `seams`.
+fn remove_seams(inlines: &mut Vec<Inline>, seams: Vec<usize>) {
+    if seams.is_empty() {
+        return;
+    }
+    let mut seams = seams.into_iter().peekable();
+    let mut joined = Vec::with_capacity(inlines.len());
+    for (index, inline) in std::mem::take(inlines).into_iter().enumerate() {
+        if seams.next_if_eq(&index).is_none() {
+            attach(&mut joined, vec![inline], false);
+        }
+    }
+    *inlines = joined;
 }
 
 fn request<'a>(line: &'a Line<'_>) -> (&'a str, &'a str) {
@@ -353,6 +371,12 @@ impl<'a> Parser<'a> {
         Ok(meta)
     }
 
+    /// Reads `Sm` with the argument `mode` outside each enclosure.
+    fn set_spacing(&mut self, mode: &str) {
+        self.spacing = self.spaces_after(mode);
+        self.unspaced = !self.spacing;
+    }
+
     /// Returns the spacing mode after `Sm` with the argument `mode`. Without an
     /// argument, the macro changes the mode.
     fn spaces_after(&self, mode: &str) -> bool {
@@ -378,15 +402,11 @@ impl<'a> Parser<'a> {
     /// same paragraph also removes the spaces between the earlier lines.
     fn flush(&mut self, out: &mut Vec<Block>, para: &mut Vec<Inline>) {
         let seams = std::mem::take(&mut self.seams);
-        if self.compat && !self.spacing && !seams.is_empty() {
-            let mut seams = seams.into_iter().peekable();
-            let mut joined = Vec::with_capacity(para.len());
-            for (index, inline) in std::mem::take(para).into_iter().enumerate() {
-                if seams.next_if_eq(&index).is_none() {
-                    attach(&mut joined, vec![inline], false);
-                }
-            }
-            *para = joined;
+        if self.compat && !self.spacing {
+            remove_seams(para, seams);
+        }
+        if para.first() == Some(&Inline::Space) {
+            para.remove(0);
         }
         flush(out, para);
     }
@@ -465,7 +485,12 @@ impl<'a> Parser<'a> {
                 "" if line.text == "." => {}
                 "" if line.text.is_empty() => self.flush(&mut out, &mut para),
                 "" if !line.text.starts_with('.') => {
-                    self.join(&mut para, printed(text), self.spacing && !glue, true);
+                    let spacing = if self.after_text {
+                        self.spacing
+                    } else {
+                        !self.unspaced
+                    };
+                    self.join(&mut para, printed(text), spacing && !glue, true);
                     glue = false;
                 }
                 _ if callable(mac) => {
@@ -481,14 +506,13 @@ impl<'a> Parser<'a> {
                             self.seams.push(para.len());
                             para.push(Inline::Space);
                         }
-                        self.spacing = self.spaces_after(text);
+                        self.set_spacing(text);
                         continue;
                     }
                     let joint = matches!(mac, "Ns" | "Ap")
                         || tokens
                             .first()
                             .is_some_and(|t| !t.quoted && delimiter(t.text));
-                    let spacing = self.spacing;
                     let mut inline = self.inlines(&tokens, level)?;
                     if mac == "Nm"
                         && self.section == "NAME"
@@ -500,6 +524,13 @@ impl<'a> Parser<'a> {
                     if mac == "St" && inline.is_empty() && para.is_empty() {
                         para.push(Inline::Str(weavon_ast::Text::default()));
                     } else {
+                        // The mode at the end of a macro line counts for the
+                        // space after another macro line.
+                        let spacing = if self.after_text {
+                            !self.unspaced
+                        } else {
+                            self.spacing
+                        };
                         let space = spacing && !joint && !glue && !split;
                         self.join(&mut para, inline, space, false);
                     }
@@ -611,8 +642,14 @@ impl<'a> Parser<'a> {
         let tokens = line.tokens.get(..end).unwrap_or_default();
         let mut out = Vec::new();
         let mut glue = false;
+        let mut seams = Vec::new();
+        let mut text_line = None;
         while let Some(token) = tokens.get(*index) {
             let name = token.text;
+            let mut seam = false;
+            if token.offset <= 1 {
+                seam = text_line.replace(token.quoted) == Some(!token.quoted);
+            }
             *index += 1;
             let line_end = line.line_ends[*index - 1].min(end);
             let mut joint = !token.quoted && delimiter(name);
@@ -700,7 +737,9 @@ impl<'a> Parser<'a> {
                 }
             };
             let split = matches!(value.first(), Some(Inline::Space | Inline::LineBreak));
+            let seam = seam.then_some(out.len());
             attach(&mut out, value, self.spacing && !joint && !glue && !split);
+            seams.extend(seam.filter(|&place| out.get(place) == Some(&Inline::Space)));
             glue = weavon_ast::is_name!(name, "Ap" | "Pf" | "(" | "[");
             // A bar that does not end the arguments of a macro has a space
             // after it, also at the end of the line.
@@ -714,6 +753,9 @@ impl<'a> Parser<'a> {
             {
                 out.push(Inline::Space);
             }
+        }
+        if self.compat && !self.spacing {
+            remove_seams(&mut out, seams);
         }
         Ok(out)
     }
@@ -985,7 +1027,7 @@ impl<'a> Parser<'a> {
                 }
                 _ => {
                     if mac == "Sm" {
-                        self.spacing = self.spaces_after(text);
+                        self.set_spacing(text);
                         // Pandoc makes an empty item from the macro.
                         if self.compat && definitions && terms.is_empty() {
                             terms.push((Vec::new(), Vec::new()));
@@ -1099,7 +1141,7 @@ impl<'a> Parser<'a> {
                 }
             } else if callable(mac) {
                 if mac == "Sm" {
-                    self.spacing = self.spaces_after(args);
+                    self.set_spacing(args);
                     after_macro = false;
                     continue;
                 }
