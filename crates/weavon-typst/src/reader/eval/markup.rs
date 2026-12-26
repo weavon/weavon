@@ -343,7 +343,8 @@ impl<'a> Evaluator<'a, '_> {
             } else {
                 MathType::InlineMath
             };
-        let tex = math::convert(source, depth, &mut |name| {
+        let compat = self.context.compat_mode().is_compat();
+        let tex = math::convert(source, depth, compat, &mut |name| {
             let Some(value) = self.lookup(name, pos)? else {
                 return Ok(None);
             };
@@ -433,6 +434,7 @@ fn typographic(text: &str, quotes: bool, follows_word: bool) -> Cow<'_, str> {
         let (made, len) = match c {
             '-' if rest.starts_with("---") => ('—', 3),
             '-' if rest.starts_with("--") => ('–', 2),
+            '-' if rest.starts_with("-?") => ('\u{ad}', 2),
             '.' if rest.starts_with("...") => ('…', 3),
             '~' => ('\u{a0}', 1),
             '\'' if quotes => (if previous { '’' } else { '‘' }, 1),

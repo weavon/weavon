@@ -11,6 +11,9 @@ pub(super) fn lookup(path: &str) -> Option<&'static str> {
     let mut parts = path.splitn(3, '.');
     let module = parts.next()?;
     let name = parts.next()?;
+    if module == "sym" && name == "chevron" {
+        return lookup(&path.replacen("chevron", "angle", 1));
+    }
     let table = table();
     let Some(modifiers) = parts.next() else {
         return table.exact(path);

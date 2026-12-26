@@ -368,15 +368,22 @@ fn block_shape(block: &Block) -> Shape {
 
 pub(super) fn inline_text(text: &str) -> Flow {
     let mut out = Flow::new();
-    push_text(&mut out, text);
+    push_words(&mut out, text, |c| matches!(c, ' ' | '\t' | '\n' | '\r'));
     out
 }
 
+/// Adds the text of the source, where each wide space is also a space.
 pub(super) fn push_text(out: &mut Flow, text: &str) {
+    push_words(out, text, |c| {
+        c.is_whitespace() && !matches!(c, '\u{85}' | '\u{a0}' | '\u{2028}' | '\u{2029}')
+    });
+}
+
+fn push_words(out: &mut Flow, text: &str, is_space: fn(char) -> bool) {
     let mut start = 0;
     let mut space = false;
     for (end, c) in text.char_indices() {
-        if c.is_whitespace() && !matches!(c, '\u{a0}' | '\u{200a}' | '\u{2000}' | '\u{2001}') {
+        if is_space(c) {
             push_str(out, weavon_core::shared::str_range(text, start, end));
             if !space {
                 out.push(Item::Inline(Inline::Space));
@@ -503,7 +510,10 @@ fn wrap_dyn(flow: Flow, wrapper: &mut dyn FnMut(Vec<Inline>) -> Inline) -> Flow 
         inline
     };
     let mut items = flow.items;
-    if let [Item::Block(Block::Header(..))] = items.as_slice()
+    if items.is_empty() {
+        out.items
+            .push(Item::Inline(wrap_run(Vec::new(), &mut out.shape)));
+    } else if let [Item::Block(Block::Header(..))] = items.as_slice()
         && let Some(Item::Block(Block::Header(b))) = items.pop()
     {
         let (level, attr, text) = *b;
@@ -517,7 +527,7 @@ fn wrap_dyn(flow: Flow, wrapper: &mut dyn FnMut(Vec<Inline>) -> Inline) -> Flow 
             let keep = run
                 .iter()
                 .any(|inline| !matches!(inline, Inline::SoftBreak | Inline::Space))
-                || (!has_boundary && run.iter().any(|inline| matches!(inline, Inline::Space)));
+                || (!has_boundary && !run.is_empty());
             if keep {
                 let inline = wrap_run(normalize(std::mem::take(run), false), &mut out.shape);
                 out.items.push(Item::Inline(inline));
@@ -744,16 +754,30 @@ impl<'a> Evaluator<'a, '_> {
     }
 
     pub(super) fn document(&mut self, named: &Scope<'a>, depth: usize, pos: usize) -> Result<()> {
+        let compat = self.context.compat_mode().is_compat();
         for (key, val) in named {
             let value = weavon_ast::match_name! { key.as_ref(),
                 "title" | "date" => {
-                    MetaValue::MetaInlines(self.inline_content(val.clone(), depth, pos)?)
+                    let content = if matches!(val, Value::Builtin(name) if name == "auto") {
+                        vec![Inline::Str("auto".into())]
+                    } else {
+                        self.inline_content(val.clone(), depth, pos)?
+                    };
+                    if content.is_empty() {
+                        continue;
+                    }
+                    MetaValue::MetaInlines(content)
                 },
                 "author" | "keywords" => {
                     let values = match val {
                         Value::Array(values) => values.as_slice(),
+                        Value::None => continue,
+                        _ if compat && key.as_ref() == "keywords" => continue,
                         _ => std::slice::from_ref(val),
                     };
+                    if values.is_empty() {
+                        continue;
+                    }
                     let mut list = Vec::new();
                     for val in values {
                         list.push(MetaValue::MetaInlines(self.inline_content(val.clone(), depth, pos)?));
@@ -791,6 +815,9 @@ impl<'a> Evaluator<'a, '_> {
             let mut flow = self.content(body, depth, pos)?;
             if matches!(flow.last(), Some(Item::Inline(Inline::SoftBreak))) {
                 flow.pop();
+                if flow.is_empty() {
+                    return Ok(flow);
+                }
             }
             return Ok(wrap(flow, |xs| style(name, xs)));
         }
