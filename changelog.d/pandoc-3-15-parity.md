@@ -32,6 +32,7 @@
 - Text in the header row of a man or ms table is bold. With `--ascii`, man and ms output has a groff escape for each character outside ASCII.
 - In a Markdown table caption, attributes directly after a span, a link or inline code belong to that element and not to the table.
 - LaTeX output repeats the caption of a table with the class `repeat-caption` also when the caption is below the table.
+- The server reads `metadata` as an object or as an array of pairs, and the first of two equal fields counts. It checks the type of each field that Pandoc checks, and the error text names the same field as Pandoc.
 
 ### Deprecated
 

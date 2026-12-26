@@ -1,8 +1,7 @@
-use std::collections::BTreeMap;
-use weavon_core::shared::IntoText as _;
+use weavon_core::shared::{IntoText as _, is_haskell_alphanum};
 
-use weavon_ast::json::{JsonKind, JsonValue};
-use weavon_ast::{MetaValue, Text};
+use weavon_ast::json::{JsonKind, JsonValue, JsonWriter};
+use weavon_ast::{Meta, SortCold as _, Text};
 use weavon_core::{
     CaptionPosition, CiteMethod, HighlightMethod, HtmlMathMethod, ObfuscationMethod, ReaderOptions,
     ReferenceLocation, TopLevelDivision, TrackChanges, WrapOption, WriterOptions,
@@ -14,7 +13,7 @@ pub(crate) struct Params<'a> {
     pub to: &'a str,
     pub template: Option<&'a str>,
     pub variables: Option<JsonValue<'a>>,
-    pub metadata: BTreeMap<Text, MetaValue>,
+    pub metadata: Meta,
     pub files: Vec<(&'a str, &'a str)>,
     pub resource_path: Option<Vec<String>>,
     pub abbreviations: Option<&'a str>,
@@ -33,7 +32,7 @@ impl<'a> Params<'a> {
             to: "html",
             template: None,
             variables: None,
-            metadata: BTreeMap::new(),
+            metadata: Meta::default(),
             files: Vec::new(),
             resource_path: None,
             abbreviations: None,
@@ -47,34 +46,26 @@ impl<'a> Params<'a> {
 
     #[inline(never)]
     pub(crate) fn parse(value: JsonValue<'a>, path: &str) -> Result<Self, String> {
-        let entries = value
-            .as_object()
-            .ok_or_else(|| expected_error(path, "parsing Params failed, ", "Object", value))?;
-        let mut values: Vec<(&'a str, JsonValue<'a>)> = Vec::new();
-        for (key, item) in entries {
-            if let Some(slot) = values.iter_mut().find(|(k, _)| *k == key) {
-                slot.1 = item;
-            } else {
-                values.push((key, item));
-            }
+        if !value.is_object() {
+            return Err(expected_error(
+                path,
+                "parsing Params failed, ",
+                "Object",
+                value,
+            ));
         }
+        let values = sorted_entries(value);
         let fields = Fields {
             values: &values,
             path,
         };
-        let text = values
-            .iter()
-            .find(|(k, _)| *k == "text")
-            .map(|(_, v)| *v)
-            .ok_or_else(|| say!("Error in {}: key \"text\" not found", path))?;
-        let text = text.as_str().ok_or_else(|| {
-            expected_error(
-                &weavon_data::concat2(path, ".text"),
-                "parsing Text failed, ",
-                "String",
-                text,
-            )
-        })?;
+        fields
+            .source()
+            .and_then(|text| Self::with_fields(text, &fields))
+            .map_err(|error| first_error(&fields, error))
+    }
+
+    fn with_fields(text: &'a str, fields: &Fields<'a, '_, '_>) -> Result<Self, String> {
         let mut params = Self::new(text);
         params.from = fields.text("from")?.unwrap_or(params.from);
         params.to = fields.text("to")?.unwrap_or(params.to);
@@ -101,12 +92,102 @@ impl<'a> Params<'a> {
     }
 }
 
+/// The entries of an object as `aeson` keeps them: in the order of the keys, and
+/// with the first of equal keys.
+pub(crate) fn sorted_entries(object: JsonValue<'_>) -> Vec<(&str, JsonValue<'_>)> {
+    let mut entries: Vec<_> = object.entries().collect();
+    entries.sort_cold_by_key(|&(key, _)| key);
+    entries.dedup_by_key(|&mut (key, _)| key);
+    entries
+}
+
+/// Returns the error of the field that Pandoc checks first. `error` is the error
+/// of one of the fields.
+#[cold]
+#[inline(never)]
+fn first_error(fields: &Fields<'_, '_, '_>, error: String) -> String {
+    const ORDER: &str = "tab-stop preserve-tabs standalone from to table-of-contents list-of-figures \
+        list-of-tables shift-heading-level-by template variables metadata output-file input-files \
+        number-sections number-offset section-divs incremental self-contained embed-resources \
+        link-images html-q-tags syntax-highlighting top-level-division abbreviations reference-doc \
+        epub-subdirectory epub-metadata epub-fonts epub-cover-image epub-title-page toc-depth \
+        dump-args ignore-args verbosity trace log-file fail-if-warnings reference-links \
+        reference-location figure-caption-position table-caption-position dpi wrap columns filters \
+        email-obfuscation identifier-prefix indented-code-classes data-dir cite-method pdf-engine \
+        pdf-engine-opts slide-level setext-headers list-tables ascii default-image-extension \
+        extract-media track-changes file-scope title-prefix css ipynb-output include-before-body \
+        include-after-body include-in-header resource-path request-headers no-check-certificate eol \
+        strip-comments csl bibliography sandbox text files citeproc";
+    ORDER
+        .split(' ')
+        .find_map(|name| {
+            if name == "text" {
+                return fields.source().err();
+            }
+            let field = fields.values.iter().find(|(key, _)| *key == name)?;
+            let alone = Fields {
+                values: std::slice::from_ref(field),
+                path: fields.path,
+            };
+            Params::with_fields("", &alone).err()
+        })
+        .unwrap_or(error)
+}
+
+/// The error text of the server for `error`, the error of a decoder that read
+/// `root` from its own text. The path of the error comes after `path`. The
+/// decoder names an entry of an object by its place, and the server by its key.
+fn error_at(path: &str, root: JsonValue<'_>, error: &str) -> String {
+    let Some(mut rest) = error.strip_prefix("Error in $") else {
+        return say!("Error in {}: {}", path, error);
+    };
+    let mut path = path.to_owned();
+    let mut value = Some(root);
+    loop {
+        if let Some((index, after)) = rest
+            .strip_prefix('[')
+            .and_then(|rest| rest.split_once(']'))
+            .and_then(|(index, after)| Some((index.parse::<usize>().ok()?, after)))
+        {
+            if let Some(object) = value.filter(JsonValue::is_object) {
+                let Some((key, item)) = object.entries().nth(index) else {
+                    break;
+                };
+                path = path_key(&path, key);
+                value = Some(item);
+                rest = after.strip_prefix("[1]").unwrap_or(after);
+            } else {
+                path = weavon_ast::join_text!(path, "[", index, "]");
+                value = value.and_then(|value| value.items().nth(index));
+                rest = after;
+            }
+        } else if let Some(after) = rest.strip_prefix(".c") {
+            path.push_str(".c");
+            value = value.and_then(|value| value.lookup("c"));
+            rest = after;
+        } else {
+            break;
+        }
+    }
+    weavon_data::concat3("Error in ", &path, rest)
+}
+
 struct Fields<'a, 'm, 'p> {
     values: &'m [(&'a str, JsonValue<'a>)],
     path: &'p str,
 }
 
 impl<'a> Fields<'a, '_, '_> {
+    /// The input text of the request.
+    fn source(&self) -> Result<&'a str, String> {
+        let (_, text) = self
+            .values
+            .iter()
+            .find(|(key, _)| *key == "text")
+            .ok_or_else(|| say!("Error in {}: key \"text\" not found", self.path))?;
+        string(*text, &self.path("text"), "parsing Text failed, ")
+    }
+
     fn path(&self, key: &str) -> String {
         path_key(self.path, key)
     }
@@ -240,16 +321,64 @@ impl<'a> Fields<'a, '_, '_> {
 
     #[inline(never)]
     fn validate_ignored(&self) -> Result<(), String> {
-        self.str_field("output-file")?;
-        self.flag("fail-if-warnings")?;
+        for key in [
+            "output-file",
+            "epub-subdirectory",
+            "epub-metadata",
+            "epub-cover-image",
+            "log-file",
+            "data-dir",
+            "pdf-engine",
+            "extract-media",
+            "csl",
+        ] {
+            self.str_field(key)?;
+        }
+        for key in [
+            "fail-if-warnings",
+            "list-of-figures",
+            "list-of-tables",
+            "epub-title-page",
+            "dump-args",
+            "ignore-args",
+            "trace",
+            "no-check-certificate",
+            "sandbox",
+        ] {
+            self.flag(key)?;
+        }
         for key in [
             "input-files",
             "include-before-body",
             "include-after-body",
             "include-in-header",
+            "epub-fonts",
+            "pdf-engine-opts",
+            "css",
+            "bibliography",
         ] {
             self.list(key, |value, path| string(value, path, ""))?;
         }
+        self.text("title-prefix")?;
+        self.integer("shift-heading-level-by")?;
+        if self.integer("split-level").is_err() {
+            self.integer("epub-chapter-level")?;
+        }
+        self.list("request-headers", |value, path| {
+            let text = value.to_compact_json();
+            weavon_ast::json::value_from_json::<(Text, Text)>(&text)
+                .map_err(|error| error_at(path, value, &error.to_string()))
+        })?;
+        if let Some(value) = self.value("verbosity")
+            && !matches!(value.as_str(), Some("ERROR" | "WARNING" | "INFO"))
+        {
+            return Err(say!("Error in {}: mzero", &self.path("verbosity")));
+        }
+        self.constructor(
+            "ipynb-output",
+            "IpynbOutput",
+            &["IpynbOutputAll", "IpynbOutputNone", "IpynbOutputBest"],
+        )?;
         self.list("filters", |value, path| {
             let valid = value.is_string()
                 || value
@@ -271,27 +400,26 @@ impl<'a> Fields<'a, '_, '_> {
                 ))
             }
         })?;
-        if let Some(value) = self.value("eol") {
-            let path = self.path("eol");
-            match value.as_str() {
-                Some("lf" | "crlf" | "native") => {}
-                Some(value) => {
-                    return Err(say!(
-                        "Error in {}: When parsing Text.Pandoc.App.Opt.LineEnding expected a String with the tag of a constructor but got {}.",
-                        &path,
-                        value
-                    ));
-                }
-                None => {
-                    return Err(say!(
-                        "Error in {}: When parsing Text.Pandoc.App.Opt.LineEnding expected String but got {}.",
-                        &path,
-                        value.type_name()
-                    ));
-                }
-            }
-        }
-        Ok(())
+        self.constructor("eol", "LineEnding", &["lf", "crlf", "native"])
+    }
+
+    /// Checks a field whose value is the name of a constructor of `kind`.
+    fn constructor(&self, key: &str, kind: &str, names: &[&str]) -> Result<(), String> {
+        let Some(value) = self.value(key) else {
+            return Ok(());
+        };
+        let (expected, got) = match value.as_str() {
+            Some(name) if names.contains(&name) => return Ok(()),
+            Some(name) => (cold!("a String with the tag of a constructor"), name),
+            None => ("String", value.type_name()),
+        };
+        Err(say!(
+            "Error in {}: When parsing Text.Pandoc.App.Opt.{} expected {} but got {}.",
+            &self.path(key),
+            kind,
+            expected,
+            got
+        ))
     }
 
     #[inline(never)]
@@ -301,52 +429,32 @@ impl<'a> Fields<'a, '_, '_> {
             return Ok(Vec::new());
         };
         let mut out: Vec<(&'a str, &'a str)> = Vec::new();
-        for (name, value) in object.entries() {
-            let text = value.as_str().ok_or_else(|| {
-                expected_error(
-                    &path_key(&path, name),
-                    "parsing Blob failed, ",
-                    "String",
-                    value,
-                )
-            })?;
-            if let Some(slot) = out.iter_mut().find(|(k, _)| *k == name) {
-                slot.1 = text;
-            } else {
-                out.push((name, text));
-            }
+        for (name, value) in sorted_entries(object) {
+            out.push((
+                name,
+                string(value, &path_key(&path, name), "parsing Blob failed, ")?,
+            ));
         }
         Ok(out)
     }
 
+    /// Reads an object, or an array of pairs of a key and a value.
     #[inline(never)]
-    fn metadata(&self) -> Result<BTreeMap<Text, MetaValue>, String> {
-        let path = self.path("metadata");
-        let Some(object) = self.object("metadata", "parsing Map ~Text failed")? else {
-            return Ok(BTreeMap::new());
+    fn metadata(&self) -> Result<Meta, String> {
+        let Some(value) = self.value("metadata") else {
+            return Ok(Meta::default());
         };
-        let mut out = BTreeMap::new();
-        for (name, value) in object.entries() {
-            let path = path_key(&path, name);
-            if !value.is_object() {
-                return Err(say!(
-                    "Error in {}: When parsing Text.Pandoc.Definition.MetaValue expected Object but got {}.",
-                    &path,
-                    value.type_name()
-                ));
-            }
-            let decoded =
-                weavon_ast::json::value_from_json_with_limit(&value.to_compact_json(), 64)
-                    .map_err(|error| {
-                        let error = error.to_string();
-                        error.strip_prefix("Error in $").map_or_else(
-                            || say!("Error in {}: {}", &path, &error),
-                            |rest| weavon_data::concat3("Error in ", &path, rest),
-                        )
-                    })?;
-            out.insert(name.into_text(), decoded);
-        }
-        Ok(out)
+        let mut writer = JsonWriter::new();
+        writer.aeson_value(value);
+        let text = writer.into_string();
+        weavon_ast::json::value_from_json_with_limit(&text, 64).map_err(|error| {
+            let path = self.path("metadata");
+            let error = error.to_string();
+            weavon_ast::json::parse_value(&text, 64).map_or_else(
+                |_| say!("Error in {}: {}", &path, &error),
+                |tape| error_at(&path, tape.root(), &error),
+            )
+        })
     }
 
     #[cold]
@@ -614,10 +722,8 @@ fn integer(value: JsonValue<'_>, path: &str) -> Result<i64, String> {
 }
 
 fn path_key(path: &str, key: &str) -> String {
-    if key.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
-        && key
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    if key.starts_with(|c: char| is_haskell_alphanum(c) && !c.is_numeric())
+        && key.chars().all(is_haskell_alphanum)
     {
         weavon_ast::join_text!(path, ".", key)
     } else {
@@ -657,12 +763,138 @@ mod tests {
         Ok(())
     }
 
+    fn error(json: &str) -> String {
+        let tape = weavon_ast::json::parse_value(json, 128).unwrap();
+        Params::parse(tape.root(), "$").err().unwrap()
+    }
+
+    #[test]
+    fn a_metadata_error_names_the_key_or_the_place_of_the_value() {
+        let value = "parsing MetaValue failed, expected Object, but encountered";
+        for (metadata, expected) in [
+            (r#"{"title":"T"}"#, format!(".title: {value} String")),
+            (r#"{"z":1,"a":"b"}"#, format!(".a: {value} String")),
+            (r#"{"a b":"c"}"#, format!("['a b']: {value} String")),
+            (r#"{"a_b":1}"#, format!("['a_b']: {value} Number")),
+            (r#"{"\u00e9":1}"#, format!(".\u{e9}: {value} Number")),
+            (
+                r#"{"m":{"t":"MetaList","c":[{"t":"MetaMap","c":{"z":1,"b":2}}]}}"#,
+                format!(".m.c[0].c.b: {value} Number"),
+            ),
+            (
+                r#"{"m":{"t":"MetaMap","c":[["k","v"]]}}"#,
+                format!(".m.c[0][1]: {value} String"),
+            ),
+            (r#"[["a",1]]"#, format!("[0][1]: {value} Number")),
+            (
+                r#"["a"]"#,
+                "[0]: parsing (a, b) failed, expected Array, but encountered String".into(),
+            ),
+            (
+                "1",
+                ": parsing Map ~Text failed, expected Object, but encountered Number".into(),
+            ),
+        ] {
+            let body = format!(r#"{{"text":"x","metadata":{metadata}}}"#);
+            assert_eq!(error(&body), format!("Error in $.metadata{expected}"));
+        }
+    }
+
+    #[test]
+    fn metadata_has_the_order_of_an_array_and_sorted_keys_of_an_object() {
+        let keys = |metadata: &str| {
+            let body = format!(r#"{{"text":"x","metadata":{metadata}}}"#);
+            let tape = weavon_ast::json::parse_value(&body, 128).unwrap();
+            let meta = Params::parse(tape.root(), "$").ok().unwrap().metadata;
+            let entries = meta.0.iter().map(|(key, value)| match value {
+                weavon_ast::MetaValue::MetaBool(flag) => format!("{key}={flag}"),
+                _ => panic!("the value is not a boolean"),
+            });
+            entries.collect::<Vec<_>>().join(" ")
+        };
+        let flag = |flag: bool| format!(r#"{{"t":"MetaBool","c":{flag}}}"#);
+        let (yes, no) = (flag(true), flag(false));
+        assert_eq!(
+            keys(&format!(r#"{{"b":{yes},"a":{no},"b":{no}}}"#)),
+            "a=false b=true"
+        );
+        assert_eq!(
+            keys(&format!(r#"[["b",{yes}],["a",{no}],["b",{no}]]"#)),
+            "b=false a=false"
+        );
+    }
+
+    #[test]
+    fn the_first_of_two_equal_fields_counts() {
+        let tape =
+            weavon_ast::json::parse_value(r#"{"text":"a","files":{"f":"1","f":2},"text":1}"#, 128)
+                .unwrap();
+        let params = Params::parse(tape.root(), "$").ok().unwrap();
+        assert_eq!((params.text, params.files), ("a", vec![("f", "1")]));
+    }
+
+    #[test]
+    fn a_field_that_the_server_does_not_use_must_have_its_type() {
+        for (field, value, expected) in [
+            (
+                "list-of-tables",
+                "1",
+                "expected Bool, but encountered Number",
+            ),
+            (
+                "extract-media",
+                "true",
+                "expected String, but encountered Boolean",
+            ),
+            (
+                "epub-fonts",
+                "{}",
+                "parsing [] failed, expected Array, but encountered Object",
+            ),
+            (
+                "title-prefix",
+                "[]",
+                "parsing Text failed, expected String, but encountered Array",
+            ),
+            (
+                "shift-heading-level-by",
+                r#""a""#,
+                "parsing Int failed, expected Number, but encountered String",
+            ),
+        ] {
+            assert_eq!(
+                error(&format!(r#"{{"text":"x","{field}":{value}}}"#)),
+                format!("Error in $['{field}']: {expected}")
+            );
+        }
+        assert_eq!(
+            error(r#"{"text":"x","verbosity":"info"}"#),
+            "Error in $.verbosity: mzero"
+        );
+        assert_eq!(
+            error(r#"{"text":"x","request-headers":[["a","b"],[1,"c"]]}"#),
+            "Error in $['request-headers'][1][0]: parsing Text failed, expected String, but encountered Number"
+        );
+    }
+
+    #[test]
+    fn the_error_is_that_of_the_first_field_in_the_order_of_pandoc() {
+        for (body, field) in [
+            (r#"{"text":1,"metadata":1}"#, ".metadata"),
+            (r#"{"text":1,"files":1}"#, ".text"),
+            (r#"{"files":1}"#, ": key \"text\" not found"),
+            (r#"{"columns":"a"}"#, ".columns"),
+            (r#"{"text":"x","columns":"a","wrap":1}"#, ".wrap"),
+            (r#"{"text":"x","citeproc":1,"files":1}"#, ".files"),
+            (r#"{"text":"x","from":1,"tab-stop":"a"}"#, "['tab-stop']"),
+        ] {
+            let error = error(body);
+            assert!(error.starts_with(&format!("Error in ${field}")), "{error}");
+        }
+    }
+
     #[test]
     fn writer_error_precedence_matches_pandoc_for_invalid_field_pairs() {
-        let parse_err = |json: &str| {
-            let tape = weavon_ast::json::parse_value(json, 128).unwrap();
-            Params::parse(tape.root(), "$").err().unwrap()
-        };
         let bad_val = |key: &str| {
             if key == "reference-doc" {
                 r#"{"q":1}"#
@@ -684,7 +916,7 @@ mod tests {
                 format!(r#"{{"text":"a","list-tables":{a},"{other}":{b}}}"#),
                 format!(r#"{{"text":"a","{other}":{b},"list-tables":{a}}}"#),
             ] {
-                let err = parse_err(&body);
+                let err = error(&body);
                 assert!(
                     err.contains(other),
                     "list-tables + {other} expected {other}, got: {err}"
@@ -694,7 +926,7 @@ mod tests {
                 format!(r#"{{"text":"a","link-images":{a},"{other}":{b}}}"#),
                 format!(r#"{{"text":"a","{other}":{b},"link-images":{a}}}"#),
             ] {
-                let err = parse_err(&body);
+                let err = error(&body);
                 assert!(
                     err.contains("link-images"),
                     "link-images + {other} expected link-images, got: {err}"
@@ -706,7 +938,7 @@ mod tests {
                 format!(r#"{{"text":"a","toc-depth":"q","{caption}":"q"}}"#),
                 format!(r#"{{"text":"a","{caption}":"q","toc-depth":"q"}}"#),
             ] {
-                let err = parse_err(&body);
+                let err = error(&body);
                 assert!(
                     err.contains("toc-depth"),
                     "toc-depth + {caption} expected toc-depth, got: {err}"

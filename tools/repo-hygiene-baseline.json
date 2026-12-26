@@ -718,12 +718,6 @@
         "reason": "the filter type json, not a format name"
       },
       {
-        "path": "crates/weavon-server/src/params.rs",
-        "fn": "validate_ignored",
-        "name": "native",
-        "reason": "the line ending native of --eol, not a format name"
-      },
-      {
         "path": "crates/weavon-server/src/preview.rs",
         "fn": "infer_from_extension",
         "name": "asciidoc",

@@ -361,7 +361,7 @@ fn post(request: &Request, batch: bool, scope: &Scope) -> Response {
     }
     let params = match Params::parse(value, "$") {
         Ok(params) => params,
-        Err(error) => return error_response(400, error),
+        Err(error) => return error_response(400, latin1(&error)),
     };
     let output = convert::convert(
         params,
@@ -467,7 +467,7 @@ fn batch_response(body: &[u8], item_ranges: &[(usize, usize)], scope: &Scope) ->
             Err(error) => return error_response(400, map_json_error(error)),
         };
         if let Err(error) = Params::parse(tape.root(), &weavon_ast::join_text!("$[", index, "]")) {
-            return error_response(400, error);
+            return error_response(400, latin1(&error));
         }
     }
     let mut bytes = BoundedBytes::new(limits.max_response_bytes);
@@ -676,6 +676,12 @@ fn result_json(output: weavon_core::Result<Conversion>, limit: usize) -> Respons
         || Response::empty(500),
         |result| json_response(limit, |w| result.write_json(w)),
     )
+}
+
+/// The bytes of the error text of a field. Pandoc writes the low byte of each
+/// character.
+fn latin1(text: &str) -> Vec<u8> {
+    text.chars().map(|c| c as u8).collect()
 }
 
 fn error_response(status: u16, body: impl Into<Vec<u8>>) -> Response {

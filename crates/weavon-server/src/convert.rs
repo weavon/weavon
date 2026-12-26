@@ -13,7 +13,7 @@ use weavon_core::{
 };
 
 use crate::http::Deadline;
-use crate::params::Params;
+use crate::params::{Params, sorted_entries};
 
 const MAX_FILE_BYTES: usize = 16 << 20;
 fn pdf_hint() -> &'static str {
@@ -133,7 +133,7 @@ pub(crate) fn convert(
         params.writer.template = Some(Template::default());
     }
     if let Some(variables) = params.variables {
-        for (key, value) in variables.entries() {
+        for (key, value) in sorted_entries(variables) {
             params.writer.variables.insert(key, template_value(value));
         }
     }
@@ -177,7 +177,7 @@ pub(crate) fn convert(
     if markdown_reader(&from.name) {
         image_extension(&mut doc, &params.reader.default_image_extension);
     }
-    doc.meta.0.extend(params.metadata);
+    doc.meta.0.extend(params.metadata.0);
     if params.citeproc {
         crate::citations::apply(&mut doc, &params.reader, &mut context)?;
     }
@@ -262,7 +262,7 @@ fn template_value(value: JsonValue<'_>) -> Val {
         JsonKind::Array => Val::List(value.items().map(template_value).collect()),
         JsonKind::Object => {
             let mut out = weavon::templates::Context::new();
-            for (key, value) in value.entries() {
+            for (key, value) in sorted_entries(value) {
                 out.0.insert(key.to_owned(), template_value(value));
             }
             Val::Map(out)

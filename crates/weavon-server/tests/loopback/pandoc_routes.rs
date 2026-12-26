@@ -383,6 +383,17 @@ fn docx_round_trip_and_track_changes_validation() {
         reply.body(),
         "Error in $['track-changes']: Unknown track changes method \"bogus\""
     );
+    let reply = post(
+        &server,
+        "/",
+        "application/json",
+        json!({"text":"x","metadata":{"\u{e9}":1}}),
+    );
+    assert_eq!(reply.status, 400);
+    assert_eq!(
+        reply.body,
+        b"Error in $.metadata.\xe9: parsing MetaValue failed, expected Object, but encountered Number"
+    );
 }
 
 #[test]
