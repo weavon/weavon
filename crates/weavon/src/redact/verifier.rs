@@ -31,7 +31,8 @@ impl RedactionVerifier {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Option`](crate::Error::Option) if any pattern in `options.patterns` is invalid.
+    /// Returns [`Error::Option`](crate::Error::Option) if any pattern in `options.patterns` is invalid
+    /// or a term in `options.terms` is empty.
     pub fn new(
         options: &RedactOptions,
         redacted_tokens: &[String],
@@ -53,7 +54,7 @@ impl RedactionVerifier {
             .collect();
         Ok(Self {
             options: options.clone(),
-            terms: Terms::of(options),
+            terms: Terms::of(options)?,
             patterns,
             redacted_tokens: Terms::new(&filtered_tokens, options.case_insensitive),
             removed_metadata: Terms::new(&filtered_meta, true),

@@ -28,9 +28,14 @@ pub(super) struct Terms {
 impl Terms {
     /// Compiles the terms of the user. A Markdown reader gives a dash for `--`
     /// and an ellipsis for `...`, so a term also matches in that form.
-    pub(super) fn of(options: &RedactOptions) -> Self {
+    pub(super) fn of(options: &RedactOptions) -> Result<Self> {
         let mut terms = options.terms.clone();
         for term in &options.terms {
+            if plain_text(term).is_empty() {
+                return Err(Error::Option(
+                    "A redaction term needs a visible character.".into_text(),
+                ));
+            }
             let typeset = term
                 .replace("---", "\u{2014}")
                 .replace("--", "\u{2013}")
@@ -39,7 +44,7 @@ impl Terms {
                 terms.push(typeset);
             }
         }
-        Self::new(&terms, options.case_insensitive)
+        Ok(Self::new(&terms, options.case_insensitive))
     }
 
     pub(super) fn new(terms: &[String], insensitive: bool) -> Self {

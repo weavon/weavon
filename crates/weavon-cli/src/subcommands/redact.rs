@@ -83,7 +83,13 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                         }
                     };
                 },
-                "--term" => rule.terms.push(args.text(name, value)?.to_owned()),
+                "--term" => {
+                    let term = args.text(name, value)?;
+                    if term.trim().is_empty() {
+                        return Err(opt_err!("--term needs a value."));
+                    }
+                    rule.terms.push(term.to_owned());
+                },
                 "--terms-file" => {
                     let path = args.text(name, value)?;
                     if path == "-" {
@@ -92,13 +98,17 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                     let bytes = read_bytes(Some(path), &mut context)?;
                     let terms = std::str::from_utf8(&bytes)
                         .map_err(|_| opt_err!("The terms file must use UTF-8."))?;
+                    let known = rule.terms.len();
                     rule.terms.push_all(
                         terms
                             .trim_start_matches('\u{feff}')
                             .lines()
-                            .filter(|s| !s.is_empty())
+                            .filter(|s| !s.trim().is_empty())
                             .map(str::to_owned),
                     );
+                    if rule.terms.len() == known {
+                        return Err(opt_err!("The terms file has no terms."));
+                    }
                 },
                 "--pattern" => rule.patterns.push(args.text(name, value)?.to_owned()),
                 "--replacement" => rule.replacement = Some(args.text(name, value)?.to_owned()),

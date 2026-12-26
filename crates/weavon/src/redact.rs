@@ -110,8 +110,8 @@ pub struct RedactionLeak {
 ///
 /// # Errors
 ///
-/// Returns an option error for an invalid pattern or an error if the pattern
-/// work limit is exceeded. The document can be partially changed on error.
+/// Returns an option error for an invalid pattern or an empty term, or an error
+/// if the pattern work limit is exceeded. The document can be partially changed on error.
 pub fn redact_document(
     doc: &mut Pandoc,
     media: &mut MediaBag,
@@ -125,8 +125,8 @@ pub fn redact_document(
 ///
 /// # Errors
 ///
-/// Returns an option error for an invalid pattern or an error if the pattern
-/// work limit is exceeded. The document can be partially changed on error.
+/// Returns an option error for an invalid pattern or an empty term, or an error
+/// if the pattern work limit is exceeded. The document can be partially changed on error.
 pub fn redact_document_with_tokens(
     doc: &mut Pandoc,
     media: &mut MediaBag,
@@ -138,7 +138,7 @@ pub fn redact_document_with_tokens(
     }
     let mut scrub = Scrubber {
         options,
-        terms: Terms::of(options),
+        terms: Terms::of(options)?,
         patterns,
         steps: 100_000_000,
         exceeded: false,
