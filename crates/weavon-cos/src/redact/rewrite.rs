@@ -14,7 +14,9 @@ use crate::overlay::{Node, Overlay, Stream};
 use crate::redact::names::Names;
 use crate::redact::pattern::{self, Pattern};
 use crate::redact::structure::{Span, TEXT_KEYS};
-use crate::redact::walk::{Fonts, Glyph, Mark, line_end_hyphens, reading_order, walk};
+use crate::redact::walk::{
+    Fonts, Glyph, Mark, TileSpan, TilingPattern, line_end_hyphens, reading_order, walk,
+};
 use crate::redact::{RedactStats, image, inline_image};
 use crate::serialize::{write_dict, write_object};
 use crate::syntax::is_one_of;
@@ -26,6 +28,7 @@ pub(crate) struct Outcome {
     pub(crate) changed: bool,
     pub(crate) boxes: Vec<Bounds>,
     invoked: Invoked,
+    pruned_patterns: CosSet<Name>,
 }
 
 #[derive(Clone)]
@@ -68,6 +71,7 @@ enum FormResult {
         copy: ObjRef,
         boxes: Vec<Bounds>,
         inherits: Invoked,
+        pruned_patterns: CosSet<Name>,
     },
     Cycle,
 }
@@ -178,6 +182,9 @@ impl<'p> Redactor<'p> {
         let mut boxes = Vec::new();
         let mut invoked = Invoked::none();
         let mut properties_changed = false;
+        let mut dropped_pattern_paints: Vec<(Name, Bounds)> = Vec::new();
+        let mut dropped_from_forms: CosSet<Name> = CosSet::new();
+        let mut kept_patterns: CosSet<Name> = CosSet::new();
         for index in held {
             self.stats.images += 1;
             drop.insert(index);
@@ -193,13 +200,41 @@ impl<'p> Redactor<'p> {
                     first,
                     bounds,
                     clip,
+                    fill_pattern,
+                    stroke_pattern,
                 } if !regions.is_empty() && in_region(bounds) => {
                     self.stats.paths += 1;
+                    for name in [fill_pattern, stroke_pattern].into_iter().flatten() {
+                        dropped_pattern_paints.push((name.clone(), *bounds));
+                    }
                     if *clip {
                         replace.insert(index, vec![Item::op(b"n", Vec::new())]);
                     } else {
                         let path = (*first..=index).filter(|&at| is_path_op(&items[at]));
                         drop.extend(path);
+                    }
+                }
+                Mark::Path {
+                    fill_pattern,
+                    stroke_pattern,
+                    ..
+                } => {
+                    for name in [fill_pattern, stroke_pattern].into_iter().flatten() {
+                        kept_patterns.insert(name.clone());
+                    }
+                }
+                Mark::PatternPaint {
+                    name,
+                    bounds,
+                    glyphs,
+                } => {
+                    let any_removed = removed[glyphs.clone()].contains(&true);
+                    let any_kept = removed[glyphs.clone()].contains(&false);
+                    if !regions.is_empty() && any_removed {
+                        dropped_pattern_paints.push((name.clone(), *bounds));
+                    }
+                    if any_kept {
+                        kept_patterns.insert(name.clone());
                     }
                 }
                 Mark::Image(bounds) if !regions.is_empty() && in_region(bounds) => {
@@ -220,6 +255,7 @@ impl<'p> Redactor<'p> {
                             copy,
                             boxes: form_boxes,
                             inherits,
+                            pruned_patterns,
                         } => {
                             let fresh = fresh_name(overlay, &resources, name)?;
                             let mut xobjects =
@@ -229,6 +265,7 @@ impl<'p> Redactor<'p> {
                             replace.insert(index, vec![Item::op(b"Do", vec![Object::Name(fresh)])]);
                             boxes.extend(form_boxes);
                             invoked.extend(&inherits);
+                            dropped_from_forms.extend(pruned_patterns.iter().cloned());
                         }
                     }
                 }
@@ -289,7 +326,8 @@ impl<'p> Redactor<'p> {
             }
             start = end;
         }
-        let changed = is_stripped || !drop.is_empty() || !replace.is_empty() || properties_changed;
+        let mut changed =
+            is_stripped || !drop.is_empty() || !replace.is_empty() || properties_changed;
         let mut out = Vec::with_capacity(items.len());
         for (index, item) in items.into_iter().enumerate() {
             if drop.contains(&index) {
@@ -301,6 +339,9 @@ impl<'p> Redactor<'p> {
             }
         }
         if let Invoked::Names(names) = &mut invoked {
+            for name in kept_patterns.iter() {
+                names.insert((&b"Pattern"[..], name.clone()));
+            }
             for item in &out {
                 if let Item::Op { operator, operands } = item
                     && let Some(Object::Name(name)) = operands.first()
@@ -313,6 +354,52 @@ impl<'p> Redactor<'p> {
                 }
             }
         }
+        if let Invoked::Names(names) = &invoked {
+            for (category, name) in names.iter() {
+                if *category == b"Pattern" {
+                    kept_patterns.insert(name.clone());
+                }
+            }
+        }
+        let mut pruned_patterns = CosSet::new();
+        if !regions.is_empty()
+            && (!dropped_pattern_paints.is_empty() || !dropped_from_forms.is_empty())
+        {
+            let mut dropped_names: CosSet<Name> = dropped_from_forms;
+            for (name, _) in &dropped_pattern_paints {
+                dropped_names.insert(name.clone());
+            }
+            let any_inherited = matches!(invoked, Invoked::Any);
+            for name in dropped_names.into_sorted_vec() {
+                if !any_inherited && !kept_patterns.contains(&name) {
+                    if neutralize_pattern_ops(&mut out, &name) {
+                        changed = true;
+                    }
+                    if remove_pattern_resource(overlay, &mut resources, &name)? {
+                        changed = true;
+                    }
+                    pruned_patterns.insert(name);
+                } else {
+                    let paints: Vec<Bounds> = dropped_pattern_paints
+                        .iter()
+                        .filter(|(n, _)| n == &name)
+                        .map(|(_, bounds)| *bounds)
+                        .collect();
+                    if !paints.is_empty()
+                        && self.redact_kept_pattern(
+                            overlay,
+                            &mut resources,
+                            &name,
+                            &paints,
+                            ctm,
+                            regions,
+                        )?
+                    {
+                        changed = true;
+                    }
+                }
+            }
+        }
         prune(overlay, &mut resources, &invoked)?;
         Ok(Outcome {
             items: out,
@@ -320,6 +407,7 @@ impl<'p> Redactor<'p> {
             changed,
             boxes,
             invoked,
+            pruned_patterns,
         })
     }
 
@@ -545,6 +633,11 @@ impl<'p> Redactor<'p> {
                 copy,
                 boxes: outcome.boxes,
                 inherits,
+                pruned_patterns: if own.is_some() {
+                    CosSet::new()
+                } else {
+                    outcome.pruned_patterns
+                },
             }
         } else {
             let inherits = match own {
@@ -576,6 +669,111 @@ impl<'p> Redactor<'p> {
         Ok(source)
     }
 
+    fn redact_kept_pattern(
+        &mut self,
+        overlay: &mut Overlay<'_, '_>,
+        resources: &mut Dict,
+        name: &Name,
+        paints: &[Bounds],
+        base_ctm: Matrix,
+        regions: &[Bounds],
+    ) -> Result<bool> {
+        let Some(mut patterns) = overlay.dict(resources.get(b"Pattern"))? else {
+            return Ok(false);
+        };
+        let Some((r, stream)) = overlay.stream(patterns.get(name.as_bytes()))? else {
+            return Ok(false);
+        };
+        let Some(tiling) = TilingPattern::from_dict(overlay, &stream.dict)? else {
+            return Ok(false);
+        };
+        let mut pattern_regions = Vec::new();
+        'outer: for &paint_bounds in paints {
+            for &region in regions {
+                let Some(hit) = paint_bounds.intersection(region) else {
+                    continue;
+                };
+                match tiling.tile_matrices(hit, base_ctm) {
+                    TileSpan::Tiles(matrices) => {
+                        for tile_ctm in matrices {
+                            if let Some(inv) = tile_ctm.invert() {
+                                let local = inv.bounds(hit);
+                                if let Some(clipped) = local.intersection(tiling.bbox) {
+                                    pattern_regions.push(clipped);
+                                }
+                            } else {
+                                pattern_regions.clear();
+                                pattern_regions.push(tiling.bbox);
+                                break 'outer;
+                            }
+                        }
+                    }
+                    TileSpan::TooMany => {
+                        pattern_regions.clear();
+                        pattern_regions.push(tiling.bbox);
+                        break 'outer;
+                    }
+                }
+            }
+        }
+        if pattern_regions.is_empty() {
+            return Ok(false);
+        }
+        let Some(copy) = self.redacted_pattern(overlay, r, &pattern_regions)? else {
+            return Ok(false);
+        };
+        patterns.insert(name.clone(), Object::Ref(copy));
+        resources.insert("Pattern", Object::Dict(patterns));
+        Ok(true)
+    }
+
+    fn redacted_pattern(
+        &mut self,
+        overlay: &mut Overlay<'_, '_>,
+        r: ObjRef,
+        pattern_regions: &[Bounds],
+    ) -> Result<Option<ObjRef>> {
+        if self.stack.contains(&r) {
+            return Ok(None);
+        }
+        if self.stack.len() >= overlay.limits().max_depth {
+            return Err(CosError::Limit(Limit::Depth));
+        }
+        let Some((_, stream)) = overlay.stream(Some(&Object::Ref(r)))? else {
+            return Ok(None);
+        };
+        let Some(data) = skip_damage(overlay.decode(&stream))? else {
+            self.stats.unchecked += 1;
+            return Ok(None);
+        };
+        self.walked.insert(r);
+        let (items, unused) = content::parse_all(&data, overlay.limits())?;
+        let is_stale = self.is_stale(&data, &unused)?;
+        let pat_resources = overlay
+            .dict(stream.dict.get(b"Resources"))?
+            .unwrap_or_default();
+        self.stack.push(r);
+        let outcome = self.redact(
+            overlay,
+            items,
+            pat_resources,
+            Matrix::IDENTITY,
+            pattern_regions,
+        );
+        self.stack.pop();
+        let mut outcome = outcome?;
+        let renamed = self.names.clean_items(&mut outcome.items)?;
+        if !(outcome.changed || renamed || is_stale) {
+            return Ok(None);
+        }
+        let mut dict = stream.dict.clone();
+        dict.insert("Resources", Object::Dict(outcome.resources));
+        let copy = overlay.add(Node::Stream(encoded(dict, &outcome.items)?))?;
+        self.redacted.insert(copy);
+        self.copies.insert(r, copy);
+        Ok(Some(copy))
+    }
+
     pub(crate) fn appearance(
         &mut self,
         overlay: &mut Overlay<'_, '_>,
@@ -593,6 +791,44 @@ impl<'p> Redactor<'p> {
         }
         Ok(())
     }
+}
+
+fn neutralize_pattern_ops(items: &mut [Item], name: &Name) -> bool {
+    let mut changed = false;
+    for item in items {
+        if let Item::Op { operator, operands } = item
+            && matches!(operator.as_slice(), b"scn" | b"SCN")
+            && matches!(operands.last(), Some(Object::Name(n)) if n == name)
+        {
+            *operator = if operator == b"SCN" {
+                b"G".to_vec()
+            } else {
+                b"g".to_vec()
+            };
+            *operands = vec![Object::Int(0)];
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn remove_pattern_resource(
+    overlay: &Overlay<'_, '_>,
+    resources: &mut Dict,
+    name: &Name,
+) -> Result<bool> {
+    let Some(mut patterns) = overlay.dict(resources.get(b"Pattern"))? else {
+        return Ok(false);
+    };
+    if patterns.remove(name.as_bytes()).is_none() {
+        return Ok(false);
+    }
+    if patterns.is_empty() {
+        resources.remove(b"Pattern");
+    } else {
+        resources.insert("Pattern", Object::Dict(patterns));
+    }
+    Ok(true)
 }
 
 fn prune(overlay: &Overlay<'_, '_>, resources: &mut Dict, invoked: &Invoked) -> Result<()> {

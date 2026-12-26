@@ -34,6 +34,14 @@ pub(crate) enum Mark {
         first: usize,
         bounds: Bounds,
         clip: bool,
+        fill_pattern: Option<Name>,
+        stroke_pattern: Option<Name>,
+    },
+    /// Text painted using an active pattern color space.
+    PatternPaint {
+        name: Name,
+        bounds: Bounds,
+        glyphs: Range<usize>,
     },
     /// An image XObject or an inline image, with the box of its unit
     /// square on the page.
@@ -80,6 +88,9 @@ struct State {
     line_width: f64,
     stroke: Stroke,
     clip: Clip,
+    fill_pattern: Option<Name>,
+    stroke_pattern: Option<Name>,
+    text_render: i64,
 }
 
 #[derive(Clone, Copy)]
@@ -142,6 +153,9 @@ pub(crate) fn walk(
                 miter_limit: 10.0,
             },
             clip: Clip::Page,
+            fill_pattern: None,
+            stroke_pattern: None,
+            text_render: 0,
         },
         saved: Vec::new(),
         text: Text {
@@ -233,6 +247,21 @@ impl Walker<'_, '_, '_, '_> {
             b"M" => {
                 state.stroke.miter_limit = numbers::<1>(operands).map_or(10.0, |[limit]| limit);
             }
+            b"cs" | b"g" | b"rg" | b"k" | b"sc" => state.fill_pattern = None,
+            b"CS" | b"G" | b"RG" | b"K" | b"SC" => state.stroke_pattern = None,
+            b"scn" => {
+                state.fill_pattern = match operands.last() {
+                    Some(Object::Name(name)) => Some(name.clone()),
+                    _ => None,
+                };
+            }
+            b"SCN" => {
+                state.stroke_pattern = match operands.last() {
+                    Some(Object::Name(name)) => Some(name.clone()),
+                    _ => None,
+                };
+            }
+            b"Tr" => state.text_render = numbers::<1>(operands).map_or(0, |[mode]| mode as i64),
             b"BT" => {
                 self.text.matrix = Matrix::IDENTITY;
                 self.text.line = Matrix::IDENTITY;
@@ -265,12 +294,19 @@ impl Walker<'_, '_, '_, '_> {
                 }
             }
             b"T*" => self.next_line(0.0, -self.state.leading),
-            b"Tj" => self.show_operand(index, operands, 0),
+            b"Tj" => {
+                let first = self.out.glyphs.len();
+                self.show_operand(index, operands, 0);
+                self.record_text_patterns(index, first);
+            }
             b"'" => {
+                let first = self.out.glyphs.len();
                 self.next_line(0.0, -self.state.leading);
                 self.show_operand(index, operands, 0);
+                self.record_text_patterns(index, first);
             }
             b"\"" => {
+                let first = self.out.glyphs.len();
                 if let Some([word, char_spacing]) = numbers::<2>(&operands[..operands.len().min(2)])
                 {
                     self.state.word_spacing = word;
@@ -278,11 +314,13 @@ impl Walker<'_, '_, '_, '_> {
                 }
                 self.next_line(0.0, -self.state.leading);
                 self.show_operand(index, operands, 2);
+                self.record_text_patterns(index, first);
             }
             b"TJ" => {
                 let Some(Object::Array(parts)) = operands.first() else {
                     return Ok(());
                 };
+                let first = self.out.glyphs.len();
                 for (part, value) in parts.iter().enumerate() {
                     match value {
                         Object::String(string) => self.show(index, part, &string.bytes),
@@ -297,6 +335,7 @@ impl Walker<'_, '_, '_, '_> {
                         }
                     }
                 }
+                self.record_text_patterns(index, first);
             }
             b"m" => self.extend_path(index, operands, 2, false),
             b"l" => self.extend_path(index, operands, 2, true),
@@ -355,12 +394,19 @@ impl Walker<'_, '_, '_, '_> {
                         bounds.x1 + pad_x,
                         bounds.y1 + pad_y,
                     );
+                    let fills = is_one_of(operator, "f F f* B B* b b*");
+                    let strokes = is_one_of(operator, "S s B B* b b*");
+                    let fill_pattern = fills.then(|| self.state.fill_pattern.clone()).flatten();
+                    let stroke_pattern =
+                        strokes.then(|| self.state.stroke_pattern.clone()).flatten();
                     self.out.marks.push((
                         index,
                         Mark::Path {
                             first,
                             bounds,
                             clip,
+                            fill_pattern,
+                            stroke_pattern,
                         },
                     ));
                 }
@@ -505,6 +551,37 @@ impl Walker<'_, '_, '_, '_> {
     fn show_operand(&mut self, index: usize, operands: &[Object], part: usize) {
         if let Some(Object::String(string)) = operands.get(part) {
             self.show(index, part, &string.bytes);
+        }
+    }
+
+    fn record_text_patterns(&mut self, index: usize, first_glyph: usize) {
+        let end_glyph = self.out.glyphs.len();
+        if first_glyph == end_glyph {
+            return;
+        }
+        let fills = matches!(self.state.text_render, 0 | 2 | 4 | 6);
+        let strokes = matches!(self.state.text_render, 1 | 2 | 5 | 6);
+        let fill = fills.then(|| self.state.fill_pattern.clone()).flatten();
+        let stroke = strokes.then(|| self.state.stroke_pattern.clone()).flatten();
+        if fill.is_none() && stroke.is_none() {
+            return;
+        }
+        let Some(bounds) = self.out.glyphs[first_glyph..end_glyph]
+            .iter()
+            .map(|glyph| glyph.bounds)
+            .reduce(Bounds::union)
+        else {
+            return;
+        };
+        for name in [fill, stroke].into_iter().flatten() {
+            self.out.marks.push((
+                index,
+                Mark::PatternPaint {
+                    name,
+                    bounds,
+                    glyphs: first_glyph..end_glyph,
+                },
+            ));
         }
     }
 
@@ -723,4 +800,95 @@ pub(crate) fn extracted_text(
         before = Some(glyph);
     }
     out
+}
+
+pub(crate) const MAX_PATTERN_TILES: usize = 256;
+
+pub(crate) struct TilingPattern {
+    pub(crate) bbox: Bounds,
+    pub(crate) x_step: f64,
+    pub(crate) y_step: f64,
+    pub(crate) matrix: Matrix,
+}
+
+pub(crate) enum TileSpan {
+    Tiles(Vec<Matrix>),
+    TooMany,
+}
+
+impl TilingPattern {
+    pub(crate) fn from_dict(overlay: &Overlay<'_, '_>, dict: &Dict) -> Result<Option<Self>> {
+        if dict.get_int(b"PatternType") != Some(1) {
+            return Ok(None);
+        }
+        let Some(bbox) = overlay
+            .array(dict.get(b"BBox"))?
+            .and_then(|values| Bounds::from_objects(&values))
+        else {
+            return Ok(None);
+        };
+        let x_step = overlay
+            .object(dict.get(b"XStep"))?
+            .and_then(|v| v.as_number())
+            .filter(|v| v.is_finite() && *v != 0.0);
+        let y_step = overlay
+            .object(dict.get(b"YStep"))?
+            .and_then(|v| v.as_number())
+            .filter(|v| v.is_finite() && *v != 0.0);
+        let (Some(x_step), Some(y_step)) = (x_step, y_step) else {
+            return Ok(None);
+        };
+        let matrix = overlay
+            .array(dict.get(b"Matrix"))?
+            .and_then(|values| Matrix::from_objects(&values))
+            .unwrap_or(Matrix::IDENTITY);
+        Ok(Some(TilingPattern {
+            bbox,
+            x_step,
+            y_step,
+            matrix,
+        }))
+    }
+
+    pub(crate) fn tile_matrices(&self, paint_bounds: Bounds, base_ctm: Matrix) -> TileSpan {
+        if !paint_bounds.is_finite() {
+            return TileSpan::TooMany;
+        }
+        let pattern_to_page = self.matrix.then(base_ctm);
+        let Some(page_to_pattern) = pattern_to_page.invert() else {
+            return TileSpan::TooMany;
+        };
+        let p_bounds = page_to_pattern.bounds(paint_bounds);
+        if !p_bounds.is_finite() {
+            return TileSpan::TooMany;
+        }
+        let sx = self.x_step.abs();
+        let sy = self.y_step.abs();
+        let kx_min = ((p_bounds.x0 - self.bbox.x1) / sx).ceil();
+        let kx_max = ((p_bounds.x1 - self.bbox.x0) / sx).floor();
+        let ky_min = ((p_bounds.y0 - self.bbox.y1) / sy).ceil();
+        let ky_max = ((p_bounds.y1 - self.bbox.y0) / sy).floor();
+        if !kx_min.is_finite() || !kx_max.is_finite() || !ky_min.is_finite() || !ky_max.is_finite()
+        {
+            return TileSpan::TooMany;
+        }
+        if kx_min > kx_max || ky_min > ky_max {
+            return TileSpan::Tiles(Vec::new());
+        }
+        let nx = (kx_max - kx_min) + 1.0;
+        let ny = (ky_max - ky_min) + 1.0;
+        if nx * ny > MAX_PATTERN_TILES as f64 {
+            return TileSpan::TooMany;
+        }
+        let (kx_min, kx_max) = (kx_min as i64, kx_max as i64);
+        let (ky_min, ky_max) = (ky_min as i64, ky_max as i64);
+        let mut out = Vec::with_capacity((nx * ny) as usize);
+        for kx in kx_min..=kx_max {
+            for ky in ky_min..=ky_max {
+                let tile = Matrix::translate(kx as f64 * sx, ky as f64 * sy).then(pattern_to_page);
+                out.push(tile);
+            }
+        }
+        TileSpan::Tiles(out)
+    }
 }
