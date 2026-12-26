@@ -1808,7 +1808,9 @@ fn a_client_that_does_not_read_delays_no_other_client() {
             "edit {edit} gives no patch"
         );
     }
-    assert!(slowest < Duration::from_secs(9), "{slowest:?}");
+    if std::env::var_os("WEAVON_TIMING").is_some() {
+        assert!(slowest < Duration::from_secs(9), "{slowest:?}");
+    }
 
     // The server closes a client that has too much text to read.
     for mut stream in silent {

@@ -379,11 +379,13 @@ end
 
 #[cfg(unix)]
 fn wait_for(path: &Path) {
-    let end = Instant::now() + Duration::from_secs(60);
-    while !path.exists() {
-        assert!(Instant::now() < end, "{} did not appear", path.display());
+    for _ in 0..12_000 {
+        if path.exists() {
+            return;
+        }
         std::thread::sleep(Duration::from_millis(5));
     }
+    panic!("{} did not appear", path.display());
 }
 
 #[test]
