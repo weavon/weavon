@@ -129,9 +129,13 @@ fn estimate_read_memory(format: &str, markup: &[Vec<u8>], is_binary: bool) -> us
     if is_binary {
         return base;
     }
-    match format {
-        "csv" | "tsv" => {
-            let sep = if format == "tsv" { b'\t' } else { b',' };
+    match FormatId::from_name(format) {
+        Some(FormatId::Csv | FormatId::Tsv) => {
+            let sep = if FormatId::from_name(format) == Some(FormatId::Tsv) {
+                b'\t'
+            } else {
+                b','
+            };
             let mut cells = 1usize;
             for chunk in markup {
                 for &b in chunk {
@@ -142,8 +146,22 @@ fn estimate_read_memory(format: &str, markup: &[Vec<u8>], is_binary: bool) -> us
             }
             base.max(cells.saturating_mul(256))
         }
-        "html" | "html4" | "html5" | "chunkedhtml" | "xml" | "docbook" | "docbook4"
-        | "docbook5" | "jats" | "tei" | "fb2" | "opml" | "bits" | "endnotexml" => {
+        Some(
+            FormatId::Html
+            | FormatId::Html4
+            | FormatId::Html5
+            | FormatId::Chunkedhtml
+            | FormatId::Xml
+            | FormatId::Docbook
+            | FormatId::Docbook4
+            | FormatId::Docbook5
+            | FormatId::Jats
+            | FormatId::Tei
+            | FormatId::Fb2
+            | FormatId::Opml
+            | FormatId::Bits
+            | FormatId::Endnotexml,
+        ) => {
             let mut tags = 0usize;
             let mut words = 0usize;
             let mut in_word = false;
@@ -165,7 +183,7 @@ fn estimate_read_memory(format: &str, markup: &[Vec<u8>], is_binary: bool) -> us
                     .saturating_add(words.saturating_mul(96)),
             )
         }
-        "json" | "csljson" | "ipynb" => {
+        Some(FormatId::Json | FormatId::Csljson | FormatId::Ipynb) => {
             let mut tokens = 0usize;
             for chunk in markup {
                 for &b in chunk {
@@ -176,7 +194,7 @@ fn estimate_read_memory(format: &str, markup: &[Vec<u8>], is_binary: bool) -> us
             }
             base.max(tokens.saturating_mul(160))
         }
-        "native" => {
+        Some(FormatId::Native) => {
             let mut tokens = 0usize;
             for chunk in markup {
                 for &b in chunk {
@@ -409,7 +427,7 @@ pub(crate) fn write(call: &Call, lookup: WriterLookup, context: &mut Context) ->
     let levels = sdoc.stats().child_height as usize;
     if crate::tree::remaining_memory(cx.lua).is_some() {
         let (indent_work, table_padding) = sdoc.write_work_estimate();
-        let indent_factor = if format.name.as_str() == "native" {
+        let indent_factor = if FormatId::from_name(format.name.as_str()) == Some(FormatId::Native) {
             10usize
         } else {
             4usize
