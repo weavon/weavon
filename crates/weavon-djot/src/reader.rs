@@ -201,6 +201,7 @@ struct Frame {
     blocks: Vec<Block>,
     sections: Vec<Section>,
     pending: Attr,
+    pending_separated: bool,
 }
 
 impl Frame {
@@ -237,14 +238,19 @@ impl<'s> State<'_, 's> {
             };
             let trimmed = line.trim();
             if trimmed.text.is_empty() {
-                frame.pending = Attr::default();
+                frame.pending_separated = true;
                 cursor += 1;
                 continue;
             }
             if let Some((attr, used)) = self.block_attrs(lines, cursor) {
                 attrs::merge(&mut frame.pending, attr);
+                frame.pending_separated = false;
                 cursor += used;
                 continue;
+            }
+            if frame.pending_separated {
+                frame.pending = Attr::default();
+                frame.pending_separated = false;
             }
             let level_depth = frame.depth + frame.sections.len();
             self.check_depth(level_depth)?;
@@ -559,63 +565,12 @@ impl<'s> State<'_, 's> {
     fn block_attrs(&self, lines: &[Line<'s>], cursor: usize) -> Option<(Attr, usize)> {
         let first = lines.get(cursor)?.trim();
         let after_brace = first.text.strip_prefix('{')?;
-        if let Some((attr, rest)) = attrs::parse(first.text)
-            && rest.trim().is_empty()
-        {
-            return Some((attr, 1));
+        let mut scanner = AttrBraceScanner::default();
+        if scanner.scan_line(after_brace) {
+            let (attr, rest) = attrs::parse(first.text)?;
+            return rest.trim().is_empty().then_some((attr, 1));
         }
         let compat = self.context.compat_mode().is_compat();
-        let mut in_quote = false;
-        let mut in_comment = false;
-        let mut escaped = false;
-        let mut token_start = true;
-        let mut scan_line = |text: &str| -> bool {
-            for c in text.chars() {
-                if in_comment {
-                    if c == '%' {
-                        in_comment = false;
-                        token_start = true;
-                    } else if c == '}' {
-                        return true;
-                    }
-                    continue;
-                }
-                if in_quote {
-                    if escaped {
-                        escaped = false;
-                    } else if c == '\\' {
-                        escaped = true;
-                    } else if c == '"' {
-                        in_quote = false;
-                    }
-                    continue;
-                }
-                if c.is_whitespace() {
-                    token_start = true;
-                    continue;
-                }
-                if token_start && c == '%' {
-                    in_comment = true;
-                    token_start = false;
-                    continue;
-                }
-                token_start = false;
-                match c {
-                    '"' => in_quote = true,
-                    '}' => return true,
-                    _ => {}
-                }
-            }
-            if in_quote && escaped {
-                escaped = false;
-            }
-            token_start = true;
-            false
-        };
-        if scan_line(after_brace) {
-            return None;
-        }
-        let mut joined = String::from(first.text);
         let mut used = 1;
         while let Some(next) = lines.get(cursor + used).copied() {
             let next = next.trim();
@@ -625,10 +580,9 @@ impl<'s> State<'_, 's> {
             {
                 break;
             }
-            joined.push('\n');
-            joined.push_str(next.text);
             used += 1;
-            if scan_line(next.text) {
+            if scanner.scan_line(next.text) {
+                let joined = join_trimmed_lines(&lines[cursor..cursor + used]);
                 let (attr, rest) = attrs::parse(&joined)?;
                 return rest.trim().is_empty().then_some((attr, used));
             }
@@ -645,14 +599,16 @@ impl<'s> State<'_, 's> {
         let first = lines[start].trim();
         let mut stop = start + 1;
         let brace_compat = first.text.starts_with('{') && self.context.compat_mode().is_compat();
-        let mut joined = if brace_compat {
+        let mut scanner = AttrBraceScanner::default();
+        let mut attr_resolved = !brace_compat;
+        if let Some(after_brace) = brace_compat.then(|| first.text.strip_prefix('{')).flatten()
+            && scanner.scan_line(after_brace)
+        {
             if attrs::parse(first.text).is_some() {
                 return stop;
             }
-            String::from(first.text)
-        } else {
-            String::new()
-        };
+            attr_resolved = true;
+        }
         while let Some(next) = lines.get(stop).copied() {
             let next = next.trim();
             if next.text.is_empty()
@@ -662,9 +618,9 @@ impl<'s> State<'_, 's> {
                 break;
             }
             stop += 1;
-            if brace_compat {
-                joined.push('\n');
-                joined.push_str(next.text);
+            if !attr_resolved && scanner.scan_line(next.text) {
+                attr_resolved = true;
+                let joined = join_trimmed_lines(&lines[start..stop]);
                 if attrs::parse(&joined).is_some() {
                     break;
                 }
@@ -749,6 +705,60 @@ impl<'s> State<'_, 's> {
         }
         Ok(nodes)
     }
+}
+
+#[derive(Default)]
+struct AttrBraceScanner {
+    in_quote: bool,
+    in_comment: bool,
+    escaped: bool,
+}
+
+impl AttrBraceScanner {
+    fn scan_line(&mut self, text: &str) -> bool {
+        for c in text.chars() {
+            if self.in_comment {
+                if c == '%' {
+                    self.in_comment = false;
+                } else if c == '}' {
+                    return true;
+                }
+                continue;
+            }
+            if self.in_quote {
+                if self.escaped {
+                    self.escaped = false;
+                } else if c == '\\' {
+                    self.escaped = true;
+                } else if c == '"' {
+                    self.in_quote = false;
+                }
+                continue;
+            }
+            match c {
+                '%' => self.in_comment = true,
+                '"' => self.in_quote = true,
+                '}' => return true,
+                _ => {}
+            }
+        }
+        if self.in_quote && self.escaped {
+            self.escaped = false;
+        }
+        false
+    }
+}
+
+fn join_trimmed_lines(lines: &[Line<'_>]) -> String {
+    let cap: usize = lines.iter().map(|line| line.trim().text.len() + 1).sum();
+    let mut joined = String::with_capacity(cap);
+    for (idx, line) in lines.iter().enumerate() {
+        if idx > 0 {
+            joined.push('\n');
+        }
+        joined.push_str(line.trim().text);
+    }
+    joined
 }
 
 fn end(line: Line<'_>) -> (usize, usize) {
