@@ -114,6 +114,7 @@ pub(crate) const BOLD_FRAKTUR: Alphabet =
     alphabet("bold-fraktur", "bold-fraktur", Wrap::Strong, true);
 pub(crate) const BOLD_ITALIC: Alphabet =
     alphabet("bold-italic", "bold-italic", Wrap::StrongEmph, false);
+pub(crate) const ITALIC: Alphabet = alphabet("italic", "italic", Wrap::Emph, false);
 pub(crate) const SANS: Alphabet = alphabet("sans-serif", "sans-serif", Wrap::Plain, false);
 pub(crate) const SANS_ITALIC: Alphabet =
     alphabet("sans-serif-italic", "sans-serif-italic", Wrap::Emph, false);
@@ -136,7 +137,7 @@ static ALPHABET_POOL: [Alphabet; 13] = [
     BOLD_FRAKTUR,                                          // 6
     BOLD_ITALIC,                                           // 7
     alphabet("fraktur", "fraktur", Wrap::Plain, true),     // 8
-    alphabet("italic", "italic", Wrap::Emph, false),       // 9
+    ITALIC,                                                // 9
     SANS,                                                  // 10
     SANS_ITALIC,                                           // 11
     alphabet("monospace", "monospace", Wrap::Code, false), // 12
@@ -320,6 +321,12 @@ impl Parser<'_> {
             "hspace" => Parser::hspace_command,
             "hyperref" => Parser::hyperref_command,
             "num" => Parser::num_command,
+            "si" | "unit" => Parser::si_command,
+            "SI" | "qty" => Parser::si_qty_command,
+            "ang" => Parser::ang_command,
+            "numrange" => Parser::numrange_command,
+            "SIrange" | "qtyrange" => Parser::sirange_command,
+            "numlist" => Parser::numlist_command,
             "xrightarrow" | "xleftarrow" => Parser::arrow_command,
             "substack" => Parser::substack_command,
             "bmod" | "mod" | "pmod" | "pod" => Parser::modulo_command,
@@ -406,7 +413,7 @@ impl Parser<'_> {
 
     /// Skips to the brace after the command `name`, and fails when no brace
     /// comes.
-    fn brace_after(&mut self, name: &str) -> Parsed<()> {
+    pub(super) fn brace_after(&mut self, name: &str) -> Parsed<()> {
         self.skip_space()?;
         if self.peek() == Some('{') {
             return Ok(());

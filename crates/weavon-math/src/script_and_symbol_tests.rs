@@ -140,3 +140,91 @@ fn a_command_reads_the_same_in_ascii_and_other_formulas() {
         );
     }
 }
+
+#[test]
+fn siunitx_commands_match_pandoc_across_renderers() -> Result<(), MathError> {
+    for (tex, body) in [
+        (
+            r"\SI{9.81}{\meter\per\second\squared}",
+            r#"<mrow><mn>9.81</mn><mspace width="0.222em"></mspace><mrow><mtext mathvariant="normal">m</mtext><mtext mathvariant="normal">/</mtext><msup><mtext mathvariant="normal">s</mtext><mn>2</mn></msup></mrow></mrow>"#,
+        ),
+        (
+            r"\qty{5}{\kilo\meter}",
+            r#"<mrow><mn>5</mn><mspace width="0.222em"></mspace><mrow><mtext mathvariant="normal">k</mtext><mtext mathvariant="normal">m</mtext></mrow></mrow>"#,
+        ),
+        (
+            r"\SI{5}[\$]{\meter}",
+            r#"<mrow><mi>$</mi><mspace width="0.222em"></mspace><mn>5</mn><mspace width="0.222em"></mspace><mtext mathvariant="normal">m</mtext></mrow>"#,
+        ),
+        (
+            r"\si{\newton\meter}",
+            r#"<mrow><mtext mathvariant="normal">N</mtext><mtext mathvariant="normal">m</mtext></mrow>"#,
+        ),
+        (r"\unit{\joule}", r#"<mtext mathvariant="normal">J</mtext>"#),
+        (
+            r"\si{\square\meter}",
+            r#"<msup><mtext mathvariant="normal">m</mtext><mn>2</mn></msup>"#,
+        ),
+        (
+            r"\si{\meter\tothe{-2}}",
+            r#"<msup><mtext mathvariant="normal">m</mtext><mrow><mi>−</mi><mn>2</mn></mrow></msup>"#,
+        ),
+        (
+            r"\si{\raisetothe{4}\meter}",
+            r#"<msup><mtext mathvariant="normal">m</mtext><mn>4</mn></msup>"#,
+        ),
+        (
+            r"\ang{10;20;30}",
+            r#"<mrow><mn>10</mn><mtext mathvariant="normal">°</mtext><mn>20</mn><mtext mathvariant="normal">′</mtext><mn>30</mn><mtext mathvariant="normal">″</mtext></mrow>"#,
+        ),
+        (
+            r"\ang{10;;30}",
+            r#"<mrow><mn>10</mn><mtext mathvariant="normal">°</mtext><mn>30</mn><mtext mathvariant="normal">″</mtext></mrow>"#,
+        ),
+        (
+            r"\numrange{1}{10}",
+            r#"<mrow><mn>1</mn><mtext mathvariant="normal">–</mtext><mn>10</mn></mrow>"#,
+        ),
+        (
+            r"\SIrange{0}{100}{\celsius}",
+            r#"<mrow><mn>0</mn><mspace width="0.222em"></mspace><mtext mathvariant="normal">°C</mtext><mtext mathvariant="normal">–</mtext><mn>100</mn><mspace width="0.222em"></mspace><mtext mathvariant="normal">°C</mtext></mrow>"#,
+        ),
+        (
+            r"\qtyrange{1}{2}{\second}",
+            r#"<mrow><mn>1</mn><mspace width="0.222em"></mspace><mtext mathvariant="normal">s</mtext><mtext mathvariant="normal">–</mtext><mn>2</mn><mspace width="0.222em"></mspace><mtext mathvariant="normal">s</mtext></mrow>"#,
+        ),
+        (
+            r"\numlist{1;2;3}",
+            r#"<mrow><mn>1</mn><mrow><mtext mathvariant="normal">, </mtext><mspace width="0.333em"></mspace></mrow><mn>2</mn><mrow><mtext mathvariant="normal">, &amp; </mtext><mspace width="0.333em"></mspace></mrow><mn>3</mn></mrow>"#,
+        ),
+        (r"\num{1.23(45)}", "<mn>1.23\u{a0}±\u{a0}.45</mn>"),
+        (r"\num{1.234(5)}", "<mn>1.234\u{a0}±\u{a0}0.005</mn>"),
+        (
+            r"\si{\bohr}",
+            r#"<msup><mtext mathvariant="italic">𝑎</mtext><mn>0</mn></msup>"#,
+        ),
+    ] {
+        let mathml = to_mathml(InlineMath, tex, 128)?;
+        assert!(
+            mathml.contains(&format!("<semantics>{body}<annotation")),
+            "{tex}: {mathml}"
+        );
+        assert!(
+            super::to_inlines(InlineMath, tex, 128).is_ok(),
+            "inlines {tex}"
+        );
+        assert!(to_omml(InlineMath, tex, 128).is_ok(), "omml {tex}");
+        assert!(
+            super::to_starmath(InlineMath, tex, 128).is_ok(),
+            "starmath {tex}"
+        );
+        assert!(super::to_typst(InlineMath, tex, 128).is_ok(), "typst {tex}");
+        assert!(
+            super::layout_tex(tex, false, 128, &super::EstimatedMetrics).is_ok(),
+            "layout {tex}"
+        );
+    }
+    assert!(to_mathml(InlineMath, r"\si[a]{\meter}", 128).is_err());
+    assert!(to_mathml(InlineMath, r"\unit[a]{\meter}", 128).is_err());
+    Ok(())
+}
