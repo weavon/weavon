@@ -1,29 +1,22 @@
 //! Checks written output for text that the redaction missed.
 
-use std::collections::{HashMap, HashSet};
-
 use crate::Result;
 use crate::shared::str_range;
 
-use super::pii::percent_decoded;
-use super::reading::Reading;
+use super::reading::each_reading;
 use super::secrets::assignment_parts;
-use super::terms::{Atom, Terms, pattern};
-use super::{
-    CATEGORY_COUNT, CATEGORY_NAMES, Category, RedactOptions, RedactProfile, RedactReport,
-    RedactionLeak, Scrubber,
-};
+use super::terms::Terms;
+use super::{CATEGORY_NAMES, Category, RedactOptions, RedactionLeak, Scrubber};
+
+const INCOMPLETE: &str =
+    "Redaction verification pattern work budget was exceeded; audit is incomplete.";
 
 /// Independent post-write verifier that scans written output text and metadata
 /// against the active [`RedactOptions`] and previously redacted literal tokens.
 pub struct RedactionVerifier {
-    options: RedactOptions,
-    terms: Terms,
-    patterns: Vec<Vec<Atom>>,
+    detector: Scrubber,
     redacted_tokens: Terms,
     removed_metadata: Terms,
-    steps: usize,
-    exceeded: bool,
 }
 
 impl RedactionVerifier {
@@ -38,43 +31,26 @@ impl RedactionVerifier {
         redacted_tokens: &[String],
         removed_metadata_values: &[String],
     ) -> Result<Self> {
-        let mut patterns = Vec::with_capacity(options.patterns.len());
-        for s in &options.patterns {
-            patterns.push(pattern(s)?);
-        }
-        let filtered_tokens: Vec<String> = redacted_tokens
-            .iter()
-            .filter(|t| !is_placeholder(t))
-            .cloned()
-            .collect();
-        let filtered_meta: Vec<String> = removed_metadata_values
-            .iter()
-            .filter(|t| !is_placeholder(t))
-            .cloned()
-            .collect();
+        let values = |values: &[String], insensitive| {
+            let mut kept = values.to_vec();
+            kept.retain(|value| !is_placeholder(value));
+            Terms::new(&kept, insensitive)
+        };
         Ok(Self {
-            options: options.clone(),
-            terms: Terms::of(options)?,
-            patterns,
-            redacted_tokens: Terms::new(&filtered_tokens, options.case_insensitive),
-            removed_metadata: Terms::new(&filtered_meta, true),
-            steps: 100_000_000,
-            exceeded: false,
+            detector: Scrubber::new(options)?,
+            redacted_tokens: values(redacted_tokens, options.case_insensitive),
+            removed_metadata: values(removed_metadata_values, true),
         })
     }
 
     /// Returns `true` when metadata scrubbing is active for these options.
     pub fn scrubs_metadata(&self) -> bool {
-        self.options.scrub_metadata
-            || matches!(
-                self.options.profile,
-                RedactProfile::Metadata | RedactProfile::All
-            )
+        self.detector.scrubs_metadata()
     }
 
     /// Returns `true` if pattern verification exhausted its work budget.
     pub fn budget_exceeded(&self) -> bool {
-        self.exceeded
+        self.detector.exceeded
     }
 
     /// Scans `text` from `location` for any surviving sensitive patterns or
@@ -83,35 +59,18 @@ impl RedactionVerifier {
         if text.is_empty() {
             return;
         }
-        if self.exceeded {
-            leaks.push(RedactionLeak {
-                location: location.to_owned(),
-                category: "VERIFIER_INCOMPLETE".to_owned(),
-                detail:
-                    "Redaction verification pattern work budget was exceeded; audit is incomplete."
-                        .to_owned(),
-            });
+        if self.detector.exceeded {
+            push_leak(
+                leaks,
+                location,
+                "VERIFIER_INCOMPLETE",
+                INCOMPLETE.to_owned(),
+            );
             return;
         }
-        let mut detector = Scrubber {
-            options: &self.options,
-            terms: Terms::new(&[], false),
-            patterns: Vec::new(),
-            steps: self.steps,
-            exceeded: false,
-            renamed: HashMap::new(),
-            removed_media: HashSet::new(),
-            pii_slug_tokens: HashSet::new(),
-            term_slug_tokens: HashSet::new(),
-            saw_aws_secret_context: false,
-            redacted_tokens: HashSet::new(),
-            removed_metadata_values: HashSet::new(),
-            counts: [0; CATEGORY_COUNT],
-            report: RedactReport::default(),
-        };
-        std::mem::swap(&mut detector.terms, &mut self.terms);
-        std::mem::swap(&mut detector.patterns, &mut self.patterns);
-        let mut pending = detector.hits(text);
+        // Each text has its own context for a secret key of AWS.
+        self.detector.saw_aws_secret_context = false;
+        let mut pending = self.detector.hits(text);
         let mut hits = Vec::new();
         while let Some((start, end, category)) = pending.pop() {
             // In written markup, a key and the next element can look like
@@ -132,7 +91,7 @@ impl RedactionVerifier {
                 Some((value, _)) => {
                     let inner = start + value;
                     pending.extend(
-                        detector
+                        self.detector
                             .hits(str_range(text, inner, end))
                             .into_iter()
                             .map(|(s, e, c)| (inner + s, inner + e, c)),
@@ -142,20 +101,13 @@ impl RedactionVerifier {
             }
         }
         weavon_ast::SortCold::sort_cold_by_key(hits.as_mut_slice(), |hit| hit.0);
-        self.steps = detector.steps;
-        let hit_limit = detector.exceeded;
-        std::mem::swap(&mut detector.terms, &mut self.terms);
-        std::mem::swap(&mut detector.patterns, &mut self.patterns);
-
-        if hit_limit {
-            self.exceeded = true;
-            leaks.push(RedactionLeak {
-                location: location.to_owned(),
-                category: "VERIFIER_INCOMPLETE".to_owned(),
-                detail:
-                    "Redaction verification pattern work budget was exceeded; audit is incomplete."
-                        .to_owned(),
-            });
+        if self.detector.exceeded {
+            push_leak(
+                leaks,
+                location,
+                "VERIFIER_INCOMPLETE",
+                INCOMPLETE.to_owned(),
+            );
         }
 
         let mut reported_categories: Vec<&'static str> = Vec::new();
@@ -167,27 +119,15 @@ impl RedactionVerifier {
             let cat_name = category.name();
             if !reported_categories.contains(&cat_name) {
                 reported_categories.push(cat_name);
-                leaks.push(RedactionLeak {
-                    location: location.to_owned(),
-                    category: cat_name.to_owned(),
-                    detail: weavon_ast::join_text!(
-                        "Detected unredacted ",
-                        cat_name,
-                        " match in output."
-                    ),
-                });
+                let detail =
+                    weavon_ast::join_text!("Detected unredacted ", cat_name, " match in output.");
+                push_leak(leaks, location, cat_name, detail);
             }
         }
 
-        let token_survived = holds(&self.redacted_tokens, text)
-            || percent_decoded(text)
-                .is_some_and(|(decoded, _)| holds(&self.redacted_tokens, &decoded));
-        if token_survived && !reported_categories.contains(&"TERM") {
-            leaks.push(RedactionLeak {
-                location: location.to_owned(),
-                category: "REDACTED_TOKEN".to_owned(),
-                detail: "Previously redacted token survived in output.".to_owned(),
-            });
+        if holds(&self.redacted_tokens, text) && !reported_categories.contains(&"TERM") {
+            let detail = "Previously redacted token survived in output.";
+            push_leak(leaks, location, "REDACTED_TOKEN", detail.to_owned());
         }
     }
 
@@ -196,6 +136,7 @@ impl RedactionVerifier {
     fn has_placeholder(&self, text: &str) -> bool {
         text.contains("[REDACTED")
             || self
+                .detector
                 .options
                 .replacement
                 .as_deref()
@@ -212,22 +153,31 @@ impl RedactionVerifier {
     ) {
         self.scan_text(location, text, leaks);
         if self.scrubs_metadata() && holds(&self.removed_metadata, text) {
-            leaks.push(RedactionLeak {
-                location: location.to_owned(),
-                category: "METADATA".to_owned(),
-                detail: "Stripped metadata value survived in output metadata.".to_owned(),
-            });
+            let detail = "Stripped metadata value survived in output metadata.";
+            push_leak(leaks, location, "METADATA", detail.to_owned());
         }
     }
 }
 
+#[inline(never)]
+fn push_leak(leaks: &mut Vec<RedactionLeak>, location: &str, category: &str, detail: String) {
+    leaks.push(RedactionLeak {
+        location: location.to_owned(),
+        category: category.to_owned(),
+        detail,
+    });
+}
+
 fn holds(terms: &Terms, text: &str) -> bool {
-    let found = |text: &str| {
-        let mut longest = Vec::new();
-        terms.matches(text, &mut longest);
-        longest.iter().any(|&end| end != 0)
-    };
-    found(text) || Reading::all(text).any(|reading| found(&reading.text))
+    let mut longest = Vec::new();
+    terms.matches(text, &mut longest);
+    let mut found = longest.iter().any(|&end| end != 0);
+    each_reading(text, &mut |reading, _| {
+        longest.clear();
+        terms.matches(reading, &mut longest);
+        found |= longest.iter().any(|&end| end != 0);
+    });
+    found
 }
 
 fn is_placeholder(text: &str) -> bool {

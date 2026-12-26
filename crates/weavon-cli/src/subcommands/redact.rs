@@ -4,7 +4,7 @@
 
 use crate::Result;
 use crate::cold_text::MessageId;
-use crate::lists::{CollectVec as _, PushAll as _};
+use crate::lists::CollectVec as _;
 use weavon::shared::IntoText;
 mod docx;
 mod markup;
@@ -90,8 +90,8 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                     term => rule.terms.push(term.to_owned()),
                 },
                 "--terms-file" => {
-                    let terms = terms_of_file(args.text(name, value)?, &mut context)?;
-                    rule.terms.push_all(terms);
+                    let mut terms = terms_of_file(args.text(name, value)?, &mut context)?;
+                    rule.terms.append(&mut terms);
                 },
                 "--pattern" => rule.patterns.push(args.text(name, value)?.to_owned()),
                 "--replacement" => rule.replacement = Some(args.text(name, value)?.to_owned()),

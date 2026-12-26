@@ -160,7 +160,7 @@ impl Terms {
             }
             return;
         }
-        let mut ends = Vec::new();
+        let mut ends = Vec::with_capacity(text.len());
         for (start, ch) in text.char_indices().rev() {
             let mut buffer = [0; 4];
             let folded = fold(ch, self.insensitive).encode_utf8(&mut buffer);

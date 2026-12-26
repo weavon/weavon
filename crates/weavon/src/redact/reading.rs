@@ -12,7 +12,7 @@ use weavon_cos::should_dehyphenate_line_break;
 
 use crate::shared::{str_from, str_to};
 
-use super::pii::{SOFT_HYPHEN, plain};
+use super::pii::{SOFT_HYPHEN, percent_decoded, plain};
 
 /// How to read a word that has a space or a line break after a hyphen, for
 /// example `555- 867-5309`.
@@ -26,124 +26,115 @@ enum Divided {
     Whole,
 }
 
-/// A text with the source of each of its bytes.
-pub(super) struct Reading {
-    pub(super) text: String,
-    starts: Vec<usize>,
-    ends: Vec<usize>,
+/// The start and the end of the part of a text that one byte of a reading stands for.
+pub(super) type Span = (usize, usize);
+
+/// Calls `visit` with each text that `text` also stands for. These are the text
+/// in plain characters, the text with each divided word as one word, and the
+/// percent-decoded text, so `alice%40example.com` in a URL is found.
+pub(super) fn each_reading(text: &str, visit: &mut dyn FnMut(&str, &[Span])) {
+    let mut decoded = (
+        text.to_owned(),
+        (0..text.len()).map(|at| (at, at + 1)).collect::<Vec<_>>(),
+    );
+    let mut rounds = 0;
+    loop {
+        for divided in [Divided::Apart, Divided::Joined, Divided::Whole] {
+            if let Some((reading, mut spans)) = read(&decoded.0, divided) {
+                rebase(&mut spans, &decoded.1);
+                visit(&reading, &spans);
+            }
+        }
+        // Two rounds also decode a double-encoded value such as `%2540`.
+        rounds += 1;
+        let Some((next, mut spans)) = percent_decoded(&decoded.0).filter(|_| rounds < 3) else {
+            return;
+        };
+        rebase(&mut spans, &decoded.1);
+        visit(&next, &spans);
+        decoded = (next, spans);
+    }
 }
 
-impl Reading {
-    /// Returns the readings that are different from `text`.
-    pub(super) fn all(text: &str) -> impl Iterator<Item = Self> {
-        let mut words = text.split_whitespace();
-        let mut last = words.next().unwrap_or_default();
-        let divides = words.any(|word| {
-            std::mem::replace(&mut last, word)
-                .chars()
-                .next_back()
-                .is_some_and(|ch| plain(ch) == Some('-') || ch == SOFT_HYPHEN)
-        });
-        let divided: &[Divided] = if divides {
-            &[Divided::Apart, Divided::Joined, Divided::Whole]
-        } else {
-            &[Divided::Apart]
-        };
-        divided
-            .iter()
-            .filter_map(|&divided| Self::new(text, divided))
+fn rebase(spans: &mut [Span], source: &[Span]) {
+    for span in spans {
+        *span = source_of(source, *span);
     }
+}
 
-    /// Returns `None` when the reading gives nothing that the text or a reading
-    /// before it in [`Divided`] does not give.
-    fn new(text: &str, divided: Divided) -> Option<Self> {
-        if divided == Divided::Apart && text.is_ascii() {
-            return None;
-        }
-        let mut out = Self {
-            text: String::with_capacity(text.len()),
-            starts: Vec::with_capacity(text.len()),
-            ends: Vec::with_capacity(text.len()),
-        };
-        let mut is_new = false;
-        let mut word = 0;
-        let mut start = 0;
-        while let Some(ch) = str_from(text, start).chars().next() {
-            let rest = str_from(text, start);
-            let next = rest.trim_start();
-            let end = text.len() - next.len();
-            if start == end {
-                let end = start + ch.len_utf8();
-                let plain = plain(ch);
-                is_new |= divided == Divided::Apart && plain != Some(ch);
-                if let Some(plain) = plain {
-                    out.push(plain, start, end);
-                }
-                start = end;
-                continue;
+/// Returns the part of the source for a part of the reading with `spans`.
+pub(super) fn source_of(spans: &[Span], (start, end): Span) -> Span {
+    let part = spans.get(start..end).unwrap_or_default();
+    (
+        part.first().map_or(0, |span| span.0),
+        part.last().map_or(0, |span| span.1),
+    )
+}
+
+/// Returns one reading of `text` with its spans, or `None` when a reading
+/// before it in [`Divided`], or `text` itself, already gives the same.
+fn read(text: &str, divided: Divided) -> Option<(String, Vec<Span>)> {
+    if text.is_ascii() && (divided == Divided::Apart || !text.contains('-')) {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut spans = Vec::with_capacity(text.len());
+    let mut is_new = false;
+    let mut word = 0;
+    let mut start = 0;
+    while let Some(ch) = str_from(text, start).chars().next() {
+        let rest = str_from(text, start);
+        let next = rest.trim_start();
+        let end = text.len() - next.len();
+        let space = str_to(rest, end - start);
+        if space.is_empty() {
+            let plain = plain(ch);
+            is_new |= divided == Divided::Apart && plain != Some(ch);
+            let end = start + ch.len_utf8();
+            if let Some(plain) = plain {
+                out.push(plain);
+                spans.resize(out.len(), (start, end));
             }
-            let space = str_to(rest, end - start);
-            if divided != Divided::Apart && out.is_divided(str_to(text, start), next) {
-                is_new |= match divided {
-                    Divided::Whole => out.drop_dividing_hyphen(word, next),
-                    _ => true,
-                };
-            } else if space.is_ascii() {
-                for (at, ch) in space.char_indices() {
-                    out.push(ch, start + at, start + at + 1);
-                }
-            } else {
-                // A no-break space next to a space is one space on the page.
-                is_new |= divided == Divided::Apart;
-                out.push(' ', start, end);
-            }
-            word = out.text.len();
             start = end;
+            continue;
         }
-        is_new.then_some(out)
-    }
-
-    /// Returns `true` if a hyphen at the end of `source`, which gave this
-    /// reading, divides a word that goes on with `next`.
-    fn is_divided(&self, source: &str, next: &str) -> bool {
-        let stem = self.text.strip_suffix('-');
-        (stem.is_some() || source.ends_with(SOFT_HYPHEN))
-            && stem.unwrap_or(&self.text).ends_with(char::is_alphanumeric)
-            && next.starts_with(char::is_alphanumeric)
-    }
-
-    /// Drops the hyphen at the end if it only divides the word at `word`.
-    fn drop_dividing_hyphen(&mut self, word: usize, next: &str) -> bool {
-        let drops = str_from(&self.text, word)
-            .strip_suffix('-')
-            .is_some_and(|stem| should_dehyphenate_line_break(stem, next));
-        if drops {
-            self.text.pop();
-            self.starts.pop();
-            self.ends.pop();
+        if divided != Divided::Apart && is_divided(&out, str_to(text, start), next) {
+            let drops_hyphen = divided == Divided::Whole
+                && str_from(&out, word)
+                    .strip_suffix('-')
+                    .is_some_and(|stem| should_dehyphenate_line_break(stem, next));
+            if drops_hyphen {
+                out.pop();
+                spans.pop();
+            }
+            is_new |= drops_hyphen || divided == Divided::Joined;
+        } else if space.is_ascii() {
+            out.push_str(space);
+            spans.extend((start..end).map(|at| (at, at + 1)));
+        } else {
+            // A no-break space next to a space is one space on the page.
+            is_new |= divided == Divided::Apart;
+            out.push(' ');
+            spans.push((start, end));
         }
-        drops
+        word = out.len();
+        start = end;
     }
-
-    fn push(&mut self, ch: char, start: usize, end: usize) {
-        self.text.push(ch);
-        self.starts.resize(self.text.len(), start);
-        self.ends.resize(self.text.len(), end);
-    }
-
-    /// Returns the span of the source for a span of the reading.
-    pub(super) fn source(&self, start: usize, end: usize) -> Option<(usize, usize)> {
-        Some((
-            *self.starts.get(start)?,
-            *self.ends.get(end.checked_sub(1)?)?,
-        ))
-    }
+    is_new.then_some((out, spans))
 }
 
-/// Returns a term or a token in the characters of a [`Reading`].
+/// Returns `true` if a hyphen at the end of `source`, which gave `reading`,
+/// divides a word that goes on with `next`.
+fn is_divided(reading: &str, source: &str, next: &str) -> bool {
+    let stem = reading.strip_suffix('-');
+    (stem.is_some() || source.ends_with(SOFT_HYPHEN))
+        && stem.unwrap_or(reading).ends_with(char::is_alphanumeric)
+        && next.starts_with(char::is_alphanumeric)
+}
+
+/// Returns a term or a token in the characters of a reading.
 pub(super) fn plain_text(text: &str) -> Cow<'_, str> {
-    Reading::new(text, Divided::Apart)
-        .map_or(Cow::Borrowed(text), |reading| Cow::Owned(reading.text))
+    read(text, Divided::Apart).map_or(Cow::Borrowed(text), |(reading, _)| Cow::Owned(reading))
 }
 
 /// Returns the ASCII quotation mark for a curly one. Only the terms and the

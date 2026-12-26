@@ -14,10 +14,8 @@ use crate::shared::{
 };
 
 use super::image_metadata::{ImageScrubber, PNG_SIGNATURE, strip_gif, strip_jpeg, strip_png};
-use super::pii::{
-    best_match, email, email_local, merge_hits, percent_decoded, pii_matches, uri_credentials, word,
-};
-use super::reading::Reading;
+use super::pii::{best_match, email, email_local, merge_hits, pii_matches, uri_credentials, word};
+use super::reading::{each_reading, source_of};
 use super::secrets::{credential_key, has_doc_aws_context, secret};
 use super::terms::{Atom, Terms, glob_matches};
 use super::{
@@ -25,63 +23,26 @@ use super::{
     collaboration, raw_fragments, rewrite_raw_fragments, table_rows, visit_anchors,
 };
 
-impl Scrubber<'_> {
+impl Scrubber {
     /// Returns the sensitive spans of `text`. The detectors also read the
     /// percent-decoded text, so `alice%40example.com` in a URL is found.
     pub(super) fn hits(&mut self, text: &str) -> Vec<Hit> {
         self.hits_except(text, &|_, _| false)
     }
 
-    /// Returns the spans of [`Self::hits`] without each span of the decoded
-    /// text for which `skip` gives `true`.
+    /// Returns the spans of [`Self::hits`] without each span of a reading for
+    /// which `skip` gives `true`.
     fn hits_except(&mut self, text: &str, skip: &dyn Fn(usize, usize) -> bool) -> Vec<Hit> {
         let mut hits = self.plain_hits(text);
-        hits.extend(
-            self.reading_hits(text)
-                .into_iter()
-                .filter(|&(start, end, _)| !skip(start, end)),
-        );
-        let mut decoded = text.to_owned();
-        let mut origin: Vec<usize> = (0..=text.len()).collect();
-        // Two rounds also decode a double-encoded value such as `%2540`.
-        for _ in 0..2 {
-            let Some((next, next_origin)) = percent_decoded(&decoded) else {
-                break;
-            };
-            origin = next_origin
-                .into_iter()
-                .map(|at| origin.get(at).copied().unwrap_or(0))
-                .collect();
-            decoded = next;
-            let mut found = self.plain_hits(&decoded);
-            found.extend(self.reading_hits(&decoded));
-            hits.extend(
-                found
-                    .into_iter()
-                    .map(|(start, end, category)| {
-                        (
-                            origin.get(start).copied().unwrap_or(0),
-                            origin.get(end).copied().unwrap_or(0),
-                            category,
-                        )
-                    })
-                    .filter(|&(start, end, _)| !skip(start, end)),
-            );
-        }
-        merge_hits(hits)
-    }
-
-    /// Returns the spans of `text` that are sensitive in one of its readings.
-    fn reading_hits(&mut self, text: &str) -> Vec<Hit> {
-        let mut hits = Vec::new();
-        for reading in Reading::all(text) {
-            for (start, end, category) in self.plain_hits(&reading.text) {
-                if let Some((start, end)) = reading.source(start, end) {
+        each_reading(text, &mut |reading, spans| {
+            for (start, end, category) in self.plain_hits(reading) {
+                let (start, end) = source_of(spans, (start, end));
+                if !skip(start, end) {
                     hits.push((start, end, category));
                 }
             }
-        }
-        hits
+        });
+        merge_hits(hits)
     }
 
     fn plain_hits(&mut self, text: &str) -> Vec<Hit> {
@@ -673,7 +634,7 @@ impl Scrubber<'_> {
     }
 }
 
-impl VisitorMut for Scrubber<'_> {
+impl VisitorMut for Scrubber {
     fn inline(&mut self, inline: &mut Inline) {
         match inline {
             Inline::Code(b) => {

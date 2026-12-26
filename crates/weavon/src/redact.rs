@@ -132,30 +132,9 @@ pub fn redact_document_with_tokens(
     media: &mut MediaBag,
     options: &RedactOptions,
 ) -> Result<RedactOutcome> {
-    let mut patterns = Vec::with_capacity(options.patterns.len());
-    for s in &options.patterns {
-        patterns.push(pattern(s)?);
-    }
-    let mut scrub = Scrubber {
-        options,
-        terms: Terms::of(options)?,
-        patterns,
-        steps: 100_000_000,
-        exceeded: false,
-        renamed: HashMap::new(),
-        removed_media: HashSet::new(),
-        pii_slug_tokens: HashSet::new(),
-        term_slug_tokens: HashSet::new(),
-        saw_aws_secret_context: false,
-        redacted_tokens: HashSet::new(),
-        removed_metadata_values: HashSet::new(),
-        counts: [0; CATEGORY_COUNT],
-        report: RedactReport::default(),
-    };
+    let mut scrub = Scrubber::new(options)?;
     for term in &options.terms {
-        if !term.is_empty() {
-            scrub.redacted_tokens.insert(term.clone());
-        }
+        scrub.redacted_tokens.insert(term.clone());
     }
     let mut ids = IdentifierSet::new();
     let mut anchors = HashMap::new();
@@ -184,20 +163,20 @@ pub fn redact_document_with_tokens(
         }
     }
     scrub.report.counts = counts;
-    let mut redacted_tokens: Vec<String> = scrub.redacted_tokens.into_iter().collect();
-    redacted_tokens.sort_cold();
-    let mut removed_metadata_values: Vec<String> =
-        scrub.removed_metadata_values.into_iter().collect();
-    removed_metadata_values.sort_cold();
+    let sorted = |values: HashSet<String>| {
+        let mut values: Vec<String> = values.into_iter().collect();
+        values.sort_cold();
+        values
+    };
     Ok(RedactOutcome {
         report: scrub.report,
-        redacted_tokens,
-        removed_metadata_values,
+        redacted_tokens: sorted(scrub.redacted_tokens),
+        removed_metadata_values: sorted(scrub.removed_metadata_values),
     })
 }
 
-struct Scrubber<'a> {
-    options: &'a RedactOptions,
+struct Scrubber {
+    options: RedactOptions,
     terms: Terms,
     patterns: Vec<Vec<Atom>>,
     steps: usize,
@@ -211,6 +190,33 @@ struct Scrubber<'a> {
     removed_metadata_values: HashSet<String>,
     counts: [usize; CATEGORY_COUNT],
     report: RedactReport,
+}
+
+impl Scrubber {
+    /// Compiles the terms and the patterns. The search and the check of the
+    /// output use the same detector, so they cannot disagree about a value.
+    fn new(options: &RedactOptions) -> Result<Self> {
+        let mut patterns = Vec::with_capacity(options.patterns.len());
+        for s in &options.patterns {
+            patterns.push(pattern(s)?);
+        }
+        Ok(Self {
+            options: options.clone(),
+            terms: Terms::of(options)?,
+            patterns,
+            steps: 100_000_000,
+            exceeded: false,
+            renamed: HashMap::new(),
+            removed_media: HashSet::new(),
+            pii_slug_tokens: HashSet::new(),
+            term_slug_tokens: HashSet::new(),
+            saw_aws_secret_context: false,
+            redacted_tokens: HashSet::new(),
+            removed_metadata_values: HashSet::new(),
+            counts: [0; CATEGORY_COUNT],
+            report: RedactReport::default(),
+        })
+    }
 }
 
 const METADATA: &str = "author creator date title keywords subject description email phone address contributor publisher lastmodifiedby created modified";
@@ -980,7 +986,7 @@ mod tests {
         assert_eq!(percent_decoded("a%+1b%4"), None);
         assert_eq!(
             percent_decoded("x%41%C3%A9"),
-            Some(("xAé".to_owned(), vec![0, 1, 4, 7, 10]))
+            Some(("xAé".to_owned(), vec![(0, 1), (1, 4), (4, 7), (7, 10)]))
         );
 
         let mut doc = Pandoc {

@@ -4,6 +4,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 
 use crate::shared::{str_from, str_to};
 
+use super::reading::Span;
 use super::{Category, Hit};
 
 /// Sorts the spans and joins the spans that overlap. A joined span keeps
@@ -22,11 +23,11 @@ pub(super) fn merge_hits(mut hits: Vec<Hit>) -> Vec<Hit> {
 }
 
 /// Decodes each `%XX` escape of `text`, and each `+` after the first `?`,
-/// which a URL query uses for a space. The second value gives, for each
-/// byte of the decoded text and for its end, the offset in `text`.
+/// which a URL query uses for a space. The second value gives the part of
+/// `text` for each byte of the decoded text.
 /// Returns `None` when `text` has no escape. An escape that does not give
 /// UTF-8 text stays encoded unless it is ASCII.
-pub(super) fn percent_decoded(text: &str) -> Option<(String, Vec<usize>)> {
+pub(super) fn percent_decoded(text: &str) -> Option<(String, Vec<Span>)> {
     let query = text.find('?').map_or(text.len(), |at| at + 1);
     if !text.contains('%') && !text[query..].contains('+') {
         return None;
@@ -34,7 +35,7 @@ pub(super) fn percent_decoded(text: &str) -> Option<(String, Vec<usize>)> {
     let decode = |ascii_only: bool| {
         let bytes = text.as_bytes();
         let mut out = Vec::with_capacity(bytes.len());
-        let mut origin = Vec::with_capacity(bytes.len() + 1);
+        let mut spans = Vec::with_capacity(bytes.len());
         let mut at = 0;
         while let Some(&b) = bytes.get(at) {
             let escaped = (b == b'%')
@@ -44,34 +45,26 @@ pub(super) fn percent_decoded(text: &str) -> Option<(String, Vec<usize>)> {
                 .and_then(|pair| std::str::from_utf8(pair).ok())
                 .and_then(|pair| u8::from_str_radix(pair, 16).ok())
                 .filter(|byte| !ascii_only || byte.is_ascii());
-            origin.push(at);
-            match escaped {
-                Some(byte) => {
-                    out.push(byte);
-                    at += 3;
-                }
-                None if b == b'+' && at >= query => {
-                    out.push(b' ');
-                    at += 1;
-                }
-                None => {
-                    out.push(b);
-                    at += 1;
-                }
-            }
+            let end = at + if escaped.is_some() { 3 } else { 1 };
+            out.push(match escaped {
+                Some(byte) => byte,
+                None if b == b'+' && at >= query => b' ',
+                None => b,
+            });
+            spans.push((at, end));
+            at = end;
         }
-        origin.push(bytes.len());
-        (out, origin)
+        (out, spans)
     };
-    let (bytes, origin) = decode(false);
-    let (decoded, origin) = match String::from_utf8(bytes) {
-        Ok(decoded) => (decoded, origin),
+    let (bytes, spans) = decode(false);
+    let (decoded, spans) = match String::from_utf8(bytes) {
+        Ok(decoded) => (decoded, spans),
         Err(_) => {
-            let (bytes, origin) = decode(true);
-            (String::from_utf8(bytes).ok()?, origin)
+            let (bytes, spans) = decode(true);
+            (String::from_utf8(bytes).ok()?, spans)
         }
     };
-    (decoded != text).then_some((decoded, origin))
+    (decoded != text).then_some((decoded, spans))
 }
 
 pub(super) const SOFT_HYPHEN: char = '\u{AD}';

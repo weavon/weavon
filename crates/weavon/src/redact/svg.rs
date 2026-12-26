@@ -6,7 +6,7 @@ use crate::shared::{Quotes, escape_html_into, named_entity, numeric_entity};
 
 use super::{Category, Scrubber};
 
-impl Scrubber<'_> {
+impl Scrubber {
     /// Returns the SVG image with its sensitive text replaced. Element names,
     /// attribute names, drawing data and base64 data do not change. Returns
     /// `None` for an image that is not well formed, and for an image with
