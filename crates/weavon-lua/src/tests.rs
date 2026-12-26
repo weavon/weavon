@@ -1736,3 +1736,39 @@ fn c_poll_interrupt_preserves_caller_lua_hook() {
         "weavon_poll_interrupt must not replace mlua's Lua hook"
     );
 }
+
+#[test]
+fn allweak_table_metatable_swap_survives_gc() {
+    let script = r#"
+local function swap(t, round) setmetatable(t, {__mode = "kv", mark = round}) end
+local function make() return setmetatable({}, {__mode = "kv"}) end
+local function chain(n) local head = {} for _ = 1, n do head = {head} end return head end
+collectgarbage("incremental", 1000, 1, 1)
+local long = chain(20000)
+local bad, first = 0, nil
+for round = 1, 60 do
+  collectgarbage()
+  local t = make()
+  for _ = 1, round * 1000 do collectgarbage("step", 0) end
+  swap(t, round)
+  local n = 0
+  repeat n = n + 1 until collectgarbage("step", 0) or n > 400000
+  local fill = {}
+  for i = 1, 64 do fill[i] = {mark = "reused", x = i} end
+  local mt = getmetatable(t)
+  if type(mt) ~= "table" or mt.mark ~= round then
+    bad = bad + 1
+    first = first or (round .. ": " .. type(mt))
+  end
+end
+return "bad rounds " .. bad .. " first " .. tostring(first) .. " chain " .. #long
+"#;
+    for mode in [Mode::Full, Mode::Restricted, Mode::Sandboxed] {
+        let runtime = state(mode);
+        let result = eval(&runtime, script);
+        assert!(
+            result.starts_with("bad rounds 0 first nil "),
+            "{mode:?}: {result}"
+        );
+    }
+}

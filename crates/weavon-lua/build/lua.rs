@@ -350,6 +350,10 @@ const INSTRUMENTED_FILES: &[(&str, &[(&str, &str)])] = &[
                 "      luaE_warnerror(L, \"__gc\");\n      L->top.p--;  /* pops error object */\n",
                 "      luaE_warnerror(L, \"__gc\");\n      L->top.p--;  /* pops error object */\n      if (weavon_is_stopped(L))\n        L->hookcount = 1;  /* the next instruction gives the stop again */\n",
             ),
+            (
+                "    else  /* all weak */\n      linkgclist(h, g->allweak);  /* nothing to traverse now */\n",
+                "    else {  /* all weak */\n      if (g->gcstate == GCSpropagate)\n        linkgclist(h, g->grayagain);  /* must visit again its metatable */\n      else\n        linkgclist(h, g->allweak);  /* must clear collected entries */\n    }\n",
+            ),
         ],
     ),
     (
