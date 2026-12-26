@@ -342,6 +342,11 @@ fn man_line_that_becomes_empty_does_not_end_the_paragraph() {
         "The\n\\*x\nend\n",
         ".ds x \"\nThe\n\\*x\nend\n",
         ".de m\nThe\n\\\\$1\nend\n..\n.m \"\"\n",
+        "The\n \nend\n",
+        "The\n \t \nend\n",
+        "The\n\\n(XX \nend\n",
+        "The\n\t\\n(XX\nend\n",
+        "The\n\\*x \nend\n",
     ] {
         assert_eq!(
             parse("man", input).blocks,
@@ -349,17 +354,13 @@ fn man_line_that_becomes_empty_does_not_end_the_paragraph() {
             "{input:?}"
         );
     }
-    for input in ["The\n\nend\n", "The\n\\n(XX\n\nend\n"] {
+    for input in ["The\n\nend\n", "The\n\\n(XX\n\nend\n", "The\n \n\nend\n"] {
         assert_eq!(
             parse("man", input).blocks,
             vec![para(&["The"]), para(&["end"])],
             "{input:?}"
         );
     }
-    assert_eq!(
-        parse("man", ".nf\na\n\\n(XX\nb\n.fi\n").blocks,
-        vec![Block::code_block(Attr::default(), "a\nb".into())]
-    );
     let doc = parse("man", ".TS\nl.\na\n\\n(XX\nb\n.TE\n");
     let [Block::Table(table)] = doc.blocks.as_slice() else {
         panic!("expected a table, found {:?}", doc.blocks);
@@ -372,6 +373,31 @@ fn man_line_that_becomes_empty_does_not_end_the_paragraph() {
             [para(&["The"]), para(&["end"])],
             "{blank:?}"
         );
+    }
+}
+
+#[test]
+fn man_code_keeps_the_white_space_of_a_line_that_loses_its_escapes() {
+    for (start, end) in [(".nf", ".fi"), (".EX", ".EE")] {
+        for (line, code) in [
+            ("\\n(XX", "a\nb"),
+            ("\\*x", "a\nb"),
+            ("\\n(XX\n\\n(XX", "a\nb"),
+            ("\\n(XX\n", "a\n\nb"),
+            ("\\n(XX ", "a\n \nb"),
+            (" \\n(XX", "a\n \nb"),
+            ("\\n(XX\t", "a\n\t\nb"),
+            ("\t\\n(XX", "a\n\t\nb"),
+            (" \\*x ", "a\n  \nb"),
+            (" ", "a\n \nb"),
+        ] {
+            let input = format!("{start}\na\n{line}\nb\n{end}\n");
+            assert_eq!(
+                parse("man", &input).blocks,
+                vec![Block::code_block(Attr::default(), code.into())],
+                "{input:?}"
+            );
+        }
     }
 }
 

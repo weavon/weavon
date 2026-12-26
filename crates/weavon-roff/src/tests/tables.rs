@@ -155,6 +155,90 @@ fn roff_table_drops_cells_after_the_last_column_only_in_compat_mode() {
 }
 
 #[test]
+fn roff_table_keeps_every_cell_in_native_mode() {
+    let native = || Context::pure().with_compat(CompatMode::Native);
+    let cases: [(usize, &[&[Spec]], &str); 9] = [
+        (1, &[&[(1, 1, "a"), (1, 1, "b")]], "l l.\na@b"),
+        (2, &[&[(1, 2, "a"), (1, 1, "b")]], "l s l.\na@b"),
+        (
+            2,
+            &[&[(2, 1, "a"), (1, 1, "b")], &[(1, 1, "c"), (1, 1, "d")]],
+            "l l l\n^ l l.\na@b@~\n@c@d",
+        ),
+        (
+            2,
+            &[
+                &[(1000, 190_000, "a"), (1, 1, "b")],
+                &[(1, 1, "c")],
+                &[(1, 1, "d")],
+            ],
+            "l s l\n^ s l.\na@b\n@c\n@d",
+        ),
+        (
+            2,
+            &[
+                &[(1, 190_000, "a"), (1, 1, "b")],
+                &[(1, 190_000, "c"), (1, 1, "d")],
+            ],
+            "l s l.\na@b\nc@d",
+        ),
+        (
+            1,
+            &[&[(9, 1, "a")], &[(9, 1, "b")], &[(9, 1, "c")]],
+            "l l\n^ l.\na@~\n@b\n@c",
+        ),
+        (
+            1,
+            &[
+                &[(1, 1, "a"), (2, 1, "b"), (1, 1, "c")],
+                &[(1, 1, "d")],
+                &[(1, 1, "e"), (1, 9, "f")],
+            ],
+            "l l l\nl ^ l\nl l s.\na@b@c\nd@@~\ne@f",
+        ),
+        (
+            3,
+            &[
+                &[(2, 9, "a")],
+                &[(1, 9, "b"), (1, 1, "c")],
+                &[(1, 1, "d"), (1, 1, "e")],
+            ],
+            "l s s l l\n^ s s l l\nl l l l l.\na@~@~\n@b@c\nd@e@~@~@~",
+        ),
+        (
+            0,
+            &[&[(1, 5, "a")], &[(1, 1, "b"), (1, 1, "c")]],
+            "l s\nl l.\na\nb@c",
+        ),
+    ];
+    for (columns, body, expected) in cases {
+        let doc = table(columns, Vec::new(), rows(body), Vec::new());
+        assert_eq!(layout("man", &doc, native()), expected, "{body:?}");
+        assert_eq!(
+            layout("ms", &doc, native()),
+            expected.replace('@', "\t"),
+            "{body:?}"
+        );
+    }
+
+    let head: &[Spec] = &[(1, 2, "h"), (1, 1, "i")];
+    let doc = table(
+        2,
+        rows(&[head]),
+        rows(&[&[(1, 1, "a"), (1, 1, "b")]]),
+        rows(&[head]),
+    );
+    assert_eq!(
+        layout("man", &doc, native()),
+        "lb s lb\nl l l\nl s l.\nh@i\n_\na@b@~\nh@i"
+    );
+    assert_eq!(
+        layout("man", &doc, Context::pure()),
+        "lb s\nl l\nl s.\nh\n_\na@b\nh"
+    );
+}
+
+#[test]
 fn roff_table_size_does_not_grow_with_a_declared_span() {
     let row: &[Spec] = &[(1, 190_000, "a")];
     let doc = table(2, Vec::new(), rows(&[row; 50]), Vec::new());
