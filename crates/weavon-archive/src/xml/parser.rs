@@ -16,7 +16,7 @@ use super::{
     ATTR_BYTES, DomCharge, ExternalEntities, LINEAR_ATTR_CHECK_MAX, MAX_ENTITY_DEPTH, NODE_BYTES,
     NS_DECL_BYTES, PiCallback, QName, SHARED_STR_BYTES, XML_NS_URI, XmlBudget, XmlElement,
     XmlError, XmlLimits, XmlNode, XmlOptions, XmlParseError, XmlPos, check_xmlns_binding,
-    syntax_at,
+    external_entity_error, syntax_at,
 };
 
 mod doctype;
@@ -105,6 +105,9 @@ struct Parser<'a, 'pi> {
     dom: DomCharge,
     expanding: Vec<Text>,
     seen_doctype: bool,
+    /// Whether the DTD has parts that the parser does not read. A reference to
+    /// an entity without a declaration then gives no text.
+    partial_dtd: bool,
 }
 
 impl<'a, 'pi> Parser<'a, 'pi> {
@@ -137,6 +140,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             dom: DomCharge::new(budget),
             expanding: Vec::new(),
             seen_doctype: false,
+            partial_dtd: false,
         };
         let xml_prefix: Arc<str> = Arc::from("xml");
         let xml_uri: Arc<str> = Arc::from(XML_NS_URI);
@@ -208,6 +212,17 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             name: text_from(name),
         }
         .into()
+    }
+
+    fn undeclared_entity(&self, span: &Range<usize>, name: &str) -> Parsed<()> {
+        let external = self.external_system_ids.contains_key(name);
+        if external && self.external_entities == ExternalEntities::Ignore {
+            return Err(external_entity_error(XmlPos::at(self.root_input, span.end), name).into());
+        }
+        if self.partial_dtd && !external {
+            return Ok(());
+        }
+        Err(self.unknown_entity(span, name))
     }
 
     /// Returns `error` as a reference to an external entity when it is an
@@ -644,7 +659,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             self.push_text(val, &span)?;
             return Ok(());
         }
-        Err(self.unknown_entity(&span, name))
+        self.undeclared_entity(&span, name)
     }
 
     fn expand_attr_into(
@@ -666,6 +681,12 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             };
             let name = after_amp.at(..semi);
             rest = after_amp.at(semi + 1..);
+            let reference = if self.expanding.is_empty() {
+                let end = rest.as_ptr().addr() - self.root_input.as_ptr().addr();
+                &(end - semi - 2..end)
+            } else {
+                span
+            };
             if let Some(resolved) = xml_scan::predefined_or_char_reference(name) {
                 out.push(resolved.map_err(|bad| self.fault(span, bad.message()))?);
             } else if let Some(replacement) = self.entities.get(name).cloned() {
@@ -681,7 +702,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                 }
                 let key = text_from(name);
                 self.expanding.push(key);
-                let r = self.expand_attr_into(&replacement, span, depth + 1, out);
+                let r = self.expand_attr_into(&replacement, reference, depth + 1, out);
                 self.expanding.pop();
                 r?;
             } else if let Some(val) = self.lookup_entity(name)? {
@@ -693,7 +714,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                 }
                 out.push_str(val);
             } else {
-                return Err(self.unknown_entity(span, name));
+                self.undeclared_entity(reference, name)?;
             }
             if out.len() > self.limits.max_attr_bytes {
                 return Err(XmlError::EntityBudget.into());

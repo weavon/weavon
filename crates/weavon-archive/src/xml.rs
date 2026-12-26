@@ -110,8 +110,7 @@ impl Default for XmlLimits {
 /// resource. The parser never loads the resource.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ExternalEntities {
-    /// The declaration binds nothing, so a reference to its name is an
-    /// unknown entity. Pandoc does this.
+    /// A reference to the name is an [`XmlError::Syntax`], as in Pandoc.
     #[default]
     Ignore,
     /// The declaration binds its name, and a reference to the name is an
@@ -464,9 +463,13 @@ impl XmlError {
     /// Formats the error with Pandoc-style positions.
     pub fn format_pandoc(&self) -> Text {
         match self {
+            // An error at one position has the form of Pandoc 3.15.
+            XmlError::Syntax { start, end, detail } if start == end => {
+                format!("{}:{}: {detail}", end.line, end.column).into_text()
+            }
             XmlError::Syntax { start, end, detail } => format!("{start}-{end}: {detail}").into_text(),
-            XmlError::UnknownEntity { start, end, name } => {
-                format!("{start}-{end}: Unresolved entity &{name};").into_text()
+            XmlError::UnknownEntity { end, name, .. } => {
+                format!("{}:{}: undeclared entity '{name}'", end.line, end.column).into_text()
             }
             XmlError::Depth(limit) => {
                 weavon_ast::join_text!("XML nesting exceeded limit of ", limit, " levels").into_text()
@@ -502,6 +505,17 @@ fn reference(name: &str) -> String {
     }
 }
 
+/// Returns the error for a reference to an external entity, which the parser
+/// never loads.
+fn external_entity_error(at: XmlPos, name: &str) -> XmlError {
+    XmlError::Syntax {
+        start: at,
+        end: at,
+        detail: format!("reference to external entity '{name}' (external entities are not loaded)")
+            .into_text(),
+    }
+}
+
 /// An error of a parse with an [`XmlBudget`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -528,9 +542,9 @@ impl XmlParseError {
     pub fn format_pandoc(&self) -> Text {
         match self {
             XmlParseError::Xml(error) => error.format_pandoc(),
-            XmlParseError::ExternalEntity {
-                start, end, name, ..
-            } => format!("{start}-{end}: Unresolved entity {}", reference(name)).into_text(),
+            XmlParseError::ExternalEntity { end, name, .. } => {
+                external_entity_error(*end, name).format_pandoc()
+            }
         }
     }
 
@@ -800,7 +814,12 @@ mod tests {
                     .as_ref()
                     .map(XmlParseError::format_pandoc)
                     .unwrap_or_default();
-                assert!(pandoc.ends_with(": Unresolved entity &x;"), "{pandoc}");
+                assert!(
+                    pandoc.ends_with(
+                        ": reference to external entity 'x' (external entities are not loaded)"
+                    ),
+                    "{pandoc}"
+                );
             }
         }
     }
@@ -833,7 +852,10 @@ mod tests {
         ));
         let pandoc = XmlBudget::default();
         assert_eq!(text(internal, external, &pandoc), Ok("in".into()));
-        assert_eq!(text(external, internal, &pandoc), Ok("in".into()));
+        assert!(matches!(
+            text(external, internal, &pandoc),
+            Err(XmlParseError::Xml(XmlError::Syntax { .. }))
+        ));
     }
 
     #[test]
@@ -899,9 +921,9 @@ mod tests {
         let Err(pandoc) = parse(input, &XmlLimits::default(), XmlOptions::default()) else {
             unreachable!("a used external entity is an error");
         };
-        assert!(
-            matches!(pandoc, XmlError::UnknownEntity { .. }),
-            "{pandoc:?}"
+        assert_eq!(
+            pandoc.format_pandoc(),
+            "1:60: reference to external entity 'x' (external entities are not loaded)"
         );
         assert_eq!(XmlParseError::from(pandoc).native_refusal("ODT"), None);
         let Err(err) = native().parse(input, XmlOptions::default()) else {
@@ -970,17 +992,11 @@ mod tests {
                 "<package>       <p></package>",
                 "1:20 (19)-1:30 (29): Unexpected close tag package",
             ),
-            (
-                "<a>&hellip;</a>",
-                "1:4 (3)-1:12 (11): Unresolved entity &hellip;",
-            ),
-            (
-                "<a>é😀\n&hellip;</a>",
-                "2:1 (6)-2:9 (14): Unresolved entity &hellip;",
-            ),
+            ("<a>&hellip;</a>", "1:12: undeclared entity 'hellip'"),
+            ("<a>é😀\n&hellip;</a>", "2:9: undeclared entity 'hellip'"),
             (
                 r#"<a b="&hellip;">x</a>"#,
-                "1:1 (0)-1:17 (16): Unresolved entity &hellip;",
+                "1:15: undeclared entity 'hellip'",
             ),
             ("</what>", "1:1 (0)-1:8 (7): Unexpected close tag what"),
         ] {

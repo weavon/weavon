@@ -42,12 +42,7 @@ fn xml_limits_from_0_3_0_limits_keep_the_xml_memory_of_the_limits() {
 
 #[test]
 fn an_xml_error_match_with_the_0_3_0_variants_is_exhaustive() {
-    let error = xml::parse(
-        r#"<!DOCTYPE r [<!ENTITY x SYSTEM "file:///etc/hosts">]><r>&x;</r>"#,
-        &XmlLimits::default(),
-        XmlOptions::default(),
-    )
-    .err();
+    let error = xml::parse("<r>&x;</r>", &XmlLimits::default(), XmlOptions::default()).err();
     let name = match error {
         Some(XmlError::UnknownEntity { name, .. }) => name,
         Some(

@@ -496,6 +496,9 @@ const XML_READERS: [(&str, &str, &str); 4] = [
     ),
 ];
 
+const EXTERNAL_ENTITY: &str =
+    ": reference to external entity 'xxe' (external entities are not loaded)\n";
+
 #[test]
 fn each_xml_reader_refuses_a_used_external_entity_by_name() {
     let work = Work::new("xml-readers");
@@ -513,8 +516,7 @@ fn each_xml_reader_refuses_a_used_external_entity_by_name() {
         );
         assert_eq!(compat.code, 44, "{format}: {}", compat.stderr);
         assert!(
-            compat.stderr.starts_with("Invalid XML:\n")
-                && compat.stderr.ends_with(": Unresolved entity &xxe;\n"),
+            compat.stderr.starts_with("Invalid XML:\n") && compat.stderr.ends_with(EXTERNAL_ENTITY),
             "{format}: {}",
             compat.stderr
         );
@@ -629,7 +631,7 @@ fn an_xml_part_of_a_reference_document_refuses_an_external_entity() {
             compat
                 .stderr
                 .starts_with(&format!("Invalid XML in '{part}':\n"))
-                && compat.stderr.ends_with(": Unresolved entity &xxe;\n"),
+                && compat.stderr.ends_with(EXTERNAL_ENTITY),
             "{format}: {}",
             compat.stderr
         );

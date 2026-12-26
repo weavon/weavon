@@ -338,7 +338,7 @@ fn xml_entity_span() {
     for format in ["jats", "bits"] {
         let error = read(format, "<p>&hellip;</p>", &mut Context::pure()).unwrap_err();
         assert!(matches!(error, Error::Xml { file, message }
-            if file.is_empty() && message == "1:4 (3)-1:12 (11): Unresolved entity &hellip;"));
+            if file.is_empty() && message == "1:12: undeclared entity 'hellip'"));
     }
 }
 
@@ -1055,11 +1055,7 @@ fn xml_link_target_fallbacks() {
 fn docbook_rejected_entities() {
     for entity in ["Ugr", "Uacgr", "Udigr", "b.Upsi"] {
         let input = format!("<para>&{entity};</para>");
-        let expected = format!(
-            "1:7 (6)-1:{} ({}): Unresolved entity &{entity};",
-            9 + entity.len(),
-            8 + entity.len()
-        );
+        let expected = format!("1:{}: undeclared entity '{entity}'", 9 + entity.len());
         let error = read("docbook", &input, &mut Context::pure()).unwrap_err();
         assert!(matches!(error, Error::Xml { message, .. } if message == expected));
     }

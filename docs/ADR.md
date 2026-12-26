@@ -245,7 +245,7 @@ This entry records the previous parser.
   oracle expands the entities of an internal DTD subset in text and in
   attribute values; a replacement text with `<emphasis>em</emphasis>` gives
   `Emph [ Str "em" ]`. It knows `&eacute;` without a DTD. It does not load
-  a `SYSTEM` entity (`Unresolved entity &x;`, exit code 44).
+  a `SYSTEM` entity (`reference to external entity 'x' (external entities are not loaded)`, exit code 44).
 - **Decision.** Use `quick-xml` 0.42.0, pinned as `=0.42.0`, with
   `default-features = false`. The reader applies these rules:
   1. It decodes the input to UTF-8 before the XML reader.
