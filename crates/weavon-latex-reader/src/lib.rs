@@ -1541,7 +1541,7 @@ mod tests {
             )]
         );
 
-        // Pandoc reads \textarabic as the language command \textfrench.
+        // Pandoc reads \textarabic as a language command, with the tag `ar`.
         let arabic = convert(r"a \textarabic{مرحبا} b", "latex+raw_tex").expect("parse");
         assert_eq!(
             arabic.blocks,

@@ -53,7 +53,6 @@ mod tests {
         );
     }
 
-    /// A table with one row of `cells` cells that each hold a URL.
     fn url_row(cells: usize) -> String {
         let row = vec![r"\url{a%b}"; cells].join("&");
         format!("\\begin{{tabular}}{{*{{{cells}}}{{l}}}}\n{row}\\\\\n\\end{{tabular}}\n")
