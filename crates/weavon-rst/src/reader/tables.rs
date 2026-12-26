@@ -66,23 +66,29 @@ fn make_table(cols: Vec<ColSpec>, mut rows: Vec<Row>, head: usize) -> Table {
     table
 }
 
-fn grid_separator(text: &str) -> bool {
-    let text = text.trim_end();
-    if !text.starts_with(['+', '|']) || !text.ends_with(['+', '|']) || !text.contains('+') {
+fn grid_separator(text: &str, boundaries: &mut [bool]) -> bool {
+    let Some((prefix, mut rest)) = text.split_once('+') else {
         return false;
-    }
-    let mut parts = text.split('+');
-    parts.next();
-    let mut parts = parts.peekable();
-    while let Some(part) = parts.next() {
-        if parts.peek().is_some()
+    };
+    let mut left = weavon_layout::real_length(prefix);
+    let mut found = false;
+    while let Some((part, tail)) = rest.split_once('+') {
+        let right = left + 1 + weavon_layout::real_length(part);
+        if right >= boundaries.len() {
+            break;
+        }
+        if (boundaries.copy_at(left) || boundaries.copy_at(right))
             && !part.is_empty()
             && (part.bytes().all(|b| b == b'-') || part.bytes().all(|b| b == b'='))
         {
-            return true;
+            *boundaries.at_mut(left) = true;
+            *boundaries.at_mut(right) = true;
+            found = true;
         }
+        left = right;
+        rest = tail;
     }
-    false
+    found
 }
 
 fn full_rule(text: &str, marker: u8) -> bool {
@@ -266,8 +272,13 @@ impl Parser<'_> {
         depth: usize,
     ) -> Result<Option<(Block, usize)>> {
         let mut rows = Vec::new();
-        let mut boundaries = Vec::new();
-        let mut width = 0;
+        let mut boundaries: Vec<_> = input
+            .at(start)
+            .text
+            .trim_end()
+            .bytes()
+            .map(|b| b == b'+')
+            .collect();
         let mut band = start + 1;
         let mut end = start;
         let mut head = 0;
@@ -276,22 +287,11 @@ impl Parser<'_> {
             if !(text.starts_with(['|', '+']) && text.ends_with(['|', '+'])) {
                 break;
             }
-            if i == start {
-                width = text.len().saturating_sub(1);
-                boundaries.resize(width + 1, false);
-            }
-            if weavon_layout::real_length(text) != width + 1 {
+            if weavon_layout::real_length(text) != boundaries.len() {
                 break;
             }
-            if !grid_separator(text) {
+            if !grid_separator(text, &mut boundaries) {
                 continue;
-            }
-            let mut position = 0;
-            for c in text.chars() {
-                if c == '+' {
-                    *boundaries.at_mut(position) = true;
-                }
-                position += weavon_layout::real_length(c.encode_utf8(&mut [0; 4]));
             }
             if i >= band {
                 if i == band {
@@ -414,10 +414,9 @@ impl Parser<'_> {
         if rendered.iter().all(simple_row) {
             rendered.iter_mut().for_each(plain_row);
         }
-        let columns = points
-            .last()
-            .copied()
-            .unwrap_or_default()
+        let content_width = boundaries.len() - points.len();
+        let table_width = content_width + 2 * (columns - 1);
+        let columns = table_width
             .max(usize::try_from(self.options.columns).unwrap_or_default())
             .max(1);
         let cols = points

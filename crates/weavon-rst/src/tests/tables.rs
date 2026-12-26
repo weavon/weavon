@@ -61,7 +61,14 @@ fn a_nested_grid_stays_in_its_cell_under_a_spanning_header() {
    |                       |                         | +------------+          |
    +-----------------------+-------------------------+-------------------------+
 ";
-    let doc = super::read(input, &mut weavon_core::Context::pure()).unwrap();
+    let mut options = weavon_core::ReaderOptions::default();
+    options.columns = 72;
+    let doc = crate::reader::read(
+        &weavon_core::Sources::from_text(input),
+        &options,
+        &mut weavon_core::Context::pure(),
+    )
+    .unwrap();
     let [Block::Table(outer)] = doc.blocks.as_slice() else {
         panic!("expected a table, got {:?}", doc.blocks);
     };

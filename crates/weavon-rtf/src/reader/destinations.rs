@@ -113,6 +113,11 @@ impl Parser<'_> {
                 }
                 let state_in_note = State {
                     para: Paragraph::default(),
+                    cell_note: state.para.table > 0
+                        && self.context.compat_mode().is_native()
+                        && !tokens.at(start..end).iter().any(|token| {
+                            matches!(token, Token::Word(Word::Cell | Word::Nestcell, _))
+                        }),
                     ..state
                 };
                 let mut start = start;

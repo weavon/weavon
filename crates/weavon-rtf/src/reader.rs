@@ -22,6 +22,7 @@ struct State {
     hidden: bool,
     uppercase: bool,
     html_rtf: bool,
+    cell_note: bool,
     font: i64,
     code_page: CodePage,
     fallback: usize,
@@ -35,6 +36,7 @@ impl Default for State {
             hidden: false,
             uppercase: false,
             html_rtf: false,
+            cell_note: false,
             font: 0,
             code_page: CodePage::default(),
             fallback: 1,
@@ -897,6 +899,7 @@ impl Parser<'_> {
             Word::Ltrpar => state.para.rtl = false,
             Word::Ls => state.para.list = Some(value),
             Word::Ilvl => state.para.list_level = self.depth(value)?,
+            Word::Intbl if state.cell_note => {}
             Word::Intbl | Word::Itap => {
                 self.paragraph(output, link)?;
                 state.para.table = if name == Word::Intbl {
