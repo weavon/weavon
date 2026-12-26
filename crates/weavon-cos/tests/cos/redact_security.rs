@@ -850,3 +850,91 @@ fn removing_one_tiling_pattern_preserves_color_space_for_following_fill_and_stro
         );
     }
 }
+
+#[test]
+fn xmp_percent_encoded_uri_redacts_only_matched_term_and_keeps_surrounding_text() {
+    let cases = [
+        (
+            "percent_encoded_uri",
+            "Caf\u{00E9} before https://example.org/Jos%C3%A9 after \u{65E5}\u{672C}",
+            "Caf\u{00E9} before https://example.org/ after \u{65E5}\u{672C}",
+        ),
+        (
+            "xml_escaped_percent_uri",
+            "Caf\u{00E9} &amp; https://example.org/Jos&#x25;C3%A9 after \u{65E5}\u{672C}",
+            "Caf\u{00E9} &amp; https://example.org/ after \u{65E5}\u{672C}",
+        ),
+    ];
+    for (label, body, expected) in cases {
+        let base = xmp_desc_page(body);
+        assert!(
+            !report(&base, &["Jos\u{00E9}"]).clean,
+            "{label}: verify before must fail"
+        );
+        let (out, _) = redacted(
+            &base,
+            &[text_target("Jos\u{00E9}")],
+            &RedactOptions::default(),
+        );
+        assert!(
+            report(&out, &["Jos\u{00E9}"]).clean,
+            "{label}: verify after must pass"
+        );
+        let source = SliceSource(out.as_slice());
+        let doc = CosDoc::open(&source, no_repair()).unwrap();
+        let audit = weavon_cos::audit_text(&doc).unwrap();
+        let (_, packet) = audit
+            .packets
+            .first()
+            .unwrap_or_else(|| panic!("{label}: missing XMP packet"));
+        let xml = String::from_utf8_lossy(packet);
+        assert!(
+            xml.contains(expected),
+            "{label}: surrounding XMP text was lost; expected {expected:?} inside {xml:?}"
+        );
+    }
+}
+
+#[test]
+fn clean_annotation_with_separate_ligatures_does_not_create_phantom_phrase() {
+    let base = annot_utf16_page("\u{FB01}rst ordinary \u{FB02}oor");
+    let source = SliceSource(base.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    for ignore_case in [false, true] {
+        let target = RedactTarget::Text {
+            text: "first floor".to_owned(),
+            ignore_case,
+        };
+        let rest = remaining_text(&doc, std::slice::from_ref(&target)).unwrap();
+        assert!(
+            !rest.holds_target,
+            "ignore_case={ignore_case}: clean annotation falsely matched 'first floor': {:?}",
+            rest.texts
+        );
+        assert!(
+            !rest.texts.iter().any(|text| text == "first floor"),
+            "ignore_case={ignore_case}: phantom phrase 'first floor' leaked into texts: {:?}",
+            rest.texts
+        );
+    }
+
+    let adjacent = annot_utf16_page("\u{FB01}rst \u{FB02}oor");
+    let adj_src = SliceSource(adjacent.as_slice());
+    let adj_doc = CosDoc::open(&adj_src, no_repair()).unwrap();
+    let target = RedactTarget::Text {
+        text: "first floor".to_owned(),
+        ignore_case: false,
+    };
+    assert!(
+        remaining_text(&adj_doc, std::slice::from_ref(&target))
+            .unwrap()
+            .holds_target,
+        "adjacent ligature phrase must still match"
+    );
+    let (out, _) = redacted(
+        &adjacent,
+        std::slice::from_ref(&target),
+        &RedactOptions::default(),
+    );
+    assert!(report(&out, &["first floor"]).clean);
+}
