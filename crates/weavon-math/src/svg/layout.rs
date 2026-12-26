@@ -72,7 +72,19 @@ pub(super) fn first_strong_is_rtl(text: &str) -> bool {
     false
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static BIDI_INSPECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn take_bidi_inspections() -> usize {
+    BIDI_INSPECTIONS.with(|count| count.replace(0))
+}
+
 fn bidi_run_text(exp: &Exp, styled: bool) -> Option<(&str, bool)> {
+    #[cfg(test)]
+    BIDI_INSPECTIONS.with(|count| count.set(count.get() + 1));
     match exp {
         Exp::Sym(Class::Ident | Class::Ord | Class::IdentUpright, text) => {
             let rtl = !text.is_ascii() && text.chars().any(is_rtl_char);
@@ -264,9 +276,12 @@ impl<'a> Layout<'a> {
                 i = end;
                 continue;
             }
-            let b = self.exp(&items[i], classes[i], ctx)?;
-            parts.push((atom(&items[i], classes[i]), b));
-            i += 1;
+            let stop = end.max(i + 1);
+            for k in i..stop {
+                let b = self.exp(&items[k], classes[k], ctx)?;
+                parts.push((atom(&items[k], classes[k]), b));
+            }
+            i = stop;
         }
         Ok(join_atoms(parts, lead, ctx))
     }

@@ -962,9 +962,29 @@ fn rtl_mixed_digits_and_latin_coalesce_into_one_bidi_text_element() {
     let sub = svg(InlineMath, r"x_{\mathrm{אב12גד}}");
     assert!(sub.contains("direction=\"rtl\">אב12גד</text>"), "{sub}");
     let frac = svg(InlineMath, r"\frac{\text{אב12גד}}{\mathrm{אב12גד}}");
+    let single = svg(InlineMath, r"\text{אב12גד}");
     assert_eq!(
         frac.matches("direction=\"rtl\">אב12גד</text>").count(),
         2,
         "{frac}"
     );
+    assert!(
+        single.contains("direction=\"rtl\">אב12גד</text>"),
+        "{single}"
+    );
+}
+
+#[test]
+fn ltr_math_run_scans_linearly_in_svg_layout() {
+    for n in [250usize, 1000] {
+        let tex = format!(r"\mathrm{{{}}}", "a".repeat(n));
+        let _ = super::layout::take_bidi_inspections();
+        let out = svg(InlineMath, &tex);
+        let inspections = super::layout::take_bidi_inspections();
+        assert_eq!(out.matches("<text").count(), n, "n={n}");
+        assert!(
+            inspections <= 2 * n + 10,
+            "expected O(N) bidi inspections for n={n}, got {inspections}"
+        );
+    }
 }

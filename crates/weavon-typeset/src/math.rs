@@ -23,6 +23,11 @@ mod tree;
 use open_type::{Engine, Ink, Item};
 pub(crate) use plain_text::tex_to_text;
 
+#[cfg(test)]
+std::thread_local! {
+    pub(super) static OT_BIDI_INSPECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A formula that is ready to draw. The lengths are in em.
 #[derive(Debug)]
 pub(crate) struct MathList {

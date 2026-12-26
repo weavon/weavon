@@ -566,3 +566,22 @@ fn a_damaged_math_table_gives_a_finite_layout() {
         }
     }
 }
+
+#[test]
+fn ltr_math_run_scans_linearly_in_open_type_row() {
+    let fonts = fonts();
+    for n in [250usize, 1000] {
+        let tex = format!(r"\mathrm{{{}}}", "a".repeat(n));
+        let _ = OT_BIDI_INSPECTIONS.with(|c| c.replace(0));
+        let list = layout_tex(&tex, false, 64, &fonts).unwrap();
+        let inspections = OT_BIDI_INSPECTIONS.with(|c| c.replace(0));
+        let Items::OpenType(items) = &list.items else {
+            panic!("expected OpenType items for n={n}");
+        };
+        assert_eq!(items.len(), n, "n={n}");
+        assert!(
+            inspections <= 2 * n + 10,
+            "expected O(N) bidi inspections for n={n}, got {inspections}"
+        );
+    }
+}

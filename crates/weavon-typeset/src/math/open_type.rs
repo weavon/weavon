@@ -351,6 +351,8 @@ impl<'a> Engine<'a> {
 
     fn row(&self, nodes: &[Node], style: Style) -> Option<MathBox> {
         fn bidi_run_text(node: &Node) -> Option<(&str, bool)> {
+            #[cfg(test)]
+            super::OT_BIDI_INSPECTIONS.with(|c| c.set(c.get() + 1));
             match node {
                 Node::Identifier { text, italic } => {
                     let rtl = crate::layout::has_rtl(text);
@@ -360,15 +362,6 @@ impl<'a> Engine<'a> {
                 _ => None,
             }
         }
-        let is_fence = |node: &Node| {
-            matches!(
-                node,
-                Node::Operator(Operator {
-                    size: OperatorSize::Fence,
-                    ..
-                })
-            )
-        };
         let mut parts: Vec<(Option<Class>, Option<MathBox>, Option<&Operator>)> =
             Vec::with_capacity(nodes.len());
         let axis = self.axis(style);
@@ -394,19 +387,19 @@ impl<'a> Engine<'a> {
                 i = end;
                 continue;
             }
-            let node = &nodes[i];
-            i += 1;
-            if is_fence(node) {
-                let op = match node {
-                    Node::Operator(op) => Some(op),
-                    _ => None,
-                };
-                parts.push((node_class(node), None, op));
-            } else {
-                let part = self.node(node, style)?;
-                half = half.max(part.ascent - axis).max(part.descent + axis);
-                parts.push((node_class(node), Some(part), None));
+            let stop = end.max(i + 1);
+            for node in &nodes[i..stop] {
+                if let Node::Operator(op) = node
+                    && op.size == OperatorSize::Fence
+                {
+                    parts.push((node_class(node), None, Some(op)));
+                } else {
+                    let part = self.node(node, style)?;
+                    half = half.max(part.ascent - axis).max(part.descent + axis);
+                    parts.push((node_class(node), Some(part), None));
+                }
             }
+            i = stop;
         }
         let mut out = MathBox::default();
         let mut before: Option<Class> = None;
