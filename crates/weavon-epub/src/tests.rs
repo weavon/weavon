@@ -1073,6 +1073,130 @@ fn compat_epub2_strips_invalid_xml_attribute_names() {
 }
 
 #[test]
+fn compat_epub2_balances_unmatched_closing_raw_html_and_sanitizes_raw_attrs() {
+    use weavon_archive::xml::{XmlBudget, XmlOptions};
+    use weavon_ast::Format;
+    use weavon_core::CompatMode;
+
+    for (label, blocks) in [
+        (
+            "stray-close-div",
+            vec![
+                Block::Plain(vec![Inline::Str(
+                    r#"<div @click="x" :class="y" 1a="b">hello"#.into(),
+                )]),
+                Block::raw_block(Format("html".into()), "</div>".into()),
+            ],
+        ),
+        (
+            "raw-invalid-attrs-and-misnested",
+            vec![
+                Block::raw_block(
+                    Format("html".into()),
+                    r#"<div @click="x" :class="y" 1a="b">hello</div>"#.into(),
+                ),
+                Block::raw_block(Format("html".into()), "<div><b><i>x</b></i>".into()),
+            ],
+        ),
+    ] {
+        let mut meta = Meta::default();
+        meta.insert("title", MetaValue::MetaString("Example".into()));
+        let doc = Pandoc { meta, blocks };
+        let mut ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+        let epub = super::writer("epub2")
+            .unwrap()
+            .write(&doc, &WriterOptions::default(), &mut ctx)
+            .unwrap()
+            .into_bytes();
+        let mut zip = Archive::open(&epub, ArchiveLimits::default()).unwrap();
+        let chapter =
+            String::from_utf8(zip.read("EPUB/text/ch001.xhtml").unwrap().unwrap()).unwrap();
+        XmlBudget::default()
+            .parse(&chapter, XmlOptions::default())
+            .unwrap_or_else(|err| {
+                panic!("{label}: EPUB2 chapter is not well-formed XML: {err}\n{chapter}")
+            });
+        assert!(chapter.contains("hello"), "{label}: {chapter}");
+    }
+}
+
+#[test]
+fn compat_epub2_filters_non_epub2_attributes_to_match_pandoc() {
+    use weavon_archive::xml::{XmlBudget, XmlOptions};
+    use weavon_core::CompatMode;
+
+    let attrs = |id: &str, cls: &str| {
+        Attr::new(
+            id,
+            vec![cls.into()],
+            vec![
+                ("title".into(), "t".into()),
+                ("lang".into(), "en".into()),
+                ("dir".into(), "ltr".into()),
+                ("style".into(), "color:red".into()),
+                ("xml:lang".into(), "en".into()),
+                ("custom".into(), "1".into()),
+                ("data-note".into(), "2".into()),
+                ("aria-label".into(), "3".into()),
+                ("role".into(), "note".into()),
+                ("xml:1abc".into(), "x".into()),
+                ("xml:-k".into(), "y".into()),
+            ],
+        )
+    };
+    let doc = Pandoc {
+        meta: Meta::default(),
+        blocks: vec![
+            Block::Para(vec![Inline::span(
+                attrs("sp1", "scls"),
+                vec![Inline::Str("span".into())],
+            )]),
+            Block::div(
+                attrs("dv1", "dcls"),
+                vec![Block::Para(vec![Inline::Str("div".into())])],
+            ),
+        ],
+    };
+    let mut ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+    let epub = super::writer("epub2")
+        .unwrap()
+        .write(&doc, &WriterOptions::default(), &mut ctx)
+        .unwrap()
+        .into_bytes();
+    let mut zip = Archive::open(&epub, ArchiveLimits::default()).unwrap();
+    let chapter = String::from_utf8(zip.read("EPUB/text/ch001.xhtml").unwrap().unwrap()).unwrap();
+    XmlBudget::default()
+        .parse(&chapter, XmlOptions::default())
+        .unwrap_or_else(|err| panic!("EPUB2 chapter is not well-formed XML: {err}\n{chapter}"));
+    for kept in [
+        r#"id="sp1""#,
+        r#"class="scls""#,
+        r#"id="dv1""#,
+        r#"class="dcls""#,
+        r#"title="t""#,
+        r#"lang="en""#,
+        r#"dir="ltr""#,
+        r#"style="color:red""#,
+        r#"xml:lang="en""#,
+    ] {
+        assert!(chapter.contains(kept), "missing {kept} in:\n{chapter}");
+    }
+    for dropped in [
+        "custom=",
+        "data-note=",
+        "aria-label=",
+        "role=",
+        "xml:1abc=",
+        "xml:-k=",
+    ] {
+        assert!(
+            !chapter.contains(dropped),
+            "unexpected {dropped} in:\n{chapter}"
+        );
+    }
+}
+
+#[test]
 fn percent_encoded_embedded_image_survives_epub_round_trip() {
     let png: &[u8] = &[
         0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, b'I', b'H', b'D',

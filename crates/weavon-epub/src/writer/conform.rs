@@ -178,7 +178,7 @@ impl Conform {
     }
 }
 
-fn split_body(page: &str) -> Option<(&str, &str, &str)> {
+pub(super) fn split_body(page: &str) -> Option<(&str, &str, &str)> {
     let (_, body) = page.split_once("<body")?;
     let (_, body) = body.split_once('>')?;
     let head = page.get(..page.len() - body.len())?;
@@ -188,7 +188,7 @@ fn split_body(page: &str) -> Option<(&str, &str, &str)> {
 
 /// HTML permits capital letters in names, and XHTML does not. SVG and MathML
 /// have names with capital letters.
-fn lowercase_names(tokens: &mut BorrowedTokens<'_>) {
+pub(super) fn lowercase_names(tokens: &mut BorrowedTokens<'_>) {
     let lower = |name: &mut Cow<'_, str>| {
         if name.bytes().any(|c| c.is_ascii_uppercase()) {
             name.to_mut().make_ascii_lowercase();
