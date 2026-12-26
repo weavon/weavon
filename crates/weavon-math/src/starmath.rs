@@ -245,6 +245,11 @@ fn expression(item: &Exp, display: bool) -> Result<String, Unsupported> {
             "|" | "∣" | "∥" | "‖" => "mline".to_owned(),
             "⟨" => "langle".to_owned(),
             "⟩" => "rangle".to_owned(),
+            "⌈" => "lceil".to_owned(),
+            "⌉" => "rceil".to_owned(),
+            "⌊" => "lfloor".to_owned(),
+            "⌋" => "rfloor".to_owned(),
+            "↑" | "↓" => text.to_string(),
             other => symbol(other),
         }),
         Exp::Accent { body, mark } => accented(body, mark.mathml, display),
@@ -932,6 +937,30 @@ mod tests {
         assert_eq!(
             starmath(r"\left(a\middle.b\right)"),
             "left ( a none b right )"
+        );
+        assert_eq!(
+            starmath(r"\left(a\middle\lceil b\right)"),
+            "left ( a lceil b right )"
+        );
+        assert_eq!(
+            starmath(r"\left(a\middle\rceil b\right)"),
+            "left ( a rceil b right )"
+        );
+        assert_eq!(
+            starmath(r"\left(a\middle\lfloor b\right)"),
+            "left ( a lfloor b right )"
+        );
+        assert_eq!(
+            starmath(r"\left(a\middle\rfloor b\right)"),
+            "left ( a rfloor b right )"
+        );
+        assert_eq!(
+            starmath(r"\left(a\middle\uparrow b\right)"),
+            "left ( a ↑ b right )"
+        );
+        assert_eq!(
+            starmath(r"\left(a\middle\downarrow b\right)"),
+            "left ( a ↓ b right )"
         );
         assert_eq!(starmath("x^a^b"), "x^a {}^b");
         assert_eq!(starmath("x_a_b"), "x_a {}_b");

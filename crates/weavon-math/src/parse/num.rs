@@ -1,6 +1,5 @@
 //! Commands of the siunitx package (`\num`, `\si`, `\unit`, `\SI`, `\qty`,
-//! `\ang`, `\numrange`, `\SIrange`, `\qtyrange`, `\numlist`) matching the
-//! Pandoc oracle.
+//! `\ang`, `\numrange`, `\SIrange`, `\qtyrange`, `\numlist`).
 
 use weavon_ast::Text;
 
@@ -29,17 +28,23 @@ impl Parser<'_> {
     pub(super) fn si_qty_command(&mut self, name: &str) -> Parsed<Option<Exp>> {
         self.skip_si_options(name)?;
         let num = self.num_braced()?;
-        let pre = self.optional_bracket_arg()?;
-        self.require_brace()?;
-        let unit = self.unit_braced()?;
+        let pre = self.optional_bracket_arg(true)?;
+        self.skip_space()?;
+        let unit = if self.peek() == Some('{') {
+            Some(self.unit_braced()?)
+        } else {
+            None
+        };
         let mut out = Vec::with_capacity(5);
         if let Some(pre) = pre {
             out.push(pre);
             out.push(Exp::Space(MEDIUM));
         }
         out.push(num);
-        out.push(Exp::Space(MEDIUM));
-        out.push(unit);
+        if let Some(unit) = unit {
+            out.push(Exp::Space(MEDIUM));
+            out.push(unit);
+        }
         Ok(Some(Exp::Group(out)))
     }
 
@@ -75,31 +80,44 @@ impl Parser<'_> {
     pub(super) fn sirange_command(&mut self, name: &str) -> Parsed<Option<Exp>> {
         self.skip_si_options(name)?;
         let first = self.num_braced()?;
-        let pre1 = self.optional_bracket_arg()?;
+        let pre1 = self.optional_bracket_arg(false)?;
         self.require_brace()?;
         let second = self.num_braced()?;
-        let pre2 = self.optional_bracket_arg()?;
-        self.require_brace()?;
-        let unit_pos = self.pos;
-        let unit1 = self.unit_braced()?;
-        self.pos = unit_pos;
-        let unit2 = self.unit_braced()?;
+        let pre2 = self.optional_bracket_arg(false)?;
+        self.skip_space()?;
+        let units = if self.peek() == Some('{') {
+            let unit_pos = self.pos;
+            let unit1 = self.unit_braced()?;
+            self.pos = unit_pos;
+            let unit2 = self.unit_braced()?;
+            Some((unit1, unit2))
+        } else {
+            None
+        };
+        let (unit1, unit2) = match units {
+            Some((u1, u2)) => (Some(u1), Some(u2)),
+            None => (None, None),
+        };
         let mut out = Vec::with_capacity(9);
         if let Some(pre) = pre1 {
             out.push(pre);
             out.push(Exp::Space(MEDIUM));
         }
         out.push(first);
-        out.push(Exp::Space(MEDIUM));
-        out.push(unit1);
+        if let Some(unit1) = unit1 {
+            out.push(Exp::Space(MEDIUM));
+            out.push(unit1);
+        }
         out.push(Exp::Text(None, Text::const_new("\u{2013}")));
         if let Some(pre) = pre2 {
             out.push(pre);
             out.push(Exp::Space(MEDIUM));
         }
         out.push(second);
-        out.push(Exp::Space(MEDIUM));
-        out.push(unit2);
+        if let Some(unit2) = unit2 {
+            out.push(Exp::Space(MEDIUM));
+            out.push(unit2);
+        }
         Ok(Some(Exp::Group(out)))
     }
 
@@ -107,10 +125,9 @@ impl Parser<'_> {
     pub(super) fn numlist_command(&mut self, name: &str) -> Parsed<Option<Exp>> {
         self.skip_si_options(name)?;
         let parts = self.num_list_braced()?;
-        let non_empty: Vec<Vec<Exp>> = parts.into_iter().filter(|p| !p.is_empty()).collect();
-        let count = non_empty.len();
+        let count = parts.len();
         let mut out = Vec::with_capacity(count.saturating_mul(2));
-        for (idx, part) in non_empty.into_iter().enumerate() {
+        for (idx, part) in parts.into_iter().enumerate() {
             if idx > 0 {
                 let sep = if idx + 1 == count { ", & " } else { ", " };
                 out.push(padded_text(None, sep.into()));
@@ -142,13 +159,19 @@ impl Parser<'_> {
         Ok(())
     }
 
-    fn optional_bracket_arg(&mut self) -> Parsed<Option<Exp>> {
+    fn optional_bracket_arg(&mut self, allow_empty: bool) -> Parsed<Option<Exp>> {
         self.skip_space()?;
         if self.peek() != Some('[') {
             return Ok(None);
         }
         self.pos += 1;
         let items = self.list(Stop::Bracket)?;
+        if items.is_empty() {
+            if allow_empty {
+                return Ok(None);
+            }
+            return self.fail("unexpected \"]\"");
+        }
         Ok(Some(single(items)))
     }
 
@@ -313,74 +336,81 @@ impl Parser<'_> {
                     self.pos += 1;
                     return Ok(items);
                 }
-                Some('\\') => {
-                    let cmd_start = self.pos;
-                    self.pos += 1;
-                    let name = self.control_name()?;
-                    match name.as_str() {
-                        "squared" | "cubed" | "tothe" => {
-                            let Some(base) = items.pop() else {
-                                self.pos = cmd_start;
-                                return self.unexpected();
-                            };
-                            let sup = match name.as_str() {
-                                "squared" => Exp::Num(Text::const_new("2")),
-                                "cubed" => Exp::Num(Text::const_new("3")),
-                                _ => self.argument()?,
-                            };
-                            items.push(Exp::Scripts {
-                                base: Box::new(base),
-                                sub: None,
-                                sup: Some(Box::new(sup)),
-                                limits: None,
-                            });
-                        }
-                        "square" | "cubic" | "raisetothe" => {
-                            let sup = match name.as_str() {
-                                "square" => Exp::Num(Text::const_new("2")),
-                                "cubic" => Exp::Num(Text::const_new("3")),
-                                _ => self.argument()?,
-                            };
-                            self.skip_space()?;
-                            if matches!(self.peek(), None | Some('}')) {
-                                self.pos = cmd_start;
-                                items.push(self.item(Stop::Brace)?);
-                                continue;
-                            }
-                            let base = self.unit_atom()?;
-                            items.push(Exp::Scripts {
-                                base: Box::new(base),
-                                sub: None,
-                                sup: Some(Box::new(sup)),
-                                limits: None,
-                            });
-                        }
-                        _ => {
-                            if let Some(unit) = si_unit_macro(&name) {
-                                items.push(unit);
-                            } else {
-                                self.pos = cmd_start;
-                                items.push(self.item(Stop::Brace)?);
-                            }
-                        }
+                _ => {
+                    if let Some(unit) = self.si_unit_expr()? {
+                        items.push(unit);
+                    } else {
+                        items.push(self.item(Stop::Brace)?);
                     }
                 }
-                _ => items.push(self.item(Stop::Brace)?),
             }
         }
     }
 
-    fn unit_atom(&mut self) -> Parsed<Exp> {
-        if self.peek() == Some('\\') {
-            let cmd_start = self.pos;
-            self.pos += 1;
-            let name = self.control_name()?;
-            if let Some(unit) = si_unit_macro(&name) {
-                return Ok(unit);
-            }
-            self.pos = cmd_start;
+    fn si_unit_expr(&mut self) -> Parsed<Option<Exp>> {
+        if self.peek() != Some('\\') {
+            return Ok(None);
         }
-        self.item(Stop::Brace)
+        let cmd_start = self.pos;
+        self.pos += 1;
+        let name = self.control_name()?;
+        match name.as_str() {
+            "square" | "cubic" | "raisetothe" => {
+                let sup = match name.as_str() {
+                    "square" => Exp::Num(Text::const_new("2")),
+                    "cubic" => Exp::Num(Text::const_new("3")),
+                    _ => self.argument()?,
+                };
+                self.skip_space()?;
+                self.enter()?;
+                let base = self.si_unit_expr();
+                self.depth -= 1;
+                if let Some(base) = base? {
+                    return Ok(Some(Exp::Scripts {
+                        base: Box::new(base),
+                        sub: None,
+                        sup: Some(Box::new(sup)),
+                        limits: None,
+                    }));
+                }
+                self.pos = cmd_start;
+                Ok(None)
+            }
+            _ => {
+                let Some(base) = si_unit_macro(&name) else {
+                    self.pos = cmd_start;
+                    return Ok(None);
+                };
+                let after_unit = self.pos;
+                self.skip_space()?;
+                if self.peek() == Some('\\') {
+                    let suffix_start = self.pos;
+                    self.pos += 1;
+                    if let Ok(suffix) = self.control_name() {
+                        match suffix.as_str() {
+                            "squared" | "cubed" | "tothe" => {
+                                let sup = match suffix.as_str() {
+                                    "squared" => Exp::Num(Text::const_new("2")),
+                                    "cubed" => Exp::Num(Text::const_new("3")),
+                                    _ => self.argument()?,
+                                };
+                                return Ok(Some(Exp::Scripts {
+                                    base: Box::new(base),
+                                    sub: None,
+                                    sup: Some(Box::new(sup)),
+                                    limits: None,
+                                }));
+                            }
+                            _ => {}
+                        }
+                    }
+                    self.pos = suffix_start;
+                } else {
+                    self.pos = after_unit;
+                }
+                Ok(Some(base))
+            }
+        }
     }
 }
 
@@ -389,7 +419,9 @@ fn format_uncertainty(num: &str, unc: &str) -> String {
         return format!("{num}\u{a0}\u{b1}\u{a0}{unc}");
     };
     let frac_len = num.len() - dot - 1;
-    if unc.len() < frac_len {
+    if frac_len == 0 {
+        format!("{num}\u{a0}\u{b1}\u{a0}{unc}")
+    } else if unc.len() < frac_len {
         format!(
             "{num}\u{a0}\u{b1}\u{a0}0.{}{unc}",
             "0".repeat(frac_len - unc.len())

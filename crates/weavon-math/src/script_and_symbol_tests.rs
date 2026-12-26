@@ -228,3 +228,66 @@ fn siunitx_commands_match_pandoc_across_renderers() -> Result<(), MathError> {
     assert!(to_mathml(InlineMath, r"\unit[a]{\meter}", 128).is_err());
     Ok(())
 }
+
+#[test]
+fn siunitx_unit_powers_optional_units_empty_list_fields_and_uncertainty_match_pandoc()
+-> Result<(), crate::MathError> {
+    use crate::to_starmath;
+
+    for (tex, expected_starmath) in [
+        (r"\si{\square m}", "▫m"),
+        (r"\si{\square\alpha}", "▫%ialpha"),
+        (r"\si{\square m^2}", "▫m^2"),
+        (r"\si{\square{m}}", "▫m"),
+        (r"\si{\square\meter\cubed}", "{\"m\"^3}^2"),
+        (
+            r"\si{\square\meter\cubed\per\second}",
+            "{\"m\"^3}^2\"/\"\"s\"",
+        ),
+        (r"\si{\square\square\meter}", "{\"m\"^2}^2"),
+        (r"\SI{2}", "2"),
+        (r"\qty{1}", "1"),
+        (r"\SI{3}x", "{3}x"),
+        (r"\SI{3} + 4", "{3} + 4"),
+        (r"\SI{3}[]", "3"),
+        (r"\SI{3}[X]", "X 3"),
+        (r"\SI{3}[]{}", "3 {}"),
+        (r"\SI{3}[X][Y]{m}", "{X 3}[Y] m"),
+        (r"\SI{1}[]{\meter}", "1 \"m\""),
+        (r"\qty{5}[]{m}", "5 m"),
+        (r"\SIrange{1}{2}", "1\"–\"2"),
+        (r"\qtyrange{1}{2}", "1\"–\"2"),
+        (r"\SIrange{3}[x]{4}", "x 3\"–\"4"),
+        (r"\SIrange{3}{4}[y]", "3\"–\"y 4"),
+        (r"\numlist{1;;3}", r#"1", "{}", & "3"#),
+        (r"\numlist{1;2;}", r#"1", "2", & "{}"#),
+        (r"\numlist{;1;2}", r#"{}", "1", & "2"#),
+        (r"\numlist{;}", r#"{}", & "{}"#),
+        (r"\num{3.(1)}", "3.\u{a0}±\u{a0}1"),
+        (r"\num{1.(2)}", "1.\u{a0}±\u{a0}2"),
+    ] {
+        let got = to_starmath(InlineMath, tex, 128)?;
+        assert_eq!(got, expected_starmath, "{tex}");
+    }
+
+    for rejected in [
+        r"\si{m\squared}",
+        r"\si{\meter\squared\squared}",
+        r"\si{\meter\squared\cubed}",
+        r"\si{\meter\cubed\tothe{4}}",
+        r"\si{\cubic m}",
+        r"\si{\cubic{m}}",
+        r"\si{\raisetothe{3}m}",
+        r"\si{\square{\meter}}",
+        r"\SIrange{1}[]{2}[]{\second}",
+        r"\SIrange{3}[]{4}{m}",
+        r"\SIrange{3}{4}[]{m}",
+        r"\qtyrange{3}[]{4}[]{m}",
+    ] {
+        assert!(
+            to_mathml(InlineMath, rejected, 128).is_err(),
+            "expected error for {rejected}"
+        );
+    }
+    Ok(())
+}
