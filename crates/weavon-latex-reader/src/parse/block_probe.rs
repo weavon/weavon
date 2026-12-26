@@ -8,6 +8,12 @@ pub(super) enum ArgBlockProbe {
     HasInclude,
 }
 
+/// True for a length command that is the width of a line. Pandoc reads a
+/// `\rule` of such a width as a line between two blocks.
+pub(crate) fn is_line_width(name: &str) -> bool {
+    matches!(name, "textwidth" | "linewidth" | "columnwidth" | "hsize")
+}
+
 impl<'a, 'c> ColdRef<'_, 'a, 'c> {
     pub(super) fn group_mode(&self) -> GroupMode {
         let is_group_word = self.peek_raw().is_some_and(Tok::is_group_word);
@@ -78,37 +84,14 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
             return ArgBlockProbe::Inline;
         }
         if name == "rule" {
-            let mut tokens = self.ahead_from(1);
-            if let Some(len) = self.overlay_len(1, true) {
-                tokens.nth(len - 1);
-            }
-            while tokens.next_if(|tok| tok.tag() == KindTag::Space).is_some() {}
-            let _ = tokens.next_if(|tok| tok.is_other('*'));
-            loop {
-                skip_option_gap(&mut tokens, usize::MAX);
-                if tokens.next_if(|tok| tok.is_other('[')).is_some() {
-                    let Some(end) = self.option_end_of(&tokens) else {
-                        return ArgBlockProbe::Block;
-                    };
-                    tokens.nth(end);
-                } else {
-                    break;
-                }
-            }
-            while tokens
-                .next_if(|tok| {
-                    matches!(
-                        tok.tag(),
-                        KindTag::Space | KindTag::Newline | KindTag::Comment
-                    )
-                })
-                .is_some()
-            {}
-            return if tokens.peek().is_some_and(|tok| tok.tag() == KindTag::Open) {
-                ArgBlockProbe::Inline
-            } else {
+            return if self.rule_is_block(self.ahead_from(1)) {
                 ArgBlockProbe::Block
+            } else {
+                ArgBlockProbe::Inline
             };
+        }
+        if name == "centerline" && self.native_features {
+            return ArgBlockProbe::Block;
         }
         if self.raw_tex() {
             return ArgBlockProbe::Inline;
@@ -306,7 +289,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                                 self.group_block_scans.set(used + (pos - base));
                                 return Some(ArgBlockProbe::Block);
                             }
-                        } else if is_latex_block_only(word) {
+                        } else if self.word_starts_block(word, tokens.at(pos + 1..).iter()) {
                             self.group_block_scans.set(used + (pos - base));
                             return Some(ArgBlockProbe::Block);
                         }
@@ -395,7 +378,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                                 return Some(GroupMode::Block);
                             }
                             env_depth += 1;
-                        } else if is_latex_block_only(word) {
+                        } else if self.word_starts_block(word, tokens.at(pos + 1..).iter()) {
                             self.group_block_scans.set(used + (pos - base));
                             return Some(GroupMode::Block);
                         }
@@ -454,6 +437,69 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         })
     }
 
+    /// True when the command `name`, which is not `\begin`, starts a block.
+    /// REST are the tokens after it.
+    fn word_starts_block<'t>(&self, name: &str, rest: impl Iterator<Item = &'t Tok>) -> bool {
+        match name {
+            "rule" => self.rule_is_block(rest),
+            "centerline" => self.native_features,
+            _ => is_latex_block_only(name),
+        }
+    }
+
+    /// True when a `\rule` is a block, so that it ends the paragraph. REST
+    /// are the tokens after the command. Pandoc reads a rule as a block when
+    /// its width is a line width, such as `0.5\textwidth`, or when the width
+    /// is not in braces. It reads any other rule as an empty inline. Native
+    /// mode keeps each rule as a block, because the document loses the line
+    /// otherwise.
+    fn rule_is_block<'t>(&self, rest: impl Iterator<Item = &'t Tok>) -> bool {
+        if self.native_features {
+            return true;
+        }
+        let mut rest = rest.take(MAX_OPTION_TOKENS);
+        while let Some(tok) = rest.next() {
+            match tok.kind() {
+                Kind::Space | Kind::Newline | Kind::Par | Kind::Comment | Kind::Other('*') => {}
+                Kind::Other(open @ ('[' | '<')) => {
+                    let close = if open == '[' { ']' } else { '>' };
+                    if !rest.any(|tok| tok.is_other(close)) {
+                        return true;
+                    }
+                }
+                Kind::Open => {
+                    let mut nesting = 1usize;
+                    let mut steps = MAX_OPTION_TOKENS;
+                    return rest
+                        .take_while(|tok| {
+                            match tok.tag() {
+                                KindTag::Open => nesting += 1,
+                                KindTag::Close => nesting -= 1,
+                                _ => {}
+                            }
+                            nesting > 0
+                        })
+                        .any(|tok| self.holds_line_width(tok, &mut steps));
+                }
+                _ => return true,
+            }
+        }
+        true
+    }
+
+    /// True when TOK is a length such as `\textwidth`, or a macro that holds
+    /// one. STEPS bounds the tokens that the search reads.
+    fn holds_line_width(&self, tok: &Tok, steps: &mut usize) -> bool {
+        *steps = steps.saturating_sub(1);
+        self.tok_word(tok).is_some_and(|name| {
+            is_line_width(name)
+                || self.macros.get(name).is_some_and(|definition| {
+                    (definition.body.iter().take(*steps))
+                        .any(|tok| self.holds_line_width(tok, steps))
+                })
+        })
+    }
+
     fn is_direct_block_token<'t>(&self, tok: &Tok, rest: impl Iterator<Item = &'t Tok>) -> bool {
         match tok.kind() {
             Kind::Par => tok.span.len() > 1 || self.tok_text(tok) != "\n",
@@ -462,7 +508,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     name_in(rest.take(64), self.input, &self.pool)
                         .is_some_and(|name| !is_inline_environment(&name))
                 } else {
-                    is_latex_block_only(name)
+                    self.word_starts_block(name, rest)
                 }
             }),
             _ => false,
@@ -479,7 +525,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     name_in(rest.take(64), self.input, &self.pool)
                         .is_some_and(|name| !self.is_non_block_environment(&name))
                 } else {
-                    is_latex_block_only(name)
+                    self.word_starts_block(name, rest)
                 }
             }),
             _ => false,

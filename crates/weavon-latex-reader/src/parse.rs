@@ -56,10 +56,10 @@ use expansion::{substitute, token_cost_checked};
 use fast_env::RawEnd;
 use inline_commands::{
     babel_language, code_inlines_into, dir_attr, is_latex_block_only, is_latex_unknown_command,
-    is_meta_command, is_unknown_to_pandoc, language_attr,
+    is_meta_command, is_size_or_fill, is_unknown_to_pandoc, language_attr,
 };
 pub(crate) use inline_commands::{is_block_only, is_unknown_command, letter_symbol};
-use raw_content::{code_attributes, listing_extension};
+use raw_content::{code_attributes, is_raw_block_command, is_spacing_block, listing_extension};
 use references::{
     Star, citation_mode, citation_star, key_group, multi_citation_mode, section_reference,
 };

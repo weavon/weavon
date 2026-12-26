@@ -45,7 +45,10 @@ impl<'a, 'c> Parser<'a, 'c> {
         until: Until,
     ) -> R<()> {
         if matches!(until, Until::Argument | Until::Delimiter(_))
-            && self.fast_is_latex_block_only(name)
+            && (self.fast_is_latex_block_only(name)
+                || name == "rule"
+                    && !self.native_features
+                    && (self.cold.inline_cmd_holds_block)(self, name))
         {
             return Err(self.block_in_argument());
         }

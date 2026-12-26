@@ -9,7 +9,7 @@ mod language;
 
 pub(super) use accents::code_inlines_into;
 pub(crate) use accents::letter_symbol;
-use classify::is_size_or_fill;
+pub(super) use classify::is_size_or_fill;
 pub(crate) use classify::{is_block_only, is_unknown_command};
 pub(super) use classify::{
     is_latex_block_only, is_latex_unknown_command, is_meta_command, is_unknown_to_pandoc,
@@ -295,8 +295,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 }
             },
             "centerline" => {
-                self.star();
-                self.skip_options()?;
+                self.centerline_options()?;
                 let content = self.argument_inlines()?;
                 out.append(Inlines(content));
             },

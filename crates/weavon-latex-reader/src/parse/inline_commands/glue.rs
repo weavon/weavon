@@ -25,29 +25,29 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// stays in the text.
     pub(super) fn skip_glue(&mut self) -> R<()> {
         self.split_text_runs();
+        let glue = self.glue_tokens_ahead();
+        let (Ok(count) | Err(count)) = glue;
+        for _ in 0..count {
+            self.bump();
+        }
+        if glue.is_err() {
+            return Err(self.unexpected_word());
+        }
+        Ok(())
+    }
+
+    /// The number of the next tokens that are a glue, or the index of the
+    /// token where a wrong glue stops the document.
+    pub(in super::super) fn glue_tokens_ahead(&self) -> Result<usize, usize> {
         let mut words = Vec::new();
         for tok in self.ahead().take(MAX_GLUE_TOKENS) {
             words.push((tok.kind(), self.tok_text(tok)));
         }
-        let (count, stops) = match glue_len(&words) {
-            Ok(count) => (count, false),
-            Err(Stops(index)) => {
-                if let Some(reg_len) = glue_register_len(&words) {
-                    (reg_len, false)
-                } else if self.native_features {
-                    (0, false)
-                } else {
-                    (index, true)
-                }
-            }
-        };
-        for _ in 0..count {
-            self.bump();
-        }
-        if stops {
-            return Err(self.unexpected_word());
-        }
-        Ok(())
+        glue_len(&words).or_else(|Stops(index)| match glue_register_len(&words) {
+            Some(count) => Ok(count),
+            None if self.native_features => Ok(0),
+            None => Err(index),
+        })
     }
 
     pub(in super::super) fn skip_dimension(

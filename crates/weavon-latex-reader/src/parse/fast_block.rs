@@ -322,8 +322,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     if !nw.starts_with("start") {
                         continue;
                     }
-                } else if is_latex_unknown_command(nw, self.native_features)
-                    && !nw.starts_with("start")
+                } else if is_raw_block_command(nw, self.native_features) && !nw.starts_with("start")
+                    || matches!(
+                        nw,
+                        "newpage" | "clearpage" | "pagebreak" | "rule" | "centerline"
+                    )
                 {
                     return Ok(None);
                 }

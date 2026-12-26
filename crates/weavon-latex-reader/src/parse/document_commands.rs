@@ -38,14 +38,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             "epigraph" => Some(self.epigraph_command(name, blocks)),
             "parbox" => Some(self.parbox_command(blocks)),
             "write" => self.write_stream().then(|| self.write_command(blocks)),
-            "hskip" | "kern" => (self.raw_tex() && self.field.is_none())
-                .then(|| self.skip_command(name, blocks)),
             "endinput" => (!self.raw_tex()).then(|| {
                 self.finished = true;
                 Ok(true)
             }),
             "subfile" => Some(self.subfile_command(blocks)),
-            "include" => Some(if !self.raw_tex() {
+            "include" | "input" => Some(if !self.raw_tex() {
                 self.include_command()
             } else {
                 self.include_raw_command(blocks)
@@ -111,8 +109,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.active_definition_command(name)
         } else if is_definition(name) && name != "global" {
             self.definition_command(blocks)
-        } else if is_latex_unknown_command(name, self.native_features) {
+        } else if is_raw_block_command(name, self.native_features) {
             if !plain_scans()
+                && !is_spacing_block(name)
                 && !self.raw_tex()
                 && !self.context.records_info()
                 && self.flags.is_empty()
@@ -265,13 +264,27 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     fn centerline_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
-        self.start_command_options()?;
+        self.bump();
+        self.centerline_options()?;
         if !self.raw_tex() && self.as_ref().argument_holds_block_at(0) {
             blocks.push(class_div("center", self.argument_blocks()?));
         } else {
             blocks.push(Block::Para(self.argument_inlines()?));
         }
         Ok(true)
+    }
+
+    /// Skips the star and the options of a `\centerline`, up to its argument.
+    pub(super) fn centerline_options(&mut self) -> R<()> {
+        self.star();
+        self.skip_options()?;
+        if !self.native_features {
+            self.skip_blank();
+        }
+        if self.peek_raw().is_none() {
+            self.ends_inside("unexpected ()")?;
+        }
+        Ok(())
     }
 
     fn caption_command(&mut self) -> R<bool> {
@@ -409,52 +422,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     #[inline(never)]
-    fn skip_command(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<bool> {
-        if name == "kern" && !self.has_tex_length_ahead(1, true) {
-            self.start_record();
-            let mut consumed = Vec::new();
-            self.unknown_command_tokens(&mut consumed)?;
-            let raw = self.stop_record();
-            if matches!(
-                self.peek_raw().map(|tok| tok.kind()),
-                Some(Kind::Par | Kind::Newline)
-            ) {
-                push_raw_latex(blocks, raw);
-                return Ok(true);
-            }
-            self.unread(consumed);
-            return Ok(false);
-        }
-        let source = self
-            .bump()
-            .map(|token| self.tok_text_cow(&token))
-            .unwrap_or_default();
-        let mut content = self.take_inlines();
-        if let Err(err) = self.skip_dimension(name, &source, &mut content) {
-            self.recycle_inlines(content);
-            return Err(err);
-        }
-        if matches!(
-            self.ahead()
-                .find(|tok| tok.tag() != KindTag::Space)
-                .map(|tok| tok.kind()),
-            None | Some(Kind::Newline | Kind::Par)
-        ) && let [Inline::RawInline(b)] = content.0.as_mut_slice()
-        {
-            let (_, text) = &mut **b;
-            push_raw_latex(blocks, std::mem::take(text));
-            self.recycle_inlines(content);
-        } else {
-            let read = self.inlines_into_trimmed(&mut content, Until::Paragraph);
-            let trimmed = self.finish_inlines_trimmed(content);
-            if !trimmed.is_empty() {
-                blocks.push(Block::Para(trimmed));
-            }
-            read?;
-        }
-        Ok(true)
-    }
-
     fn subfile_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
         if self.raw_tex() {
             let raw = self.unknown_command_raw()?;

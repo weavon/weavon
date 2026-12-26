@@ -115,7 +115,7 @@ pub(crate) fn is_block_only(name: &str) -> bool {
         )
 }
 
-pub(super) fn is_size_or_fill(name: &str) -> bool {
+pub(in super::super) fn is_size_or_fill(name: &str) -> bool {
     weavon_ast::is_name!(
         name,
         "small"
