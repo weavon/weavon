@@ -499,7 +499,7 @@ fn send_timeout(stream: &TcpStream, conn_deadline: Instant, status: u16) {
     finish_response(stream, Response::empty(status), false, limit, true);
 }
 
-fn finish_response(
+pub(crate) fn finish_response(
     stream: &TcpStream,
     response: Response,
     head: bool,

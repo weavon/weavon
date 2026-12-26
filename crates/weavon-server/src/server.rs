@@ -23,6 +23,7 @@ use crate::{ServerConfig, ServerLimits, v1};
 
 mod connection;
 
+pub(crate) use connection::finish_response;
 use connection::{
     reject_busy, reject_status, reject_timeout, run_conversion, serve_connection,
     serve_health_connection,

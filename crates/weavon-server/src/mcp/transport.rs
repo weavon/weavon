@@ -12,6 +12,7 @@ use super::{MAX_SESSIONS, McpServer, ProtocolVersion, Response, SESSION_IDLE, to
 use crate::http::{Deadline, ReadError, Request, RequestReader};
 use crate::metrics;
 use crate::rpc::{self, FrameReader, Framing};
+use crate::server::finish_response;
 use crate::sse::{self, ServeHandle};
 
 /// Serves MCP over a byte stream until its end. The framing comes from the
@@ -202,13 +203,10 @@ fn serve_http(state: &HttpState, stream: &TcpStream) {
     }
     // A monitor has no bearer token, and the answer names no session.
     if is_health {
-        let answer = metrics::health(&request, || true);
-        let mut bytes = answer.head().into_bytes();
-        if request.method != "HEAD" {
-            bytes.extend_from_slice(&answer.body);
-        }
-        let _ = out.write_all(&bytes);
-        return;
+        let response = metrics::health(&request, || true);
+        let is_head = request.method == "HEAD";
+        let limit = Deadline::new(Duration::from_secs(5));
+        return finish_response(stream, response, is_head, limit, false);
     }
     if let Some(token) = &state.server.config.token
         && !sse::bearer_matches(request.header("authorization"), token)
