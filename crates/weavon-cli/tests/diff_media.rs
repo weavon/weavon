@@ -315,6 +315,7 @@ fn diff_shows_changes_outside_the_document_body() {
             let text = String::from_utf8(output.stdout).unwrap();
             assert_eq!(output.status.code(), Some(1), "{label}: {stats} {text}");
             assert!(stats.contains(label), "{stats}");
+            assert!(stats.contains("1 added, 1 removed"), "{stats}");
             for expected in [label, "Earlier", "Later"] {
                 assert!(text.contains(expected), "{text}");
             }
@@ -360,7 +361,7 @@ fn diff_shows_changes_outside_the_document_body() {
     for title in ["Earlier", "Later"] {
         fs::write(
             dir.join(format!("{title}.md")),
-            format!("---\ntitle: {title}\n---\n\nBody\n"),
+            format!("---\ntitle: My {title} report\n---\n\nBody\n"),
         )
         .unwrap();
     }
