@@ -676,6 +676,7 @@ impl<'a> Scan<'a> {
 
     fn table_pairs(&mut self) {
         let mut opens = Vec::new();
+        let mut row_open = false;
         let mut line = 0;
         while line < self.text.len() {
             let next = line_end(self.text, line);
@@ -689,6 +690,9 @@ impl<'a> Scan<'a> {
             {
                 self.tables.push_raw(open, at);
             }
+            // Only a comment before the first cell of a row hides table marks.
+            let hides_marks = row_open || trimmed.starts_with("|-");
+            row_open = trimmed.starts_with("|-") || row_open && trimmed.trim().is_empty();
             let mut at = line;
             let mut end = next;
             loop {
@@ -696,7 +700,11 @@ impl<'a> Scan<'a> {
                 if at >= end {
                     break;
                 }
-                let after = if !opens.is_empty() {
+                let after = if hides_marks
+                    && let Some(comment) = self.comment_region(at, self.text.len())
+                {
+                    comment.end
+                } else if !opens.is_empty() {
                     self.table_skip(at, self.text.len())
                 } else if let Some(tag) = self.tags.get(&at)
                     && weavon_ast::is_name!(
@@ -716,6 +724,12 @@ impl<'a> Scan<'a> {
             line = end.saturating_add(1);
         }
         self.tables.finish();
+    }
+
+    pub(crate) fn comment_region(&self, at: usize, end: usize) -> Option<Region> {
+        weavon_core::shared::str_from(self.text, at)
+            .starts_with("<!--")
+            .then(|| self.region(at, end))?
     }
 
     pub(crate) fn table_skip(&self, at: usize, end: usize) -> usize {

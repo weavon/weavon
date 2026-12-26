@@ -31,6 +31,7 @@ pub(crate) fn read(
     }
     let mut parser = Parser {
         wiki,
+        compat: context.compat_mode().is_compat(),
         extensions: options.extensions,
         limit: context.limits.max_nesting_depth,
         cells_left: context.limits.max_table_cells,
@@ -66,6 +67,7 @@ pub(crate) fn read(
 
 pub(crate) struct Parser<'a> {
     pub(crate) wiki: Wiki,
+    pub(crate) compat: bool,
     pub(crate) limit: usize,
     pub(crate) cells_left: usize,
     pub(crate) external_count: usize,
@@ -92,6 +94,17 @@ impl Parser<'_> {
 
     pub(crate) fn ref_error(&self, fragment: &str, at: usize) -> Error {
         self.unexpected(fragment, at, r#"(TagClose "ref","</ref>")"#)
+    }
+
+    /// Pandoc gives the line after the empty line that it adds to the input.
+    pub(crate) fn unexpected_end(&self) -> Error {
+        let newlines = if self.source.ends_with('\n') {
+            "\n"
+        } else {
+            "\n\n"
+        };
+        let text = weavon_data::concat2(self.source, newlines);
+        self.unexpected(&text, text.len(), "end of input")
     }
 
     pub(crate) fn unexpected(&self, fragment: &str, at: usize, token: &str) -> Error {
