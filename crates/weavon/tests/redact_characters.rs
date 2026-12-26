@@ -334,4 +334,10 @@ fn decoded_spans_keep_the_bytes_on_both_sides_of_a_match() {
     let input = format!("{padding}%E2%80%8B%25EF%25BC%25A1X%2D%0A%EF%BB%BF12%E2%80%8B{padding}");
     let expected = format!("{padding}%E2%80%8B[REDACTED]%E2%80%8B{padding}");
     assert!(redacted(&input, &term("AX-12")) == expected);
+    assert_removed(
+        "%FF 123-%0A%E2%80%8B45-6789 %ED",
+        &detectors(),
+        "%FF [REDACTED:SSN] %ED",
+        "SSN",
+    );
 }
