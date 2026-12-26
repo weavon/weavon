@@ -97,9 +97,9 @@ impl Expr {
 /// the document. `{{{field}}}` never escapes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Escape {
-    /// No escapes, for example for `--filename`.
     #[default]
     None,
+    Filename,
     /// A backslash before each Markdown syntax character, for example
     /// `\*x\*` for `*x*`.
     Markdown,
@@ -581,7 +581,15 @@ fn render_nodes<'a>(
                     for &filter in &expr.filters {
                         text = filter.apply(&text);
                     }
-                    if !*raw && state.escape != Escape::None {
+                    if state.escape == Escape::Filename {
+                        if text.contains(['/', '\\']) {
+                            return Err(opt_err!(
+                                "weavon merge: row {}: a disallowed path separator in field '{}' conflicts with --filename.",
+                                display: row_ctx.index + 1,
+                                expr.display_name()
+                            ));
+                        }
+                    } else if !*raw && state.escape != Escape::None {
                         let mut escaped = String::with_capacity(text.len());
                         state.escape.apply(&text, &mut escaped);
                         text = escaped;

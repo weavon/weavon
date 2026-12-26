@@ -17,7 +17,7 @@ mod template;
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -148,7 +148,8 @@ pub(super) fn run(arguments: &[String], mut json: crate::JsonMode) -> Result<i32
     let protected_inputs = protected_inputs(&cli, template_path, data_path);
     let explicit_to = explicit_target(&cli, pdf_engine)?;
     let filename_pattern = filename_pattern(&cli, explicit_to.as_deref())?;
-    let compiled_filename = CompiledTemplate::compile(&filename_pattern, "--filename")?;
+    let compiled_filename =
+        CompiledTemplate::compile(&filename_pattern, "--filename")?.with_escape(Escape::Filename);
 
     // Plan and strictly validate EVERY output path BEFORE writing anything.
     let planned_rows = plan_rows(
