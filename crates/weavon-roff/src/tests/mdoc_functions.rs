@@ -46,6 +46,7 @@ fn short_inline(item: &Inline) -> String {
         Inline::Space => " ".into(),
         Inline::LineBreak => "\\".into(),
         Inline::Code(code) => format!("<{} {}>", code.0.classes.join("."), code.1),
+        Inline::RawInline(raw) => format!("<raw {}>", raw.1),
         other => format!("{other:?}"),
     }
 }
@@ -311,5 +312,35 @@ fn mdoc_synopsis_refuses_a_later_subsection() {
                 "Error at (line {line}, column 2):\nunexpected Macro \"Ss\" (line {line}, column 2)\nexpecting {expecting}\n.Ss b\n ^"
             )
         );
+    }
+}
+
+#[test]
+fn mdoc_spacing_mode_applies_to_functions_and_synopsis_lines() {
+    for (input, expected) in [
+        (
+            ".Sh SYNOPSIS\n.Nm foo\nx\n.Sm off\n.Ar a\ny\n",
+            "L <Nm foo>x<variable a>y",
+        ),
+        (
+            ".Sh SYNOPSIS\n.Nm foo\n.Sm off\n.Ar a\n.Sm off\n.Ar b\n.Sm on\n.Ar c\n",
+            "L <Nm foo> <variable a><raw Sm off><variable b> <variable c>",
+        ),
+        (
+            ".Sh D\nfoo\n.Sm off\n.Sm off\n.Ar a\n.Ar b\n",
+            "P foo<raw Sm off><variable a><variable b>",
+        ),
+        (
+            ".Sh D\n.Sm off\n.Fo f\n.Fa a\n.Fa b\n.Fc\n.Ar x\n",
+            "P <Fn f>(<variable a>, <variable b>)<variable x>",
+        ),
+        (".Sh D\n.Sm off\n.No a b\n.No c\n", "P abc"),
+        (
+            ".Sh D\n.Pq Ar x Oo Ar y\n.Ar z\n.Oc .\n",
+            "P (<variable x> [<variable y> <variable z>]).",
+        ),
+    ] {
+        let blocks = parse("mdoc", input);
+        assert_eq!(short(&blocks.blocks[1..]), [expected], "{input:?}");
     }
 }

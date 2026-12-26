@@ -6,13 +6,16 @@ use weavon_ast::{
 use weavon_core::{Context, Error, ReaderOptions, Sources};
 
 use crate::escape::{
-    Line, args, attr, charge_cells, decode, depth, input_size, push_str, separate, source_lines,
+    Arg, Line, args, attr, charge_cells, decode, depth, input_size, separate, source_lines,
     strip_number_registers, words,
 };
 
+mod function;
 mod inline;
+mod synopsis;
 
-use inline::{callable, delimiter};
+use inline::{InlineTokens, callable, delimiter, encloses_line, is_macro, opening};
+use synopsis::Before;
 
 pub(crate) fn read(sources: &Sources, _: &ReaderOptions, ctx: &mut Context) -> Result<Pandoc> {
     input_size(sources, ctx)?;
@@ -138,6 +141,15 @@ fn param_offset(line: &Line<'_>, text: &str) -> usize {
     line.text.len().saturating_sub(text.len())
 }
 
+fn line_args<'a>(line: &'a Line<'a>, text: &'a str) -> Vec<Arg<'a>> {
+    let offset = param_offset(line, text);
+    let mut args = args(text);
+    for arg in &mut args {
+        arg.offset += offset;
+    }
+    args
+}
+
 fn attach(out: &mut Vec<Inline>, incoming: Vec<Inline>, space: bool) {
     if incoming.is_empty() {
         return;
@@ -242,9 +254,73 @@ impl<'a> Parser<'a> {
         self.after_text = text;
     }
 
+    /// Adds a text line to the paragraph `para`.
+    fn append_text(&mut self, para: &mut Vec<Inline>, text: &str, glue: bool) {
+        let spacing = if self.after_text {
+            self.spacing
+        } else {
+            !self.unspaced
+        };
+        self.join(para, printed(text), spacing && !glue, true);
+    }
+
+    /// Adds a macro line to the paragraph `para`.
+    fn append(
+        &mut self,
+        para: &mut Vec<Inline>,
+        tokens: &[Arg<'_>],
+        glue: bool,
+        level: usize,
+    ) -> Result<()> {
+        let first = tokens.first().filter(|first| !first.quoted);
+        let mac = first.map_or("", |first| first.text);
+        if mac == "Sm" {
+            let mode = tokens.get(1).map_or("", |arg| arg.text);
+            let off = !self.spaces_after(mode);
+            if off && !self.spacing && self.compat {
+                para.push(inline::repeated_sm_off());
+            }
+            if off
+                && self.spacing
+                && !matches!(para.last(), None | Some(Inline::Space | Inline::LineBreak))
+            {
+                self.seams.push(para.len());
+                para.push(Inline::Space);
+            }
+            self.set_spacing(mode);
+            return Ok(());
+        }
+        // `Ns` as the first macro of a line keeps the space before the line. As the last macro, it
+        // removes the space before the next line.
+        let joint = mac == "Ap" || delimiter(mac);
+        let mut inline = self.inlines(tokens, level)?;
+        if mac == "Nm" && self.section == "NAME" && matches!(inline.last(), Some(Inline::Code(..)))
+        {
+            inline.push(Inline::Str(weavon_ast::Text::default()));
+        }
+        let split = matches!(inline.first(), Some(Inline::Space | Inline::LineBreak));
+        if mac == "St" && inline.is_empty() && para.is_empty() {
+            para.push(Inline::Str(weavon_ast::Text::default()));
+        } else {
+            // The mode at the end of a macro line counts for the space after another macro line.
+            let spacing = if self.after_text {
+                !self.unspaced
+            } else {
+                self.spacing
+            };
+            self.join(para, inline, spacing && !joint && !glue && !split, false);
+        }
+        Ok(())
+    }
+
     /// Ends the paragraph `para`. In Pandoc, `Sm off` without `Sm on` in the
     /// same paragraph also removes the spaces between the earlier lines.
     fn flush(&mut self, out: &mut Vec<Block>, para: &mut Vec<Inline>) {
+        self.close_seams(para);
+        flush(out, para);
+    }
+
+    fn close_seams(&mut self, para: &mut Vec<Inline>) {
         let seams = std::mem::take(&mut self.seams);
         if self.compat && !self.spacing {
             remove_seams(para, seams);
@@ -252,7 +328,6 @@ impl<'a> Parser<'a> {
         if para.first() == Some(&Inline::Space) {
             para.remove(0);
         }
-        flush(out, para);
     }
 
     fn blocks(&mut self, stops: &[&str], level: usize) -> Result<Vec<Block>> {
@@ -261,39 +336,28 @@ impl<'a> Parser<'a> {
         let mut para = Vec::new();
         self.seams.clear();
         let mut glue = false;
+        let mut state = Before::Block;
         while let Some(line) = self.lines.get(self.i) {
             let (mac, text) = request(line);
             if stops.contains(&mac) {
                 break;
             }
             self.i += 1;
+            let before = state;
+            state = before.after(line, mac);
             match mac {
-                "Ss" if self.section == "SYNOPSIS" => {
-                    return Err(crate::BoxError::from(diagnostic(
-                        line,
-                        1,
-                        "Macro \"Ss\"",
-                        "expecting end of input or text lines or inline macros\n",
-                    )));
+                "Ss" if self.section == "SYNOPSIS" && before != Before::Heading => {
+                    return Err(diagnostic(line, 1, "Macro \"Ss\"", before.expected()).into());
                 }
                 "Sh" | "Ss" => {
                     self.flush(&mut out, &mut para);
-                    let title = args(text)
-                        .iter()
-                        .map(|arg| arg.text)
-                        .collect::<Vec<_>>()
-                        .join(" ");
+                    let tokens = self.enclosure(line_args(line, text), level)?;
+                    let title = self.inlines(&tokens, level)?;
                     if mac == "Sh" {
-                        self.section.clone_from(&title);
+                        self.section = weavon_core::shared::stringify(&title).into();
                     }
-                    out.push(Block::header(
-                        if mac == "Sh" { 1 } else { 2 },
-                        Attr::default(),
-                        printed(&title),
-                    ));
-                    if mac == "Sh" && self.section == "SYNOPSIS" {
-                        self.synopsis(&mut out, level)?;
-                    }
+                    let depth = if mac == "Sh" { 1 } else { 2 };
+                    out.push(Block::header(depth, Attr::default(), title));
                 }
                 "Pp" | "sp" => self.flush(&mut out, &mut para),
                 "br" => para.push(Inline::LineBreak),
@@ -307,7 +371,7 @@ impl<'a> Parser<'a> {
                 }
                 "Dl" | "D1" => {
                     self.flush(&mut out, &mut para);
-                    let tokens = self.enclosure(&args(text), level)?;
+                    let tokens = self.enclosure(line_args(line, text), level)?;
                     let inlines = self.inlines(&tokens, level)?;
                     out.push(if mac == "Dl" {
                         Block::code_block(Attr::default(), weavon_core::shared::stringify(&inlines))
@@ -327,59 +391,25 @@ impl<'a> Parser<'a> {
                     return Err(crate::BoxError::from(macro_error(line, 1, mac)));
                 }
                 "" if line.text == "." => {}
-                "" if line.text.is_empty() => self.flush(&mut out, &mut para),
+                "" if line.text.trim().is_empty() => self.flush(&mut out, &mut para),
                 "" if !line.text.starts_with('.') => {
-                    let spacing = if self.after_text {
-                        self.spacing
-                    } else {
-                        !self.unspaced
-                    };
-                    self.join(&mut para, printed(text), spacing && !glue, true);
+                    self.append_text(&mut para, text, glue);
                     glue = false;
                 }
-                _ if callable(mac) => {
-                    let tokens = self.macro_tokens(line, mac, text, level)?;
-                    if mac == "Sm" {
-                        if self.spacing
-                            && !self.spaces_after(text)
-                            && !matches!(
-                                para.last(),
-                                None | Some(Inline::Space | Inline::LineBreak)
-                            )
-                        {
-                            self.seams.push(para.len());
-                            para.push(Inline::Space);
-                        }
-                        self.set_spacing(text);
-                        continue;
-                    }
-                    let joint = matches!(mac, "Ns" | "Ap")
-                        || tokens
-                            .first()
-                            .is_some_and(|t| !t.quoted && delimiter(t.text));
-                    let mut inline = self.inlines(&tokens, level)?;
-                    if mac == "Nm"
-                        && self.section == "NAME"
-                        && matches!(inline.last(), Some(Inline::Code(..)))
+                _ if callable(mac) || mac == "Fd" => {
+                    let mut tokens = self.macro_tokens(line, mac, text, level)?;
+                    if self.section == "SYNOPSIS"
+                        && level == 0
+                        && matches!(before, Before::Heading | Before::Block)
                     {
-                        inline.push(Inline::Str(weavon_ast::Text::default()));
+                        tokens = self.synopsis(tokens, &mut out, level)?;
+                        if tokens.is_empty() {
+                            state = Before::Block;
+                            continue;
+                        }
                     }
-                    let split = matches!(inline.first(), Some(Inline::Space | Inline::LineBreak));
-                    if mac == "St" && inline.is_empty() && para.is_empty() {
-                        para.push(Inline::Str(weavon_ast::Text::default()));
-                    } else {
-                        // The mode at the end of a macro line counts for the
-                        // space after another macro line.
-                        let spacing = if self.after_text {
-                            !self.unspaced
-                        } else {
-                            self.spacing
-                        };
-                        let space = spacing && !joint && !glue && !split;
-                        self.join(&mut para, inline, space, false);
-                    }
-                    glue = mac == "Ns"
-                        || mac == "Ap"
+                    self.append(&mut para, &tokens, glue, level)?;
+                    glue = tokens.first().is_some_and(|t| !t.quoted && t.text == "Ap")
                         || tokens.last().is_some_and(|t| !t.quoted && t.text == "Ns");
                 }
                 _ => self.flush(&mut out, &mut para),
@@ -409,7 +439,7 @@ impl<'a> Parser<'a> {
                 "It" => {
                     self.i += 1;
                     if definitions {
-                        let tokens = self.enclosure(&args(text), level)?;
+                        let tokens = self.enclosure(line_args(line, text), level)?;
                         let term = self.inlines(&tokens, level)?;
                         let body = self.blocks(&["It", "El"], level)?;
                         terms.push((term, vec![body]));
@@ -473,7 +503,10 @@ impl<'a> Parser<'a> {
                     finish_cell(&mut cells, &mut content);
                 }
                 has_row = true;
-                let tokens = args(text);
+                let mut tokens = line_args(line, text);
+                if tokens.iter().any(|t| !t.quoted && t.text == "Fo") {
+                    tokens = self.enclosure(tokens, level)?;
+                }
                 for (i, cell) in tokens.split(|t| !t.quoted && t.text == "Ta").enumerate() {
                     if i > 0 {
                         finish_cell(&mut cells, &mut content);
@@ -485,7 +518,7 @@ impl<'a> Parser<'a> {
                 continue;
             } else if mac.is_empty() {
                 attach(&mut content, printed(text), true);
-            } else if callable(mac) {
+            } else if callable(mac) || mac == "Fd" {
                 let tokens = self.macro_tokens(line, mac, text, level)?;
                 let value = self.inlines(&tokens, level)?;
                 attach(&mut content, value, true);
@@ -539,7 +572,7 @@ impl<'a> Parser<'a> {
                 } else {
                     vec![Inline::Str(line.into())]
                 }
-            } else if callable(mac) {
+            } else if callable(mac) || mac == "Fd" {
                 if mac == "Sm" {
                     self.set_spacing(args);
                     after_macro = false;
@@ -570,59 +603,6 @@ impl<'a> Parser<'a> {
         } else {
             Block::LineBlock(lines)
         })
-    }
-
-    fn synopsis(&mut self, out: &mut Vec<Block>, level: usize) -> Result<()> {
-        let mut lines = Vec::new();
-        let mut line = Vec::new();
-        let mut function = false;
-        while let Some(source) = self.lines.get(self.i) {
-            let (mac, text) = request(source);
-            if mac == "Ss" {
-                return Err(crate::BoxError::from(diagnostic(
-                    source,
-                    1,
-                    "Macro \"Ss\"",
-                    "expecting synopsis inlines, end of input or text lines or inline macros\n",
-                )));
-            }
-            if mac == "Sh" {
-                break;
-            }
-            if !mac.is_empty()
-                && !callable(mac)
-                && !weavon_ast::is_name!(mac, "Pp" | "Bk" | "Ek" | "br")
-            {
-                break;
-            }
-            self.i += 1;
-            if weavon_ast::is_name!(mac, "Nm" | "Ft" | "Fn" | "In" | "br") && !line.is_empty() {
-                lines.push(std::mem::take(&mut line));
-            }
-            if matches!(mac, "In" | "Pp") && !lines.is_empty() {
-                out.push(Block::LineBlock(std::mem::take(&mut lines)));
-            }
-            weavon_ast::match_name! { mac,
-                "Pp" | "Bk" | "Ek" | "br" => {},
-                "" => attach(&mut line, printed(text), true),
-                _ => {
-                    let tokens = self.macro_tokens(source, mac, text, level)?;
-                    let mut value = self.inlines(&tokens, level)?;
-                    if mac == "Fn" && function {
-                        push_str(&mut value, ";");
-                    }
-                    attach(&mut line, value, self.spacing);
-                }
-            }
-            function = mac == "Ft";
-        }
-        if !line.is_empty() {
-            lines.push(line);
-        }
-        if !lines.is_empty() {
-            out.push(Block::LineBlock(lines));
-        }
-        Ok(())
     }
 
     fn reference(&mut self) -> Block {

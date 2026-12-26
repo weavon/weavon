@@ -7,11 +7,13 @@ use weavon_ast::{Attr, Inline, QuoteType, Target};
 use weavon_core::Error;
 use weavon_core::shared::stringify;
 
-use super::{Parser, attach, code, diagnostic, param_offset, remove_seams, request, standard_name};
+use super::{
+    Parser, attach, code, diagnostic, function, line_args, remove_seams, request, standard_name,
+};
 use crate::CrateResult as Result;
-use crate::escape::{Arg, Line, args, attr, decode, depth, push_str, words};
+use crate::escape::{Arg, Line, attr, decode, depth, push_str, words};
 
-fn opening(s: &str) -> Option<(&'static str, &'static str, &'static str)> {
+pub(super) fn opening(s: &str) -> Option<(&'static str, &'static str, &'static str)> {
     Some(weavon_ast::match_name! { s,
         "Ao" => ("Ac", "⟨", "⟩"),
         "Bo" => ("Bc", "[", "]"),
@@ -30,7 +32,8 @@ fn opening(s: &str) -> Option<(&'static str, &'static str, &'static str)> {
 pub(super) fn callable(s: &str) -> bool {
     // Most tokens are words that do not have the shape of a macro name.
     matches!(s.as_bytes(), [b'A'..=b'Z', _] | [b'A'..=b'Z', _, _])
-        && (opening(s).is_some()
+        && (s == "Fo"
+            || opening(s).is_some()
             || weavon_data::cold::contains_line(weavon_data::cold::ROFF_MDOC_CALLABLE, s))
 }
 
@@ -46,7 +49,7 @@ fn argument_limit(name: &str) -> usize {
 }
 
 /// Whether the macro `name` puts marks around the rest of its line.
-fn encloses_line(name: &str) -> bool {
+pub(super) fn encloses_line(name: &str) -> bool {
     weavon_ast::is_name!(
         name,
         "Op" | "Aq" | "Bq" | "Brq" | "Pq" | "Dq" | "Sq" | "Qq" | "Ql"
@@ -69,8 +72,25 @@ fn takes_one_group(name: &str) -> bool {
     weavon_ast::is_name!(name, "Fn" | "Nm" | "Bx" | "In" | "Lb" | "Xr" | "Lk")
 }
 
-fn is_macro(arg: &Arg<'_>) -> bool {
-    !arg.quoted && callable(arg.text) && (arg.text != "Sm" || starts_line(arg))
+pub(super) fn is_macro(arg: &Arg<'_>) -> bool {
+    // `Sm` and `Fd` are macros only at the start of a line.
+    !arg.quoted
+        && match arg.text {
+            "Sm" | "Fd" => starts_line(arg),
+            name => callable(name),
+        }
+}
+
+/// Tells if the last macro in the text of an enclosure reads the delimiters after it.
+fn keeps_delimiters(tokens: &[Arg<'_>]) -> bool {
+    const OTHERS: &[&str] = &[
+        "Pf", "Ns", "Ap", "Fc", "Ac", "Bc", "Brc", "Oc", "Pc", "Qc", "Sc", "Dc", "Ec", "Xc",
+    ];
+    let other = |token: &Arg<'_>| encloses_line(token.text) || OTHERS.contains(&token.text);
+    let last = tokens
+        .iter()
+        .rfind(|token| is_macro(token) || !token.quoted && other(token));
+    last.is_some_and(|token| !other(token))
 }
 
 /// Whether `arg` is the macro name at the start of a line. Each argument of
@@ -79,66 +99,91 @@ fn starts_line(arg: &Arg<'_>) -> bool {
     !arg.quoted && arg.offset <= 1
 }
 
+/// Whether the token at `index` is on the source line of the token before it.
+fn continues_line(tokens: &[Arg<'_>], index: usize) -> bool {
+    // A macro name has the offset 1, and its arguments come after it.
+    let before = index.checked_sub(1).and_then(|before| tokens.get(before));
+    before
+        .zip(tokens.get(index))
+        .is_some_and(|(before, token)| token.offset > before.offset.max(1))
+}
+
 // Index closing macros and trailing punctuation in one pass.
-struct InlineTokens<'a, 'text> {
-    tokens: &'a [Arg<'text>],
+pub(super) struct InlineTokens<'a, 'text> {
+    pub(super) tokens: &'a [Arg<'text>],
     closes: Vec<usize>,
     content_ends: Vec<usize>,
-    /// For each token, the index after the last token of its source line.
+    /// For each token, the index after the last token of its line. The lines of an enclosure are a
+    /// part of the line that opens it.
     line_ends: Vec<usize>,
     /// The index of each `Sm off` and of the `Sm on` that ends it in the same
     /// enclosure.
     unspaced: BTreeMap<usize, usize>,
 }
 
+/// An open enclosure, or the whole range of tokens.
+#[derive(Default)]
+struct Level {
+    /// The index of the macro that opens the enclosure.
+    open: usize,
+    close: &'static str,
+    /// The `Sm off` that has no `Sm on` yet.
+    off: Option<usize>,
+    /// The tokens of the current line that are not in an inner enclosure.
+    line: Vec<usize>,
+}
+
 impl<'a, 'text> InlineTokens<'a, 'text> {
     fn new(tokens: &'a [Arg<'text>]) -> Self {
-        let mut opens = Vec::new();
         let mut unspaced = BTreeMap::new();
-        // The `Sm off` that has no `Sm on` yet, and those of the outer enclosures.
-        let mut off = None;
-        let mut outer = Vec::new();
         let mut closes = vec![tokens.len(); tokens.len()];
+        let mut line_ends = closes.clone();
         let mut content_ends = Vec::with_capacity(tokens.len().saturating_add(1));
         content_ends.push(0);
         let mut content_end = 0;
+        let mut level = Level::default();
+        let mut outer = Vec::new();
         for (index, token) in tokens.iter().enumerate() {
             if !delimiter(token.text) {
                 content_end = index + 1;
             }
             content_ends.push(content_end);
-            if !token.quoted {
-                if let Some((close, _, _)) = opening(token.text) {
-                    opens.push((index, close));
-                    outer.push(off.take());
-                } else if let Some(&(start, close)) = opens.last()
-                    && token.text == close
-                {
-                    *closes.at_mut(start) = index;
-                    opens.pop();
-                    off = outer.pop().flatten();
-                } else if token.text == "Sm" && starts_line(token) {
-                    match tokens.get(index + 1).map(|arg| arg.text) {
-                        Some("off") => off = off.or(Some(index)),
-                        Some("on") => {
-                            if let Some(start) = off.take() {
-                                unspaced.insert(start, index);
-                            }
-                        }
-                        _ => {}
-                    }
+            let closing = !token.quoted && !outer.is_empty() && token.text == level.close;
+            if closing || !continues_line(tokens, index) {
+                for place in level.line.drain(..) {
+                    *line_ends.at_mut(place) = index;
                 }
             }
-        }
-        let mut line_ends = vec![tokens.len(); tokens.len()];
-        let mut line_end = tokens.len();
-        for index in (0..tokens.len()).rev() {
-            *line_ends.at_mut(index) = line_end;
-            // A macro name has the offset 1, and its arguments come after it.
-            if tokens[index].offset <= 1
-                || index > 0 && tokens[index].offset <= tokens[index - 1].offset
-            {
-                line_end = index;
+            if closing && let Some(next) = outer.pop() {
+                *closes.at_mut(level.open) = index;
+                level = next;
+            }
+            level.line.push(index);
+            if token.quoted {
+                continue;
+            }
+            let close = if token.text == "Fo" {
+                Some("Fc")
+            } else {
+                opening(token.text).map(|(close, _, _)| close)
+            };
+            if let Some(close) = close {
+                let inner = Level {
+                    open: index,
+                    close,
+                    ..Level::default()
+                };
+                outer.push(std::mem::replace(&mut level, inner));
+            } else if token.text == "Sm" && starts_line(token) {
+                match tokens.get(index + 1).map(|arg| arg.text) {
+                    Some("off") => level.off = level.off.or(Some(index)),
+                    Some("on") => {
+                        if let Some(start) = level.off.take() {
+                            unspaced.insert(start, index);
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
         Self {
@@ -155,11 +200,7 @@ impl<'a, 'text> InlineTokens<'a, 'text> {
     /// enclosure, unless it follows the arguments of a macro.
     fn enclosed(&self, start: usize, end: usize) -> usize {
         let content = start.max(self.content_ends[end]);
-        let last = self.tokens[start..content]
-            .iter()
-            .rev()
-            .find(|arg| is_macro(arg));
-        if last.is_some_and(|arg| !encloses_line(arg.text)) {
+        if keeps_delimiters(self.tokens.at(start..content)) {
             end
         } else {
             content
@@ -180,26 +221,32 @@ impl<'a> Parser<'a> {
             quoted: false,
             offset: 1,
         }];
-        let offset = param_offset(line, text);
-        for mut token in args(text) {
-            token.offset += offset;
-            tokens.push(token);
+        tokens.extend(line_args(line, text));
+        if mac == "Fd" {
+            for token in tokens.iter_mut().skip(1) {
+                token.quoted |= callable(token.text);
+            }
         }
-        self.enclosure(&tokens, level)
+        self.enclosure(tokens, level)
     }
 
-    pub(super) fn enclosure(&mut self, initial: &[Arg<'a>], level: usize) -> Result<Vec<Arg<'a>>> {
+    pub(super) fn enclosure(&mut self, tokens: Vec<Arg<'a>>, level: usize) -> Result<Vec<Arg<'a>>> {
         let mut result = Vec::new();
-        let mut pending = initial.to_vec();
+        let mut pending = tokens.into_iter();
         let mut ends = Vec::new();
         let mut empty = false;
         loop {
-            for token in pending.drain(..) {
+            while let Some(token) = pending.next() {
                 // The first argument of `Eo` is its mark and not its contents.
                 empty &= result
                     .last()
                     .is_some_and(|last: &Arg<'_>| last.text == "Eo");
                 if !token.quoted {
+                    if token.text == "Fo" {
+                        result.push(token);
+                        pending = self.function(pending, &mut result)?.into_iter();
+                        continue;
+                    }
                     if let Some((end, _, _)) = opening(token.text) {
                         ends.push(end);
                         empty = true;
@@ -223,8 +270,9 @@ impl<'a> Parser<'a> {
             };
             self.i += 1;
             let (mac, text) = request(line);
+            let mut tokens = Vec::new();
             if !mac.is_empty() {
-                pending.push(Arg {
+                tokens.push(Arg {
                     text: mac,
                     quoted: false,
                     offset: 1,
@@ -239,13 +287,13 @@ impl<'a> Parser<'a> {
                 )));
             }
             empty = false;
-            let offset = param_offset(line, text);
-            let mut arguments = args(text);
-            for token in &mut arguments {
-                token.offset += offset;
-                token.quoted |= mac.is_empty();
+            tokens.extend(line_args(line, text));
+            if mac.is_empty() {
+                for token in &mut tokens {
+                    token.quoted = true;
+                }
             }
-            pending.extend(arguments);
+            pending = tokens.into_iter();
         }
     }
 
@@ -254,7 +302,7 @@ impl<'a> Parser<'a> {
         self.inline_range(&InlineTokens::new(tokens), &mut index, tokens.len(), level)
     }
 
-    fn inline_range(
+    pub(super) fn inline_range(
         &mut self,
         line: &InlineTokens<'_, '_>,
         index: &mut usize,
@@ -267,6 +315,7 @@ impl<'a> Parser<'a> {
         let mut glue = false;
         let mut seams = Vec::new();
         let mut text_line = None;
+        let mut after_function = false;
         while let Some(token) = tokens.get(*index) {
             let name = token.text;
             let mut seam = false;
@@ -275,7 +324,9 @@ impl<'a> Parser<'a> {
             }
             *index += 1;
             let line_end = line.line_ends[*index - 1].min(end);
-            let mut joint = !token.quoted && delimiter(name);
+            // Pandoc puts a space between `.Fc` and a delimiter.
+            let mut joint = !token.quoted && delimiter(name) && !after_function;
+            after_function = false;
             let value = if !is_macro(token) {
                 vec![Inline::Str(weavon_core::shared::text_owned(decode(
                     name, false,
@@ -283,7 +334,11 @@ impl<'a> Parser<'a> {
             } else if let Some((_, left, right)) = opening(name) {
                 let close = line.closes[*index - 1].min(end);
                 let (mut left, mut right) = (left.to_owned(), right.to_owned());
-                if name == "Eo" && *index < line_end.min(close) && !is_macro(&tokens[*index]) {
+                if name == "Eo"
+                    && *index < close
+                    && continues_line(tokens, *index)
+                    && !is_macro(&tokens[*index])
+                {
                     left = decode(tokens[*index].text, false);
                     *index += 1;
                 }
@@ -309,8 +364,7 @@ impl<'a> Parser<'a> {
                         *index = line_end;
                         let off = !self.spaces_after(argument.map_or("", |arg| arg.text));
                         if off && !self.spacing && self.compat {
-                            let raw = (weavon_ast::Format("mdoc".into()), "Sm off".into());
-                            out.push(Inline::RawInline(Box::new(raw)));
+                            out.push(repeated_sm_off());
                         }
                         let on = line.unspaced.get(&start).filter(|&&on| self.spacing && on < end);
                         self.spacing = !off;
@@ -355,6 +409,10 @@ impl<'a> Parser<'a> {
                             "Ql" => vec![code(name, stringify(&value).into_string())],
                             _ => vec![Inline::Quoted(QuoteType::DoubleQuote, value)],
                         }
+                    },
+                    "Fo" => {
+                        after_function = true;
+                        self.function_text(line, index, end, level)?
                     },
                     _ => self.arguments_for(name, &tokens[..line_end], index),
                 }
@@ -471,11 +529,16 @@ impl<'a> Parser<'a> {
     fn inline_macro(&mut self, name: &str, values: &[String]) -> Vec<Inline> {
         let arg = values.first().map_or("", String::as_str);
         let text = values.join(if self.spacing { " " } else { "" });
-        // Each argument is one string, also when it has spaces.
+        // Each argument is one string, also when it has spaces. Without spacing, they are one
+        // string together.
         let strings = |values: &[String]| {
             let mut out = Vec::new();
             for (index, value) in values.iter().enumerate() {
-                if self.spacing && index > 0 {
+                if index > 0 && !self.spacing {
+                    push_str(&mut out, value);
+                    continue;
+                }
+                if index > 0 {
                     out.push(Inline::Space);
                 }
                 out.push(Inline::Str(weavon_core::shared::text_from(value)));
@@ -504,26 +567,16 @@ impl<'a> Parser<'a> {
                     .iter()
                     .map(|v| code("Fl", weavon_data::concat2("-", v))),
             ),
-            "Ar" | "Fa" | "Ft" | "Va" | "Vt" if !values.is_empty() => vec![code("variable", text)],
-            "Ar" | "Fa" | "Ft" | "Va" | "Vt" => Vec::new(),
-            "Cm" | "Ic" | "Ev" | "Li" | "Dv" | "Er" | "Cd" => vec![code(name, text)],
+            "Ar" | "Fa" | "Ft" | "Va" | "Vt" | "Fd" if values.is_empty() => Vec::new(),
+            "Ar" | "Fa" | "Ft" | "Va" | "Vt" => vec![code("variable", text)],
+            "Cm" | "Ic" | "Ev" | "Li" | "Dv" | "Er" | "Cd" | "Fd" => vec![code(name, text)],
             "In" => vec![code(name, weavon_data::concat3("<", &text, ">"))],
             "Fn" => {
-                let mut out = vec![
-                    code("Fn", arg.into()),
-                    Inline::Str(weavon_core::shared::text_from("(")),
-                ];
-                for (i, value) in values.iter().skip(1).enumerate() {
-                    if i > 0 {
-                        out.extend([
-                            Inline::Str(weavon_core::shared::text_from(",")),
-                            Inline::Space,
-                        ]);
-                    }
-                    out.push(code("variable", value.clone()));
-                }
-                push_str(&mut out, ")");
-                out
+                let arguments = values.iter().skip(1);
+                function::call(
+                    arg.into(),
+                    arguments.map(|value| vec![code("variable", value.clone())]),
+                )
             }
             "St" => {
                 let mut standard = words(standard_name(arg));
@@ -611,6 +664,12 @@ impl<'a> Parser<'a> {
             _ => strings(values),
         }
     }
+}
+
+/// Pandoc keeps `Sm off` as raw text when the mode is already off.
+pub(super) fn repeated_sm_off() -> Inline {
+    let raw = (weavon_ast::Format("mdoc".into()), "Sm off".into());
+    Inline::RawInline(Box::new(raw))
 }
 
 fn surround(left: &str, value: Vec<Inline>, right: &str) -> Vec<Inline> {
