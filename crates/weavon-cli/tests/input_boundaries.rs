@@ -1,3 +1,5 @@
+//! Regression tests for file and stream inputs to the CLI.
+
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -132,6 +134,14 @@ fn sandboxed_citation_metadata_cannot_distinguish_outside_files() -> io::Result<
             assert!(!String::from_utf8_lossy(&out.stderr).contains("private text"));
         }
     }
+    fs::write(work.0.join("bad.json"), "private text")?;
+    fs::write(
+        work.0.join("a.md"),
+        "---\ncitation-abbreviations: bad.json\n---\n\nx [@k]\n",
+    )?;
+    let invalid = work.run(&["--sandbox", "--citeproc", "a.md", "-t", "plain"])?;
+    assert_eq!(invalid.status.code(), Some(24), "{invalid:?}");
+    assert!(!String::from_utf8_lossy(&invalid.stderr).contains("private text"));
     fs::write(work.0.join("a.md"), "x [@k]")?;
     let named = work.run(&[
         "--sandbox",
@@ -177,6 +187,10 @@ fn citation_options_and_metadata_resolve_local_uris_and_escaped_paths() -> io::R
                 fs::write(work.0.join("a.md"), format!("{source}x [@k]\n"))?;
                 let out = work.run(&args)?;
                 assert!(out.status.success(), "{args:?} {out:?}");
+                if metadata || mode == "--compat=native" {
+                    args.push("--sandbox");
+                    assert_eq!(work.run(&args)?, out, "{args:?}");
+                }
                 assert!(
                     String::from_utf8_lossy(&out.stdout).contains("x [Book]"),
                     "{out:?}"

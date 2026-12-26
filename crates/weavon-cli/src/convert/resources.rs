@@ -502,17 +502,37 @@ pub(super) fn read_epub_metadata(path: &str, context: &mut Context) -> Result<St
         .map_err(|error| utf8_decoding_error(path, error.as_bytes(), error.utf8_error()))
 }
 
-/// Selects the file names for one sandbox option.
-type SandboxNamedFiles = fn(&Settings) -> Vec<&String>;
+fn sandbox_named_files(settings: &Settings) -> impl Iterator<Item = String> + '_ {
+    let citation = |name: &String| {
+        let mode = settings.native.mode;
+        if mode.is_native() {
+            citation_path(name, mode)
+        } else {
+            name.clone()
+        }
+    };
+    settings
+        .reference_doc
+        .iter()
+        .chain(&settings.epub_cover_image)
+        .cloned()
+        .chain(
+            settings
+                .csl
+                .iter()
+                .chain(&settings.citation_abbreviations)
+                .map(citation),
+        )
+        .chain(settings.epub_fonts.iter().cloned())
+        .chain(settings.bibliography.iter().map(citation))
+}
 
-const SANDBOX_NAMED_FILES: &[SandboxNamedFiles] = &[
-    |s| s.reference_doc.iter().collect_vec(),
-    |s| s.epub_cover_image.iter().collect_vec(),
-    |s| s.csl.iter().collect_vec(),
-    |s| s.citation_abbreviations.iter().collect_vec(),
-    |s| s.epub_fonts.iter().collect_vec(),
-    |s| s.bibliography.iter().collect_vec(),
-];
+pub(super) fn citation_path(name: &str, mode: CompatMode) -> String {
+    match weavon::local_resource(name, mode) {
+        LocalResource::Path(path) | LocalResource::FileUri { path, .. } => path,
+        _ => name.to_owned(),
+    }
+}
 
 /// Checks the named files that Pandoc reads only in sandbox mode, in read order.
 #[cold]
@@ -521,17 +541,15 @@ pub(super) fn read_sandbox_named_files(settings: &Settings, context: &mut Contex
     if !settings.sandbox {
         return Ok(());
     }
-    for named in SANDBOX_NAMED_FILES {
-        for path in named(settings) {
-            if !matches!(
-                context.host().path_kind(path, true),
-                Ok(weavon::PathKind::Directory)
-            ) {
-                context
-                    .host()
-                    .read_file(path)
-                    .map_err(|error| io_error(path, "withBinaryFile", &error))?;
-            }
+    for path in sandbox_named_files(settings) {
+        if !matches!(
+            context.host().path_kind(&path, true),
+            Ok(weavon::PathKind::Directory)
+        ) {
+            context
+                .host()
+                .read_file(&path)
+                .map_err(|error| io_error(&path, "withBinaryFile", &error))?;
         }
     }
     Ok(())

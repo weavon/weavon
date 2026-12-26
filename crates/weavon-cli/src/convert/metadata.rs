@@ -15,7 +15,7 @@ use weavon::{
 };
 use weavon_yaml::{Entrance, Kind, Limits, Node, ResolveOptions, Value};
 
-use super::resources::{data_file, data_path, find_resource, resource_candidates};
+use super::resources::{citation_path, data_file, data_path, find_resource, resource_candidates};
 use crate::envelope::{Facts, scan_reads};
 use crate::node::NodeExt;
 use crate::settings::Settings;
@@ -479,10 +479,7 @@ fn read_translation_file(path: &str, context: &mut Context) -> Option<BTreeMap<T
     Some(map)
 }
 
-/// Runs the citation filter of `weavon-citeproc` with the resource path
-/// and the Markdown reader of this program. Pandoc reads the style, the
-/// locales, the bibliographies and the abbreviations also with `--sandbox`,
-/// so the filter uses the host of the program for its duration.
+/// Runs the citation filter with the document's read permissions.
 #[cold]
 #[inline(never)]
 pub(super) fn run_citeproc(
@@ -494,32 +491,41 @@ pub(super) fn run_citeproc(
     context: &mut Context,
 ) -> Result<()> {
     let options = metadata_options(reader_options, from);
-    let (abbrev_guard, abbrev_name) = CitationAbbrevGuard::new(doc);
-    let run = |sandbox, context: &mut Context| {
+    let (paths, abbrev_name) = CitationPaths::new(doc, context.compat_mode());
+    let run = |context: &mut Context| {
         with_citation_hooks(
             &settings.resource_path,
             &options,
-            sandbox,
-            settings.native.depfile.as_ref(),
+            false,
             abbrev_name.as_deref(),
             context,
             |context, hooks| {
                 let mut hooks = Some(hooks);
                 scan_reads(facts, context, &mut |context| match hooks.take() {
-                    Some(hooks) => process_citations(abbrev_guard.doc, settings, hooks, context),
+                    Some(hooks) => process_citations(paths.doc, settings, hooks, context),
                     None => Ok(()),
                 })
             },
         )
     };
-    let Some(roots) = &settings.native.read_roots else {
-        return run(settings.sandbox, context);
+    let policy = match &settings.native.read_roots {
+        Some(roots) => super::build_read_policy(settings, roots, context),
+        None if settings.sandbox => {
+            let mut policy = super::build_read_policy(settings, &["."], context);
+            if let Some(dir) = &context.state.user_data_dir {
+                policy = policy.allow_read_file(weavon_data::concat2(dir, "/default.csl"));
+            }
+            policy
+        }
+        None => return run(context),
     };
-    let policy = super::build_read_policy(settings, roots, context);
     let cache = weavon::cache::BatchCache::new();
     context.with_host_layer(
         |lent| Box::new(weavon::cache::CachedHost::new(lent, cache).with_read_policy(policy)),
-        |context| run(false, context),
+        |context| match &settings.native.depfile {
+            Some(depfile) => context.with_host_layer(|lent| depfile.layer(lent), run),
+            None => run(context),
+        },
     )
 }
 
@@ -552,13 +558,10 @@ fn process_citations(
     Ok(())
 }
 
-/// Temporarily appends `.json` to `citation-abbreviations` when its
-/// stringified value contains no `.`, matching <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> (I-CLI-40), and
-/// restores the original metadata entry on drop so the output AST keeps the
-/// caller's exact value.
-struct CitationAbbrevGuard<'a> {
+/// The filter needs local paths. The output document keeps the original metadata.
+struct CitationPaths<'a> {
     doc: &'a mut Pandoc,
-    saved: Option<MetaValue>,
+    saved: Vec<(&'static str, MetaValue)>,
 }
 
 fn stringify_abbrev_meta(value: &MetaValue) -> String {
@@ -580,43 +583,49 @@ pub(super) fn abbreviations_file_name(name: &str) -> String {
     }
 }
 
-impl<'a> CitationAbbrevGuard<'a> {
-    fn new(doc: &'a mut Pandoc) -> (Self, Option<String>) {
-        let existing = doc.meta.get("citation-abbreviations").map(|value| {
-            let is_list = matches!(value, MetaValue::MetaList(_));
-            (stringify_abbrev_meta(value), is_list)
-        });
-        let (saved, normalized) = match existing {
-            Some((text, is_list)) => {
-                let normalized = abbreviations_file_name(&text);
-                let needs_replace = is_list
-                    || !matches!(
-                        doc.meta.get("citation-abbreviations"),
-                        Some(MetaValue::MetaString(s)) if s.as_str() == normalized
-                    );
-                let original = if needs_replace {
-                    doc.meta.0.insert(
-                        "citation-abbreviations".into_text(),
-                        MetaValue::MetaString(normalized.as_str().into_text()),
-                    )
-                } else {
-                    None
-                };
-                (original, Some(normalized))
-            }
-            None => (None, None),
+impl<'a> CitationPaths<'a> {
+    fn new(doc: &'a mut Pandoc, mode: weavon::CompatMode) -> (Self, Option<String>) {
+        let mut saved = Vec::new();
+        let mut abbrev_name = None;
+        let path = |value: &MetaValue| {
+            let text = weavon::shared::stringify_meta(value);
+            MetaValue::MetaString(citation_path(&text, mode).into_text())
         };
-        (CitationAbbrevGuard { doc, saved }, normalized)
+        for key in [
+            "bibliography",
+            "csl",
+            "citation-style",
+            "citation-abbreviations",
+        ] {
+            let Some(value) = doc.meta.get(key) else {
+                continue;
+            };
+            let resolved = match (key, value) {
+                ("bibliography", MetaValue::MetaList(items)) => {
+                    MetaValue::MetaList(items.iter().map(path).collect_vec())
+                }
+                ("citation-abbreviations", _) => {
+                    let name = abbreviations_file_name(&citation_path(
+                        &stringify_abbrev_meta(value),
+                        mode,
+                    ));
+                    abbrev_name = Some(name.clone());
+                    MetaValue::MetaString(name.into_text())
+                }
+                _ => path(value),
+            };
+            if let Some(original) = doc.meta.0.insert(key.into_text(), resolved) {
+                saved.push((key, original));
+            }
+        }
+        (Self { doc, saved }, abbrev_name)
     }
 }
 
-impl Drop for CitationAbbrevGuard<'_> {
+impl Drop for CitationPaths<'_> {
     fn drop(&mut self) {
-        if let Some(original) = self.saved.take() {
-            self.doc
-                .meta
-                .0
-                .insert("citation-abbreviations".into_text(), original);
+        for (key, original) in self.saved.drain(..) {
+            self.doc.meta.insert(key, original);
         }
     }
 }
@@ -673,7 +682,6 @@ pub(crate) fn citation_keys(
         &options,
         false,
         None,
-        None,
         context,
         |context, mut hooks| {
             Ok(weavon_citeproc::filter::collect_references(
@@ -701,19 +709,16 @@ pub(crate) fn run_lua_citeproc(
         .map(ToString::to_string)
         .collect();
     let bypass_sandbox = environment.sandbox && environment.mode == weavon_lua::Mode::Full;
-    let (abbrev_guard, abbrev_name) = CitationAbbrevGuard::new(doc);
+    let (paths, abbrev_name) = CitationPaths::new(doc, context.compat_mode());
     with_citation_hooks(
         &resource_path,
         &options,
         bypass_sandbox,
-        None,
         abbrev_name.as_deref(),
         context,
         |context, hooks| {
             Ok(weavon_citeproc::filter::process_citations(
-                context,
-                abbrev_guard.doc,
-                hooks,
+                context, paths.doc, hooks,
             )?)
         },
     )
@@ -732,15 +737,7 @@ pub(crate) fn with_lua_citation_hooks<T>(
         .map(ToString::to_string)
         .collect();
     let bypass_sandbox = environment.sandbox && environment.mode == weavon_lua::Mode::Full;
-    with_citation_hooks(
-        &resource_path,
-        &options,
-        bypass_sandbox,
-        None,
-        None,
-        context,
-        run,
-    )
+    with_citation_hooks(&resource_path, &options, bypass_sandbox, None, context, run)
 }
 
 #[inline(never)]
@@ -777,7 +774,6 @@ fn with_citation_hooks<T>(
     resource_path: &VecDeque<String>,
     options: &ReaderOptions,
     sandbox: bool,
-    depfile: Option<&super::Depfile>,
     abbrev_name: Option<&str>,
     context: &mut Context,
     run: impl FnOnce(&mut Context, weavon_citeproc::filter::Hooks<'_>) -> Result<T>,
@@ -792,12 +788,7 @@ fn with_citation_hooks<T>(
         yaml_references: &mut yaml,
         bib_references: Some(&mut bib),
     };
-    match depfile.filter(|_| guard.saved.is_some()) {
-        Some(depfile) => guard
-            .context
-            .with_host_layer(|lent| depfile.layer(lent), |context| run(context, hooks)),
-        None => run(&mut *guard.context, hooks),
-    }
+    run(guard.context, hooks)
 }
 
 // The lookups do not depend on `T`, so each citation run shares one copy of
@@ -873,15 +864,9 @@ mod tests {
         let mut context = Context::new(Box::new(super::super::resources::SandboxHost::default()));
         let options = ReaderOptions::default();
         let path = VecDeque::new();
-        let seen = with_citation_hooks(
-            &path,
-            &options,
-            true,
-            None,
-            None,
-            &mut context,
-            |context, _| Ok(context.host().is_sandboxed()),
-        );
+        let seen = with_citation_hooks(&path, &options, true, None, &mut context, |context, _| {
+            Ok(context.host().is_sandboxed())
+        });
         assert!(!seen.unwrap());
         assert!(context.host().is_sandboxed());
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -889,7 +874,6 @@ mod tests {
                 &path,
                 &options,
                 true,
-                None,
                 None,
                 &mut context,
                 |_, _| -> Result<()> { panic!("citation run") },

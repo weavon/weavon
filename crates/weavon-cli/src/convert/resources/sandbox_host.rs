@@ -113,16 +113,11 @@ impl SandboxHost {
             .metadata_files
             .iter()
             .chain(&settings.css)
-            .chain(&settings.bibliography)
             .chain(&settings.syntax_definitions)
-            .chain(&settings.epub_fonts)
             .chain(settings.abbreviations.iter())
-            .chain(settings.reference_doc.iter())
             .chain(settings.epub_metadata.iter())
-            .chain(settings.epub_cover_image.iter())
-            .chain(settings.csl.iter())
-            .chain(settings.citation_abbreviations.iter())
             .cloned()
+            .chain(sandbox_named_files(settings))
             .chain(input_paths)
             .collect();
         for include in settings

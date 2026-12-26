@@ -585,13 +585,19 @@ pub(crate) mod bibliography {
     ) -> CoreResult<Abbreviations> {
         let mut budget = context.limits.max_resource_size;
         let text = read_resource(context, file, hooks, &mut budget)?;
+        let sandbox = context.host().is_sandboxed();
         let error = |message: String| {
+            let detail = if sandbox {
+                "Invalid abbreviations data."
+            } else {
+                &message
+            };
             crate::error::BoxCoreErr::from(Error::Citeproc(weavon_core::shared::text_owned(
                 weavon_data::concat4(
                     "CiteprocParseError: Could not parse abbreviations file ",
                     file,
                     "\n",
-                    &message,
+                    detail,
                 ),
             )))
         };
