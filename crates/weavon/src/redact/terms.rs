@@ -7,7 +7,9 @@ use weavon_core::shared::IntoText;
 use crate::shared::{nfc, nfc_with_spans};
 use crate::{Error, Result};
 
-use super::pii::record;
+use super::RedactOptions;
+use super::pii::{plain, record};
+use super::reading::{plain_text, straight_quote};
 
 // Scan the reversed trie to get the longest term at each start in one pass.
 // A state needs only its longest output, even if many terms share a suffix.
@@ -24,20 +26,32 @@ pub(super) struct Terms {
 }
 
 impl Terms {
+    /// Compiles the terms of the user. A Markdown reader gives a dash for `--`
+    /// and an ellipsis for `...`, so a term also matches in that form.
+    pub(super) fn of(options: &RedactOptions) -> Self {
+        let mut terms = options.terms.clone();
+        for term in &options.terms {
+            let typeset = term
+                .replace("---", "\u{2014}")
+                .replace("--", "\u{2013}")
+                .replace("...", "\u{2026}");
+            if typeset != *term && term.contains(char::is_alphanumeric) {
+                terms.push(typeset);
+            }
+        }
+        Self::new(&terms, options.case_insensitive)
+    }
+
     pub(super) fn new(terms: &[String], insensitive: bool) -> Self {
         let mut trie = Self {
             nodes: vec![State::default()],
             insensitive,
         };
         for term in terms {
-            let normalized = nfc(term);
-            let folded;
-            let term = if insensitive {
-                folded = normalized.chars().map(lowercase).collect::<String>();
-                &folded
-            } else {
-                normalized.as_ref()
-            };
+            let term: String = nfc(&plain_text(term))
+                .chars()
+                .map(|ch| fold(ch, insensitive))
+                .collect();
             let mut node = 0;
             for byte in term.bytes().rev() {
                 let search = trie
@@ -133,7 +147,7 @@ impl Terms {
 
     fn matches_normalized(&self, text: &str, longest: &mut Vec<usize>) {
         let mut state = 0;
-        if !self.insensitive {
+        if !self.insensitive && text.is_ascii() {
             for (start, byte) in text.bytes().enumerate().rev() {
                 state = self.advance(state, byte);
                 let len = self.nodes.get(state).map_or(0, |n| n.longest);
@@ -144,7 +158,7 @@ impl Terms {
         let mut ends = Vec::new();
         for (start, ch) in text.char_indices().rev() {
             let mut buffer = [0; 4];
-            let folded = lowercase(ch).encode_utf8(&mut buffer);
+            let folded = fold(ch, self.insensitive).encode_utf8(&mut buffer);
             for byte in folded.bytes().rev() {
                 state = self.advance(state, byte);
                 ends.push(start + ch.len_utf8());
@@ -159,7 +173,11 @@ impl Terms {
     }
 }
 
-fn lowercase(ch: char) -> char {
+fn fold(ch: char, insensitive: bool) -> char {
+    let ch = straight_quote(ch);
+    if !insensitive {
+        return ch;
+    }
     let mut lower = ch.to_lowercase();
     let first = lower.next().unwrap_or(ch);
     if lower.next().is_none() { first } else { ch }
@@ -206,7 +224,10 @@ pub(super) fn pattern(pattern: &str) -> Result<Vec<Atom>> {
                 }
                 Atom::Class(ranges)
             }
-            ch => Atom::Literal(ch),
+            ch => match plain(ch) {
+                Some(ch) => Atom::Literal(straight_quote(ch)),
+                None => continue,
+            },
         });
     }
     if atoms.is_empty() {
@@ -242,7 +263,7 @@ pub(super) fn glob_matches(atoms: &[Atom], text: &str, longest: &mut Vec<usize>)
                 Atom::Any => true,
                 Atom::Digit => ch.is_ascii_digit(),
                 Atom::Word => ch.is_ascii_alphanumeric() || ch == '_',
-                Atom::Literal(want) => ch == *want,
+                Atom::Literal(want) => straight_quote(ch) == *want,
                 Atom::Class(ranges) => ranges.iter().any(|&(low, high)| (low..=high).contains(&ch)),
             };
             *slot = if matches { after } else { 0 };

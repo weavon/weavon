@@ -32,6 +32,19 @@ pub(super) fn collect_xmp_dom_text_and_attrs(root: &XmlElement) -> String {
     collect_xml_dom(root, false)
 }
 
+/// Returns the text of an element that stands for a character in a Word file
+/// (`<w:noBreakHyphen/>`, `<w:tab/>`) or in an ODT file (`<text:s/>`). The
+/// element `s` of HTML strikes its text out.
+fn character_element(elem: &XmlElement) -> &'static str {
+    let ns = elem.name.ns.as_deref().unwrap_or_default();
+    weavon::ast::match_name! { elem.name.local.as_str(),
+        "noBreakHyphen" => "-",
+        "tab" => " ",
+        "s" => if ns.ends_with(":xmlns:text:1.0") { " " } else { "" },
+        _ => "",
+    }
+}
+
 fn collect_xml_dom(root: &XmlElement, break_on_blocks: bool) -> String {
     enum Step<'a> {
         Enter(&'a XmlElement),
@@ -77,6 +90,7 @@ fn collect_xml_dom(root: &XmlElement, break_on_blocks: bool) -> String {
                 if is_block(elem.name.local.as_str()) {
                     stack.push(Step::Break);
                 }
+                out.push_str(character_element(elem));
                 for child in elem.children.iter().rev() {
                     match child {
                         XmlNode::Element(el) => stack.push(Step::Enter(el)),

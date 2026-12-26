@@ -214,3 +214,27 @@ fn a_word_hyphen_element_is_part_of_the_value_that_it_divides() {
     let report = verify_redacted_output(&kept, "docx", &options, &[], &[]).unwrap();
     assert!(report.passed, "{report:?}");
 }
+
+#[test]
+fn an_odt_space_divides_two_words_and_an_epub_strikeout_does_not() {
+    let odt = r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><text:p>Ann<text:s/>Lee</text:p></office:body></office:document-content>"#;
+    let epub =
+        r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Fal<s>con</s></p></body></html>"#;
+    for (part, xml, format, found, absent) in [
+        ("content.xml", odt, "odt", "Ann Lee", "AnnLee"),
+        ("EPUB/text/ch001.xhtml", epub, "epub", "Falcon", "Fal con"),
+    ] {
+        let mut zip = ArchiveWriter::new();
+        zip.write_deflated(part, xml.as_bytes()).unwrap();
+        let bytes = zip.finish().unwrap();
+        for (term, passes) in [(found, false), (absent, true)] {
+            let options = RedactOptions {
+                profile: RedactProfile::Metadata,
+                terms: vec![term.into()],
+                ..RedactOptions::default()
+            };
+            let report = verify_redacted_output(&bytes, format, &options, &[], &[]).unwrap();
+            assert_eq!(report.passed, passes, "{format} {term}: {report:?}");
+        }
+    }
+}

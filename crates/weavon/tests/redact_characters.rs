@@ -136,7 +136,7 @@ fn a_term_matches_the_characters_of_smart_typography() {
     }
     assert_removed(
         "Ask O\u{2019}Brien now",
-        &glob("O'B*n"),
+        &glob("O'B?ien"),
         "Ask [REDACTED] now",
         "PATTERN",
     );

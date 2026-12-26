@@ -15,9 +15,9 @@ use crate::shared::{
 
 use super::image_metadata::{ImageScrubber, PNG_SIGNATURE, strip_gif, strip_jpeg, strip_png};
 use super::pii::{
-    best_match, email, email_local, merge_hits, normalize_obfuscated, percent_decoded, pii_matches,
-    uri_credentials, word,
+    best_match, email, email_local, merge_hits, percent_decoded, pii_matches, uri_credentials, word,
 };
+use super::reading::Reading;
 use super::secrets::{credential_key, has_doc_aws_context, secret};
 use super::terms::{Atom, Terms, glob_matches};
 use super::{
@@ -36,17 +36,11 @@ impl Scrubber<'_> {
     /// text for which `skip` gives `true`.
     fn hits_except(&mut self, text: &str, skip: &dyn Fn(usize, usize) -> bool) -> Vec<Hit> {
         let mut hits = self.plain_hits(text);
-        if let Some((normalized, starts, ends)) = normalize_obfuscated(text) {
-            for (start, end, category) in self.plain_hits(&normalized) {
-                if start < end
-                    && let (Some(&orig_start), Some(&orig_end)) =
-                        (starts.get(start), ends.get(end - 1))
-                    && !skip(orig_start, orig_end)
-                {
-                    hits.push((orig_start, orig_end, category));
-                }
-            }
-        }
+        hits.extend(
+            self.reading_hits(text)
+                .into_iter()
+                .filter(|&(start, end, _)| !skip(start, end)),
+        );
         let mut decoded = text.to_owned();
         let mut origin: Vec<usize> = (0..=text.len()).collect();
         // Two rounds also decode a double-encoded value such as `%2540`.
@@ -60,16 +54,7 @@ impl Scrubber<'_> {
                 .collect();
             decoded = next;
             let mut found = self.plain_hits(&decoded);
-            if let Some((normalized, starts, ends)) = normalize_obfuscated(&decoded) {
-                for (start, end, category) in self.plain_hits(&normalized) {
-                    if start < end
-                        && let (Some(&orig_start), Some(&orig_end)) =
-                            (starts.get(start), ends.get(end - 1))
-                    {
-                        found.push((orig_start, orig_end, category));
-                    }
-                }
-            }
+            found.extend(self.reading_hits(&decoded));
             hits.extend(
                 found
                     .into_iter()
@@ -84,6 +69,19 @@ impl Scrubber<'_> {
             );
         }
         merge_hits(hits)
+    }
+
+    /// Returns the spans of `text` that are sensitive in one of its readings.
+    fn reading_hits(&mut self, text: &str) -> Vec<Hit> {
+        let mut hits = Vec::new();
+        for reading in Reading::all(text) {
+            for (start, end, category) in self.plain_hits(&reading.text) {
+                if let Some((start, end)) = reading.source(start, end) {
+                    hits.push((start, end, category));
+                }
+            }
+        }
+        hits
     }
 
     fn plain_hits(&mut self, text: &str) -> Vec<Hit> {

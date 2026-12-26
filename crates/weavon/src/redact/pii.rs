@@ -74,46 +74,28 @@ pub(super) fn percent_decoded(text: &str) -> Option<(String, Vec<usize>)> {
     (decoded != text).then_some((decoded, origin))
 }
 
-/// Maps fullwidth ASCII (`U+FF01..=U+FF5E`) to ASCII (`!`..=`~`) and strips
+pub(super) const SOFT_HYPHEN: char = '\u{AD}';
+
+/// Returns the ASCII character for a fullwidth character, a space or a hyphen.
+/// Returns `None` for a soft hyphen, a direction mark and the
 /// zero-width obfuscation characters (`U+200B`, `U+200C`, `U+200D`, `U+FEFF`).
-/// Returns `None` when `text` contains none of those characters. The second
-/// and third vectors give, for each byte of the normalized string, the
-/// inclusive start and exclusive end byte offsets in `text`.
-pub(super) fn normalize_obfuscated(text: &str) -> Option<(String, Vec<usize>, Vec<usize>)> {
-    let needs_norm = text.chars().any(|ch| {
-        matches!(
-            ch,
-            '\u{FF01}'..='\u{FF5E}' | '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}'
-        )
-    });
-    if !needs_norm {
-        return None;
+/// An em dash stays, because it divides two phrases and not one value.
+pub(super) fn plain(ch: char) -> Option<char> {
+    match ch {
+        '\u{FF01}'..='\u{FF5E}' => char::from_u32(u32::from(ch) - 0xFEE0),
+        '\u{2010}'..='\u{2013}' | '\u{2212}' | '\u{FE63}' => Some('-'),
+        SOFT_HYPHEN
+        | '\u{34F}'
+        | '\u{61C}'
+        | '\u{180E}'
+        | '\u{200B}'..='\u{200F}'
+        | '\u{202A}'..='\u{202E}'
+        | '\u{2060}'..='\u{206F}'
+        | '\u{FE00}'..='\u{FE0F}'
+        | '\u{FEFF}' => None,
+        _ if !ch.is_ascii() && ch.is_whitespace() => Some(' '),
+        _ => Some(ch),
     }
-    let mut out = String::with_capacity(text.len());
-    let mut starts = Vec::with_capacity(text.len());
-    let mut ends = Vec::with_capacity(text.len());
-    for (idx, ch) in text.char_indices() {
-        let end = idx + ch.len_utf8();
-        match ch {
-            '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}' => {}
-            '\u{FF01}'..='\u{FF5E}' => {
-                if let Some(ascii) = char::from_u32(u32::from(ch) - 0xFEE0) {
-                    out.push(ascii);
-                    starts.push(idx);
-                    ends.push(end);
-                }
-            }
-            other => {
-                let before = out.len();
-                out.push(other);
-                for _ in before..out.len() {
-                    starts.push(idx);
-                    ends.push(end);
-                }
-            }
-        }
-    }
-    Some((out, starts, ends))
 }
 
 /// Returns the length of the user and the password of a URI such as

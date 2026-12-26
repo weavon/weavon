@@ -5,6 +5,7 @@
 use weavon_core::shared::IntoText;
 mod image_metadata;
 mod pii;
+mod reading;
 mod scrubber;
 mod secrets;
 mod svg;
@@ -137,7 +138,7 @@ pub fn redact_document_with_tokens(
     }
     let mut scrub = Scrubber {
         options,
-        terms: Terms::new(&options.terms, options.case_insensitive),
+        terms: Terms::of(options),
         patterns,
         steps: 100_000_000,
         exceeded: false,

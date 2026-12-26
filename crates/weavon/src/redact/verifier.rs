@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 use crate::Result;
 use crate::shared::str_range;
 
-use super::pii::{normalize_obfuscated, percent_decoded};
+use super::pii::percent_decoded;
+use super::reading::Reading;
 use super::secrets::assignment_parts;
 use super::terms::{Atom, Terms, pattern};
 use super::{
@@ -52,7 +53,7 @@ impl RedactionVerifier {
             .collect();
         Ok(Self {
             options: options.clone(),
-            terms: Terms::new(&options.terms, options.case_insensitive),
+            terms: Terms::of(options),
             patterns,
             redacted_tokens: Terms::new(&filtered_tokens, options.case_insensitive),
             removed_metadata: Terms::new(&filtered_meta, true),
@@ -177,26 +178,10 @@ impl RedactionVerifier {
             }
         }
 
-        let mut token_hits = Vec::new();
-        self.redacted_tokens.matches(text, &mut token_hits);
-        if let Some((normalized, _, _)) = normalize_obfuscated(text) {
-            let mut normalized_hits = Vec::new();
-            self.redacted_tokens
-                .matches(&normalized, &mut normalized_hits);
-            token_hits.extend(normalized_hits);
-        }
-        if let Some((decoded, _)) = percent_decoded(text) {
-            let mut decoded_hits = Vec::new();
-            self.redacted_tokens.matches(&decoded, &mut decoded_hits);
-            token_hits.extend(decoded_hits);
-            if let Some((normalized, _, _)) = normalize_obfuscated(&decoded) {
-                let mut normalized_hits = Vec::new();
-                self.redacted_tokens
-                    .matches(&normalized, &mut normalized_hits);
-                token_hits.extend(normalized_hits);
-            }
-        }
-        if token_hits.iter().any(|&end| end != 0) && !reported_categories.contains(&"TERM") {
+        let token_survived = holds(&self.redacted_tokens, text)
+            || percent_decoded(text)
+                .is_some_and(|(decoded, _)| holds(&self.redacted_tokens, &decoded));
+        if token_survived && !reported_categories.contains(&"TERM") {
             leaks.push(RedactionLeak {
                 location: location.to_owned(),
                 category: "REDACTED_TOKEN".to_owned(),
@@ -225,18 +210,23 @@ impl RedactionVerifier {
         leaks: &mut Vec<RedactionLeak>,
     ) {
         self.scan_text(location, text, leaks);
-        if self.scrubs_metadata() && !text.is_empty() {
-            let mut meta_hits = Vec::new();
-            self.removed_metadata.matches(text, &mut meta_hits);
-            if meta_hits.iter().any(|&end| end != 0) {
-                leaks.push(RedactionLeak {
-                    location: location.to_owned(),
-                    category: "METADATA".to_owned(),
-                    detail: "Stripped metadata value survived in output metadata.".to_owned(),
-                });
-            }
+        if self.scrubs_metadata() && holds(&self.removed_metadata, text) {
+            leaks.push(RedactionLeak {
+                location: location.to_owned(),
+                category: "METADATA".to_owned(),
+                detail: "Stripped metadata value survived in output metadata.".to_owned(),
+            });
         }
     }
+}
+
+fn holds(terms: &Terms, text: &str) -> bool {
+    let found = |text: &str| {
+        let mut longest = Vec::new();
+        terms.matches(text, &mut longest);
+        longest.iter().any(|&end| end != 0)
+    };
+    found(text) || Reading::all(text).any(|reading| found(&reading.text))
 }
 
 fn is_placeholder(text: &str) -> bool {
