@@ -3,8 +3,6 @@
 use super::super::docx_parts::{open_docx, read_xml_part};
 use super::markup::walk_xml_elements;
 use super::*;
-use weavon::ast::slicing::EditExt as _;
-use weavon::shared::IntoText;
 use weavon_archive::xml::XmlBudget;
 
 pub(super) const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
@@ -15,8 +13,6 @@ pub(super) const CP_NS: &str =
 const EP_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties";
 
 const EP_STRICT_NS: &str = "http://purl.oclc.org/ooxml/officeDocument/extendedProperties";
-
-const WML_STRIP_ELEMENTS: &str = "del delText moveFrom rPrChange pPrChange tblPrChange trPrChange tcPrChange sectPrChange numberingChange commentRangeStart commentRangeEnd commentReference comment";
 
 const WML_UNWRAP_ELEMENTS: &str = "ins moveTo";
 
@@ -83,7 +79,8 @@ pub(super) fn part_names(archive: &Archive) -> Vec<String> {
 }
 
 /// The Open Packaging Conventions ignore the letter case of a part name.
-const OMITTED_KINDS: &str = "\
+const OMITTED_KINDS: MessageId = text_id!(
+    "\
 headers|header|word/header
 footers|footer|word/footer
 custom_xml|custom XML part|customxml/
@@ -92,7 +89,8 @@ smartart|SmartArt part|word/diagrams/
 macros|macro part|word/vba|word/activex/
 embedded_files|embedded file|word/embeddings/
 svg_images|SVG image|word/media/
-thumbnails|thumbnail|docprops/thumbnail.";
+thumbnails|thumbnail|docprops/thumbnail."
+);
 
 pub(super) struct OmittedKind {
     pub(super) key: &'static str,
@@ -142,7 +140,7 @@ impl OmittedParts {
             .map(|(name, _)| weavon_data::concat2("word/", &name.to_ascii_lowercase()))
             .collect();
         let mut kinds = Vec::new();
-        for line in OMITTED_KINDS.lines() {
+        for line in crate::cold_text::message(OMITTED_KINDS).lines() {
             let mut fields = line.splitn(3, '|');
             let (Some(key), Some(name), Some(starts)) =
                 (fields.next(), fields.next(), fields.next())
@@ -337,78 +335,40 @@ fn scrub_docx_body_xml(xml_text: &str) -> Result<String> {
     Ok(out)
 }
 
-/// Iteratively strips deleted/comment WML elements and unwraps insertion/moveTo
-/// markers without recursion on tree depth.
 fn scrub_wml_element_tree(root: &mut XmlElement) {
-    struct Frame {
-        elem: XmlElement,
-        next_child: usize,
-        out_children: Vec<XmlNode>,
-    }
-
-    let root_taken = std::mem::replace(
-        root,
-        XmlElement {
-            name: root.name.clone(),
-            attrs: Vec::new(),
-            ns_decls: Vec::new(),
-            children: Vec::new(),
-        },
-    );
-    let mut frames = vec![Frame {
-        elem: root_taken,
-        next_child: 0,
-        out_children: Vec::new(),
-    }];
-
-    while let Some(frame) = frames.last_mut() {
-        if frame.next_child < frame.elem.children.len() {
-            let idx = frame.next_child;
-            frame.next_child += 1;
-            let node =
-                std::mem::replace(&mut frame.elem.children[idx], XmlNode::Text("".into_text()));
-            match node {
-                XmlNode::Text(t) => frame.out_children.push(XmlNode::Text(t)),
-                XmlNode::Element(mut child) => {
-                    if is_wml_element(&child, WML_STRIP_ELEMENTS) {
-                        continue;
-                    }
-                    if is_wml_element(&child, WML_UNWRAP_ELEMENTS) {
-                        // Propagate any xmlns declarations on the unwrapped element onto its
-                        // child elements so namespace bindings stay intact.
-                        if !child.ns_decls.is_empty() {
-                            for grand in &mut child.children {
-                                if let XmlNode::Element(gel) = grand {
-                                    for decl in &child.ns_decls {
-                                        if !gel.ns_decls.iter().any(|(p, _)| *p == decl.0) {
-                                            gel.ns_decls.push(decl.clone());
-                                        }
-                                    }
+    let mut pending = vec![root];
+    while let Some(elem) = pending.pop() {
+        // Pop from the end so an insertion can put its children back on the
+        // same stack without copying every sibling that follows it.
+        let mut kept = Vec::new();
+        while let Some(mut node) = elem.children.pop() {
+            if let XmlNode::Element(child) = &mut node {
+                if is_wml_element(child, WML_UNWRAP_ELEMENTS) {
+                    for grand in &mut child.children {
+                        if let XmlNode::Element(el) = grand {
+                            for decl in &child.ns_decls {
+                                if !el.ns_decls.iter().any(|(prefix, _)| *prefix == decl.0) {
+                                    el.ns_decls.push(decl.clone());
                                 }
                             }
                         }
-                        // Splice unwrapped children directly into the current frame's remaining queue.
-                        let rest = frame.elem.children.split_from(frame.next_child);
-                        frame.elem.children.extend(child.children);
-                        frame.elem.children.extend(rest);
-                        continue;
                     }
-                    frames.push(Frame {
-                        elem: child,
-                        next_child: 0,
-                        out_children: Vec::new(),
-                    });
+                    elem.children.append(&mut child.children);
+                    continue;
+                }
+                if is_wml_element(child, WML_FORBIDDEN_REVISIONS)
+                    || is_wml_element(child, WML_FORBIDDEN_COMMENTS)
+                {
+                    continue;
                 }
             }
-        } else {
-            let Some(mut finished) = frames.pop() else {
-                break;
-            };
-            finished.elem.children = finished.out_children;
-            if let Some(parent) = frames.last_mut() {
-                parent.out_children.push(XmlNode::Element(finished.elem));
-            } else {
-                *root = finished.elem;
+            kept.push(node);
+        }
+        kept.reverse();
+        elem.children = kept;
+        for child in &mut elem.children {
+            if let XmlNode::Element(el) = child {
+                pending.push(el);
             }
         }
     }
@@ -428,6 +388,20 @@ mod tests {
         zip.write_deflated("docProps/custom.xml", CUSTOM.as_bytes())
             .unwrap();
         zip.finish().unwrap()
+    }
+
+    #[test]
+    fn unwrapping_nested_insertions_preserves_text_order_and_namespace_scope() {
+        let source = r#"<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">a<w:ins xmlns:x="urn:outer">b<w:moveTo><x:t>c</x:t><w:del>d</w:del><x:t xmlns:x="urn:inner">e</x:t></w:moveTo>f</w:ins><w:commentReference/>g</w:p>"#;
+        let output = scrub_docx_body_xml(source).unwrap();
+        let doc = xml::parse(&output, &XmlLimits::default(), XmlOptions::default()).unwrap();
+        assert_eq!(doc.root.all_text(), "abcefg");
+        let names = doc
+            .root
+            .elements()
+            .map(|elem| elem.name.ns.as_deref())
+            .collect::<Vec<_>>();
+        assert_eq!(names, [Some("urn:outer"), Some("urn:inner")]);
     }
 
     #[test]
