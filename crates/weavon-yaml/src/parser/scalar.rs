@@ -328,14 +328,33 @@ impl Parser<'_, '_> {
             _ => return Err(self.error(at, BAD_ESCAPE)),
         };
         let hex = self.slice(self.pos, self.pos + digits);
-        let code = if hex.len() == digits && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-            u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
+        let value = if hex.len() == digits && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            u32::from_str_radix(hex, 16).ok()
         } else {
             None
         };
-        if let Some(c) = code {
-            self.pos += digits;
-            return Ok(c);
+        if let Some(code) = value {
+            if let Some(ch) = char::from_u32(code) {
+                self.pos += digits;
+                return Ok(ch);
+            }
+            if c == 'u'
+                && (0xD800..=0xDBFF).contains(&code)
+                && self.slice(self.pos + 4, self.pos + 6) == "\\u"
+            {
+                let low_hex = self.slice(self.pos + 6, self.pos + 10);
+                if low_hex.len() == 4
+                    && low_hex.bytes().all(|b| b.is_ascii_hexdigit())
+                    && let Ok(low) = u32::from_str_radix(low_hex, 16)
+                    && (0xDC00..=0xDFFF).contains(&low)
+                {
+                    let combined = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                    if let Some(ch) = char::from_u32(combined) {
+                        self.pos += 10;
+                        return Ok(ch);
+                    }
+                }
+            }
         }
         let message = if self.peek().is_ascii_hexdigit() {
             "invalid escape sequence"
