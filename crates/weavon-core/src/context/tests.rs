@@ -183,33 +183,22 @@ fn missing_translation_reset_rearms_nested_holds_before_main_log() {
 
 #[cfg(unix)]
 #[test]
-fn extract_media_replaces_a_hard_link_instead_of_writing_through_it() {
-    let dir = std::env::temp_dir().join(format!("weavon-hard-link-{}", std::process::id()));
-    let dir = dir.to_string_lossy().into_owned();
-    std::fs::create_dir_all(&dir).unwrap();
+fn extract_media_preserves_existing_files_and_their_hard_links() {
+    let dir = scratch("hard-link");
     let dest = format!("{dir}/image.png");
     let original = format!("{dir}/original.png");
     std::fs::write(&original, b"original").unwrap();
-    match nix::unistd::linkat(
-        nix::fcntl::AT_FDCWD,
-        original.as_str(),
-        nix::fcntl::AT_FDCWD,
-        dest.as_str(),
-        nix::fcntl::AtFlags::empty(),
-    ) {
-        Ok(()) => {
-            write_real_media_file(&dir, "image.png", b"new contents").unwrap();
-            assert_eq!(std::fs::read(&original).unwrap(), b"original");
-            assert_eq!(std::fs::read(&dest).unwrap(), b"new contents");
-        }
-        Err(nix::errno::Errno::ENOTSUP) => {
-            // Some filesystems, including exFAT, do not support hard links.
-            std::fs::write(&dest, b"old contents").unwrap();
-            write_real_media_file(&dir, "image.png", b"new contents").unwrap();
-            assert_eq!(std::fs::read(&dest).unwrap(), b"new contents");
+    match std::fs::hard_link(&original, &dest) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {
+            std::fs::write(&dest, b"original").unwrap();
         }
         Err(error) => panic!("{error}"),
     }
+    let error = write_real_media_file(&dir, "image.png", b"new contents").unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&original).unwrap(), b"original");
+    assert_eq!(std::fs::read(&dest).unwrap(), b"original");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

@@ -83,18 +83,38 @@ fn media_root_keeps_a_root_and_rejects_an_empty_folder() {
 
 #[cfg(unix)]
 #[test]
-fn media_extraction_refuses_a_linked_root_that_ends_in_a_separator_or_a_dot() {
+fn media_extraction_follows_only_the_named_root_link() {
+    use std::os::unix::fs::symlink;
     let folder = scratch("media-root-link");
     let target = format!("{folder}/target");
     std::fs::create_dir(&target).unwrap();
-    std::os::unix::fs::symlink(&target, format!("{folder}/evil:")).unwrap();
-    std::os::unix::fs::symlink(&target, format!("{folder}/link")).unwrap();
-    let followed: Vec<_> = ["evil:/", "evil://", "evil:/.", "link/.", "link/./"]
-        .into_iter()
-        .filter(|root| write_real_media_file(&format!("{folder}/{root}"), "a.png", b"x").is_ok())
-        .collect();
-    assert_eq!(followed, Vec::<&str>::new());
-    assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
+    symlink(&target, format!("{folder}/link")).unwrap();
+    symlink("..", format!("{target}/sub")).unwrap();
+    for root in ["link", "link/", "link/.", "link/./"] {
+        let root = format!("{folder}/{root}");
+        write_real_media_file(&root, "a.png", b"x").unwrap();
+        assert_eq!(std::fs::read(format!("{target}/a.png")).unwrap(), b"x");
+        assert!(write_real_media_file(&root, "sub/out.png", b"x").is_err());
+    }
+    assert!(!Path::new(&folder).join("out.png").exists());
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn media_extraction_preserves_inputs_and_reserves_project_files() {
+    let folder = scratch("media-destinations");
+    std::fs::write(format!("{folder}/book.epub"), b"book").unwrap();
+    for name in ["book.epub", "weavon.yaml", ".git/config", "sub/.GIT/HEAD"] {
+        assert!(
+            write_real_media_file(&folder, name, b"image").is_err(),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        std::fs::read(format!("{folder}/book.epub")).unwrap(),
+        b"book"
+    );
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
