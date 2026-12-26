@@ -184,10 +184,23 @@ fn unescape(text: &str) -> String {
 /// conversion thread of the program (1 GB of stack), not a 2 MB thread.
 pub fn parse_style(context: &mut Context, text: &str) -> Result<Style, Error> {
     let max_depth = context.limits.max_nesting_depth;
+    let sandbox = context.host().is_sandboxed();
     let parsed = style::parse_style(text, max_depth, &mut |href: &str| {
         read_parent(context, href)
     })?;
-    parsed.map_err(Error::from)
+    parsed.map_err(|error| {
+        if sandbox {
+            let message = match error {
+                crate::error::CiteprocError::Xml(_) => "CiteprocXMLError: Invalid CSL style data.",
+                crate::error::CiteprocError::Parse(_) => {
+                    "CiteprocParseError: Invalid CSL style data."
+                }
+            };
+            Error::Citeproc(weavon_core::shared::text_from(message))
+        } else {
+            Error::from(error)
+        }
+    })
 }
 
 fn read_parent(context: &mut Context, href: &str) -> Result<String, Error> {
@@ -466,6 +479,13 @@ pub(crate) mod bibliography {
         })
     }
 
+    fn redacted_bibliography_error(file: &str) -> Error {
+        Error::Bibliography {
+            file: weavon_core::shared::text_owned(weavon_data::concat3("'", file, "'")),
+            message: weavon_core::shared::text_from("Invalid bibliography data."),
+        }
+    }
+
     fn read_bibliography(
         context: &mut Context,
         file: &str,
@@ -473,6 +493,7 @@ pub(crate) mod bibliography {
         budget: &mut u64,
     ) -> CoreResult<Vec<Reference<Vec<Markup>>>> {
         let max_depth = context.limits.max_nesting_depth;
+        let sandbox = context.host().is_sandboxed();
         let text = read_resource(context, file, hooks, budget)?;
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         let mut out = Vec::new();
@@ -480,6 +501,7 @@ pub(crate) mod bibliography {
             Some(Format::Json) => {
                 let references = crate::csljson::read_bibliography(text, max_depth).map_err(
                     |error| match error {
+                        Error::Parse(_) if sandbox => redacted_bibliography_error(file),
                         Error::Parse(message) => Error::Bibliography {
                             file: weavon_core::shared::text_owned(weavon_data::concat3(
                                 "'", file, "'",
@@ -499,7 +521,20 @@ pub(crate) mod bibliography {
                             .bib_references
                             .as_mut()
                             .ok_or_else(|| unsupported_bibliography(file))?;
-                        let mut items = read(context, text, file, kind)?;
+                        let mut items = read(context, text, file, kind).map_err(|error| {
+                            if sandbox
+                                && matches!(
+                                    error,
+                                    Error::Bibliography { .. }
+                                        | Error::Parse(_)
+                                        | Error::Xml { .. }
+                                )
+                            {
+                                redacted_bibliography_error(file)
+                            } else {
+                                error
+                            }
+                        })?;
                         if kind != BibFormat::Ris {
                             items.iter_mut().for_each(literal_dates);
                         }
@@ -508,10 +543,15 @@ pub(crate) mod bibliography {
                     _ => return Err(unknown_format(file).into()),
                 };
                 for item in items {
-                    if let MetaValue::MetaMap(map) = item
-                        && let Some(reference) = crate::csljson::meta_to_reference(&map, max_depth)?
-                    {
-                        out.push(reference);
+                    if let MetaValue::MetaMap(map) = item {
+                        let reference = crate::csljson::meta_to_reference(&map, max_depth)
+                            .map_err(|error| match error {
+                                Error::Parse(_) if sandbox => redacted_bibliography_error(file),
+                                other => other,
+                            })?;
+                        if let Some(reference) = reference {
+                            out.push(reference);
+                        }
                     }
                 }
             }
@@ -840,7 +880,7 @@ mod tests {
             .insert("secret.json".into(), b"SECRET_JSON_TOKEN_99\n".to_vec());
         host.files.insert(
             "secret.csl".into(),
-            b"<style xmlns=\"http://purl.org/net/xbiblio/csl\" default-locale=\"SECRET_LANG_99\"><citation><layout/></citation></style>".to_vec(),
+            b"<style xmlns=\"http://purl.org/net/xbiblio/csl\"><locale lang=\"99SECRET_LANG\"/><citation><layout/></citation></style>".to_vec(),
         );
         host.files.insert(
             "bad.csl".into(),
@@ -887,14 +927,24 @@ mod tests {
         assert_eq!(ris_err.exit_code(), 25);
 
         let csl_err = read_style(&mut ctx, "secret.csl").unwrap_err();
-        assert!(!csl_err.to_string().contains("SECRET_LANG_99"), "{csl_err}");
-        assert_eq!(csl_err.exit_code(), 4);
+        assert!(!csl_err.to_string().contains("99SECRET"), "{csl_err}");
+        assert_eq!(csl_err.exit_code(), 24);
+
+        let mut unsandboxed = context(&[(
+            "secret.csl",
+            "<style xmlns=\"http://purl.org/net/xbiblio/csl\"><locale lang=\"99SECRET_LANG\"/><citation><layout/></citation></style>",
+        )]);
+        let raw_csl_err = read_style(&mut unsandboxed, "secret.csl").unwrap_err();
+        assert!(
+            raw_csl_err.to_string().contains("99SECRET"),
+            "{raw_csl_err}"
+        );
 
         let xml_err = read_style(&mut ctx, "bad.csl").unwrap_err();
         assert!(
             !xml_err.to_string().contains("SECRET_XML_TOKEN_99"),
             "{xml_err}"
         );
-        assert_eq!(xml_err.exit_code(), 4);
+        assert_eq!(xml_err.exit_code(), 24);
     }
 }

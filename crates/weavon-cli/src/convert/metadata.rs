@@ -479,7 +479,6 @@ fn read_translation_file(path: &str, context: &mut Context) -> Option<BTreeMap<T
     Some(map)
 }
 
-/// Runs the citation filter with the document's read permissions.
 #[cold]
 #[inline(never)]
 pub(super) fn run_citeproc(
@@ -558,7 +557,6 @@ fn process_citations(
     Ok(())
 }
 
-/// The filter needs local paths. The output document keeps the original metadata.
 struct CitationPaths<'a> {
     doc: &'a mut Pandoc,
     saved: Vec<(&'static str, MetaValue)>,
@@ -839,14 +837,37 @@ pub(crate) fn yaml_references(
         ..Limits::default()
     };
     let entrance = Entrance::MetadataFile { name: path };
-    let root = weavon_yaml::parse(text, limits)
-        .map_err(|error| crate::parse_err(&error.report(entrance)))?;
+    let sandbox = context.host().is_sandboxed();
+    let redacted = || {
+        Error::Parse(
+            say!(
+                "Error parsing YAML metadata at \"{}\": invalid YAML data.",
+                path
+            )
+            .into_text(),
+        )
+    };
+    let root = weavon_yaml::parse(text, limits).map_err(|error| {
+        if sandbox {
+            redacted()
+        } else {
+            Error::Parse(error.report(entrance).into_text())
+        }
+    })?;
     if let Kind::Mapping(entries) = &root.kind {
         for (key, value) in entries {
-            if key.as_str() == Some("references")
-                && let MetaValue::MetaList(items) = yaml_to_meta(value, options, context)?
-            {
-                return Ok(items);
+            if key.as_str() == Some("references") {
+                let meta = yaml_to_meta(value, options, context).map_err(|error| {
+                    let error = Error::from(error);
+                    if sandbox && matches!(error, Error::Parse(_)) {
+                        redacted()
+                    } else {
+                        error
+                    }
+                })?;
+                if let MetaValue::MetaList(items) = meta {
+                    return Ok(items);
+                }
             }
         }
     }

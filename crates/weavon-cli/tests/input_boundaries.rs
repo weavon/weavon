@@ -455,8 +455,8 @@ fn sandboxed_citeproc_redacts_parse_errors_across_all_formats() -> io::Result<()
         (
             "csl",
             "secret.csl",
-            "<style xmlns=\"http://purl.org/net/xbiblio/csl\" default-locale=\"SECRET_CSL_LEAK_42\"><citation><layout/></citation></style>",
-            "SECRET_CSL_LEAK_42",
+            "<style xmlns=\"http://purl.org/net/xbiblio/csl\"><locale lang=\"99SECRETCSL\"/><citation><layout/></citation></style>",
+            "99SECRETCSL",
         ),
         (
             "citation-abbreviations",
