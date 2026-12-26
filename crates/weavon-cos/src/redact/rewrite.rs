@@ -198,7 +198,6 @@ impl<'p> Redactor<'p> {
         let mut replace: CosMap<usize, Vec<Item>> = CosMap::new();
         let mut boxes = Vec::new();
         let mut invoked = Invoked::none();
-        let mut properties_changed = false;
         let mut pattern_paints = PatternPaints::default();
         for index in held {
             self.stats.images += 1;
@@ -298,36 +297,11 @@ impl<'p> Redactor<'p> {
                 _ => {}
             }
         }
-        let mut gone: Vec<usize> = drop.iter().chain(replace.keys()).copied().collect();
-        gone.sort_cold();
-        gone.dedup();
-        for &(index, ref mark) in &found.marks {
-            let Mark::Marked {
-                glyphs,
-                items: held,
-                ..
-            } = mark
-            else {
-                continue;
-            };
-            let pos = gone.partition_point(|&i| i < held.start);
-            let lost = removed[glyphs.clone()].contains(&true)
-                || gone.get(pos).is_some_and(|&i| i < held.end);
-            match self.marked_content(overlay, &items[index], lost, &resources)? {
-                Some(Stripped::Inline(item)) => {
-                    replace.insert(index, vec![item]);
-                }
-                Some(Stripped::Named(name, kept)) => {
-                    let mut named = overlay
-                        .dict(resources.get(b"Properties"))?
-                        .unwrap_or_default();
-                    named.insert(name, Object::Dict(kept));
-                    resources.insert("Properties", Object::Dict(named));
-                    properties_changed = true;
-                }
-                None => {}
-            }
-        }
+        let properties_changed = self.strip_marked_content(
+            overlay,
+            (&items, &found.marks, &removed),
+            (&drop, &mut replace, &mut resources),
+        )?;
         self.replace_removed_glyphs(&items, &found.glyphs, &removed, &mut replace, &mut boxes);
         let mut changed =
             is_stripped || !drop.is_empty() || !replace.is_empty() || properties_changed;
@@ -372,6 +346,46 @@ impl<'p> Redactor<'p> {
             invoked,
             pruned_patterns,
         })
+    }
+
+    fn strip_marked_content(
+        &mut self,
+        overlay: &Overlay<'_, '_>,
+        (items, marks, removed): (&[Item], &[(usize, Mark)], &[bool]),
+        (drop, replace, resources): (&CosSet<usize>, &mut CosMap<usize, Vec<Item>>, &mut Dict),
+    ) -> Result<bool> {
+        let mut gone: Vec<usize> = drop.iter().chain(replace.keys()).copied().collect();
+        gone.sort_cold();
+        gone.dedup();
+        let mut properties_changed = false;
+        for &(index, ref mark) in marks {
+            let Mark::Marked {
+                glyphs,
+                items: held,
+                ..
+            } = mark
+            else {
+                continue;
+            };
+            let pos = gone.partition_point(|&i| i < held.start);
+            let lost = removed[glyphs.clone()].contains(&true)
+                || gone.get(pos).is_some_and(|&i| i < held.end);
+            match self.marked_content(overlay, &items[index], lost, resources)? {
+                Some(Stripped::Inline(item)) => {
+                    replace.insert(index, vec![item]);
+                }
+                Some(Stripped::Named(name, kept)) => {
+                    let mut named = overlay
+                        .dict(resources.get(b"Properties"))?
+                        .unwrap_or_default();
+                    named.insert(name, Object::Dict(kept));
+                    resources.insert("Properties", Object::Dict(named));
+                    properties_changed = true;
+                }
+                None => {}
+            }
+        }
+        Ok(properties_changed)
     }
 
     fn replace_removed_glyphs(
