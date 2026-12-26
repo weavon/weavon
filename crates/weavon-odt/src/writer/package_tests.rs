@@ -32,6 +32,25 @@ fn keeps_lone_percent_literal_in_flat_documents() -> Result<()> {
 }
 
 #[test]
+fn flat_documents_declare_the_math_namespace_before_the_attributes() -> Result<()> {
+    let doc = Pandoc {
+        blocks: vec![Block::Para(vec![Inline::Math(
+            MathType::InlineMath,
+            "a".into(),
+        )])],
+        ..Pandoc::default()
+    };
+    let xml = write_fodt(&doc, &WriterOptions::default(), &mut Context::pure())?;
+    assert!(
+        xml.contains(
+            r#"<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics>"#
+        ),
+        "{xml}"
+    );
+    Ok(())
+}
+
+#[test]
 fn reports_svg_image_size_failures() -> Result<()> {
     let mut context = Context::pure();
     let mut blocks = Vec::new();

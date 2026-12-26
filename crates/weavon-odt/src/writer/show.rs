@@ -42,13 +42,11 @@ pub(super) fn element(out: &mut String, element: &XmlElement) {
     }
 }
 
-/// Writes the declarations of prefixes, the attributes, and then the
-/// declaration of the default namespace. Pandoc keeps the order of the
-/// source, and its MathML has `display` before `xmlns`.
+/// Writes the declarations of the namespaces before the attributes.
 fn start_tag(out: &mut String, element: &XmlElement) {
     out.push('<');
     name(out, &element.name);
-    let declaration = |out: &mut String, prefix: Option<&str>, uri: &str| {
+    for (prefix, uri) in &element.ns_decls {
         out.push_str(" xmlns");
         if let Some(prefix) = prefix {
             out.push(':');
@@ -57,11 +55,6 @@ fn start_tag(out: &mut String, element: &XmlElement) {
         out.push_str("=\"");
         escape(out, uri);
         out.push('"');
-    };
-    for (prefix, uri) in &element.ns_decls {
-        if let Some(prefix) = prefix {
-            declaration(out, Some(prefix), uri);
-        }
     }
     for (attribute, value) in &element.attrs {
         out.push(' ');
@@ -69,11 +62,6 @@ fn start_tag(out: &mut String, element: &XmlElement) {
         out.push_str("=\"");
         escape(out, value);
         out.push('"');
-    }
-    for (prefix, uri) in &element.ns_decls {
-        if prefix.is_none() {
-            declaration(out, None, uri);
-        }
     }
 }
 
