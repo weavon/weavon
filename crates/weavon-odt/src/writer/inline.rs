@@ -158,7 +158,7 @@ impl Renderer<'_> {
                     if let Some(lang) = lang {
                         properties.push_str(&attribute("fo:language", &lang.language));
                     }
-                } else if styles & flag != 0 {
+                } else if styles & flag != 0 && !(flag == SUB && styles & SUPER != 0) {
                     properties.push_str(attrs);
                 }
             }

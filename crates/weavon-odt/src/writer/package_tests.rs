@@ -1212,3 +1212,61 @@ fn a_cancel_stops_the_package_in_the_zip_writer() -> Result<()> {
     assert_eq!(package(&context).err(), Some(Error::Cancelled));
     Ok(())
 }
+
+#[test]
+fn nested_super_and_subscript_emit_well_formed_odt_and_fodt() -> Result<()> {
+    let cases = [
+        vec![
+            Inline::Str("x".into()),
+            Inline::Superscript(vec![
+                Inline::Str("a".into()),
+                Inline::Subscript(vec![Inline::Str("b".into())]),
+            ]),
+        ],
+        vec![
+            Inline::Str("x".into()),
+            Inline::Subscript(vec![
+                Inline::Str("a".into()),
+                Inline::Superscript(vec![Inline::Str("b".into())]),
+            ]),
+        ],
+        vec![Inline::Superscript(vec![
+            Inline::Str("a".into()),
+            Inline::Subscript(vec![Inline::Emph(vec![Inline::Str("i".into())])]),
+        ])],
+    ];
+    for inlines in cases {
+        let doc = Pandoc {
+            blocks: vec![Block::Para(inlines)],
+            ..Pandoc::default()
+        };
+        let odt = write_odt(&doc, &WriterOptions::default(), &mut Context::pure())?;
+        let mut zip = Archive::open(&odt, ArchiveLimits::default()).map_err(zip_error)?;
+        let content = xml_part(&mut zip, "content.xml")?;
+        assert!(
+            content.contains(r#"style:text-position="super 58%""#),
+            "{content}"
+        );
+        assert!(
+            !content.contains(r#"style:text-position="super 58%" style:text-position="sub 58%""#),
+            "{content}"
+        );
+        let parsed = crate::reader::read_package(
+            crate::reader::Body::Text,
+            &odt,
+            &weavon_core::ReaderOptions::default(),
+            &mut Context::pure(),
+        )?;
+        assert_eq!(parsed.blocks.len(), 1);
+
+        let fodt = write_fodt(&doc, &WriterOptions::default(), &mut Context::pure())?;
+        let flat = crate::reader::read_flat(
+            crate::reader::Body::Text,
+            &weavon_core::Sources::from_text(fodt),
+            &weavon_core::ReaderOptions::default(),
+            &mut Context::pure(),
+        )?;
+        assert_eq!(flat.blocks.len(), 1);
+    }
+    Ok(())
+}
