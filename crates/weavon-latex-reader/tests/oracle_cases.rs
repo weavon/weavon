@@ -53,17 +53,49 @@ mod tests {
         );
     }
 
-    /// Pandoc shows the rest of the row in each cell with such a URL. The
-    /// reader does so only for a row that is not wide.
-    #[test]
-    fn a_wide_row_with_urls_repeats_no_cell() {
-        let cells = 1_000;
+    /// A table with one row of `cells` cells that each hold a URL.
+    fn url_row(cells: usize) -> String {
         let row = vec![r"\url{a%b}"; cells].join("&");
+        format!("\\begin{{tabular}}{{*{{{cells}}}{{l}}}}\n{row}\\\\\n\\end{{tabular}}\n")
+    }
+
+    /// Pandoc shows the rest of the row in each cell with such a URL, so each
+    /// cell holds its own link and the links of the cells after it.
+    #[test]
+    fn a_row_with_urls_repeats_its_cells_whatever_text_follows_the_table() {
+        for cells in [203, 500] {
+            let table = url_row(cells);
+            let padded = format!("{table}%{}\n", "x".repeat(4096));
+            for input in [table, padded] {
+                let (exit, native, _) = eval("latex", &input, false, false, &[]);
+                assert_eq!(exit, 0);
+                assert_eq!(native.matches("Link").count(), cells * (cells + 1) / 2);
+            }
+        }
+    }
+
+    /// The short cells after the URLs repeat too, and the document converts.
+    #[test]
+    fn a_row_of_urls_and_short_cells_repeats_its_cells() {
+        let (urls, short) = (300, 1_000);
+        let row = [vec![r"\url{%}"; urls], vec!["a"; short]]
+            .concat()
+            .join("&");
+        let cells = urls + short;
         let input =
             format!("\\begin{{tabular}}{{*{{{cells}}}{{l}}}}\n{row}\\\\\n\\end{{tabular}}\n");
-        let (exit, native, _) = eval("latex", &input, false, false, &[]);
-        assert_eq!(exit, 0);
-        // The text and the target of the link of each cell.
-        assert_eq!(native.matches("a%b").count(), 2 * cells);
+        let (exit, native, stderr) = eval("latex", &input, false, false, &[]);
+        assert_eq!((exit, stderr.as_str()), (0, ""));
+        assert_eq!(native.matches("Link").count(), urls * (urls + 1) / 2);
+    }
+
+    /// The reader repeats the cells only of a row that is not too wide.
+    #[test]
+    fn a_wide_row_with_urls_repeats_no_cell() {
+        for cells in [1_000, 24_000] {
+            let (exit, native, _) = eval("latex", &url_row(cells), false, false, &[]);
+            assert_eq!(exit, 0);
+            assert_eq!(native.matches("Link").count(), cells);
+        }
     }
 }

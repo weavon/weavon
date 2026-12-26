@@ -1284,6 +1284,14 @@ mod tests {
             (r"\rule{0.5\linewidth}{1pt} x", 25, block),
             (r"\rule 1 2", 9, block),
             (r"\rule{1cm}{2pt} x", 15, both),
+            (r"\rule{\\linewidth}{2pt} x", 23, both),
+            (r"\rule{\\\linewidth}{2pt} x", 24, block),
+            (r"\rule{\%\linewidth}{2pt} x", 24, block),
+            ("\\rule{%\\linewidth\n1cm}{2pt} x", 27, both),
+            ("\\rule{1cm%\\linewidth\n}{2pt} x", 27, both),
+            ("\\rule{%c\n\\linewidth}{2pt} x", 25, block),
+            (r"\rule{\texttt{\\linewidth}}{2pt} x", 32, both),
+            (r"\rule{^^\linewidth}{2pt} x", 24, both),
         ] {
             assert_eq!(
                 raw(source).map(|found| (found.0, found.2)),

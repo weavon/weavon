@@ -1518,8 +1518,8 @@ mod tests {
             )])]
         );
 
-        // Under +raw_tex in compat mode, \RL, \LR, \textarabic, and RTL/LTR
-        // stay unknown/raw just as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> produces.
+        // Under +raw_tex in compat mode, \RL, \LR, and RTL/LTR stay unknown/raw
+        // just as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> produces.
         let raw_rl = convert(r"a \RL{مرحبا} b", "latex+raw_tex").expect("parse");
         assert_eq!(
             raw_rl.blocks,
@@ -1541,15 +1541,16 @@ mod tests {
             )]
         );
 
-        let raw_arabic = convert(r"a \textarabic{مرحبا} b", "latex+raw_tex").expect("parse");
+        // Pandoc reads \textarabic as the language command \textfrench.
+        let arabic = convert(r"a \textarabic{مرحبا} b", "latex+raw_tex").expect("parse");
         assert_eq!(
-            raw_arabic.blocks,
+            arabic.blocks,
             vec![Block::Para(vec![
                 Inline::Str("a".into()),
                 Inline::Space,
-                Inline::raw_inline(
-                    weavon_ast::Format::new("latex"),
-                    r"\textarabic{مرحبا}".into(),
+                Inline::span(
+                    Attr::new("", vec![], vec![("lang".into(), "ar".into())]),
+                    vec![Inline::Str("مرحبا".into())],
                 ),
                 Inline::Space,
                 Inline::Str("b".into()),
@@ -1565,10 +1566,11 @@ mod tests {
             )]
         );
 
-        // Markdown raw_tex command_class keeps RL/LR/textarabic as Unknown for <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
+        // Markdown raw_tex command_class keeps RL/LR as Unknown for <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
         assert_eq!(command_class("RL"), CommandClass::Unknown);
         assert_eq!(command_class("LR"), CommandClass::Unknown);
-        assert_eq!(command_class("textarabic"), CommandClass::Unknown);
+        assert_eq!(command_class("textbritish"), CommandClass::Unknown);
+        assert_eq!(command_class("textarabic"), CommandClass::Inline);
     }
 
     #[test]

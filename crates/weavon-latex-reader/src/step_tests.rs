@@ -224,6 +224,48 @@ fn nested_whole_groups_take_linear_steps() {
         .expect("no stack overflow");
 }
 
+/// Boxes in boxes: four times the depth takes at most five times the steps,
+/// also when each box holds a macro, a blank line, or a block.
+#[test]
+fn nested_boxes_take_linear_steps() {
+    std::thread::Builder::new()
+        .stack_size(512 * 1024 * 1024)
+        .spawn(|| {
+            for (open, content) in [
+                (r"\scalebox{2}{", "x"),
+                (r"\scalebox{2}{\textbf{x} ", "x"),
+                (r"\resizebox{1}{1}{", "a\n\nb"),
+                (r"\scalebox{2}{", r"\begin{tabular}{l}x\end{tabular}"),
+                (r"\scalebox{2}{\x ", "x"),
+                ("\\scalebox{2}{a\n\nb ", "x"),
+                (r"\scalebox{2}{\begin{tabular}{l}x\end{tabular}", "x"),
+            ] {
+                let steps = |n: usize| {
+                    let mut context = Context::pure();
+                    context.limits.max_nesting_depth = 100_000;
+                    let input = format!(
+                        "\\newcommand{{\\x}}{{y}}{}{content}{}",
+                        open.repeat(n),
+                        "}".repeat(n)
+                    );
+                    let mut parser = new_parser(&input, options("latex").extensions, &mut context)
+                        .expect("parser");
+                    let blocks = Cold(&mut parser).document();
+                    assert!(blocks.is_ok(), "{open}{content}: {blocks:?}");
+                    Cold(&mut parser).steps()
+                };
+                let (small, large) = (steps(500).max(1), steps(2_000));
+                assert!(
+                    large <= small * 5,
+                    "{open}{content}: {small} steps, then {large}"
+                );
+            }
+        })
+        .expect("thread")
+        .join()
+        .expect("no stack overflow");
+}
+
 #[test]
 fn open_math_in_nested_groups_takes_linear_steps() {
     std::thread::Builder::new()
