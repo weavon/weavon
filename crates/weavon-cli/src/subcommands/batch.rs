@@ -63,7 +63,7 @@ use weavon_yaml::Entrance;
 use super::assets::{self, AssetOptimizer, AssetReadPolicy};
 use super::document::{native_context, note, note_diagnostics};
 use super::output_record::{
-    Existing, MARKER_FILE, MARKER_TEXT, OutputRecord, Prune, recover_interrupted_build,
+    Existing, Journal, MARKER_FILE, MARKER_TEXT, OutputRecord, Prune, recover_interrupted_build,
 };
 use crate::settings::Settings;
 use assemble::{BookAccess, ChapterAnchor, assemble_book, book_context, strip_speaker_notes};
@@ -96,7 +96,10 @@ pub(super) use paths::{ensure_within_root, resolve_real_path};
 use target_steps::{BookFilters, expand_target_figures};
 use weavon::shared::is_scheme_url as is_url_like;
 use weavon::shared::{Quotes, escape_html};
-pub(super) use writes::{write_output, write_state};
+use writes::BuildLock;
+pub(super) use writes::{
+    publish, remove_temporary_files, stage_output, stop_for_test, write_output, write_state,
+};
 
 /// The largest default number of threads.
 const MAX_DEFAULT_JOBS: usize = 8;
@@ -168,17 +171,6 @@ struct Job {
     input: String,
     /// The path of the input below its root, with `/` separators.
     relative: String,
-}
-
-#[derive(Debug)]
-struct BookHashes {
-    output: String,
-    search: Option<String>,
-}
-
-fn write_and_hash(path: &Path, bytes: &[u8]) -> Result<String> {
-    write_output(path, bytes)?;
-    Ok(weavon::shared::sha256_hex(bytes))
 }
 
 /// Resolved destination paths for one book target, pre-validated for
@@ -413,6 +405,7 @@ fn run_multi_target_book(
         &input_paths,
     )?;
     let reservations = Mutex::new(planner);
+    let _lock = BuildLock::take(&approved_output_root, &output_dir, cli.json)?;
 
     let persistent_cache = book_persistent_cache(cli, &project_dir);
     let book_dep_hash = if persistent_cache.is_some() {
@@ -451,14 +444,6 @@ fn run_multi_target_book(
         &input_paths,
         &approved_output_root,
     )?;
-
-    std::fs::create_dir_all(&approved_output_root).map_err(|error| {
-        crate::io_error(
-            &approved_output_root.to_string_lossy(),
-            "createDirectory",
-            &error,
-        )
-    })?;
 
     let optimize_assets = cli.optimize_assets || config.optimize_assets.unwrap_or(false);
     let (emitted_asset_urls, asset_summary) = if optimize_assets {
@@ -521,14 +506,8 @@ fn run_multi_target_book(
                 &book_media,
                 &emitted_asset_urls,
                 persistent_cache.as_deref(),
-            )
-            .and_then(|hashes| {
-                journal.written(&plan.output_path, None, Some(hashes.output))?;
-                if let Some(search_path) = &plan.search_path {
-                    journal.written(search_path, None, hashes.search)?;
-                }
-                Ok(())
-            });
+                &journal,
+            );
             if outcome.is_err() && !keep_going {
                 stop.store(true, Ordering::Relaxed);
             }
@@ -784,7 +763,7 @@ fn is_self_contained_binary_target(format: &str) -> bool {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "target emission takes the assembled document, config, filters, plan, roots, media, and shared caches"
+    reason = "target emission takes the assembled document, config, filters, plan, roots, media, shared caches, and the journal"
 )]
 fn emit_book_target(
     assembled: &Pandoc,
@@ -804,7 +783,8 @@ fn emit_book_target(
     book_media: &weavon::MediaBag,
     emitted_asset_urls: &HashSet<String>,
     persistent_cache: Option<&PersistentCache>,
-) -> Result<BookHashes> {
+    journal: &Journal,
+) -> Result<()> {
     let target = &plan.target;
     let out_path = &plan.output_path;
     let mut ctx = book_context(project_dir, canonical_project_root, access);
@@ -903,7 +883,15 @@ fn emit_book_target(
                     reservations,
                 )?;
             }
-            return render_html_book(&mut doc, config, plan, cache, syntax_definitions, &mut ctx);
+            return render_html_book(
+                &mut doc,
+                config,
+                plan,
+                cache,
+                syntax_definitions,
+                &mut ctx,
+                journal,
+            );
         }
         Some(FormatId::Epub | FormatId::Epub3 | FormatId::Epub2) => {
             if let Some(css) = css_items(target, config)
@@ -968,10 +956,7 @@ fn emit_book_target(
             writer.write(&doc, &opts, &mut ctx)?.into_bytes()
         }
     };
-    Ok(BookHashes {
-        output: write_and_hash(out_path, &bytes)?,
-        search: None,
-    })
+    journal.write(out_path, None, &bytes)
 }
 
 fn resolve_book_dir(meta: &weavon::ast::Meta, lang: &str) -> Option<String> {
@@ -1201,6 +1186,10 @@ mod tests {
             ..ResolvedConfig::default()
         };
         let cache = BatchCache::new();
+        let journal = OutputRecord::load(&dir).begin(&[]).unwrap();
+        let render = |doc: &mut Pandoc, plan: &TargetPlan, ctx: &mut Context| {
+            render_html_book(doc, &cfg, plan, &cache, Vec::new(), ctx, &journal)
+        };
 
         // HTML5 with `toc: false`
         let target5 = TargetConfig {
@@ -1214,7 +1203,7 @@ mod tests {
             search_path: None,
             search_fetch_name: None,
         };
-        render_html_book(&mut doc, &cfg, &plan5, &cache, Vec::new(), &mut ctx).unwrap();
+        render(&mut doc, &plan5, &mut ctx).unwrap();
         let html5 = std::fs::read_to_string(&out_html5).unwrap();
         assert_eq!(html5.matches("id=\"fnref1\"").count(), 1, "{html5}");
         assert_eq!(html5.matches("id=\"fnref2\"").count(), 1, "{html5}");
@@ -1237,7 +1226,7 @@ mod tests {
             search_path: None,
             search_fetch_name: None,
         };
-        render_html_book(&mut doc, &cfg, &plan4, &cache, Vec::new(), &mut ctx).unwrap();
+        render(&mut doc, &plan4, &mut ctx).unwrap();
         let html4 = std::fs::read_to_string(&out_html4).unwrap();
         assert!(
             html4.contains("<div class=\"footnotes"),
@@ -1248,8 +1237,7 @@ mod tests {
         // Small max_output_size rejects oversized HTML book template rendering
         let mut small_ctx = native_context();
         small_ctx.limits.max_output_size = 64;
-        let err = render_html_book(&mut doc, &cfg, &plan5, &cache, Vec::new(), &mut small_ctx)
-            .unwrap_err();
+        let err = render(&mut doc, &plan5, &mut small_ctx).unwrap_err();
         assert!(
             err.to_string().contains("output limit") || err.to_string().contains("limit"),
             "expected output limit error, got: {err}"

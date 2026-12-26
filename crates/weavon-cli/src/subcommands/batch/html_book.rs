@@ -202,7 +202,8 @@ pub(super) fn render_html_book(
     cache: &Arc<BatchCache>,
     syntax_definitions: Vec<weavon::LoadedFile>,
     ctx: &mut Context,
-) -> Result<BookHashes> {
+    journal: &Journal,
+) -> Result<()> {
     let target = &plan.target;
     // Ensure every heading has a unique non-empty anchor id.
     let mut used_ids: HashSet<String> = HashSet::new();
@@ -375,14 +376,10 @@ pub(super) fn render_html_book(
     );
 
     let rendered = ctx.render_template_owned(&tpl, vars, None)?;
-    let search = match (&plan.search_path, &search_json) {
-        (Some(path), Some(json)) => Some(write_and_hash(path, json.as_bytes())?),
-        _ => None,
-    };
-    Ok(BookHashes {
-        output: write_and_hash(&plan.output_path, rendered.as_bytes())?,
-        search,
-    })
+    if let (Some(path), Some(json)) = (&plan.search_path, &search_json) {
+        journal.write(path, None, json.as_bytes())?;
+    }
+    journal.write(&plan.output_path, None, rendered.as_bytes())
 }
 
 /// Escapes every case-insensitive `</style` sequence so inline CSS injected

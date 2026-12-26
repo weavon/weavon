@@ -119,8 +119,9 @@ weavon-lua = { workspace = true, optional = true }
 # The owner check of trust records needs the 'user' feature.
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", default-features = false, features = ["fs", "user"] }
-# The size of the terminal, so that a progress line never wraps.
-rustix = { version = "1", default-features = false, features = ["std", "termios"] }
+# `fs` locks the output folder of a build. `termios` gives the size of the
+# terminal, so that a progress line never wraps.
+rustix = { version = "1", default-features = false, features = ["fs", "std", "termios"] }
 
 [build-dependencies]
 weavon-buildutil.workspace = true

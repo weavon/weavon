@@ -7,13 +7,20 @@
 //! the file with its current hash, or when the user passes `--force`.
 //!
 //! Before a build writes its first output, it lists its planned outputs in
-//! `.weavon-generated.pending`. Directly after it writes an output, it adds a
-//! line with the hash of the output to that file and syncs it. It removes the
-//! pending file after it writes the record. When a build stops before its
-//! end, the next build records each hash of the pending file, so a file that
-//! the user changes after the stop is refused. A planned output with no hash
-//! line (the build stopped between the write and the line) is refused with
-//! its own reason until the user removes or replaces it.
+//! `.weavon-generated.pending`. Around the write of an output, it adds two lines
+//! with the hash of the output to that file: an intent line before the rename,
+//! which it syncs, and a hash line after the rename. It removes the pending file
+//! after it writes the record.
+//!
+//! When a build stops before its end, the next build records each hash line,
+//! and each intent line whose output has that hash. So the point at which a
+//! build stops never makes its own output look like a change of the user, and a
+//! file that the user changes after the stop is refused. A planned output that
+//! has only an intent line, or no line, and that has a content that no line
+//! names is refused with its own reason until the user removes or replaces it.
+//!
+//! One build at a time uses these files, because each build holds the lock of
+//! its output folder.
 
 use crate::BoxError;
 use crate::Result;
@@ -27,11 +34,16 @@ use weavon::ast::slicing::SliceExt as _;
 
 use weavon::ast::SortCold as _;
 
-use super::batch::{resolve_real_path, write_state};
+use super::batch::{
+    publish, remove_temporary_files, resolve_real_path, stage_output, stop_for_test, write_state,
+};
 use super::document::note;
 
 pub(super) const RECORD_FILE: &str = ".weavon-generated";
 const PENDING_FILE: &str = ".weavon-generated.pending";
+/// Starts an intent line, and stands between its fields in place of the tab of a
+/// hash line. [`escape`] never gives this text. Earlier versions skip the line.
+const INTENT: &str = "%=";
 pub(super) const MARKER_FILE: &str = ".weavon-output";
 pub(super) const MARKER_TEXT: &str = "weavon-output .weavon-generated\n";
 const OLD_MARKER_TEXT: &str = "weavon-output\n";
@@ -69,6 +81,17 @@ struct Entry {
     path: String,
     hash: String,
     source: Option<String>,
+}
+
+impl Entry {
+    fn line(&self) -> String {
+        format!(
+            "{}\t{}\t{}\n",
+            self.hash,
+            escape(&self.path),
+            escape(self.source.as_deref().unwrap_or_default())
+        )
+    }
 }
 
 #[derive(Debug)]
@@ -392,16 +415,7 @@ impl OutputRecord {
         }
         let mut entries: Vec<&Entry> = self.entries.values().collect_vec();
         entries.sort_cold_by(|a, b| a.path.cmp(&b.path));
-        let mut body = String::new();
-        for entry in entries {
-            let _ = writeln!(
-                body,
-                "{}\t{}\t{}",
-                entry.hash,
-                escape(&entry.path),
-                entry.source.as_deref().map(escape).unwrap_or_default()
-            );
-        }
+        let body: String = entries.into_iter().map(Entry::line).collect();
         write_state(&record, body.as_bytes())
     }
 
@@ -432,54 +446,52 @@ impl OutputRecord {
     }
 }
 
-/// Adds one hash line to the pending file for each output that a build
-/// writes, while the build runs.
+/// Writes the outputs of a build, with their lines in the pending file.
 pub(super) struct Journal {
     root: PathBuf,
     writes: Mutex<(std::fs::File, Vec<Entry>)>,
 }
 
 impl Journal {
-    /// Records the hash of `path` directly after its write. The line is
-    /// synced before the build continues.
-    pub(super) fn written(
-        &self,
-        path: &Path,
-        source: Option<&Path>,
-        hash: Option<String>,
-    ) -> weavon::Result<()> {
-        if hash.is_some() && !std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file()) {
-            return Ok(());
+    pub(super) fn write(&self, path: &Path, source: Option<&Path>, bytes: &[u8]) -> Result<()> {
+        let staged = stage_output(path, bytes)?;
+        let entry = relative_in(&self.root, path).map(|rel| Entry {
+            path: rel,
+            hash: weavon::shared::sha256_hex(bytes),
+            source: source_field(&self.root, source),
+        });
+        if let Some(entry) = &entry {
+            let intent = weavon::ast::join_text!(INTENT, entry.line().replace('\t', INTENT));
+            self.add(&intent, None, sync)?;
         }
-        let Some(rel) = relative_in(&self.root, path) else {
-            return Ok(());
-        };
-        let Some(hash) = hash.or_else(|| hash_output(path)) else {
-            return Ok(());
-        };
-        let source = source_field(&self.root, source);
-        let line = format!(
-            "{hash}\t{}\t{}\n",
-            escape(&rel),
-            escape(source.as_deref().unwrap_or_default())
-        );
+        stop_for_test("WEAVON_TEST_STOP_BEFORE_RENAME");
+        publish(staged)?;
+        stop_for_test("WEAVON_TEST_STOP_BEFORE_HASH_LINE");
+        entry.map_or(Ok(()), |entry| self.written(entry))
+    }
+
+    fn written(&self, entry: Entry) -> Result<()> {
+        self.add(&entry.line(), Some(entry), |_| Ok(()))
+    }
+
+    fn add(
+        &self,
+        line: &str,
+        entry: Option<Entry>,
+        sync: fn(&std::fs::File) -> std::io::Result<()>,
+    ) -> Result<()> {
         let mut writes = self
             .writes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (file, entries) = &mut *writes;
-        entries.push(Entry {
-            path: rel,
-            hash,
-            source,
-        });
-        Ok(file
-            .write_all(line.as_bytes())
+        entries.extend(entry);
+        file.write_all(line.as_bytes())
             .and_then(|()| sync(file))
             .map_err(|error| {
                 let pending = self.root.join(PENDING_FILE);
                 crate::io_error(&pending.to_string_lossy(), "withFile", &error)
-            })?)
+            })
     }
 
     pub(super) fn finish(self, record: &mut OutputRecord) {
@@ -549,30 +561,38 @@ fn read_pending(root: &Path) -> String {
     }
 }
 
-/// Takes over the files of a build that stopped before it wrote its record.
-/// Each hash line of the pending file goes into the record, so a file that
-/// the user changed after the stop is refused as a changed file. A planned
-/// output with no hash line stays in the pending file as interrupted.
+/// Takes over the files of a build that stopped before it wrote its record, and
+/// removes its temporary files. Each hash line of the pending file goes into the
+/// record, so a file that the user changed after the stop is refused as a
+/// changed file. An intent line goes into the record when the output has its
+/// hash. Each other planned output stays in the pending file as interrupted.
 pub(super) fn recover_interrupted_build(root: &Path) {
-    if std::fs::symlink_metadata(root.join(PENDING_FILE)).is_err() {
+    let is_stopped = std::fs::symlink_metadata(root.join(PENDING_FILE)).is_ok();
+    remove_temporary_files(root, is_stopped);
+    if !is_stopped {
         return;
     }
     let text = read_pending(root);
     let mut record = OutputRecord::load(root);
-    let mut written = HashSet::new();
-    let mut recovered = 0usize;
-    for line in text.lines().filter(|line| line.contains('\t')) {
-        let Some(entry) = parse_line(line) else {
-            continue;
+    let mut written: HashMap<String, (Entry, bool)> = HashMap::new();
+    for line in text.lines() {
+        let (entry, is_written) = match line.strip_prefix(INTENT) {
+            Some(intent) => (parse_line(&intent.replace(INTENT, "\t")), false),
+            None if line.contains('\t') => (parse_line(line), true),
+            None => continue,
         };
-        let key = lookup_key(&entry.path);
-        if hash_output(&root.join(&entry.path)).as_deref() == Some(entry.hash.as_str()) {
-            recovered += 1;
+        if let Some(entry) = entry {
+            written.insert(lookup_key(&entry.path), (entry, is_written));
         }
-        written.insert(key.clone());
-        record.entries.insert(key, entry);
-        record.dirty = true;
     }
+    let mut recovered = 0usize;
+    written.retain(|_, (entry, is_written)| {
+        let is_current =
+            hash_output(&root.join(&entry.path)).as_deref() == Some(entry.hash.as_str());
+        recovered += usize::from(is_current);
+        is_current || *is_written
+    });
+    record.dirty |= !written.is_empty();
     let planned: HashMap<String, String> = text
         .lines()
         .filter(|line| !line.contains('\t'))
@@ -582,7 +602,7 @@ pub(super) fn recover_interrupted_build(root: &Path) {
     record.interrupted.clear();
     let mut interrupted = HashSet::new();
     for (key, rel) in planned {
-        if !written.contains(&key)
+        if !written.contains_key(&key)
             && matches!(
                 record.state_of(&root.join(&rel)),
                 Ok(Existing::Untracked | Existing::Changed)
@@ -592,6 +612,8 @@ pub(super) fn recover_interrupted_build(root: &Path) {
         }
     }
     record.interrupted = interrupted;
+    let written = written.into_iter().map(|(key, (entry, _))| (key, entry));
+    record.entries.extend(written);
     record.finish();
     if recovered > 0 {
         note(&say!(
@@ -760,9 +782,10 @@ mod tests {
         let bytes = b"output";
         let hash = weavon::shared::sha256_hex(bytes);
         let line = format!("{hash}\tpage.html\t\n");
+        let entry = parse_line(line.trim_end_matches('\n')).unwrap();
         std::fs::write(&path, bytes).unwrap();
         std::fs::write(&path, b"edit before journal").unwrap();
-        journal.written(&path, None, Some(hash)).unwrap();
+        journal.written(entry).unwrap();
         assert_eq!(
             std::fs::read_to_string(root.join(PENDING_FILE)).unwrap(),
             format!("page.html\n{line}")
@@ -803,7 +826,8 @@ mod tests {
         journal.writes.lock().unwrap().0 = std::fs::File::open(root.join(PENDING_FILE)).unwrap();
         std::fs::write(&path, b"output").unwrap();
         let hash = weavon::shared::sha256_hex(b"output");
-        let error = journal.written(&path, None, Some(hash)).unwrap_err();
+        let entry = parse_line(&format!("{hash}\tpage.html\t")).unwrap();
+        let error = journal.written(entry).unwrap_err();
         assert!(error.to_string().contains(PENDING_FILE), "{error}");
         journal.finish(&mut record);
         assert_eq!(
