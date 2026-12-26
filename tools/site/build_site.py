@@ -1591,7 +1591,7 @@ def benchmarks_body(data: dict) -> str:
 </section>
 <section id="v02-vs-v03" aria-labelledby="v02-vs-v03-title">
 <h2 id="v02-vs-v03-title">What changed from v0.2.0 to v{D.WEAVON_VERSION}</h2>
-<p class="prose">Weavon added Pandoc {D.PANDOC_VERSION} parity, CSS Paged Media PDF, Word to PDF, mail merge, and Rust {D.MSRV}. Version {D.WEAVON_VERSION} adds <code>weavon edit</code>, <code>weavon pdf</code>, prompt injection checks in <code>weavon check</code>, <code>weavon preflight</code>, and <code>weavon index</code>.</p>
+<p class="prose">Weavon added Pandoc {D.PANDOC_VERSION} parity, CSS Paged Media PDF, Word to PDF, <code>weavon edit</code>, and Rust {D.MSRV}. Version {D.WEAVON_VERSION} adds <code>weavon pdf sign</code>, Git merges of Word files, <code>weavon diff --matrix</code>, and checks of citations and signatures.</p>
 <details class="fold"><summary>Feature, fix, and platform changes</summary>
 {table("bench-v02-v03-changes", f"Side-by-side feature, parity, fix, and platform changes between Weavon v0.2.0 and v{D.WEAVON_VERSION}.", [("Area", False), ("Weavon 0.2.0", False), (f"Weavon {D.WEAVON_VERSION}", False)], v02_v03_change_rows)}
 </details>
@@ -2078,6 +2078,14 @@ def sitemap_xml() -> str:
 # facts:history-start
 # Earlier feed entries. Their text stays as it was on the day of publication.
 FEED_HISTORY = f"""  <entry>
+    <title>Weavon 0.3.2</title>
+    <id>{ORIGIN}#release-0.3.2</id>
+    <link rel="alternate" type="text/html" href="{ORIGIN}"/>
+    <updated>2026-12-21T00:00:00Z</updated>
+    <published>2026-12-21T00:00:00Z</published>
+    <summary>{escape("Weavon 0.3.2 is an independent Pandoc 3.14 compatible converter in Rust. 67,041 of 67,041 conformance units match Pandoc 3.14. Version 0.3.2 adds weavon edit for DOCX, XLSX, and PPTX files, weavon pdf for PDF page, form, stamp, and redaction edits, and prompt injection checks in weavon check. It also adds weavon preflight, signed evidence bundles, weavon index, weavon grep, weavon read, and security fixes. The size and speed figures are v0.3.1 measurements. The macOS ARM64 v0.3.1 release binary is 10.19 MB, and v0.3.1 medians on a GitHub Actions macOS ARM64 runner run 28 to 125 times faster.")}</summary>
+  </entry>
+  <entry>
     <title>Weavon 0.3.1</title>
     <id>{ORIGIN}#release-0.3.1</id>
     <link rel="alternate" type="text/html" href="{ORIGIN}"/>
@@ -2126,9 +2134,9 @@ def feed_xml() -> str:
     entry_text = (
         f"Weavon {D.WEAVON_VERSION} is an independent Pandoc {D.PANDOC_VERSION} compatible converter in Rust. "
         f"{t['units_pass']} of {t['units_total']} conformance units match Pandoc {D.PANDOC_VERSION}. "
-        f"Version {D.WEAVON_VERSION} adds weavon edit for DOCX, XLSX, and PPTX files, weavon pdf for PDF page, form, stamp, "
-        "and redaction edits, and prompt injection checks in weavon check. "
-        "It also adds weavon preflight, signed evidence bundles, weavon index, weavon grep, weavon read, and security fixes. "
+        f"Version {D.WEAVON_VERSION} adds weavon pdf sign, Git merges of Word files, weavon diff --matrix for the clauses of many documents, "
+        "and checks of citations, PDF signatures, PDF/X profiles, and Factur-X invoices in weavon check. "
+        "It also reads calendar, contact, subtitle, and OpenDocument spreadsheet and presentation files, and draws eight more Mermaid diagram types and Pikchr. "
         f"The size and speed figures are v{D.MEASURED_VERSION} measurements. The macOS ARM64 v{D.RELEASE_BINARY_VERSION} release binary is {t['weavon_mb']}, "
         f"and v{D.MEASURED_VERSION} medians on {D.WALL_METHOD['where']} run {t['speed_span']} faster."
     )

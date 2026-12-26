@@ -3,7 +3,7 @@
   "name": "io.github.weavon/weavon",
   "title": "Weavon",
   "description": "Find, inspect, read, edit, check, and convert local documents.",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "repository": {
     "url": "https://github.com/weavon/weavon",
     "source": "github"
@@ -12,7 +12,7 @@
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/weavon/weavon:v0.3.2",
+      "identifier": "ghcr.io/weavon/weavon:v0.3.3",
       "runtimeHint": "docker",
       "transport": {"type": "stdio"},
       "packageArguments": [{"type": "positional", "value": "mcp"}]
@@ -22,13 +22,13 @@
     "io.modelcontextprotocol.registry/publisher-provided": {
       "tools": ["find", "inspect", "read", "edit", "check", "convert"],
       "binary": {
-        "url": "https://github.com/weavon/weavon/releases/tag/v0.3.2",
+        "url": "https://github.com/weavon/weavon/releases/tag/v0.3.3",
         "command": "weavon",
         "args": ["mcp"]
       },
       "bindings": [
-        {"registryType": "npm", "identifier": "weavon", "version": "0.3.2"},
-        {"registryType": "pypi", "identifier": "weavon", "version": "0.3.2"}
+        {"registryType": "npm", "identifier": "weavon", "version": "0.3.3"},
+        {"registryType": "pypi", "identifier": "weavon", "version": "0.3.3"}
       ]
     }
   }

@@ -54,7 +54,7 @@ VSCODE = ROOT / "plugins" / "vscode"
 NVIM = ROOT / "plugins" / "weavon.nvim"
 VIM = ROOT / "plugins" / "vim-weavon"
 GUIDE = ROOT / "docs" / "INTEGRATIONS.md"
-TAG = "v0.3.2"
+TAG = "v0.3.3"
 NEXT_RELEASE = "8.2.0"
 LINUX_TARGET = "x86_64-unknown-linux-gnu"
 EXPRESSION = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
@@ -178,7 +178,7 @@ class ActionStructureTest(unittest.TestCase):
 FAKE_WEAVON = b"""#!/bin/sh
 case "$(basename "$0")" in
   pandoc) echo 'pandoc 3.15' ;;
-  *) echo 'weavon 0.3.2' ;;
+  *) echo 'weavon 0.3.3' ;;
 esac
 """
 
@@ -268,12 +268,12 @@ class ActionRunTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         bin_dir = self.runner_temp / "weavon-bin"
         self.assertEqual(outputs["resolve"]["tag"], TAG)
-        self.assertEqual(outputs["check"], {"version": "0.3.2", "path": str(bin_dir / "weavon")})
+        self.assertEqual(outputs["check"], {"version": "0.3.3", "path": str(bin_dir / "weavon")})
         self.assertEqual(paths, [str(bin_dir)])
         self.assertFalse((bin_dir / "pandoc").exists())
 
     def test_install_as_pandoc_and_a_version_without_v(self):
-        outputs, paths, result = self.run_action("0.3.2", "true")
+        outputs, paths, result = self.run_action("0.3.3", "true")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(outputs["resolve"]["tag"], TAG)
         pandoc = self.runner_temp / "weavon-bin" / "pandoc"

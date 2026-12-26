@@ -575,7 +575,7 @@ EMBEDDED_PDF = {
 </section>
 <section id="reader" aria-labelledby="reader-title">
 <h2 id="reader-title">Multi-column XY-cut PDF reader</h2>
-<p class="prose">Weavon reads born-digital PDFs in native mode using the structure tree for tagged PDFs and an XY-cut multi-column layout engine for untagged pages. <code>weavon extract</code> reads scanned pages with the OCR pack of <code>weavon setup ocr</code> or with <code>--ocr CMD</code>.</p>
+<p class="prose">Weavon reads born-digital PDFs in native mode using the structure tree for tagged PDFs and an XY-cut multi-column layout engine for untagged pages. <code>weavon extract</code> reads scanned pages with your own OCR program through <code>--ocr CMD</code>.</p>
 </section>
 <section id="steps" aria-labelledby="steps-title">
 <h2 id="steps-title">Make a PDF</h2>
@@ -661,7 +661,7 @@ LLM_RAG = {
         ("What does weavon chunk output?", "It writes JSON Lines. Each chunk contains `heading_path`, `markdown`, `token_estimate`, `char_count`, and its block range."),
         ("How do I control chunk size?", "Pass `--max-tokens N` and optionally `--overlap-tokens M`. The token count is a fast estimate, not one model-specific tokenizer."),
         ("Can Weavon generate llms.txt files?", "Yes. `--emit-llms-txt` writes `llms.txt` and `llms-full.txt` for a batch of documents."),
-        ("Can Weavon read PDF files for RAG?", "Yes. Weavon reads tagged and multi-column untagged PDFs natively, and reads scanned pages with the offline OCR pack of `weavon setup ocr` or with `--ocr CMD`."),
+        ("Can Weavon read PDF files for RAG?", "Yes. Weavon reads tagged and multi-column untagged PDFs natively, and reads scanned pages with your own OCR program through `--ocr CMD`."),
         ("Can I chunk documents in Node.js or the browser?", "Yes. The WebAssembly module and N-API bindings expose the same `chunk` operation, and the playground runs it locally."),
     ],
 }
@@ -1208,8 +1208,8 @@ LLMS_TXT = f"""# Weavon
 - Weavon defaults to MathML for HTML math to match Pandoc 3.11 and later. Pass `--math-method=plain` to Weavon for legacy `<span>` math when comparing against Pandoc 3.10 or earlier.
 - `--pdf-engine=embedded` writes PDF 1.7, PDF/A-2u, and PDF/UA-1 with bundled Croscore Arimo and Cousine font subsets, pure-Rust SVG to PDF vector graphics, 6 YAML and CSS presets, CSS Paged Media, Knuth-Plass line breaking, and 2-column layout with zero TeX. CJK, Arabic, and extended math scripts use `weavon setup --fonts`.
 - Native capabilities include lossless DOCX and PPTX round-trip (`--track-changes=accept|reject|all`), pure-Rust sandboxed `.wasm` filters (`#![forbid(unsafe_code)]`), prebuilt Python `ctypes` wheels (optional PyO3 from source) and Node.js WebAssembly (optional N-API from source), sandboxed Lua 5.4 on `weavon server`, `weavon mcp`, `weavon lsp`, `weavon preview`, `weavon extract`, `weavon redact`, `weavon git-setup`, live CSV, TSV, XLSX, and JSON `x_include`, multi-target book builds, and 6 `weavon init --template` scaffolds.
-- Version {V} matches [[units_pass]] of [[units_total]] conformance units with [[deliberate_units]] intentional differences. It adds `weavon edit` for DOCX, XLSX, and PPTX files, `weavon pdf` for PDF page, form, stamp, and redaction edits, prompt injection checks in `weavon check --checks injection`, signed evidence bundles (`weavon check --evidence`), `weavon preflight`, and `weavon index`, `weavon grep`, and `weavon read` for a folder of documents.
-- Weavon also has Word to PDF conversion with open substitutes for the Office fonts (`weavon setup --fonts office`), `weavon setup pandoc`, `--max-memory`, `weavon mcp --max-input`, one `W_PDF_MATH_FALLBACK` event in `weavon audit` for each formula that the embedded PDF engine cannot typeset, terminal progress, Notion (`-f notion`), Confluence (`-f confluence`), and Google Docs (`-f html`) import, `x_charts` data charts, `weavon merge`, `weavon audit`, built-in PDF/A-2u and PDF/UA-1 structural compliance checks (`--pdf-check`), font collections and CID-keyed CFF fonts in embedded PDF, static Linux `musl` binaries, and `PANDOC_DATA_DIRS` lookup.
+- Version {V} matches [[units_pass]] of [[units_total]] conformance units with [[deliberate_units]] intentional differences. It adds PDF signatures (`weavon pdf sign`, `weavon check --signatures`), Git merges of Word files (`weavon setup git`), `weavon diff --matrix` for the clauses of many documents, checks of citations, print profiles (`--pdfx`), and Factur-X invoices in `weavon check`, iCalendar, vCard, WebVTT, SubRip, and OpenDocument spreadsheet and presentation input, and eight more Mermaid diagram types and Pikchr with `x_diagrams`.
+- Weavon also has `weavon edit` for DOCX, XLSX, and PPTX files, `weavon pdf` for PDF page, form, stamp, and redaction edits, prompt injection checks in `weavon check --checks injection`, signed evidence bundles (`weavon check --evidence`), `weavon preflight`, `weavon index`, `weavon grep`, and `weavon read` for a folder of documents, Word to PDF conversion with open substitutes for the Office fonts (`weavon setup --fonts office`), `weavon setup pandoc`, `--max-memory`, `weavon mcp --max-input`, one `W_PDF_MATH_FALLBACK` event in `weavon audit` for each formula that the embedded PDF engine cannot typeset, terminal progress, Notion (`-f notion`), Confluence (`-f confluence`), and Google Docs (`-f html`) import, `x_charts` data charts, `weavon merge`, `weavon audit`, built-in PDF/A-2u and PDF/UA-1 structural compliance checks (`--pdf-check`), font collections and CID-keyed CFF fonts in embedded PDF, static Linux `musl` binaries, and `PANDOC_DATA_DIRS` lookup.
 - On {WHERE} (`tools/bench/suite.py`), Weavon {MV} embedded PDF compiles an 8-section Markdown report in {_PDF_W_MS:.2f} ms ({_PDF_W_RSS:.1f} MiB peak memory), compared with {_PDF_PY_MS:,.2f} ms in Pandoc {MP} with Typst and {_PDF_PT_MS:,.2f} ms in Pandoc {MP} with Tectonic on the same Markdown input. Native {_PDF_Y_VER} (`.typ`) takes {_PDF_Y_MS:.2f} ms and native {_PDF_T_VER} (`.tex`) takes {_PDF_T_MS:.2f} ms.
 - Install on macOS and Linux with `{INSTALL_SH}` (add `sh -s -- --as-pandoc` to link `pandoc`). On Windows run `{INSTALL_PS1}` in PowerShell. Homebrew uses `{BREW_INSTALL}`, mise uses `{MISE_INSTALL}`, and Cargo uses `{CARGO_BINSTALL}`.
 - Share an idea or a feature request in [GitHub Discussions]({D.IDEAS_URL}). Report a bug in [GitHub Issues]({D.ISSUES_URL}).
@@ -1319,7 +1319,7 @@ The output formats are {outputs}.
 - `weavon init --template NAME` scaffolds complete starter projects (`paper`, `resume`, `book`, `slides`, `invoice`, `report`).
 - `weavon build` converts folders or multi-target `weavon.yaml` book projects (`pdf`, `epub`, `docx`, `html`, and `search.json`) in parallel with `-j N`, and supports live CSV, TSV, XLSX, and JSON tables via `x_include`.
 - `weavon preview FILE` serves a local hot-reload browser preview for HTML, slides, or PDF, updating automatically when inputs or includes change.
-- `weavon extract INPUT` extracts Office files, multi-column PDFs, HTML, or web URLs (`--allow-network`) to Markdown, JSON, or RAG chunks, and reads scanned PDF pages with the offline OCR pack of `weavon setup ocr` or with `--ocr CMD`.
+- `weavon extract INPUT` extracts Office files, multi-column PDFs, HTML, or web URLs (`--allow-network`) to Markdown, JSON, or RAG chunks, and reads scanned PDF pages with your own OCR program through `--ocr CMD`.
 - `weavon redact INPUT` deterministically scrubs PII, API secrets, custom terms, glob patterns, and EXIF, PNG, or GIF image metadata, with text or JSON audit reports.
 - `weavon diff OLD NEW` performs semantic block and word diffing into Word tracked changes, PDF redlines, CriticMarkup, HTML, Markdown, or JSON, alongside lossless DOCX and PPTX round-trip (`--track-changes=accept|reject|all`).
 - `weavon chunk` writes JSON Lines chunks for RAG, with `heading_path`, `markdown`, `token_estimate`, `char_count`, `block_start`, and `block_end`.
@@ -1338,7 +1338,7 @@ The output formats are {outputs}.
 
 ## PDF reader
 
-Weavon reads born-digital PDFs in native mode. A tagged PDF gives its blocks from the structure tree, and an untagged multi-column page uses an XY-cut layout engine to recover reading order, headings, paragraphs, lists, and tables. Scanned image pages emit `W_PDF_SCANNED_PAGE_NEEDS_OCR` unless `weavon extract` has OCR. It uses the offline OCR pack that `weavon setup ocr` installs, or the command that you pass with `--ocr CMD`.
+Weavon reads born-digital PDFs in native mode. A tagged PDF gives its blocks from the structure tree, and an untagged multi-column page uses an XY-cut layout engine to recover reading order, headings, paragraphs, lists, and tables. Scanned image pages emit `W_PDF_SCANNED_PAGE_NEEDS_OCR` unless `weavon extract` has OCR. Pass your own OCR program with `--ocr CMD`. This build has no official root key for signed packs, so `weavon setup ocr` needs `--from DIR` and `--root-key FILE` from a source that you trust.
 
 ## Bindings and embedding
 

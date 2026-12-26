@@ -1,7 +1,7 @@
 {
   "name": "Weavon",
   "short_name": "Weavon",
-  "description": "Weavon 0.3.2, a Rust document converter, passes 100.00% of stored Pandoc 3.15 conformance tests. The v0.3.2 binary is 11.36 MB, and v0.3.2 is 22.0x to 114.6x faster.",
+  "description": "Weavon 0.3.3, a Rust document converter, passes 100.00% of stored Pandoc 3.15 conformance tests. The v0.3.2 binary is 11.36 MB, and v0.3.2 is 22.0x to 114.6x faster.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

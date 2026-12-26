@@ -6,7 +6,7 @@ fail() {
     exit 1
 }
 
-version=${VERSION:-0.3.2}
+version=${VERSION:-0.3.3}
 version=${version#v}
 case "$version" in
     ''|*[!0-9.]*) fail "Use a release number such as 1.2.3." ;;

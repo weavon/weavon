@@ -2,9 +2,9 @@
   "schema": 1,
   "gate": "eval-pdf-edits",
   "command": "python3 tools/evals/pdf_edit_corpus.py verify CORPUS OUTPUTS --report REPORT",
-  "commit": "181fb4932102a75dfa50436c3c7edc69951197cf",
-  "measured_utc": "2026-12-21T17:35:10Z",
-  "tool": "tools/evals/pdf_edit_corpus.py with corpus fac318605394cfa095ea281a0c5d4f14782120667f0dbf115649349e2de38695",
+  "commit": "e2c7aff06241e789f0cde8ff636769b44eb862f1",
+  "measured_utc": "2026-12-26T23:28:21Z",
+  "tool": "tools/evals/pdf_edit_corpus.py with corpus fac318605394cfa095ea281a0c5d4f14782120667f0dbf115649349e2de38695 using weavon 0.3.3 (compatible with Pandoc 3.15)",
   "passed": 500,
   "total": 500
 }

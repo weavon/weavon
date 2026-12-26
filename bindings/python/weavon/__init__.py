@@ -51,7 +51,7 @@ from ._ffi import (
 from ._request import ConvertOptions, _native_mod, check_not_cancelled, given_options, run_native
 from .ast import Attr, Block, Document, Inline, MetaValue, Node, Target, stringify, walk
 
-__version__ = "0.3.2"
+__version__ = "0.3.3"
 
 __all__ = [
     "__version__",
@@ -133,7 +133,7 @@ else:
 
 
 def version() -> str:
-    """Returns the Weavon version, for example ``"0.3.2"``."""
+    """Returns the Weavon version, for example ``"0.3.3"``."""
     if _native_mod is not None:
         return _native_mod.version()
     return default_client().version()

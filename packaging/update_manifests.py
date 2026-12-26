@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes the version and the SHA-256 values of a release into the package manifests.
 
-    python3 packaging/update_manifests.py v0.3.2 SHA256SUMS.txt --source-sha256 SHA256
+    python3 packaging/update_manifests.py v0.3.3 SHA256SUMS.txt --source-sha256 SHA256
 
 Use SHA256SUMS.txt from the GitHub Release to replace the hashes. The file has
 one "<sha256>  <archive name>" line for each archive. The script changes each
@@ -187,7 +187,7 @@ def update(
     date: str | None = None,
 ) -> list[Path]:
     if not TAG.fullmatch(tag):
-        raise ManifestError(f"Use a release tag such as v0.3.2. Received {tag!r}.")
+        raise ManifestError(f"Use a release tag such as v0.3.3. Received {tag!r}.")
     if source_sha256 is not None and not HASH.fullmatch(source_sha256.lower()):
         raise ManifestError(f"--source-sha256 needs 64 hexadecimal digits. Received {source_sha256!r}.")
     date = date or datetime.datetime.now(datetime.timezone.utc).date().isoformat()
@@ -207,7 +207,7 @@ def update(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Write the release hashes into the package manifests.")
-    parser.add_argument("tag", help="the release tag, for example v0.3.2")
+    parser.add_argument("tag", help="the release tag, for example v0.3.3")
     parser.add_argument("sums", type=Path, help="the SHA256SUMS.txt file of the release")
     parser.add_argument("--source-sha256", help="the SHA-256 of the source archive of the tag, for the homebrew-core formula")
     parser.add_argument("--release-date", help="the ReleaseDate of the winget manifest, for example 2026-12-12")

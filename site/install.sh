@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://weavon.org/install.sh | sh
 #   curl -fsSL https://weavon.org/install.sh | sh -s -- --as-pandoc
-#   curl -fsSL https://weavon.org/install.sh | sh -s -- --version v0.3.2 --dir ~/.local/bin
+#   curl -fsSL https://weavon.org/install.sh | sh -s -- --version v0.3.3 --dir ~/.local/bin
 #
 # Run with --help for all options. The script needs only a POSIX shell,
 # curl or wget, tar, and sha256sum, shasum or openssl.
@@ -67,7 +67,7 @@ Usage: install.sh [OPTIONS]
        curl -fsSL https://weavon.org/install.sh | sh -s -- [OPTIONS]
 
 Options:
-  --version TAG   Install the release TAG, for example v0.3.2 (default: the latest).
+  --version TAG   Install the release TAG, for example v0.3.3 (default: the latest).
   --dir DIR       Install into DIR (default: ~/.local/bin).
   --as-pandoc        Also make DIR/pandoc a link to weavon (drop-in mode).
   --force            Rename a DIR/pandoc that is not a link to weavon to
@@ -268,16 +268,16 @@ latest_tag() {
   esac
   case "$tag" in
     v[0-9]*) printf '%s\n' "$tag" ;;
-    *) fail "could not find the latest release. Use --version TAG, for example --version v0.3.2." ;;
+    *) fail "could not find the latest release. Use --version TAG, for example --version v0.3.3." ;;
   esac
 }
 
 validate_version() {
   case "$1" in
-    *"$nl"*) fail "invalid version '$1'. Use a release tag such as v0.3.2." ;;
+    *"$nl"*) fail "invalid version '$1'. Use a release tag such as v0.3.3." ;;
   esac
   printf '%s\n' "$1" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' ||
-    fail "invalid version '$1'. Use a release tag such as v0.3.2."
+    fail "invalid version '$1'. Use a release tag such as v0.3.3."
 }
 
 is_android_linux() {

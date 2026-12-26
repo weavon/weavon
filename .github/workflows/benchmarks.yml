@@ -6,7 +6,7 @@ on:
       release_tag:
         description: "GitHub release tag to inspect for 7-target binary and archive sizes"
         required: false
-        default: "v0.3.2"
+        default: "v0.3.3"
       conversion_runs:
         description: "Interleaved timed runs for cold-start and conversion workloads"
         required: false
@@ -227,7 +227,7 @@ jobs:
           EXE_EXT: ${{ matrix.exe_ext }}
           PLATFORM_ID: ${{ matrix.platform_id }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag || 'v0.3.2' }}
+          RELEASE_TAG: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag || 'v0.3.3' }}
           CONVERSION_RUNS: ${{ inputs.conversion_runs || '15' }}
           PDF_RUNS: ${{ inputs.pdf_runs || '11' }}
           WASM_RUNS: ${{ inputs.wasm_runs || '20' }}

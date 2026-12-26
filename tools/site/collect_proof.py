@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Make and check the weavon.org/proof receipts in spec/proof/.
 
-usage: collect_proof.py --write REPORT... [--commit SHA --measured-utc TIME]
-       collect_proof.py --check [REPORT...] [--commit SHA --measured-utc TIME]
+usage: collect_proof.py --write REPORT... [--commit SHA --measured-utc TIME] [--weavon-version VERSION]
+       collect_proof.py --check [REPORT...] [--commit SHA --measured-utc TIME] [--weavon-version VERSION]
 
 A REPORT is the JSON file of a compat selftest, an Office or PDF edit gate
 run, an agent score, or a shield scorecard. spec/proof/README.md describes
@@ -213,6 +213,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("reports", type=Path, nargs="*")
     parser.add_argument("--commit", help="the commit that an eval run measured")
     parser.add_argument("--measured-utc", help="the time of an eval run, for example 2026-12-17T10:00:00Z")
+    parser.add_argument("--weavon-version", help="the first line of weavon --version from the eval run")
     parser.add_argument("--dir", type=Path, default=RECEIPTS, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.write and not args.reports:
@@ -230,6 +231,10 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"collect_proof: cannot read the report {path}: {type(error).__name__}: {error}", file=sys.stderr)
         return 2
+    if args.weavon_version:
+        for gate, value in made.items():
+            if gate.startswith("eval-"):
+                value["tool"] += f" using {args.weavon_version}"
     if args.write:
         results += [(f"{gate}.json", problems(gate, value, schema)) for gate, value in made.items()]
     else:

@@ -164,7 +164,7 @@ def resolve_publish_target(
         if "-" in tag:
             raise ValueError(f"Refusing to publish prerelease tag '{tag}' to stable registries.")
         if not STABLE_TAG_RE.fullmatch(tag):
-            raise ValueError(f"Release tag '{tag}' must match vX.Y.Z (for example v0.3.2).")
+            raise ValueError(f"Release tag '{tag}' must match vX.Y.Z (for example v0.3.3).")
         resolved = subprocess.run(
             ["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}"],
             cwd=root,

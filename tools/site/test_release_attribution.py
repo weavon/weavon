@@ -59,6 +59,13 @@ EARLIER_FEATURES = (
     "--max-memory",
     "weavon mcp --max-input",
     "terminal progress",
+    "weavon edit",
+    "weavon preflight",
+    "weavon index",
+    "weavon grep",
+    "weavon read",
+    "prompt injection",
+    "evidence bundles",
 )
 _MAJOR, _MINOR, _PATCH = D.WEAVON_VERSION.split(".")
 RELEASE_LINE_NAME = rf"(?:\bv|\b(?:Weavon|[Vv]ersion|release) ){_MAJOR}\.{_MINOR}(?![.\d])"

@@ -27,7 +27,7 @@ into each other, and it works as a drop-in replacement for <!-- fact:pandoc_vers
 native mode it reads <!-- fact:native_inputs -->67<!-- /fact --> formats and writes <!-- fact:native_outputs -->86<!-- /fact --> (<!-- fact:compat_inputs -->52<!-- /fact --> and <!-- fact:compat_outputs -->77<!-- /fact --> in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->
 compatibility mode).
 
-Version `<!-- fact:weavon_version_v -->v0.3.2<!-- /fact -->` matches <!-- fact:conformance_of -->67,395 of 67,395<!-- /fact --> baseline test units
+Version `<!-- fact:weavon_version_v -->v0.3.3<!-- /fact -->` matches <!-- fact:conformance_of -->67,395 of 67,395<!-- /fact --> baseline test units
 of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> (<!-- fact:conformance_pct -->100.00%<!-- /fact -->, with <!-- fact:conformance_byte_identical -->67,262<!-- /fact --> byte-identical and <!-- fact:conformance_regressions -->0<!-- /fact --> regressions). Run the binary
 as `pandoc` (or pass `--compat=pandoc`) to mirror <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, or run it
 as `weavon` to unlock native features like a built-in PDF engine with no TeX,
@@ -38,26 +38,26 @@ under the MIT or Apache 2.0 license, and
 [Differences from Pandoc](#differences-from-pandoc) covers every difference in
 detail.
 
-## What changed in <!-- fact:weavon_version_v -->v0.3.2<!-- /fact --> (compared with <!-- facts:history-start -->v0.2.0<!-- facts:history-end -->)
+## What changed in <!-- fact:weavon_version_v -->v0.3.3<!-- /fact --> (compared with <!-- facts:history-start -->v0.2.0<!-- facts:history-end -->)
 
-Version `<!-- fact:weavon_version_v -->v0.3.2<!-- /fact -->` (<!-- fact:release_date -->2026-12-21<!-- /fact -->) adds `weavon edit` for DOCX, XLSX, and PPTX files,
-`weavon pdf` for PDF page, form, stamp, and redaction edits, prompt injection
-checks in `weavon check`, `weavon preflight`, and `weavon index`, `weavon grep`,
-and `weavon read` for a folder of documents. Since <!-- facts:history-start -->v0.2.0<!-- facts:history-end -->, Weavon also gained
-<!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> parity, better PDF typesetting and layout-aware PDF reading, Word to
+Version `<!-- fact:weavon_version_v -->v0.3.3<!-- /fact -->` (<!-- fact:release_date -->2026-12-26<!-- /fact -->) matches <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->,
+signs PDF files with `weavon pdf sign`, and merges Word files in Git after `weavon setup git`. `weavon check`
+finds missing citations and checks PDF signatures, PDF/X profiles, and Factur-X invoices. `weavon diff --matrix`
+compares the clauses of many documents. Since <!-- facts:history-start -->v0.2.0<!-- facts:history-end -->, Weavon also gained
+`weavon edit`, `weavon pdf`, prompt injection checks, `weavon index`, better PDF typesetting and layout-aware PDF reading, Word to
 PDF conversion with open substitutes for the Office fonts, publishing and
 mail-merge workflows, memory limits, bidirectional `1.22` JSON filters,
 multilingual, CLI, and security fixes, Rust <!-- fact:msrv -->1.88<!-- /fact --> support, and faster conversions.
-The [changelog](CHANGELOG.md#032---2026-12-21) lists every item.
+The [changelog](CHANGELOG.md#033---2026-12-26) lists every item.
 
-| Area | <!-- facts:history-start -->Weavon v0.2.0<!-- facts:history-end --> | <!-- fact:weavon_release_v -->Weavon v0.3.2<!-- /fact --> |
+| Area | <!-- facts:history-start -->Weavon v0.2.0<!-- facts:history-end --> | <!-- fact:weavon_release_v -->Weavon v0.3.3<!-- /fact --> |
 | --- | --- | --- |
 | Pandoc target | <!-- facts:history-start -->Pandoc 3.13 (65,891 of 65,937 units, 99.93%)<!-- facts:history-end --> | <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> (<!-- fact:conformance_of -->67,395 of 67,395<!-- /fact --> units, <!-- fact:conformance_pct -->100.00%<!-- /fact -->, <!-- fact:conformance_regressions -->0<!-- /fact --> regressions) via `--compat=pandoc` and the `pandoc` link of `weavon setup pandoc` |
 | Embedded PDF engine | Croscore fonts, presets, SVG vectors, basic layout | Word to PDF with open substitutes for the Office fonts (`weavon setup --fonts office`), CSS Paged Media, Knuth-Plass line breaking, hyphenation, microtypography, `.ttc` font collections, CID CFF CJK fonts, RTL fixes, PDF merge (`--pdf-prepend`, `--pdf-append`), watermarks, Bates numbers, and built-in PDF/A-2u and PDF/UA-1 checks |
 | PDF reader and redaction | Tagged PDF and basic tables | Layout-aware academic multi-column PDF reader, encrypted PDF input, and `weavon redact --verify`. A redacted DOCX file keeps only the document body, and the report counts the headers, footers, comments, tracked changes, and custom XML parts that it omits |
-| Publishing and workflows | Batch build, watch, diff, chunk, MCP, LSP, HTML books | Persistent `.weavon-cache`, `weavon merge` mail merge, live Word citation fields (`--docx-live-fields`), CriticMarkup round-trips, Notion (`-f notion`), Confluence (`-f confluence`), and Google Docs HTML import, `x_charts`, expanded Mermaid diagrams, `weavon audit` loss reports with one `W_PDF_MATH_FALLBACK` event for each formula that the PDF engine cannot typeset, bidirectional preview scroll sync, and terminal progress for long conversions, `weavon build`, and `weavon watch` |
-| Office and PDF editing | Lossless DOCX and PPTX round-trip | `weavon edit` replaces text, fills templates, and adds comments, tracked changes, rows, slides, and charts in DOCX, XLSX, and PPTX files. `weavon pdf` rotates, crops, merges, repairs, fills forms, stamps, optimizes, and redacts PDF files |
-| Checks and search | `weavon lint`, `weavon diff`, and `weavon extract` | `weavon check --checks injection` finds hidden instructions to AI models in documents, PDF files, and mail. `weavon check --evidence` saves the input and findings in a signed ZIP file. `weavon preflight` finds page layout problems. `weavon index`, `weavon grep`, and `weavon read` search a folder of documents and read one part in a token limit |
+| Publishing and workflows | Batch build, watch, diff, chunk, MCP, LSP, HTML books | Persistent `.weavon-cache`, `weavon merge` mail merge, live Word citation fields (`--docx-live-fields`), CriticMarkup round-trips, Notion (`-f notion`), Confluence (`-f confluence`), and Google Docs HTML import, `x_charts`, expanded Mermaid diagrams, Pikchr diagrams, calendar, contact, subtitle, and OpenDocument spreadsheet and presentation input, `weavon audit` loss reports with one `W_PDF_MATH_FALLBACK` event for each formula that the PDF engine cannot typeset, bidirectional preview scroll sync, and terminal progress for long conversions, `weavon build`, and `weavon watch` |
+| Office and PDF editing | Lossless DOCX and PPTX round-trip | `weavon edit` replaces text, fills templates, and adds comments, tracked changes, rows, slides, and charts in DOCX, XLSX, and PPTX files. `weavon pdf` rotates, crops, merges, repairs, fills forms, stamps, signs, optimizes, and redacts PDF files. After `weavon setup git`, `git merge` merges Word files |
+| Checks and search | `weavon lint`, `weavon diff`, and `weavon extract` | `weavon check --checks injection` finds hidden instructions to AI models in documents, PDF files, and mail. `weavon check --evidence` saves the input and findings in a signed ZIP file. `weavon check` also checks citations, PDF signatures, PDF/X profiles, and Factur-X invoices. `weavon diff --matrix` puts the clauses of many documents side by side. `weavon preflight` finds page layout problems. `weavon index`, `weavon grep`, and `weavon read` search a folder of documents and read one part in a token limit |
 | Filters and source spans | Lua 5.4, JSON 1.23, WebAssembly filters | Bidirectional `1.22` JSON filter support (`--filter-api=1.22`) and exact source spans in `weavon lint` and `weavon lsp` |
 | Command line, multilingual, and fixes | Single flat help list, basic script coverage | `--max-memory` for one native conversion, a memory limit for each `weavon server` conversion and `weavon mcp` tool call, `weavon mcp --max-input`, grouped `weavon --help` with typo suggestions, `weavon build` `dist/` defaults, proxy and `--from DIR` font setup, CJK, RTL, Thai, Devanagari, and emoji ZWJ fixes, stricter `--sandbox` for Typst and Org includes, LSP, MCP, and RST crash fixes, and a fix for macOS APFS `ENOATTR` errors |
 | Bindings, packages, and Rust version | <!-- facts:history-start -->5 release targets, Rust 1.99<!-- facts:history-end -->, Python ctypes, Node.js WASM | <!-- fact:release_targets -->7<!-- /fact --> release targets with static Linux musl, Rust <!-- fact:msrv -->1.88<!-- /fact --> MSRV, `cargo install weavon-cli` on crates.io, prebuilt C ABI archives with cancel and timeout (`weavon_convert_ex`), Python and Node.js timeouts, and `weavon/ast` |
@@ -186,7 +186,7 @@ runners. With `as-pandoc: true`, your existing Pandoc, Quarto and Make steps
 use Weavon with no other change.
 
 ```yaml
-- uses: weavon/weavon@v0.3.2
+- uses: weavon/weavon@v0.3.3
   with:
     as-pandoc: true
 ```
@@ -306,7 +306,7 @@ Compatibility mode makes no network request that Pandoc does not make.
 If you compare output with Pandoc 3.10 or older, add
 `--math-method=plain` for the older `<span>` math.
 
-We compare Weavon with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. The table gives the <!-- fact:weavon_version_v -->v0.3.2<!-- /fact --> results.
+We compare Weavon with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. The table gives the <!-- fact:weavon_version_v -->v0.3.3<!-- /fact --> results.
 
 | Test | Result | Evidence |
 | --- | --- | --- |
@@ -317,7 +317,7 @@ We compare Weavon with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. Th
 | Options | <!-- fact:options_of -->108 of 109<!-- /fact --> pass, <!-- fact:options_partial -->0<!-- /fact --> partial, 0 fail | [`spec/capabilities.json`](spec/capabilities.json) |
 | Real documents (<!-- fact:corpus_docs -->230<!-- /fact --> open-license documents, <!-- fact:corpus_formats -->3<!-- /fact --> output formats) | <!-- fact:corpus_of -->678 of 690<!-- /fact --> equal | [`spec/corpus.json`](spec/corpus.json) |
 | <!-- fact:pandoc_testsuite_oracle -->Pandoc 3.15<!-- /fact --> test suite (run outside this repository) | <!-- fact:pandoc_testsuite_of -->2,387 of 2,419<!-- /fact --> pass. [`docs/PANDOC_TESTSUITE.md`](docs/PANDOC_TESTSUITE.md#results) gives the cause of each of the <!-- fact:pandoc_testsuite_failing -->32<!-- /fact --> failures. | [`spec/pandoc-testsuite.json`](spec/pandoc-testsuite.json) |
-| Server mode over HTTP and CGI (recorded for <!-- fact:weavon_version_v -->v0.3.2<!-- /fact -->) | <!-- fact:server_matrix_of -->68,137 of 68,150<!-- /fact --> units equal (<!-- fact:server_matrix_pct -->99.98%<!-- /fact -->). <!-- fact:server_deliberate -->13<!-- /fact --> units differ on purpose. <!-- fact:server_groups_of -->94 of 98<!-- /fact --> parity groups pass over both transports, and the other groups differ only by these units. | [`tools/server/`](tools/server/) |
+| Server mode over HTTP and CGI (recorded for <!-- fact:weavon_version_v -->v0.3.3<!-- /fact -->) | <!-- fact:server_matrix_of -->68,137 of 68,150<!-- /fact --> units equal (<!-- fact:server_matrix_pct -->99.98%<!-- /fact -->). <!-- fact:server_deliberate -->13<!-- /fact --> units differ on purpose. <!-- fact:server_groups_of -->94 of 98<!-- /fact --> parity groups pass over both transports, and the other groups differ only by these units. | [`tools/server/`](tools/server/) |
 | Lua 5.4 API names | <!-- fact:lua_of -->468 of 468<!-- /fact --> equal (<!-- fact:lua_pct -->100%<!-- /fact -->) | [`crates/weavon-lua/MODULES.md`](crates/weavon-lua/MODULES.md) |
 
 A unit is equal when its output, its warnings and its exit code are equal to
@@ -614,9 +614,10 @@ gives the design.
   layout, also for academic papers with columns. The reader has no OCR
   (optical character recognition) model. A page with images and no text goes
   to a `PdfPageFallback` hook, or gives the warning
-  `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `weavon extract` reads such pages with the
-  signed offline OCR pack that `weavon setup ocr` installs, or with
-  `--ocr CMD`.
+  `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `weavon extract` reads such pages with
+  your own OCR program through `--ocr CMD`, or with a signed OCR pack. This
+  build has no official root key for packs, so `weavon setup ocr` needs
+  `--from DIR` and `--root-key FILE` from a source that you trust.
 
 These commands show the native workflows.
 
@@ -689,7 +690,7 @@ The table below lists every user-visible difference from Pandoc, and
 | Limits | Weavon stops with an error at limits for nesting depth, input size, table size, and archive size. Pandoc can use all memory or run without end on such input. | None for normal documents. |
 | Error messages | Compat mode prints the Haskell call stack lines of Pandoc only for a program that a Lua filter cannot start and for the JSON integer stop. Some JSON and YAML error texts differ. | None. |
 | Native Office round trips | Same-format conversion can preserve unchanged package parts. Edited content can require regeneration. Cross-format conversion can lose Office-specific features. | Check the output after a conversion that changes the document. |
-| Embedded PDF and PDF input | The embedded engine supports a subset of LaTeX. The PDF reader has no optical character recognition (OCR) model for scanned pages. | Use `lualatex` for unsupported LaTeX. For scans, install the offline OCR pack once with `weavon setup ocr`, and `weavon extract` uses it. You can also pass `--ocr CMD`. |
+| Embedded PDF and PDF input | The embedded engine supports a subset of LaTeX. The PDF reader has no optical character recognition (OCR) model for scanned pages. | Use `lualatex` for unsupported LaTeX. For scans, pass your own OCR program to `weavon extract` with `--ocr CMD`. |
 
 ## Safety
 
@@ -711,7 +712,7 @@ boundary.
   `crates/weavon-alloc/src/macos_acl.rs` calls the two macOS functions that
   read an access control list through an open folder.
 
-`--sandbox` restricts file and network access, as in Pandoc. In <!-- fact:weavon_version_v -->v0.3.2<!-- /fact -->, the
+`--sandbox` restricts file and network access, as in Pandoc. In <!-- fact:weavon_version_v -->v0.3.3<!-- /fact -->, the
 sandbox also applies to Typst and Org include directives. The HTML writer is
 not a sanitizer, so raw HTML in the input goes to the output, as in Pandoc.
 [`SECURITY.md`](SECURITY.md) tells you how to report a vulnerability.

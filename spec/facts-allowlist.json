@@ -6445,36 +6445,6 @@
       "reason": "test of the alias pandoc-3.14 of the compat option"
     },
     {
-      "path": "CHANGELOG.md",
-      "text": "- `--compat=pandoc-3.15` selects compat mode. `pandoc-3.14` and `pandoc-3.13` stay as aliases. The Rust library has `CompatMode::Pandoc` and `CompatMode::Pandoc3_15`, the C library has `WEAVON_MODE_COMPAT_PANDOC`, and the Python package has `CompatMode.PANDOC` and `CompatMode.PANDOC_3_15`.",
-      "class": "history",
-      "reason": "the --compat names that the 0.3.3 release adds; the statement stays true after later releases"
-    },
-    {
-      "path": "CHANGELOG.md",
-      "text": "- JSON output, JSON filters and Lua filters now give API version 1.24, as Pandoc 3.15 does. The JSON reader accepts versions 1.23 and 1.24. `--filter-api=1.24` names the default version of JSON filters, and `1.23` stays as an alias.",
-      "class": "history",
-      "reason": "the API version that JSON output has from the 0.3.3 release; the entry is history after later releases"
-    },
-    {
-      "path": "CHANGELOG.md",
-      "text": "- Compat mode gives the output, the messages and the exit codes of Pandoc 3.15. It gave those of Pandoc 3.14 before.",
-      "class": "history",
-      "reason": "the Pandoc versions before and after the change of this release; the entry is history after later releases"
-    },
-    {
-      "path": "CHANGELOG.md",
-      "text": "- The default CSL style, the Spanish locale and the default templates have the changes of Pandoc 3.15.",
-      "class": "history",
-      "reason": "the Pandoc version of the data files that this release changes; the entry is history after later releases"
-    },
-    {
-      "path": "CHANGELOG.md",
-      "text": "- `weavon preview` stays available when many clients open a connection and do not send a complete request. It closes such a client after two seconds.",
-      "class": "not-a-fact",
-      "reason": "time limit of the preview server in a changelog fragment, not a measured figure"
-    },
-    {
       "path": "crates/weavon-cli/tests/pandoc_3_15_files.rs",
       "text": "/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps up to 8191 bytes in a buffer and does not report a",
       "class": "not-a-fact",

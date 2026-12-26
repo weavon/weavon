@@ -13,7 +13,7 @@ Install the `weavon` program first. The [integrations guide](https://github.com/
 ```sh
 cd plugins/vscode
 npx @vscode/vsce package
-code --install-extension weavon-0.3.2.vsix
+code --install-extension weavon-0.3.3.vsix
 ```
 
 ## Commands

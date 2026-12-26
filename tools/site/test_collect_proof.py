@@ -177,6 +177,16 @@ class CollectProofTest(unittest.TestCase):
         self.assertEqual(self.receipt("eval-pdf-edits")["commit"], COMMIT)
         self.assertEqual(self.receipt("eval-pdf-edits")["measured_utc"], "2026-12-17T10:00:00Z")
 
+    def test_eval_receipts_record_the_measured_version_without_overriding_compat(self):
+        version = "weavon (eval build)"
+        reports = [*self.all_reports(), "--weavon-version", version]
+        code, out = self.write(*reports)
+        self.assertEqual(code, 0, out)
+        for gate in WRITTEN:
+            self.assertIn(version if gate.startswith("eval-") else "weavon (test build)", self.receipt(gate)["tool"])
+        self.assertEqual(self.check(*reports)[0], 0)
+        self.assertEqual(self.check(*self.all_reports())[0], 1)
+
     def test_agent_tasks_over_the_call_limit_do_not_pass(self):
         code, out = self.write(self.report("agents-over.json"))
         self.assertEqual(code, 0, out)

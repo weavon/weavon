@@ -33,12 +33,13 @@ Each JSON file in this folder is the receipt of one check on weavon.org/proof. F
 
 	```sh
 	python3 -B tools/site/collect_proof.py --write selftest.json office.json pdf.json score.json shield.json \
-		--commit COMMIT --measured-utc 2026-12-17T10:00:00Z
+		--commit COMMIT --measured-utc 2026-12-17T10:00:00Z \
+		--weavon-version "$(weavon --version | head -n 1)"
 	```
 
 3. Run `python3 -B tools/site/build_site.py` so the proof page shows the new receipts.
 
-The compat report records the commit and the time of the run. The eval reports do not record them, so give them with `--commit` and `--measured-utc`.
+The compat report records the commit, time and Weavon version. For eval reports, give the commit and time with `--commit` and `--measured-utc`. Use `--weavon-version` to record the first line of `--version` from the program that ran the evals. Pass the same values when you check the receipts against the reports.
 
 The collector refuses a report that proves nothing about Weavon:
 

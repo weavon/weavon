@@ -94,7 +94,7 @@ weavon-align = { workspace = true }
 weavon-archive = { workspace = true }
 weavon-bibtex = { workspace = true }
 weavon-citeproc = { workspace = true }
-weavon-cos = { path = "../weavon-cos", version = "0.3.2", default-features = false }
+weavon-cos = { path = "../weavon-cos", version = "0.3.3", default-features = false }
 weavon-data = { workspace = true }
 weavon-docx = { workspace = true }
 weavon-font = { workspace = true }
