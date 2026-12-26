@@ -105,7 +105,7 @@ pub(crate) fn separator(first: &TextRun, second: &TextRun) -> Separator {
         {
             return Separator::Dehyphen;
         }
-        Some('-')
+        Some('-' | '\u{2010}')
             if tail.next().is_some_and(char::is_alphabetic)
                 && second.text.chars().next().is_some_and(char::is_lowercase) =>
         {
@@ -121,7 +121,7 @@ pub(crate) fn separator(first: &TextRun, second: &TextRun) -> Separator {
 
 fn should_preserve_compound_hyphen(first: &str, second: &str) -> bool {
     let prefix_token = first.split_whitespace().last().unwrap_or("");
-    let stem = prefix_token.strip_suffix('-').unwrap_or("");
+    let stem = prefix_token.strip_suffix(['-', '\u{2010}']).unwrap_or("");
     if stem.is_empty() {
         return false;
     }

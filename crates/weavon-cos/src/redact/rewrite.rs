@@ -14,7 +14,7 @@ use crate::overlay::{Node, Overlay, Stream};
 use crate::redact::names::Names;
 use crate::redact::pattern::{self, Pattern};
 use crate::redact::structure::{Span, TEXT_KEYS};
-use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
+use crate::redact::walk::{Fonts, Glyph, Mark, line_end_hyphens, reading_order, walk};
 use crate::redact::{RedactStats, image, inline_image};
 use crate::serialize::{write_dict, write_object};
 use crate::syntax::is_one_of;
@@ -242,6 +242,7 @@ impl<'p> Redactor<'p> {
             let Mark::Marked {
                 glyphs,
                 items: held,
+                ..
             } = mark
             else {
                 continue;
@@ -391,15 +392,30 @@ impl<'p> Redactor<'p> {
         if self.patterns.is_empty() {
             return removed;
         }
+        let stream_order: Vec<usize> = (0..glyphs.len()).collect();
         let glyph_texts: Vec<&str> = glyphs.iter().map(|glyph| glyph.text.as_str()).collect();
         for range in pattern::find(self.patterns, &glyph_texts) {
             removed[range].fill(true);
+        }
+        let stream_skip = line_end_hyphens(glyphs, &stream_order);
+        if stream_skip.iter().any(|&skip| skip) {
+            for range in pattern::find_skipping(self.patterns, &glyph_texts, &stream_skip) {
+                removed[range].fill(true);
+            }
         }
         let order = reading_order(glyphs);
         let texts: Vec<&str> = order.iter().map(|&at| glyphs[at].text.as_str()).collect();
         for range in pattern::find(self.patterns, &texts) {
             for &at in &order[range] {
                 removed[at] = true;
+            }
+        }
+        let read_skip = line_end_hyphens(glyphs, &order);
+        if read_skip.iter().any(|&skip| skip) {
+            for range in pattern::find_skipping(self.patterns, &texts, &read_skip) {
+                for &at in &order[range] {
+                    removed[at] = true;
+                }
             }
         }
         removed

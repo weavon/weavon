@@ -13,6 +13,7 @@ use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::Overlay;
 use crate::sort::sorted_by;
 use crate::syntax::is_one_of;
+use crate::text;
 
 pub(crate) struct Glyph {
     pub(crate) item: usize,
@@ -23,6 +24,7 @@ pub(crate) struct Glyph {
     pub(crate) origin: (f64, f64),
     pub(crate) height: f64,
     pub(crate) tj_advance: f64,
+    pub(crate) is_soft_hyphen: bool,
 }
 
 pub(crate) enum Mark {
@@ -48,6 +50,7 @@ pub(crate) enum Mark {
     Marked {
         glyphs: Range<usize>,
         items: Range<usize>,
+        actual_text: Option<String>,
     },
 }
 
@@ -195,6 +198,7 @@ struct OpenPath {
 struct OpenMarked {
     item: usize,
     first_glyph: usize,
+    actual_text: Option<String>,
 }
 
 fn numbers<const N: usize>(operands: &[Object]) -> Option<[f64; N]> {
@@ -382,10 +386,14 @@ impl Walker<'_, '_, '_, '_> {
                 }
             }
             b"BMC" => self.marked.push(None),
-            b"BDC" => self.marked.push(Some(OpenMarked {
-                item: index,
-                first_glyph: self.out.glyphs.len(),
-            })),
+            b"BDC" => {
+                let actual_text = self.actual_text_operand(operands)?;
+                self.marked.push(Some(OpenMarked {
+                    item: index,
+                    first_glyph: self.out.glyphs.len(),
+                    actual_text,
+                }));
+            }
             b"EMC" => {
                 if let Some(Some(open)) = self.marked.pop() {
                     self.close_marked(&open, index);
@@ -400,8 +408,30 @@ impl Walker<'_, '_, '_, '_> {
         let mark = Mark::Marked {
             glyphs: open.first_glyph..self.out.glyphs.len(),
             items: open.item + 1..end,
+            actual_text: open.actual_text.clone(),
         };
         self.out.marks.push((open.item, mark));
+    }
+
+    fn actual_text_operand(&self, operands: &[Object]) -> Result<Option<String>> {
+        let properties = match operands.get(1) {
+            Some(Object::Dict(dict)) => Some(dict.clone()),
+            Some(Object::Name(name)) => {
+                let named = self
+                    .overlay
+                    .dict(self.resources.get(b"Properties"))?
+                    .unwrap_or_default();
+                self.overlay.dict(named.get(name.as_bytes()))?
+            }
+            _ => None,
+        };
+        let Some(dict) = properties else {
+            return Ok(None);
+        };
+        let Some(Object::String(value)) = self.overlay.object(dict.get(b"ActualText"))? else {
+            return Ok(None);
+        };
+        Ok(Some(text::decode(&value.bytes)))
     }
 
     fn next_line(&mut self, x: f64, y: f64) {
@@ -500,6 +530,11 @@ impl Walker<'_, '_, '_, '_> {
             };
             let (x, y) = render.apply(0.0, 0.0);
             let (top_x, top_y) = render.apply(0.0, 1.0);
+            let is_soft_hyphen = self
+                .marked
+                .iter()
+                .flatten()
+                .any(|open| open.actual_text.as_deref() == Some("\u{00AD}"));
             self.out.glyphs.push(Glyph {
                 item: index,
                 part,
@@ -509,6 +544,7 @@ impl Walker<'_, '_, '_, '_> {
                 origin: (x, y),
                 height: (top_x - x).hypot(top_y - y),
                 tj_advance,
+                is_soft_hyphen,
             });
             let advance = (width * size + spacing) * state.scale;
             self.text.matrix = Matrix::translate(advance, 0.0).then(self.text.matrix);
@@ -594,4 +630,97 @@ pub(crate) fn reading_order(glyphs: &[Glyph]) -> Vec<usize> {
             .total_cmp(&line(b))
             .then(a.origin.0.total_cmp(&b.origin.0))
     })
+}
+
+fn is_hyphen_glyph(text: &str) -> bool {
+    matches!(text, "-" | "\u{2010}" | "\u{00AD}")
+}
+
+/// Marks each position in `order` whose glyph is a soft hyphen or a hyphen at
+/// the end of a wrapped line.
+pub(crate) fn line_end_hyphens(glyphs: &[Glyph], order: &[usize]) -> Vec<bool> {
+    let mut skip = vec![false; order.len()];
+    for (pos, &at) in order.iter().enumerate() {
+        let glyph = &glyphs[at];
+        if glyph.is_soft_hyphen {
+            skip[pos] = true;
+            continue;
+        }
+        if !is_hyphen_glyph(&glyph.text) {
+            continue;
+        }
+        let prev = order[..pos]
+            .iter()
+            .rev()
+            .map(|&i| &glyphs[i])
+            .find(|g| !g.text.trim().is_empty());
+        let Some(prev) = prev else {
+            continue;
+        };
+        let prev_height = prev.height.max(glyph.height).max(1.0);
+        if (glyph.origin.1 - prev.origin.1).abs() > 0.35 * prev_height {
+            continue;
+        }
+        let next = order[pos + 1..]
+            .iter()
+            .map(|&i| &glyphs[i])
+            .find(|g| !g.text.trim().is_empty());
+        if let Some(next) = next {
+            let next_height = glyph.height.max(next.height).max(1.0);
+            if (next.origin.1 - glyph.origin.1).abs() > 0.35 * next_height {
+                skip[pos] = true;
+            }
+        }
+    }
+    skip
+}
+
+/// Extracts decoded page text in `order` while applying `/ActualText` span
+/// replacements, independent of the token-span matcher.
+pub(crate) fn extracted_text(
+    glyphs: &[Glyph],
+    actual_spans: &[(Range<usize>, String)],
+    order: &[usize],
+) -> String {
+    let mut span_for: Vec<Option<usize>> = vec![None; glyphs.len()];
+    for (span_idx, (range, _)) in actual_spans.iter().enumerate() {
+        if range.is_empty() {
+            continue;
+        }
+        let end = range.end.min(glyphs.len());
+        for slot in &mut span_for[range.start.min(end)..end] {
+            if slot.is_none() {
+                *slot = Some(span_idx);
+            }
+        }
+    }
+    let mut emitted_span = vec![false; actual_spans.len()];
+    let mut out = String::new();
+    let mut before: Option<&Glyph> = None;
+    for &at in order {
+        let glyph = &glyphs[at];
+        let text = match span_for[at] {
+            Some(span_idx) => {
+                if emitted_span[span_idx] {
+                    continue;
+                }
+                emitted_span[span_idx] = true;
+                actual_spans[span_idx].1.as_str()
+            }
+            None => glyph.text.as_str(),
+        };
+        if let Some(prev) = before {
+            let height = prev.height.max(glyph.height).max(1.0);
+            let gap = glyph.origin.0 - prev.bounds.x1;
+            let is_new_line = (glyph.origin.1 - prev.origin.1).abs() > 0.35 * height;
+            if is_new_line || gap.abs() > height {
+                out.push('\n');
+            } else if gap > 0.18 * height {
+                out.push(' ');
+            }
+        }
+        out.push_str(text);
+        before = Some(glyph);
+    }
+    out
 }
