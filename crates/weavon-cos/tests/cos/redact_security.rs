@@ -89,7 +89,12 @@ fn annot_utf16_page(body: &str) -> Vec<u8> {
 
 #[test]
 fn line_end_hyphenated_names_are_detected_and_redacted() {
-    let cases: [(&str, Vec<u8>, &str); 4] = [
+    let cases: [(&str, Vec<u8>, &str); 5] = [
+        (
+            "capitals across T*",
+            one_page(b"BT /F1 12 Tf 14 TL 500 700 Td (the SECRET-) Tj T* (CODE end) Tj ET"),
+            "SECRETCODE",
+        ),
         (
             "ascii hyphen across T*",
             one_page(b"BT /F1 12 Tf 14 TL 500 700 Td (the Zanzi-) Tj T* (bar deal) Tj ET"),
@@ -1024,6 +1029,7 @@ fn compound_hyphens_and_numeric_ranges_are_not_stripped_at_line_breaks() {
     let compound_break = one_page(b"BT /F1 12 Tf 14 TL 20 160 Td (well-) Tj T* (known) Tj ET");
     let compound_inline = one_page(b"BT /F1 12 Tf 20 160 Td (well-known) Tj ET");
     let numeric_range = one_page(b"BT /F1 12 Tf 14 TL 20 160 Td (2024-) Tj T* (2025) Tj ET");
+    let two_names = one_page(b"BT /F1 12 Tf 14 TL 20 160 Td (Smith-) Tj T* (Jones) Tj ET");
     let ten_year_old = one_page(b"BT /F1 12 Tf 14 TL 20 160 Td (10-year-) Tj T* (old) Tj ET");
     let five_a_side = one_page(b"BT /F1 12 Tf 14 TL 20 160 Td (5-a-) Tj T* (side) Tj ET");
     let multi_ascii = one_page(b"BT /F1 12 Tf 14 TL 20 160 Td (state-of-) Tj T* (the-art) Tj ET");
@@ -1061,6 +1067,7 @@ fn compound_hyphens_and_numeric_ranges_are_not_stripped_at_line_breaks() {
         ),
         ("compound mid-line", compound_inline.as_slice(), "wellknown"),
         ("numeric range", numeric_range.as_slice(), "20242025"),
+        ("two names", two_names.as_slice(), "SmithJones"),
         ("10-year-old", ten_year_old.as_slice(), "10-yearold"),
         ("5-a-side", five_a_side.as_slice(), "5-aside"),
         (

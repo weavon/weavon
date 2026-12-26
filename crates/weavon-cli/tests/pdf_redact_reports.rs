@@ -10,6 +10,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
+use weavon::redact::{RedactOptions, RedactProfile};
+use weavon_cli::subcommands::redact::verify_redacted_output;
+
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
 struct Work(PathBuf);
@@ -404,4 +407,130 @@ fn pdf_redact_reports_overlapping_hyphen_terms_and_xmp_combined() {
         serde_json::json!({"term": 5}),
         "xmp-fold-combined",
     );
+}
+
+/// The lines divide a phone number, a card, an SSN and a key at a hyphen of
+/// the value.
+const DIVIDED_VALUES: [&[u8]; 5] = [
+    b"Call 555-",
+    b"867-5309 or 4111-1111-",
+    b"1111-1111 for 123-45-",
+    b"6789 with sk-live-",
+    b"4eC39HqLyjWZjp3T2XyabcdEFGH1234 end.",
+];
+
+const DIVIDED_CATEGORIES: [&str; 4] = ["CARD", "PHONE", "SECRET", "SSN"];
+
+/// Checks `pdf` as an output of `weavon redact`.
+fn leak_categories(pdf: &[u8], options: &RedactOptions) -> Vec<String> {
+    let report = verify_redacted_output(pdf, "pdf", options, &[], &[]).unwrap();
+    let mut found: Vec<String> = report.leaks.into_iter().map(|leak| leak.category).collect();
+    found.sort();
+    found.dedup();
+    assert_eq!(report.passed, found.is_empty());
+    found
+}
+
+#[test]
+fn a_value_that_a_line_end_divides_at_its_hyphen_is_redacted() {
+    let work = Work::new("divided-values");
+    let input = lines_pdf(&DIVIDED_VALUES, None);
+    work.write("in.pdf", &input);
+    let detectors = RedactOptions::default();
+    assert_eq!(leak_categories(&input, &detectors), DIVIDED_CATEGORIES);
+
+    assert_report_counts(
+        &work,
+        "in.pdf",
+        &["--profile", "all"],
+        serde_json::json!({"card": 1, "phone": 1, "secret": 1, "ssn": 1}),
+        "divided-values",
+    );
+    for output in ["out.pdf", "out.md", "out.html", "out.docx"] {
+        let (code, _, stderr) = work.run(&["redact", "in.pdf", "--verify", "-o", output]);
+        assert_eq!(code, 0, "{output}: {stderr}");
+        let (_, text, _) = work.run(&[output, "-t", "plain", "--wrap=none"]);
+        assert!(text.contains("Call") && text.contains("end."), "{text}");
+        for part in [
+            "555", "5309", "4111", "1111", "123", "6789", "live", "4eC39",
+        ] {
+            assert!(!text.contains(part), "{output} holds {part}: {text}");
+        }
+    }
+    let out = fs::read(work.0.join("out.pdf")).unwrap();
+    assert!(leak_categories(&out, &detectors).is_empty());
+    let terms = [
+        "--term=555-867-5309",
+        "--term=4111-1111-1111-1111",
+        "--term=123-45-6789",
+        "--term=sk-live-4eC39HqLyjWZjp3T2XyabcdEFGH1234",
+    ];
+    for (file, want) in [("in.pdf", 4), ("out.pdf", 0)] {
+        let (code, stdout, _) =
+            work.run(&[&["pdf", "verify-redaction", file], &terms[..]].concat());
+        assert_eq!(code, want, "{file}: {stdout}");
+    }
+}
+
+#[test]
+fn a_word_in_capitals_that_a_line_end_divides_is_redacted() {
+    let work = Work::new("divided-capitals");
+    let input = lines_pdf(&[b"Upper: SECRET-", b"CODE end."], None);
+    work.write("up.pdf", &input);
+    for term in ["SECRETCODE", "SECRET-CODE"] {
+        let options = RedactOptions {
+            profile: RedactProfile::Metadata,
+            terms: vec![term.into()],
+            ..RedactOptions::default()
+        };
+        assert_eq!(leak_categories(&input, &options), ["TERM"], "{term}");
+        assert_report_counts(
+            &work,
+            "up.pdf",
+            &["--term", term],
+            serde_json::json!({"term": 1}),
+            term,
+        );
+        for (edit, output) in [
+            (&["pdf", "redact", "up.pdf", "--term", term][..], "edit.pdf"),
+            (&["redact", "up.pdf", "--verify", "--term", term], "all.pdf"),
+        ] {
+            let _ = fs::remove_file(work.0.join(output));
+            let (code, _, stderr) = work.run(&[edit, &["-o", output]].concat());
+            assert_eq!(code, 0, "{term} {output}: {stderr}");
+            let (_, text, _) = work.run(&[output, "-t", "plain"]);
+            assert!(
+                text.contains("Upper:") && text.contains("end.") && !text.contains("CODE"),
+                "{term} {output}: {text}"
+            );
+            for (file, want) in [("up.pdf", 4), (output, 0)] {
+                let (code, stdout, _) =
+                    work.run(&["pdf", "verify-redaction", file, "--term", term]);
+                assert_eq!(code, want, "{term} {file}: {stdout}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_line_end_hyphen_that_belongs_to_the_text_does_not_join_two_words() {
+    let work = Work::new("kept-hyphens");
+    for (name, first, second, term) in [
+        ("digits", &b"Pages 123-"[..], &b"45 end."[..], "12345"),
+        ("names", b"The Smith-", b"Jones file.", "SmithJones"),
+        ("mixed", b"The USA-", b"Based team.", "USABased"),
+        ("space", b"The SECRET -", b"CODE file.", "SECRETCODE"),
+    ] {
+        let file = format!("{name}.pdf");
+        let input = lines_pdf(&[first, second], None);
+        work.write(&file, &input);
+        assert_report_counts(&work, &file, &["--term", term], serde_json::json!({}), name);
+        let options = RedactOptions {
+            terms: vec![term.into()],
+            ..RedactOptions::default()
+        };
+        assert!(leak_categories(&input, &options).is_empty(), "{name}");
+        let (code, stdout, _) = work.run(&["pdf", "verify-redaction", &file, "--term", term]);
+        assert_eq!(code, 0, "{name}: {stdout}");
+    }
 }

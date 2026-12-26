@@ -57,6 +57,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_line_end_hyphen_divides_a_word_in_capitals() {
+        for (stem, after, divides) in [
+            ("SECRET", "CODE", true),
+            ("(\u{c9}CO", "NOMIE,", true),
+            ("SECRET", "Code", false),
+            ("Secret", "Code", false),
+            ("Secret", "CODE", false),
+            ("SELF", "MADE", false),
+            ("STATE-OF", "THE", false),
+            ("COVID19", "TEST", false),
+            ("ROOM", "12", false),
+            ("123", "45", false),
+        ] {
+            assert_eq!(
+                should_dehyphenate_line_break(stem, after),
+                divides,
+                "stem={stem:?} after={after:?}"
+            );
+        }
+    }
+
+    #[test]
     fn numeric_prefix_compounds_preserve_line_end_hyphens() {
         for (stem, after, preserve) in [
             ("10-year", "old", true),
