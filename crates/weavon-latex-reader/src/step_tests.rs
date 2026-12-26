@@ -231,14 +231,16 @@ fn nested_boxes_take_linear_steps() {
     std::thread::Builder::new()
         .stack_size(512 * 1024 * 1024)
         .spawn(|| {
-            for (open, content) in [
-                (r"\scalebox{2}{", "x"),
-                (r"\scalebox{2}{\textbf{x} ", "x"),
-                (r"\resizebox{1}{1}{", "a\n\nb"),
-                (r"\scalebox{2}{", r"\begin{tabular}{l}x\end{tabular}"),
-                (r"\scalebox{2}{\x ", "x"),
-                ("\\scalebox{2}{a\n\nb ", "x"),
-                (r"\scalebox{2}{\begin{tabular}{l}x\end{tabular}", "x"),
+            for (open, content, close) in [
+                (r"\scalebox{2}{", "x", "}"),
+                (r"\scalebox{2}{\textbf{x} ", "x", "}"),
+                (r"\resizebox{1}{1}{", "a\n\nb", "}"),
+                (r"\scalebox{2}{", r"\begin{tabular}{l}x\end{tabular}", "}"),
+                (r"\scalebox{2}{\x ", "x", "}"),
+                ("\\scalebox{2}{a\n\nb ", "x", "}"),
+                (r"\scalebox{2}{\begin{tabular}{l}x\end{tabular}", "x", "}"),
+                (r"\scalebox{2}{", "x", r"\begin{tabular}{l}x\end{tabular}}"),
+                ("\\scalebox{2}{a\n\nb ", "x", "\\par }"),
             ] {
                 let steps = |n: usize| {
                     let mut context = Context::pure();
@@ -246,18 +248,18 @@ fn nested_boxes_take_linear_steps() {
                     let input = format!(
                         "\\newcommand{{\\x}}{{y}}{}{content}{}",
                         open.repeat(n),
-                        "}".repeat(n)
+                        close.repeat(n)
                     );
                     let mut parser = new_parser(&input, options("latex").extensions, &mut context)
                         .expect("parser");
                     let blocks = Cold(&mut parser).document();
-                    assert!(blocks.is_ok(), "{open}{content}: {blocks:?}");
+                    assert!(blocks.is_ok(), "{open}{content}{close}: {blocks:?}");
                     Cold(&mut parser).steps()
                 };
                 let (small, large) = (steps(500).max(1), steps(2_000));
                 assert!(
                     large <= small * 5,
-                    "{open}{content}: {small} steps, then {large}"
+                    "{open}{content}{close}: {small} steps, then {large}"
                 );
             }
         })

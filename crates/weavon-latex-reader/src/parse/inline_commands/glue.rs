@@ -194,10 +194,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.skip_overlay(true);
         let options = self.box_options(name);
         self.skip_blank();
-        let has_group = self
-            .peek_raw()
-            .is_some_and(|tok| tok.tag() == KindTag::Open);
-        if options.is_err() || !has_group || !self.as_ref().box_may_hold_block() {
+        if options.is_err() || !self.as_ref().box_content().may_hold_block {
             self.restore(start);
             return Ok(false);
         }
@@ -245,29 +242,71 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// `None` when the content holds a block.
     fn box_inlines(&mut self) -> R<Option<Vec<Inline>>> {
         self.skip_blank();
-        let has_group = self
-            .peek_raw()
-            .is_some_and(|tok| tok.tag() == KindTag::Open);
-        if !has_group || !self.as_ref().box_may_hold_block() {
+        let position = self.source_position();
+        if position.is_some_and(|at| self.div_rule.failed.get(at).is_some()) {
+            self.skip_box_group()?;
+            return Ok(None);
+        }
+        let content = self.as_ref().box_content();
+        if !content.may_hold_block && !content.has_blank_line {
             return self.argument_inlines_untrimmed().map(Some);
         }
-        let space = self.synthetic(Kind::Space, " ")?;
-        let mut tokens = vec![self.synthetic(Kind::Open, "{")?];
-        tokens.extend(self.closed_argument()?.into_iter().map(|tok| {
-            if tok.tag() == KindTag::Par {
-                space
-            } else {
-                tok
-            }
-        }));
-        tokens.push(self.synthetic(Kind::Close, "}")?);
-        match self.scope(|parser| {
-            parser.with_tokens(tokens, |parser| parser.argument_inlines_untrimmed())
-        }) {
+        let start = if content.has_blank_line {
+            None
+        } else {
+            self.snapshot()
+        };
+        let inlines = if start.is_some() {
+            self.argument_inlines_untrimmed()
+        } else {
+            let tokens = self.box_tokens()?;
+            self.with_tokens(tokens, |parser| parser.argument_inlines_untrimmed())
+        };
+        match inlines {
             Ok(inlines) => Ok(Some(inlines)),
-            Err(Stop::Unexpected(_)) => Ok(None),
+            Err(Stop::Unexpected(_)) => {
+                if let Some(start) = start {
+                    self.restore(start);
+                    self.skip_box_group()?;
+                }
+                if let Some(position) = position {
+                    self.div_rule.failed.insert(position, ());
+                }
+                Ok(None)
+            }
             Err(other) => Err(other),
         }
+    }
+
+    /// Passes over the group of a box. It jumps to the end of the group, so
+    /// that boxes in boxes do not read the inner tokens once for each level.
+    fn skip_box_group(&mut self) -> R<()> {
+        if self.pending.is_empty()
+            && self.skips.is_empty()
+            && self.recorders.is_empty()
+            && let Some(end) = self.group_ends().of(self.position)
+            && let Some(&close) = self.tokens.get(end)
+        {
+            self.record_source_end(close);
+            self.position = end + 1;
+            self.bumps += 1;
+            self.expansion_call = None;
+            return Ok(());
+        }
+        self.closed_argument()?;
+        Ok(())
+    }
+
+    /// Takes the group of a box, with a space for each blank line.
+    fn box_tokens(&mut self) -> R<Vec<Tok>> {
+        let space = self.synthetic(Kind::Space, " ")?;
+        let mut tokens = vec![self.synthetic(Kind::Open, "{")?];
+        for tok in self.closed_argument()? {
+            let is_blank_line = self.as_ref().is_blank_line(&tok);
+            tokens.push(if is_blank_line { space } else { tok });
+        }
+        tokens.push(self.synthetic(Kind::Close, "}")?);
+        Ok(tokens)
     }
 }
 

@@ -8,6 +8,14 @@ pub(super) enum ArgBlockProbe {
     HasInclude,
 }
 
+/// What the group of a box such as `\scalebox` holds.
+#[derive(Clone, Copy, Default)]
+pub(super) struct BoxContent {
+    /// The group has a block, or a macro or a file that can hold one.
+    pub(super) may_hold_block: bool,
+    pub(super) has_blank_line: bool,
+}
+
 /// True for a length command that is the width of a line. Pandoc reads a
 /// `\rule` of such a width as a line between two blocks.
 fn is_line_width(name: &str) -> bool {
@@ -687,32 +695,50 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         }
     }
 
-    /// False when the group of a box surely holds no block. The group ends at
-    /// its `}`. A macro or a file in it can hold a block.
-    pub(super) fn box_may_hold_block(&self) -> bool {
+    /// True for a blank line, and false for a `\par`.
+    pub(super) fn is_blank_line(&self, tok: &Tok) -> bool {
+        tok.tag() == KindTag::Par && !self.tok_text(tok).starts_with('\\')
+    }
+
+    /// Looks at the group of the box at the cursor. It passes over the boxes
+    /// in the group, because each one keeps or drops its own content.
+    pub(super) fn box_content(&self) -> BoxContent {
+        let mut content = BoxContent::default();
         let mut tokens = self.ahead();
-        skip_option_gap(&mut tokens, usize::MAX);
+        if !tokens.peek().is_some_and(|tok| tok.tag() == KindTag::Open) {
+            return content;
+        }
         let mut nesting = 0usize;
-        while let Some(tok) = tokens.next() {
+        loop {
+            let index = self.tokens.len().checked_sub(tokens.place);
+            let Some(tok) = tokens.next() else {
+                return content;
+            };
             match tok.kind() {
                 Kind::Open => nesting += 1,
                 Kind::Close => nesting = nesting.saturating_sub(1),
-                Kind::Par => return true,
+                Kind::Par if self.is_blank_line(tok) => content.has_blank_line = true,
+                Kind::Par => content.may_hold_block = true,
                 Kind::Word
                     if self.tok_word(tok).is_some_and(|name| {
                         matches!(name, "input" | "expandableinput" | "csname")
                             || self.macros.contains_key(name)
                     }) || self.is_block_token(tok, tokens.clone()) =>
                 {
-                    return true;
+                    content.may_hold_block = true;
+                }
+                Kind::Word => {
+                    if let Some(end) = index.and_then(|index| self.box_end(index)) {
+                        tokens.place = self.tokens.len() - (end - 1);
+                        tokens.next();
+                    }
                 }
                 _ => {}
             }
             if nesting == 0 {
-                return false;
+                return content;
             }
         }
-        false
     }
 
     pub(super) fn color_holds_block(&self) -> bool {
