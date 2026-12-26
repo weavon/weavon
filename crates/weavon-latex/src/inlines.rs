@@ -236,6 +236,7 @@ impl LatexWriter<'_> {
             | Inline::SmallCaps(_)
             | Inline::Span(..)
             | Inline::Link(..)
+            | Inline::Image(..)
             | Inline::Quoted(..)
             | Inline::Cite(..) => true,
             Inline::RawInline(b) => {

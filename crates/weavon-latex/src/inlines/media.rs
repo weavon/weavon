@@ -31,6 +31,7 @@ impl LatexWriter<'_> {
         if url.starts_with("data:") {
             return;
         }
+        self.empty_line = false;
         let width = dimension(Direction::Width, attr);
         let height = dimension(Direction::Height, attr);
         let mut options: Vec<String> = Vec::new();
