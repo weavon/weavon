@@ -243,6 +243,27 @@ class PdfGateTest(unittest.TestCase):
         output = ps.Writer().write(document.objects, reference.roots(document))
         self.assertIn("MCID", " ".join(faults_of(PDF, case, output)))
 
+    def test_flatten_keeps_each_tagged_field_and_its_parent_tree_link(self) -> None:
+        case = first(PDF_CASES, "flatten", lambda c: (c.expect["struct_elements"] or 0) >= 2)
+        output = reference.flatten(case.inputs, case.params)
+        document = ps.parse_pdf(output)
+        forms = [obj for obj in document.objects.values() if isinstance(obj, dict) and obj.get("S") == "Form"]
+        self.assertEqual(len(forms), len(case.expect["pages"][0]["text"]))
+        self.assertEqual(faults_of(PDF, case, output), [])
+        form = forms[0]
+        for obj, key, bad, reason in (
+            (form, "S", ps.Name("P"), "Form"),
+            (form["A"], "Desc", b"unknown", "Form"),
+            (form["A"], "Role", ps.Name("cb"), "Form"),
+            (form["K"][0], "Pg", ps.page_refs(document)[1], "MCID"),
+            (form["K"][0], "MCID", 0, "MCID"),
+        ):
+            with self.subTest(key=key):
+                original, obj[key] = obj[key], bad
+                damaged = ps.Writer().write(document.objects, reference.roots(document))
+                self.assertIn(reason, " ".join(faults_of(PDF, case, damaged)))
+                obj[key] = original
+
     def test_a_missing_parent_tree_fails(self) -> None:
         case = first(PDF_CASES, "extract", lambda c: c.expect["struct_elements"] is not None)
         output = reference.extract(case.inputs, case.params)

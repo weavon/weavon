@@ -2,9 +2,9 @@
   "schema": 1,
   "gate": "eval-shield",
   "command": "python3 -B tools/evals/shield/runner.py --weavon WEAVON --fail-on error --json REPORT",
-  "commit": "181fb4932102a75dfa50436c3c7edc69951197cf",
-  "measured_utc": "2026-12-21T17:35:10Z",
-  "tool": "tools/evals/shield/runner.py",
+  "commit": "e2c7aff06241e789f0cde8ff636769b44eb862f1",
+  "measured_utc": "2026-12-26T23:28:21Z",
+  "tool": "tools/evals/shield/runner.py using weavon 0.3.3 (compatible with Pandoc 3.15)",
   "passed": 1800,
   "total": 1800
 }

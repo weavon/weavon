@@ -2,9 +2,9 @@
   "schema": 1,
   "gate": "compat-gotenberg",
   "command": "python3 -B tools/compat/server.py --selftest --weavon weavon --report selftest.json",
-  "commit": "181fb4932102a75dfa50436c3c7edc69951197cf",
-  "measured_utc": "2026-12-21T18:06:04Z",
-  "tool": "tools/compat contract suite with weavon 0.3.2 (compatible with Pandoc 3.14)",
+  "commit": "e2c7aff06241e789f0cde8ff636769b44eb862f1",
+  "measured_utc": "2026-12-26T23:28:21Z",
+  "tool": "tools/compat contract suite with weavon 0.3.3 (compatible with Pandoc 3.15)",
   "passed": 24,
   "total": 24
 }
