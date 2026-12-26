@@ -45,11 +45,21 @@ pub fn should_preserve_compound_hyphen(stem: &str, after: &str) -> bool {
         .any(|p| p == stem_lower.as_str())
 }
 
+/// Returns `true` if the hyphen at a line end only divides a word, as in
+/// `Zanzi-` and `bar`, or in `SECRET-` and `CODE`. The hyphen of two names, as
+/// in `Smith-` and `Jones`, belongs to the text.
 #[doc(hidden)]
 pub fn should_dehyphenate_line_break(stem: &str, after: &str) -> bool {
+    let divides_capitals =
+        starts_in_capitals(stem.chars().rev()) && starts_in_capitals(after.chars());
     stem.chars().next_back().is_some_and(char::is_alphabetic)
-        && after.chars().next().is_some_and(char::is_lowercase)
+        && (divides_capitals || after.chars().next().is_some_and(char::is_lowercase))
         && !should_preserve_compound_hyphen(stem, after)
+}
+
+fn starts_in_capitals(chars: impl Iterator<Item = char>) -> bool {
+    let mut word = chars.take_while(|c| c.is_alphabetic()).peekable();
+    word.peek().is_some() && word.all(char::is_uppercase)
 }
 
 #[cfg(test)]
