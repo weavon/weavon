@@ -280,14 +280,7 @@ impl<'s> State<'_, 's> {
                 continue;
             }
             if !block_start(first.text) && self.block_attrs(&lines, start).is_none() {
-                let mut stop = start + 1;
-                while let Some(next) = lines.get(stop).copied() {
-                    let next = next.trim();
-                    if next.text.is_empty() || self.stops_brace_para(first, next) {
-                        break;
-                    }
-                    stop += 1;
-                }
+                let stop = self.brace_para_end(&lines, start, false);
                 for line in lines.get_mut(start..stop).unwrap_or_default() {
                     *line = line.trim();
                 }

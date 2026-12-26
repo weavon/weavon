@@ -44,13 +44,8 @@ fn wrapper(mut attr: Attr, exact: bool) -> Attr {
     if attr.get(key).is_some() {
         return attr;
     }
-    let position = attr
-        .attributes
-        .iter()
-        .position(|(key, _)| key == "data-pos")
-        .unwrap_or(attr.attributes.len());
     attr.attributes.insert_at(
-        position,
+        0,
         (
             weavon_core::shared::text_from(key),
             weavon_core::shared::text_from("1"),
@@ -119,11 +114,24 @@ pub(crate) fn parse(mut text: &str) -> Option<(Attr, &str)> {
         if let Some(body) = body.strip_prefix('"') {
             let mut chars = body.chars();
             let mut result = String::new();
+            let mut in_space = false;
             loop {
                 match chars.next()? {
                     '"' => break,
-                    '\\' => result.push(chars.next().unwrap_or('\\')),
-                    c => result.push(c),
+                    '\\' => {
+                        in_space = false;
+                        result.push(chars.next().unwrap_or('\\'));
+                    }
+                    c if c.is_whitespace() => {
+                        if !in_space {
+                            result.push(' ');
+                            in_space = true;
+                        }
+                    }
+                    c => {
+                        in_space = false;
+                        result.push(c);
+                    }
                 }
             }
             text = chars.as_str();

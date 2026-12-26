@@ -237,6 +237,7 @@ impl<'s> State<'_, 's> {
             };
             let trimmed = line.trim();
             if trimmed.text.is_empty() {
+                frame.pending = Attr::default();
                 cursor += 1;
                 continue;
             }
@@ -513,18 +514,13 @@ impl<'s> State<'_, 's> {
             cursor = end;
             Block::Table(Box::new(table))
         } else {
-            let mut parts = vec![line];
-            while let Some(next) = lines.get(cursor).copied() {
-                let next = next.trim();
-                if next.text.is_empty()
-                    || self.stops_brace_para(line, next)
-                    || self.closes_div(next.text)
-                {
-                    break;
-                }
-                parts.push(next);
-                cursor += 1;
-            }
+            cursor = self.brace_para_end(lines, start, true);
+            let parts: Vec<Line<'s>> = lines
+                .get(start..cursor)
+                .unwrap_or_default()
+                .iter()
+                .map(|line| line.trim())
+                .collect();
             Block::Para(self.inline_lines(&parts, depth)?)
         };
         let last_line = lines.get(cursor.saturating_sub(1)).copied().unwrap_or(line);
@@ -610,6 +606,9 @@ impl<'s> State<'_, 's> {
                     _ => {}
                 }
             }
+            if in_quote && escaped {
+                escaped = false;
+            }
             token_start = true;
             false
         };
@@ -626,7 +625,7 @@ impl<'s> State<'_, 's> {
             {
                 break;
             }
-            joined.push(' ');
+            joined.push('\n');
             joined.push_str(next.text);
             used += 1;
             if scan_line(next.text) {
@@ -637,10 +636,41 @@ impl<'s> State<'_, 's> {
         None
     }
 
-    fn stops_brace_para(&self, first: Line<'_>, next: Line<'_>) -> bool {
-        first.text.starts_with('{')
-            && self.context.compat_mode().is_compat()
-            && next.column <= first.column
+    pub(super) fn brace_para_end(
+        &self,
+        lines: &[Line<'s>],
+        start: usize,
+        check_div: bool,
+    ) -> usize {
+        let first = lines[start].trim();
+        let mut stop = start + 1;
+        let brace_compat = first.text.starts_with('{') && self.context.compat_mode().is_compat();
+        let mut joined = if brace_compat {
+            if attrs::parse(first.text).is_some() {
+                return stop;
+            }
+            String::from(first.text)
+        } else {
+            String::new()
+        };
+        while let Some(next) = lines.get(stop).copied() {
+            let next = next.trim();
+            if next.text.is_empty()
+                || (brace_compat && next.column <= first.column)
+                || (check_div && self.closes_div(next.text))
+            {
+                break;
+            }
+            stop += 1;
+            if brace_compat {
+                joined.push('\n');
+                joined.push_str(next.text);
+                if attrs::parse(&joined).is_some() {
+                    break;
+                }
+            }
+        }
+        stop
     }
 
     fn line_boundary(&self, line: Line<'_>) -> (usize, usize) {
