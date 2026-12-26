@@ -329,7 +329,7 @@ fn sarif_file_uris_keep_a_backslash_of_a_unix_file_name() {
 }
 
 #[test]
-fn pptx_reports_nested_tables_and_caption_notes_but_keeps_cell_notes() {
+fn pptx_reports_a_table_in_a_cell_but_keeps_captions_and_notes() {
     let mut context = native(&[]);
     let mut doc = read(
         "| A |\n|---|\n| x^[CellNote] |\n\n: Caption^[HiddenNote]\n",
@@ -349,17 +349,9 @@ fn pptx_reports_nested_tables_and_caption_notes_but_keeps_cell_notes() {
         media_dirs: vec![],
     };
     let events = analyze_document(&doc, &options, &mut context);
-    assert_eq!(
-        codes(&events),
-        ["table-caption-note-dropped", "nested-table-dropped"]
-    );
-    assert!(
-        events
-            .iter()
-            .all(|event| event.severity == LossSeverity::Dropped)
-    );
-    assert_eq!(events[0].node_kind, Some(NodeKind::Note));
-    assert_eq!(events[1].node_kind, Some(NodeKind::Table));
+    assert_eq!(codes(&events), ["nested-table-dropped"]);
+    assert_eq!(events[0].severity, LossSeverity::Dropped);
+    assert_eq!(events[0].node_kind, Some(NodeKind::Table));
     options.target = "html".to_owned();
     assert!(analyze_document(&doc, &options, &mut context).is_empty());
 }

@@ -578,3 +578,64 @@ fn pptx_table_caption_figure_before_paragraph_keeps_input_order() {
         );
     }
 }
+
+#[test]
+fn pptx_table_caption_keeps_a_nested_table_and_a_code_block() {
+    use weavon_ast::{Caption, Table, TableBody};
+
+    let table = |caption: Vec<Block>, cell: Vec<Block>| {
+        Block::Table(Box::new(Table {
+            caption: Caption {
+                short: None,
+                long: caption,
+            },
+            bodies: vec![TableBody {
+                body: vec![Row {
+                    cells: vec![Cell {
+                        content: cell,
+                        ..Cell::default()
+                    }],
+                    ..Row::default()
+                }],
+                ..TableBody::default()
+            }],
+            ..Table::default()
+        }))
+    };
+    let noted = Block::Para(vec![
+        Inline::Str("NestedCell".into()),
+        Inline::Note(vec![para("NestedNote")]),
+    ]);
+    let code = Block::CodeBlock(Box::new((Attr::default(), "CodeText".into())));
+    let nested = table(vec![para("NestedCaption")], vec![noted]);
+    let doc = Pandoc {
+        blocks: vec![table(vec![nested, code, para("Last")], vec![para("Cell")])],
+        ..Pandoc::default()
+    };
+    let options = WriterOptions::default();
+    let reference = write(&doc, &options, &mut Context::pure()).unwrap();
+    let mut with_reference = WriterOptions::default();
+    with_reference.reference_doc = Some("ref.pptx".into());
+    let host = PureHost {
+        files: BTreeMap::from([("ref.pptx".into(), reference)]),
+        ..PureHost::default()
+    };
+    for (mut context, options) in [
+        (Context::pure(), &options),
+        (native(), &options),
+        (Context::new(Box::new(host)), &with_reference),
+    ] {
+        let parts = pptx_parts(&write(&doc, options, &mut context).unwrap());
+        let slide = pptx_xml(&parts, "ppt/slides/slide1.xml");
+        let at = |text: &str| slide.find(&format!(">{text}</a:t>"));
+        assert!(
+            at("NestedCell").is_some()
+                && at("NestedCell") < at("CodeText")
+                && at("CodeText") < at("Last"),
+            "{slide}"
+        );
+        let native = context.compat_mode() == weavon_core::CompatMode::Native;
+        assert_eq!(at("NestedCaption").is_some(), native, "{slide}");
+        assert!(pptx_xml(&parts, "ppt/slides/slide2.xml").contains("1. NestedNote"));
+    }
+}

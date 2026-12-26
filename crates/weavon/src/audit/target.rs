@@ -148,11 +148,6 @@ static NESTED_TABLE: Rule = Rule::new(
     LossCategory::Table,
     "nested-table-dropped\0the \0 writer drops the nested table and its contents",
 );
-static TABLE_CAPTION_NOTE: Rule = Rule::new(
-    LossSeverity::Dropped,
-    LossCategory::Note,
-    "table-caption-note-dropped\0the \0 writer drops the footnote in the table caption",
-);
 static MEDIA_DROPPED: Rule = Rule::new(
     LossSeverity::Dropped,
     LossCategory::Media,
@@ -356,19 +351,15 @@ impl Walker<'_> {
 
     fn visit(&mut self, path: &NodePath, node: NodeRef<'_>) -> bool {
         let kind = node.kind();
-        if let Some(table) = &self.pptx_table
+        if kind == NodeKind::Table
+            && let Some(table) = &self.pptx_table
             && let Some(relative) = path.indices().strip_prefix(table.indices())
         {
-            let loss = match kind {
-                NodeKind::Table if relative.first() == Some(&0) => return true,
-                NodeKind::Table => Some(&NESTED_TABLE),
-                NodeKind::Note if relative.first() == Some(&0) => Some(&TABLE_CAPTION_NOTE),
-                _ => None,
-            };
-            if let Some(rule) = loss {
-                self.emit(path, kind, rule, ["", ""], None, None);
-                return false;
+            let in_caption = relative.first() == Some(&0);
+            if !in_caption {
+                self.emit(path, kind, &NESTED_TABLE, ["", ""], None, None);
             }
+            return in_caption;
         }
         match node {
             NodeRef::Block(block) => match block {

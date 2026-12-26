@@ -281,6 +281,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
                 &table.caption.long,
                 depth + 1,
                 self.state.context.limits.max_nesting_depth,
+                native,
             )?
         } else if native
             && let Some(short) = table
@@ -309,16 +310,21 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
                 compact: true,
                 ..Style::default()
             };
-            if paragraphs.is_empty() {
-                xml.push_str("<a:p><a:pPr lvl=\"0\" indent=\"0\" marL=\"0\" algn=\"ctr\"><a:buNone /></a:pPr></a:p>");
-            } else {
-                for para in paragraphs {
-                    xml.push_str("<a:p><a:pPr lvl=\"0\" indent=\"0\" marL=\"0\" algn=\"ctr\"><a:buNone /></a:pPr>");
+            xml.push_str(
+                "<a:p><a:pPr lvl=\"0\" indent=\"0\" marL=\"0\" algn=\"ctr\"><a:buNone /></a:pPr>",
+            );
+            for (index, para) in paragraphs.into_iter().enumerate() {
+                if index != 0 {
+                    xml.push_str("<a:br />");
+                }
+                if let Some((_, code)) = para.code {
+                    let code_font = Some(self.code_font());
+                    push_run(xml, code, Style { code_font, ..style });
+                } else {
                     self.runs(xml, para.inlines, para.depth, style, "")?;
-                    xml.push_str("</a:p>");
                 }
             }
-            xml.push_str("</p:txBody></p:sp>");
+            xml.push_str("</a:p></p:txBody></p:sp>");
         } else {
             let shape = self.open_text_shape(xml, None, 0, Some(bounds));
             if paragraphs.is_empty() {
@@ -437,6 +443,7 @@ fn caption_paragraphs<'c>(
     blocks: &'c [Block],
     depth: usize,
     max_depth: usize,
+    native: bool,
 ) -> Result<Vec<Paragraph<'c>>> {
     let mut paragraphs = Vec::new();
     let mut notes = Vec::new();
@@ -454,7 +461,24 @@ fn caption_paragraphs<'c>(
             Item::Picture(_, alt, _, _, pic_depth) => {
                 paragraphs.push(Paragraph::new(alt, pic_depth));
             }
-            _ => {}
+            Item::Table(table, table_depth) => {
+                let (rows, ..) = table_extent(table)?;
+                let caption = if native {
+                    table.caption.long.as_slice()
+                } else {
+                    &[]
+                };
+                let blocks = rows
+                    .iter()
+                    .flat_map(|(row, _)| &row.cells)
+                    .flat_map(|cell| &cell.content)
+                    .chain(caption);
+                let mut nested =
+                    flatten_from(blocks, table_depth + 1, false, max_depth, &mut notes)?;
+                nested.reverse();
+                pending.extend(nested);
+            }
+            Item::Columns(..) | Item::Raw(_) => {}
         }
     }
     Ok(paragraphs)
