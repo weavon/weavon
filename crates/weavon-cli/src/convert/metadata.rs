@@ -241,10 +241,17 @@ pub(super) fn apply_metadata(doc: &mut Pandoc, from_files: Meta, settings: &Sett
             .iter()
             .map(|(k, v)| (k.as_str(), v.clone())),
     ) {
-        let value = if values.len() == 1 {
-            values.remove_at(0)
+        let first = values.remove_at(0);
+        let value = if values.is_empty() {
+            first
         } else {
-            MetaValue::MetaList(values)
+            // A list of a defaults file takes the later values as its items.
+            let mut items = match first {
+                MetaValue::MetaList(items) => items,
+                first => vec![first],
+            };
+            items.append(&mut values);
+            MetaValue::MetaList(items)
         };
         doc.meta.insert(key, value);
     }

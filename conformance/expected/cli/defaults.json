@@ -409,6 +409,12 @@
       "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"a\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"dflt\"},{\"t\":\"MetaString\",\"c\":\"cli2\"}]}},\"blocks\":[]}\n",
       "stderr": ""
     },
+    "defaults-metadata-list-takes-later-cli-values#cmd": {
+      "key": "4a76fc6455be0484",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"a\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"x\"},{\"t\":\"MetaString\",\"c\":\"y\"},{\"t\":\"MetaString\",\"c\":\"3\"},{\"t\":\"MetaBool\",\"c\":true}]}},\"blocks\":[]}\n",
+      "stderr": ""
+    },
     "defaults-metadata-not-mapping#cmd": {
       "key": "bb6cb26409a695b8",
       "exit": 0,
