@@ -690,16 +690,22 @@ impl<'a> Scan<'a> {
             {
                 self.tables.push_raw(open, at);
             }
-            // Only a comment before the first cell of a row hides table marks.
-            let hides_marks = row_open || trimmed.starts_with("|-");
-            row_open = trimmed.starts_with("|-") || row_open && trimmed.trim().is_empty();
+            let row_line = trimmed.starts_with("|-");
+            // A comment hides table marks on a `|-` line and before the first cell of its row.
+            let mut hides_marks = row_open || row_line;
+            row_open = row_line || row_open && trimmed.trim().is_empty();
             let mut at = line;
             let mut end = next;
             loop {
+                let from = at;
                 at = find_byte(self.text, at, end, opens_region);
                 if at >= end {
                     break;
                 }
+                hides_marks = hides_marks
+                    && (row_line
+                        || !weavon_core::shared::str_range(self.text, from, at)
+                            .contains(['|', '!']));
                 let after = if hides_marks
                     && let Some(comment) = self.comment_region(at, self.text.len())
                 {
