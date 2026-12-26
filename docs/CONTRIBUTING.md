@@ -7,7 +7,7 @@ We welcome bug reports, format fixes, performance work, documentation improvemen
 Weavon is dual-licensed under `MIT OR Apache-2.0`, while Pandoc is licensed under `GPL-2.0-or-later`. Because Weavon is an independent Rust implementation, no Pandoc code and no copyleft data may enter this repository.
 
 - No person and no agent reads, translates, or copies Pandoc's Haskell source code, Pandoc test files, or copyleft data files to write Weavon code or tests. Local black-box runners (`tools/pandoc-testsuite/`, `crates/weavon-data/tests/check_csl.py`, and ignored crate parity tests under `WEAVON_PANDOC_SRC`) read a local Pandoc `test/` directory at run time to run those files as black-box inputs against Weavon and the oracle, and copy no text from those files into the repository.
-- Verify behaviour as a black box against the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> binary, the Pandoc manual, documented interfaces, and format specifications.
+- Verify behaviour as a black box against the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> binary, the Pandoc manual, documented interfaces, and format specifications.
 - Permissively licensed companion libraries (such as `pandoc-types`, `doclayout`, `doctemplates`, `commonmark-hs`, `citeproc`, `skylighting-core`, `tagsoup`, and `hslua`) may be studied and ported under the reuse rules below.
 - The `weavon` binary never invokes Pandoc. Only `crates/weavon-harness`, `tools/`, and test suites run the Pandoc oracle (`$WEAVON_ORACLE_PANDOC`).
 - Maintainers run `python3 -I tools/measure/licence_scan.py scan` before merging to check new code and data against the local hash index. The scan checks each commit after the merge base with `origin/main`, and also the text that all these commits add together. Exit 0 means that the scan ran and found no hit, exit 1 means a hit, and exit 2 means a tool error, for example a missing index. The hash index is in `$WEAVON_ENV/licence-index`, or in `env/licence-index` next to the main clone when `WEAVON_ENV` is not set. Because that hash index lives outside the repository on maintainer machines, external contributors can skip the licence scan locally and maintainers will run it during review.
@@ -32,7 +32,7 @@ Keep pull requests small, focused, and easy to review.
 
 - State the concrete problem in the PR description and link any relevant issue or row in [`ISSUES.md`](ISSUES.md).
 - Include a regression test that fails before your fix and passes after it.
-- Keep compatibility mode and native mode separate. Never change `--compat=pandoc` (or `pandoc` symlink) output without black-box verification against the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> oracle. Native-only extensions use the `x_` prefix and stay off in compat mode.
+- Keep compatibility mode and native mode separate. Never change `--compat=pandoc` (or `pandoc` symlink) output without black-box verification against the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> oracle. Native-only extensions use the `x_` prefix and stay off in compat mode.
 - Run the formatting, test, lint, and documentation checks on every crate you touch before opening or updating a PR.
 
 ```sh
@@ -81,7 +81,7 @@ The `platform` job of `ci.yml` runs on Linux, macOS and Windows at the same time
 ## Quality bar and merge gate
 
 1. **No regressions.** `spec/baseline.json` lists every conformance unit that passes on `main`. No baseline unit may regress.
-2. **Measured progress.** Compatibility fixes raise passing unit counts across the conformance harness and measurement suites (`tools/measure/measure.py`). Remaining differences from <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> go into [`ISSUES.md`](ISSUES.md).
+2. **Measured progress.** Compatibility fixes raise passing unit counts across the conformance harness and measurement suites (`tools/measure/measure.py`). Remaining differences from <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> go into [`ISSUES.md`](ISSUES.md).
 3. **Tests that catch real defects.** Add unit tests and black-box conformance cases covering edge cases from the Pandoc manual and format specifications. For major subsystems, run mutation tests (`cargo mutants`) and coverage (`cargo llvm-cov`).
 4. **No panics on hostile input.** Parsers and archive readers must handle malformed and adversarial input without panicking and keep fuzz targets under `crates/CRATE/fuzz/`.
 5. **Code review and severity levels.** Major changes receive independent review. Critical, high, and medium findings are fixed before merge, and low findings are tracked in [`ISSUES.md`](ISSUES.md).
@@ -99,7 +99,7 @@ The harness and measurement tools read these optional environment variables.
 
 | Variable | Content |
 | --- | --- |
-| `WEAVON_ORACLE_PANDOC` | The pinned <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> binary used as the black-box test oracle |
+| `WEAVON_ORACLE_PANDOC` | The pinned <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> binary used as the black-box test oracle |
 | `WEAVON_HARNESS_PATH` | The `PATH` that the conformance harness gives Weavon and the oracle on Unix. The default is the standard `PATH` of the system, as `getconf PATH` prints it. When that `PATH` has no `perl`, for example in a Nix build sandbox, the default is the `PATH` of the harness. |
 | `WEAVON_PANDOC_SRC` | A local Pandoc source tree. `tools/pandoc-testsuite/` discovers and runs command, golden, and reader cases from `test/`, `crates/weavon-data/tests/check_csl.py` replays citation commands from `test/command/*.md` under `--upstream` and `--upstream-locales`, `crates/weavon-html/tools/classes.py` and `tools/measure/suites/defaults.py` read `MANUAL.txt` for candidate names, and ignored crate parity tests run fixtures from `test/` and `data/default.csl` against Weavon and the oracle. None of them copies Pandoc text into tracked files. |
 | `WEAVON_CORPUS` | Directory for the downloaded real-document corpus |
@@ -182,6 +182,10 @@ Only maintainers make a release. A tag `vX.Y.Z` on `main` starts three workflows
    - The `release_tag` defaults in `.github/workflows/benchmarks.yml`
    - `devcontainer-feature/weavon/devcontainer-feature.json` and `devcontainer-feature/weavon/install.sh`
    - `packaging/mcp/server.json` and `packaging/mcp/docker-catalog.yaml`
+
+   Set the `weavon-cos` dependency in `crates/weavon-cli/Cargo.toml` and the `weavon` dependency in `crates/weavon-wasm/Cargo.toml` to the new version. `tools/verify_versions.py` checks these pins when `release-manifests` runs.
+
+   Refresh and commit all five lock files. Run `cargo metadata --format-version 1` in the repository root, `bindings/python/native`, `bindings/node/native`, `plugins/ocr`, and `plugins/packs`. Check the changes in each `Cargo.lock`.
 2. Do not change the other manifests of `packaging/` or the release badge in `README.md`. They name the previous release until the new release exists.
 3. Run `python3 tools/changelog/join.py --release X.Y.Z`. The tool writes the fragments of `changelog.d/` and the `[Unreleased]` lines of `CHANGELOG.md` as the section of the new version, and deletes the fragments. Then add the link reference for the version.
 4. Run `python3 -B tools/site/build_site.py --update-facts` to update the fact spans of the documents, then run `python3 -B tools/site/build_site.py` to refresh the generated site files. Then run `python3 -B tools/site/build_site.py --check` to confirm every manifest, document, and site page agrees with the new version and facts.

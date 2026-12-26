@@ -1,6 +1,6 @@
 #![cfg(feature = "format-markdown")]
 
-use weavon_ast::{Attr, Format, Inline, MetaValue, Row, Table};
+use weavon_ast::{Attr, Format, Inline, MetaValue, OrderedMap, Row, Table};
 use weavon_core::{CompatMode, ReaderOptions, default_extensions};
 
 use super::split::{
@@ -277,6 +277,88 @@ fn a_large_table_splits_between_rows_with_its_header() {
 }
 
 #[test]
+fn footer_rows_without_a_table_body_keep_the_header_and_line_breaks() {
+    for caption in ["", "\n: FooterCaption\n"] {
+        let mut input = String::from("| ColA | ColB |\n|---|---|\n");
+        for i in 0..12 {
+            input.push_str(&format!("| FootItem{i} | Val{i} |\n"));
+        }
+        input.push_str(caption);
+        let mut doc = read(&input);
+        let Block::Table(table) = &mut doc.blocks[0] else {
+            panic!("expected a table");
+        };
+        table.foot.rows = table.bodies.remove(0).body;
+        let options = ChunkOptions {
+            max_tokens: 32,
+            overlap_tokens: 0,
+            ..ChunkOptions::default()
+        };
+        let chunks = chunk_document(&doc, &options, &mut native()).unwrap();
+        assert!(chunks.len() > 1);
+        for chunk in &chunks {
+            assert!(chunk.token_estimate <= options.max_tokens);
+            if chunk.markdown.contains("FootItem") {
+                assert!(
+                    chunk.markdown.contains("ColA") && chunk.markdown.contains('\n'),
+                    "{}",
+                    chunk.markdown
+                );
+            }
+        }
+        let text: String = chunks.iter().map(|chunk| chunk.markdown.as_str()).collect();
+        assert_eq!(text.matches("FootItem").count(), 12);
+        assert_eq!(
+            text.matches("FooterCaption").count(),
+            usize::from(!caption.is_empty())
+        );
+    }
+}
+
+#[test]
+fn split_tables_keep_the_caption_its_note_and_the_footer_once() {
+    let mut input = String::from("| Item | Cost |\n|---|---|\n");
+    for n in 0..20 {
+        input.push_str(&format!("| item{n} | {n} |\n"));
+    }
+    input.push_str("\n: PriceCaption^[SourceNote]\n");
+    let mut doc = read(&input);
+    let Block::Table(table) = &mut doc.blocks[0] else {
+        panic!("expected a table");
+    };
+    table.foot.rows.push(Row {
+        cells: ["TotalDue", "190"]
+            .map(|value| weavon_ast::Cell {
+                content: vec![Block::Plain(vec![Inline::Str(value.into())])],
+                ..Default::default()
+            })
+            .into(),
+        ..Default::default()
+    });
+    for max_tokens in [16, 32, 64] {
+        let options = ChunkOptions {
+            max_tokens,
+            overlap_tokens: 0,
+            ..ChunkOptions::default()
+        };
+        let chunks = chunk_document(&doc, &options, &mut native()).unwrap();
+        assert!(chunks.len() > 1);
+        assert!(
+            chunks
+                .iter()
+                .all(|chunk| chunk.token_estimate <= max_tokens)
+        );
+        let text: String = chunks.iter().map(|chunk| chunk.markdown.as_str()).collect();
+        for mark in ["PriceCaption", "SourceNote", "TotalDue", "190"] {
+            assert_eq!(text.matches(mark).count(), 1, "{mark} at {max_tokens}");
+        }
+        assert!(chunks[0].markdown.contains("PriceCaption"));
+        assert!(chunks.last().unwrap().markdown.contains("190"));
+        assert_eq!(text.matches("item").count(), 20);
+    }
+}
+
+#[test]
 fn overlap_repeats_the_end_of_the_previous_chunk_in_a_section() {
     let mut text = String::from("# One\n\n");
     for n in 0..8 {
@@ -365,7 +447,7 @@ fn llms_txt_lists_pages_and_the_full_text_holds_them() {
 fn metadata_maps_are_left_out() {
     let mut meta = Meta::default();
     meta.insert("title", MetaValue::MetaString("T".into()));
-    meta.insert("nested", MetaValue::MetaMap(BTreeMap::new()));
+    meta.insert("nested", MetaValue::MetaMap(OrderedMap::new()));
     let doc = Pandoc {
         meta,
         blocks: vec![Block::Para(vec![Inline::Str("x".into())])],

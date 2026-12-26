@@ -5,7 +5,7 @@ use weavon_core::shared::IntoText;
 use weavon_archive::media::{decode_data_uri, mime_from_extension};
 use weavon_ast::sort::SortCold;
 use weavon_ast::{
-    Attr, Block, Inline, Meta, MetaValue, Pandoc, Text,
+    Attr, Block, Inline, Meta, MetaValue, OrderedMap, Pandoc, Text,
     json::{JsonTape, parse_value, write_escaped_str},
     walk::walk_inlines_mut,
 };
@@ -102,7 +102,7 @@ pub(crate) fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context
     writer.key("metadata")?;
     writer.open('{')?;
     if let Some(MetaValue::MetaMap(map)) = doc.meta.get("jupyter") {
-        for (key, value) in map {
+        for (key, value) in sorted(map) {
             if !matches!(key.as_str(), "nbformat" | "nbformat_minor") {
                 writer.key(key)?;
                 writer.metadata(value, 0)?;
@@ -113,6 +113,13 @@ pub(crate) fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context
     writer.close('}')?;
     writer.push('\n')?;
     Ok(writer.out.into_text())
+}
+
+/// The entries of a map in the order that Pandoc writes to a notebook.
+fn sorted(map: &OrderedMap<MetaValue>) -> Vec<(&Text, &MetaValue)> {
+    let mut entries: Vec<_> = map.iter().collect();
+    entries.sort_cold_by_key(|(key, _)| *key);
+    entries
 }
 
 fn valid_id(id: &str) -> bool {
@@ -282,7 +289,7 @@ impl NotebookWriter<'_> {
         match value {
             MetaValue::MetaMap(map) => {
                 self.open('{')?;
-                for (key, value) in map {
+                for (key, value) in sorted(map) {
                     self.key(key)?;
                     self.metadata(value, depth + 1)?;
                 }

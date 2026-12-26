@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -44,17 +45,21 @@ def suite_cli(paths: dict[str, Path | None], work_dir: Path, evidence_dir: Path)
     pandoc_link.symlink_to(bin_path)
     pv = run_cmd([str(pandoc_link), "--version"])
     pc = run_cmd([str(pandoc_link), "-f", "markdown", "-t", "html"], stdin_text="*compat*\n")
+    help_texts = [run_cmd([str(bin_path), flag]) for flag in ("--help", "--help-all")]
+    help_versions = [set(re.findall(r"(?i)\bpandoc (\d+\.\d+)", h.stdout)) for h in help_texts]
     ev_pv = rec.save_text("pandoc-compat.txt", pv.stdout + "\n---\n" + pc.stdout)
     ok = (
         pv.returncode == 0
-        and pv.stdout.startswith("pandoc 3.14\n")
+        and pv.stdout.startswith("pandoc 3.15\n")
+        and all(h.returncode == 0 for h in help_texts)
+        and help_versions == [{"3.15"}, {"3.15"}]
         and pc.returncode == 0
         and pc.stdout.strip() == "<p><em>compat</em></p>"
     )
     rec.check(
         "compat-pandoc-argv0",
         ok,
-        f"version_first_line={pv.stdout.splitlines()[0] if pv.stdout else ''!r}, html={pc.stdout.strip()!r}",
+        f"version_first_line={pv.stdout.splitlines()[0] if pv.stdout else ''!r}, help_versions={help_versions}, html={pc.stdout.strip()!r}",
         command="pandoc --version && printf '*compat*\\n' | pandoc -f markdown -t html",
         evidence=[ev_pv],
     )

@@ -115,6 +115,7 @@ def build_fact_tokens(repo: dict) -> dict[str, FactToken]:
     bench_source = repo["resultFiles"]["bench"]
     add("measured_version_v", "measured_version", f"v{repo['measuredVersion']}", bench_source)
     add("measured_release_v", "measured_version", f"Weavon v{repo['measuredVersion']}", bench_source)
+    add("measured_pandoc", "measured_pandoc", f"Pandoc {repo['measuredPandocVersion']}", bench_source)
     add("release_binary_version_v", "release_binary_version", f"v{repo['releaseBinaryVersion']}", bench_source)
     add("release_binary_release_v", "release_binary_version", f"Weavon v{repo['releaseBinaryVersion']}", bench_source)
     add("release_date", "release_date", rel_date, "CHANGELOG.md")
@@ -811,6 +812,7 @@ QUANTITY_GRAMMAR: dict[str, object] = {
         "release_binary_version": "The binary came from Weavon v0.2.9.",
         "release_date": "Released on 2026-12-05 for all users.",
         "pandoc_version": "Weavon is a drop-in for pandoc v3.13.",
+        "measured_pandoc": "We measured Weavon against pandoc v3.13.",
         "msrv": "Builds require MSRV 1.87 or newer.",
         "rust_toolchain": "CI pins Rust 1.98.0 for workspace checks.",
         "crates": "The workspace holds fifty-two crates.",
@@ -1392,6 +1394,8 @@ _STRUCTURED_PANDOC_FILES: tuple[str, ...] = (
     ".claude/skills/verify/scripts/suites_cli.py",
     ".github/ISSUE_TEMPLATE/difference.yml",
     ".github/workflows/benchmarks.yml",
+    ".github/workflows/ci.yml",
+    ".github/workflows/ignored-tests.yml",
     ".github/workflows/speed-probe.yml",
     "CITATION.cff",
     "Dockerfile",
@@ -1434,6 +1438,8 @@ _STRUCTURED_PANDOC_FILES: tuple[str, ...] = (
     "tools/measure/test_site_seo.py",
     "tools/measure/tests/test_suite_lua.py",
 )
+# The old names that `--compat` accepts as aliases of the declared oracle.
+_PANDOC_ALIASES = ("pandoc-3.13", "pandoc-3.14")
 _STRUCTURED_PANDOC_RE = re.compile(r"(?<![A-Za-z0-9_.-])(?i:pandoc)([\s/-]+)v?(\d+\.\d+(?:\.\d+)?)\b")
 
 # Files whose Weavon release version strings cannot use Markdown `<!-- fact:... -->`
@@ -1447,6 +1453,8 @@ _STRUCTURED_WEAVON_FILES: tuple[str, ...] = (
     "Dockerfile",
     "README.md",
     "action.yml",
+    "devcontainer-feature/weavon/devcontainer-feature.json",
+    "devcontainer-feature/weavon/install.sh",
     "docs/INTEGRATIONS.md",
     "install.ps1",
     "install.sh",
@@ -1731,12 +1739,26 @@ def _check_structured_manifests(
         p = root / rel
         if p.is_file():
             check_val("weavon_version", rel, 1, str(key_fn(p.read_text(encoding="utf-8"))), ver)
+    dc_rel = "devcontainer-feature/weavon/devcontainer-feature.json"
+    dc_path = root / dc_rel
+    if dc_path.is_file():
+        dc_text = dc_path.read_text(encoding="utf-8")
+        dc = json.loads(dc_text)
+        dc_lines = dc_text.splitlines()
+        for key, found in (
+            ("version", str(dc.get("version", ""))),
+            ("default", str(dc.get("options", {}).get("version", {}).get("default", ""))),
+        ):
+            needle = f'"{key}": "{found}"'
+            ln = next((i for i, line in enumerate(dc_lines, 1) if needle in line), 1)
+            check_val("weavon_version", dc_rel, ln, found, ver)
 
     # 5. Installers & docker workflow
     vtag = f"v{ver}"
     for rel, pattern in (
         ("install.sh", r'WEAVON_VERSION="\$\{WEAVON_VERSION:-([^}]+)\}"'),
         ("install.ps1", r'\$Version\s*=\s*"([^"]+)"'),
+        ("devcontainer-feature/weavon/install.sh", r"^version=\$\{VERSION:-([^}]+)\}$"),
         (".github/workflows/docker.yml", r"example\s+(v\d+\.\d+\.\d+)"),
     ):
         p = root / rel
@@ -1814,7 +1836,7 @@ def _check_structured_manifests(
             for m in _STRUCTURED_PANDOC_RE.finditer(unbound_line):
                 sep, found_ver = m.group(1), m.group(2)
                 # Preserve explicit backward-compatible `pandoc-3.13` alias and multi-oracle `("pandoc 3.13", ...)`
-                if found_ver == "3.13" and ("-" in sep or "3.13" in line and ("alias" in line.lower() or "3.14" in line or "pandoc-3.13" in line)):
+                if _is_alias(sep, found_ver) or found_ver == "3.13" and ("alias" in line.lower() or "3.14" in line or "pandoc-3.13" in line):
                     if "pandoc-3.13 alias" in line.lower():
                         has_313_alias = True
                     continue
@@ -2160,14 +2182,18 @@ def check_repo(
     return repo, findings
 
 
+def _is_alias(separator: str, version: str) -> bool:
+    return "-" in separator and f"pandoc-{version}" in _PANDOC_ALIASES
+
+
 def _rewrite_help_pandoc_versions(text: str, pandoc_ver: str) -> str:
-    """Rewrites Pandoc version tokens in plain-text help files while preserving explicit pandoc-3.13 aliases."""
+    """Rewrites Pandoc version tokens in plain-text help files and keeps each `pandoc-VERSION` alias."""
     out_lines: list[str] = []
     for line in text.splitlines(keepends=True):
         def repl(m: re.Match[str]) -> str:
             full = m.group(0)
             sep, found_ver = m.group(1), m.group(2)
-            if found_ver == "3.13" and ("-" in sep or "alias" in line.lower()):
+            if _is_alias(sep, found_ver) or found_ver == "3.13" and "alias" in line.lower():
                 return full
             prefix = full[: full.rfind(found_ver)]
             return f"{prefix}{pandoc_ver}"

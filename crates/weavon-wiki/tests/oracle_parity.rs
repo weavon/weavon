@@ -1,4 +1,4 @@
-//! Checks wiki readers and writers against the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> oracle.
+//! Checks wiki readers and writers against the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> oracle.
 
 #![allow(
     clippy::expect_used,

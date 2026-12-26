@@ -935,3 +935,56 @@ fn scripted_delimiter_and_operator_spacing_in_layout() {
         svg(InlineMath, tex);
     }
 }
+
+#[test]
+fn rtl_mixed_digits_and_latin_coalesce_into_one_bidi_text_element() {
+    for (tex, expected_text, expect_rtl_dir) in [
+        (r"\mathrm{אב12גד}", "אב12גד", true),
+        (r"\mathrm{שלום123ABC}", "שלום123ABC", true),
+        (r"\mathrm{مرحبا123ABC}", "مرحبا123ABC", true),
+        (r"\mathrm{ABCאב12גדDEF}", "ABCאב12גדDEF", false),
+        (r"\text{אב12גד}", "אב12גד", true),
+        (r"\text{שלום123ABC}", "שלום123ABC", true),
+        (r"\text{ABC אב12גד DEF}", "ABC\u{a0}אב12גד\u{a0}DEF", false),
+    ] {
+        let out = svg(InlineMath, tex);
+        assert_eq!(out.matches("<text").count(), 1, "{tex}: {out}");
+        assert!(
+            out.contains(&format!(">{expected_text}</text>")),
+            "{tex}: {out}"
+        );
+        assert_eq!(
+            out.contains("direction=\"rtl\""),
+            expect_rtl_dir,
+            "{tex}: {out}"
+        );
+    }
+    let sub = svg(InlineMath, r"x_{\mathrm{אב12גד}}");
+    assert!(sub.contains("direction=\"rtl\">אב12גד</text>"), "{sub}");
+    let frac = svg(InlineMath, r"\frac{\text{אב12גד}}{\mathrm{אב12גד}}");
+    let single = svg(InlineMath, r"\text{אב12גד}");
+    assert_eq!(
+        frac.matches("direction=\"rtl\">אב12גד</text>").count(),
+        2,
+        "{frac}"
+    );
+    assert!(
+        single.contains("direction=\"rtl\">אב12גד</text>"),
+        "{single}"
+    );
+}
+
+#[test]
+fn ltr_math_run_scans_linearly_in_svg_layout() {
+    for n in [250usize, 1000] {
+        let tex = format!(r"\mathrm{{{}}}", "a".repeat(n));
+        let _ = super::layout::take_bidi_inspections();
+        let out = svg(InlineMath, &tex);
+        let inspections = super::layout::take_bidi_inspections();
+        assert_eq!(out.matches("<text").count(), n, "n={n}");
+        assert!(
+            inspections <= 2 * n + 10,
+            "expected O(N) bidi inspections for n={n}, got {inspections}"
+        );
+    }
+}

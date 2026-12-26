@@ -349,20 +349,53 @@ fn build_caption(
     let Some(text) = text else {
         return (Attr::default(), Caption::default());
     };
+    let caption = |inlines| Caption {
+        short: None,
+        long: vec![Block::Plain(inlines)],
+    };
     let (text, attr) = if options.extensions.contains(Extension::TableAttributes) {
-        split_attributes(text, parser)
+        let (before, attr) = split_attributes(text, parser);
+        if last_inline_owns_attributes(before, text) {
+            (text, Attr::default())
+        } else {
+            (before, attr)
+        }
     } else {
         (text, Attr::default())
     };
     let caption = if text.is_empty() {
         Caption::default()
     } else {
-        Caption {
-            short: None,
-            long: vec![Block::Plain(parser.inlines(text))],
-        }
+        caption(parser.inlines(text))
     };
     (attr, caption)
+}
+
+/// Returns true when the attributes after `before` belong to its last inline.
+fn last_inline_owns_attributes(before: &str, text: &str) -> bool {
+    let attached = text.strip_prefix(before);
+    if !attached.is_some_and(|end| end.starts_with('{')) {
+        return false;
+    }
+    let group = |open, close| {
+        let mut depth = 0usize;
+        before.char_indices().rev().find_map(|(at, c)| {
+            depth += usize::from(c == close);
+            depth -= usize::from(c == open);
+            (depth == 0).then_some(at)
+        })
+    };
+    match before.chars().next_back() {
+        Some(']') => group('[', ']').is_some(),
+        Some(')') => {
+            group('(', ')').is_some_and(|at| before.get(..at).is_some_and(|s| s.ends_with(']')))
+        }
+        Some('`') => before.trim_end_matches('`').contains('`'),
+        Some('>') => before
+            .rsplit_once('<')
+            .is_some_and(|(_, uri)| uri.contains([':', '@']) && !uri.contains(SPACE)),
+        _ => false,
+    }
 }
 
 /// Splits valid `{...}` attributes from the end of a caption text.
@@ -372,9 +405,13 @@ fn split_attributes<'a>(text: &'a str, parser: &mut dyn CellParser) -> (&'a str,
             let Some(candidate) = text.get(index..) else {
                 continue;
             };
+            let before = text.get(..index).unwrap_or("");
+            let escapes = before.len() - before.trim_end_matches('\\').len();
+            if escapes % 2 == 1 {
+                continue;
+            }
             if let Some(attr) = parser.attributes(candidate) {
-                let before = text.get(..index).unwrap_or("").trim_end_matches(SPACE);
-                return (before, attr);
+                return (before.trim_end_matches(SPACE), attr);
             }
         }
     }

@@ -20,6 +20,7 @@ use crate::walk::{check_blocks, check_document};
 struct LuaChunkedDoc {
     doc: Rc<ChunkedDoc>,
     meta: Meta,
+    _alloc: Option<crate::tree::AstAlloc>,
 }
 
 #[derive(Clone, Copy)]
@@ -90,7 +91,18 @@ fn sections(call: &Call) -> Peek<Value> {
 
 fn split(call: &Call) -> Peek<Value> {
     let cx = call.cx;
-    let doc = call.pandoc(0, "doc")?;
+    let sdoc = call.spandoc(0, "doc")?;
+    let stats = sdoc.stats();
+    let est_bytes = stats
+        .expanded_nodes
+        .saturating_mul(64)
+        .saturating_add(stats.expanded_bytes.saturating_mul(2));
+    crate::runtime::charge_host_work(
+        cx.lua,
+        1_000u64.saturating_add((stats.expanded_nodes as u64).saturating_mul(64)),
+    )?;
+    crate::tree::check_can_alloc_lua(cx.lua, est_bytes)?;
+    let doc = sdoc.to_ast();
     check_document(cx, &doc)?;
     let defaults = ChunkOptions::default();
     let mut path = defaults.path_template.to_owned();
@@ -172,11 +184,13 @@ fn split(call: &Call) -> Peek<Value> {
             intro.chunk.title = title;
         }
     }
+    let alloc = crate::tree::alloc_lua(cx.lua, est_bytes.max(64))?;
     new_host(
         cx.lua,
         LuaChunkedDoc {
             doc: Rc::new(chunked),
             meta: doc.meta,
+            _alloc: alloc,
         },
     )
 }

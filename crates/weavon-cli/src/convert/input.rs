@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::BoxError;
 use crate::Result;
 use crate::lists::CollectVec as _;
@@ -7,8 +9,8 @@ use weavon::ast::walk::{VisitorMut, walk_mut};
 use weavon::ast::{Attr, Block, Inline, Pandoc};
 use weavon::byte_source::SliceSource;
 use weavon::{
-    Context, DecodeTextError, Diagnostic, Error, Extension, FormatId, FormatSpec, LogMessage,
-    Reader, ReaderOptions, Source, Sources, Text, formats,
+    CompatMode, Context, DecodeTextError, Diagnostic, Error, Extension, FormatId, FormatSpec,
+    LocalResource, LogMessage, Reader, ReaderOptions, Source, Sources, Text, formats,
 };
 
 use super::format_from_extension;
@@ -32,14 +34,17 @@ pub(super) fn guess_format(inputs: &[String], default: &str, context: &mut Conte
     if inputs.is_empty() || inputs == ["-"] {
         return default.to_owned();
     }
-    let native = context.compat_mode().is_native();
-    let by_extension = inputs.iter().find_map(|path| {
-        if native {
-            weavon::formats::native_extension_format(path)
-        } else {
-            format_from_extension(path)
-        }
-    });
+    let mode = context.compat_mode();
+    let native = mode.is_native();
+    let by_extension =
+        inputs
+            .iter()
+            .find_map(|input| match file_uri_path(input).unwrap_or(input) {
+                path if native => weavon::formats::native_extension_format(path),
+                // Pandoc reads a URI with no file name as HTML.
+                "" | "/" if file_uri_path(input).is_some() => Some("html"),
+                path => format_from_extension(path),
+            });
     if let Some(format) = by_extension {
         if native
             && let Some(other) = inputs
@@ -62,7 +67,7 @@ pub(super) fn guess_format(inputs: &[String], default: &str, context: &mut Conte
     if native
         && inputs
             .iter()
-            .all(|path| path != "-" && !std::path::Path::new(path).exists())
+            .all(|input| input != "-" && !std::path::Path::new(&*input_path(input, mode)).exists())
     {
         return default.to_owned();
     }
@@ -82,7 +87,7 @@ pub(super) fn guess_output_format(path: Option<&str>, context: &mut Context) -> 
     let Some(path) = path.filter(|p| *p != "-") else {
         return "html".to_owned();
     };
-    if let Some(format) = format_from_extension(path) {
+    if let Some(format) = formats::format_from_extension_with_mode(path, context.compat_mode()) {
         return format.to_owned();
     }
     let message =
@@ -117,7 +122,7 @@ pub(super) fn format_spec(spec: &str) -> Result<FormatSpec> {
     Ok(FormatSpec::parse(spec))
 }
 
-/// Parses a format specification in a mode. A native format name has a
+/// Parses a format specification in a mode. A native format name can have a
 /// `-` (`llm-markdown`), so native mode reads such a name before the
 /// extension changes.
 pub(crate) fn format_spec_with_mode(spec: &str, mode: weavon::CompatMode) -> Result<FormatSpec> {
@@ -269,7 +274,7 @@ pub(super) const MAX_HTTP_INPUT_BYTES: u64 = 64 << 20;
 
 /// Extracts the `charset` parameter value from an HTTP `Content-Type` header.
 ///
-/// Compatibility mode keeps surrounding quotes verbatim (matching <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->,
+/// Compatibility mode keeps surrounding quotes verbatim (matching <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->,
 /// which rejects `charset="utf-8"` with exit 94 `Unsupported charset '"UTF-8"'`).
 /// Native mode strips surrounding double quotes.
 fn parse_charset(content_type: &str, strip_quotes: bool) -> Option<&str> {
@@ -396,6 +401,49 @@ pub(super) fn fetch_input_url(
     Ok((response.body, response.content_type.map(Text::into_string)))
 }
 
+/// Returns `true` when `text` holds only the characters and the escapes that
+/// RFC 3986 permits after the scheme.
+fn is_uri_text(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.iter().enumerate().all(|(index, byte)| match byte {
+        b'%' => bytes
+            .get(index + 1..index + 3)
+            .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit)),
+        _ => byte.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/?#".contains(byte),
+    })
+}
+
+/// Returns the path part of a `file:` URI, with its escapes. It has no
+/// authority, no query and no fragment.
+fn file_uri_path(name: &str) -> Option<&str> {
+    let (scheme, rest) = name.split_once(':')?;
+    if !scheme.eq_ignore_ascii_case("file") || !is_uri_text(rest) {
+        return None;
+    }
+    let path = rest.split(['?', '#']).next().unwrap_or(rest);
+    Some(match path.strip_prefix("//") {
+        Some(after) => after
+            .find('/')
+            .and_then(|slash| after.get(slash..))
+            .unwrap_or_default(),
+        None => path,
+    })
+}
+
+/// Returns the path of an input: the decoded path of a `file:` URI, else the
+/// name as it is. The name of the input stays the URI in the document, in
+/// the variables and in the Lua state.
+pub(super) fn input_path(name: &str, mode: CompatMode) -> Cow<'_, str> {
+    if file_uri_path(name).is_none() {
+        return Cow::Borrowed(name);
+    }
+    match weavon::local_resource(name, mode) {
+        LocalResource::FileUri { path, .. } => Cow::Owned(path),
+        _ if mode.is_compat() => Cow::Borrowed(""),
+        _ => Cow::Borrowed(name),
+    }
+}
+
 /// Reads the input files (local files, standard input, or HTTP(S) URLs).
 /// An empty list or `-` is standard input.
 pub(super) fn read_inputs(inputs: &[String], context: &mut Context) -> Result<Vec<RawInput>> {
@@ -430,11 +478,12 @@ pub(super) fn read_inputs(inputs: &[String], context: &mut Context) -> Result<Ve
             });
         } else {
             let mode = context.compat_mode();
+            let file = input_path(&path, mode);
             let bytes = context
                 .host()
-                .read_file_limited(&path, max_file_bytes)
+                .read_file_limited(&file, max_file_bytes)
                 .map_err(|error| {
-                    crate::native::hints::io_error_for_mode(mode, &path, "withBinaryFile", &error)
+                    crate::native::hints::io_error_for_mode(mode, &file, "withBinaryFile", &error)
                 })?;
             out.push(RawInput {
                 name: path,
@@ -450,7 +499,7 @@ pub(super) fn read_inputs(inputs: &[String], context: &mut Context) -> Result<Ve
 pub(super) fn keeps_tabs(reader: &str) -> bool {
     matches!(
         FormatId::from_name(reader),
-        Some(FormatId::T2t | FormatId::Man | FormatId::Tsv | FormatId::Mdoc)
+        Some(FormatId::T2t | FormatId::Man | FormatId::Tsv)
     )
 }
 
@@ -883,10 +932,7 @@ impl InputReader {
                             context,
                         )?;
                         scope_file(&mut part, format, prefix, &paths);
-                        for (key, value) in part.meta.0 {
-                            combined.meta.0.entry(key).or_insert(value);
-                        }
-                        combined.blocks.extend(part.blocks);
+                        append(&mut combined, part);
                     }
                     // Each read replaces the span table with the spans of one
                     // file, relative to that file. The spans do not fit the

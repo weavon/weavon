@@ -38,6 +38,7 @@ pub(super) fn run_conversion_batch_inner(
         .unwrap_or_else(|| FormatSpec::parse(&to))
         .name;
     let extension = output_extension(&format);
+    let _lock = BuildLock::take(&approved_output_root, &output_dir, json)?;
     recover_interrupted_build(&approved_output_root);
     let jobs = expand_inputs(&inputs, Path::new(&output_dir), extension, force)?;
     if jobs.is_empty() {
@@ -137,12 +138,8 @@ pub(super) fn run_conversion_batch_inner(
                 optimizer.as_deref(),
                 persistent_cache.as_ref(),
                 build_dep_hash.as_deref(),
-            )
-            .and_then(|(hash, llms)| {
-                stop_for_test("WEAVON_TEST_STOP_BEFORE_HASH_LINE");
-                journal.written(planned_outputs.at(index), Some(Path::new(&job.input)), hash)?;
-                Ok(llms)
-            });
+                &journal,
+            );
             if done.is_err() && !settings.native.keep_going && !json.enabled() {
                 stop.store(true, Ordering::Relaxed);
             }
@@ -330,7 +327,7 @@ fn batch_asset_read_policy(settings: &Settings, inputs: &[String]) -> AssetReadP
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "batch worker receives settings, job paths, asset policy, and caches"
+    reason = "batch worker receives settings, job paths, asset policy, caches, and the journal"
 )]
 fn convert_one(
     settings: &Settings,
@@ -346,7 +343,8 @@ fn convert_one(
     optimizer: Option<&AssetOptimizer>,
     persistent_cache: Option<&Arc<PersistentCache>>,
     build_dep_hash: Option<&str>,
-) -> Result<(Option<String>, Option<LlmsEntry>)> {
+    journal: &Journal,
+) -> Result<Option<LlmsEntry>> {
     let mut file_settings = settings.clone();
     file_settings.input_files = None;
     file_settings.output_file = Some(output.to_owned());
@@ -432,13 +430,12 @@ fn convert_one(
         build_dep_hash: build_dep_hash.map(str::to_owned),
     };
     crate::convert::run_with(file_settings, vec![job.input.clone()], hooks)?;
-    let hash = bytes
-        .map(|bytes| write_and_hash(Path::new(output), &bytes))
-        .transpose()?;
-    let llms = document
+    if let Some(bytes) = bytes {
+        journal.write(Path::new(output), Some(Path::new(&job.input)), &bytes)?;
+    }
+    document
         .map(|doc| llms_entry(settings, job, output, doc))
-        .transpose()?;
-    Ok((hash, llms))
+        .transpose()
 }
 
 /// Writes the document of the conversion again as clean Markdown for
@@ -485,11 +482,7 @@ fn llms_entry(
     })
 }
 
-fn write_llms_txt(
-    output_dir: &str,
-    entries: &[LlmsEntry],
-    journal: &crate::subcommands::output_record::Journal,
-) -> Result<()> {
+fn write_llms_txt(output_dir: &str, entries: &[LlmsEntry], journal: &Journal) -> Result<()> {
     let site = Path::new(output_dir).file_name().map_or_else(
         || "Documentation".to_owned(),
         |name| name.to_string_lossy().into_owned(),
@@ -497,8 +490,7 @@ fn write_llms_txt(
     let (index, full) = render_llms_txt(&site, None, entries);
     for (name, text) in [("llms.txt", index), ("llms-full.txt", full)] {
         let path = Path::new(output_dir).join(name);
-        let hash = write_and_hash(&path, text.as_bytes())?;
-        journal.written(&path, None, Some(hash))?;
+        journal.write(&path, None, text.as_bytes())?;
     }
     Ok(())
 }
@@ -706,17 +698,6 @@ fn is_generated_weavon_output(path: &Path, record: Option<&OutputRecord>) -> boo
         }
         _ => is_generated_weavon_html(path),
     }
-}
-
-/// Ends a debug build at a named point, so the command tests can model a
-/// build that stops there. A release build has no such point.
-fn stop_for_test(variable: &str) {
-    #[cfg(debug_assertions)]
-    if std::env::var_os(variable).is_some() {
-        std::process::exit(70);
-    }
-    #[cfg(not(debug_assertions))]
-    let _ = variable;
 }
 
 pub(super) fn prune_rule(clean_output: bool) -> Prune {

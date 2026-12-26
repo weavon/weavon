@@ -36,8 +36,11 @@ impl Diff<'_> {
             let has_drawings = has_drawings(self.signed(), page, &areas, &mut self.budget)?;
             for ((overlay, area), has_drawing) in overlays.iter().zip(areas).zip(has_drawings) {
                 self.budget.take(annotations.len())?;
-                let is_own = |object: Option<ObjRef>| object.is_some() && object == overlay.object;
-                let is_below = |&(object, rect): &(_, Rect)| !is_own(object) && overlap(area, rect);
+                let is_own_or_reply = |object: Option<ObjRef>| {
+                    object.is_some() && (object == overlay.object || object == overlay.reply_to)
+                };
+                let is_below =
+                    |&(object, rect): &(_, Rect)| !is_own_or_reply(object) && overlap(area, rect);
                 if has_drawing || annotations.iter().any(is_below) {
                     self.finding(FindingKind::Overlay, overlay.object, Some(index));
                 }

@@ -99,7 +99,7 @@ def write_suite_inputs(out: pathlib.Path, oracle: str, weavon: str) -> None:
     print(f"wrote suite-1m.md ({len(md_text.encode('utf-8'))} B)")
 
     html_bytes = _run_tool(
-        [weavon, "--compat=pandoc-3.14", "-f", "markdown", "-t", "html"],
+        [weavon, "--compat=pandoc-3.15", "-f", "markdown", "-t", "html"],
         markdown(SUITE_SCALES["html"]).encode("utf-8"),
         "suite-1m.html",
     )
@@ -115,7 +115,7 @@ def write_suite_inputs(out: pathlib.Path, oracle: str, weavon: str) -> None:
     print(f"wrote suite-1m.json ({len(json_bytes)} B)")
 
     tex_bytes = _run_tool(
-        [weavon, "--compat=pandoc-3.14", "-f", "markdown", "-t", "latex"],
+        [weavon, "--compat=pandoc-3.15", "-f", "markdown", "-t", "latex"],
         markdown(SUITE_SCALES["tex"]).encode("utf-8"),
         "suite-1m.tex",
     )
@@ -127,7 +127,7 @@ def write_suite_inputs(out: pathlib.Path, oracle: str, weavon: str) -> None:
     # Generate DOCX with Weavon (not Pandoc) so the file carries only Weavon's
     # MIT/Apache-2.0 styles and zero GPL reference.docx parts.
     docx_bytes = _run_tool(
-        [weavon, "--compat=pandoc-3.14", "-f", "markdown", "-t", "docx"],
+        [weavon, "--compat=pandoc-3.15", "-f", "markdown", "-t", "docx"],
         markdown(SUITE_SCALES["docx"]).encode("utf-8"),
         "suite-106k.docx",
     )
@@ -151,7 +151,7 @@ def write_suite_inputs(out: pathlib.Path, oracle: str, weavon: str) -> None:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--oracle", required=True, help="path of Pandoc 3.14")
+    parser.add_argument("--oracle", required=True, help="path of Pandoc 3.15")
     parser.add_argument("--weavon", help="path of Weavon binary (required with --suite)")
     parser.add_argument("--suite", action="store_true", help="write the suite-1m.*, suite-106k.docx, and pdf/* inputs only")
     parser.add_argument("--out-dir", type=pathlib.Path, default=INPUTS, help="directory for generated inputs")

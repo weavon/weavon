@@ -143,13 +143,9 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
             let render_blocks = push::nth(call.arguments, 1);
             let render_inlines = push::nth(call.arguments, 2);
             let table = context_table(cx.lua)?;
-            for (key, value) in meta.0 {
-                push::raw_set_value(
-                    &table,
-                    key.as_str(),
-                    meta_value(cx, value, &render_blocks, &render_inlines)?,
-                )?;
-            }
+            push::set_ordered(cx.lua, &table, meta.0.into_iter(), |value| {
+                meta_value(cx, value, &render_blocks, &render_inlines)
+            })?;
             Ok(Value::Table(table))
         },
         other => Err(PeekError::throw(weavon_ast::join_text!(
@@ -377,7 +373,7 @@ fn context_map(
     level: usize,
     budget: &ContextBudget,
 ) -> Peek<TemplateContext> {
-    let pairs = cx.key_value_pairs(
+    let pairs = cx.ordered_pairs(
         value,
         |key| {
             let key = cx.text(key)?;
@@ -386,7 +382,6 @@ fn context_map(
         },
         |item| template_value(cx, item, level, budget),
     );
-    // `collect` sorts the pairs first, and no other code needs that sort.
     let mut context = TemplateContext::new();
     for (key, value) in retrieving("Map", pairs)? {
         context.insert(key, value);
@@ -464,9 +459,9 @@ fn meta_value(cx: &Cx, value: MetaValue, blocks: &Value, inlines: &Value) -> Pee
         }
         MetaValue::MetaMap(items) => {
             let table = context_table(cx.lua)?;
-            for (key, item) in items {
-                push::raw_set_value(&table, key.as_str(), meta_value(cx, item, blocks, inlines)?)?;
-            }
+            push::set_ordered(cx.lua, &table, items.into_iter(), |item| {
+                meta_value(cx, item, blocks, inlines)
+            })?;
             Ok(Value::Table(table))
         }
     }

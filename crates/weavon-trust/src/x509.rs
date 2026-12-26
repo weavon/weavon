@@ -12,6 +12,7 @@ use crate::asn1::{
 use crate::cms::algorithm::{identifier, signature_algorithm};
 use crate::crypto::{Curve, PublicKey, SignatureAlgorithm};
 
+pub(crate) use path::Purpose;
 pub use path::{PathError, TrustAnchors};
 
 type Result<T> = std::result::Result<T, DerError>;
@@ -49,6 +50,12 @@ struct BasicConstraints {
     max_path_len: Option<u64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ExtendedKeyUsage {
+    critical: bool,
+    purposes: Vec<Vec<u8>>,
+}
+
 /// An X.509 certificate.
 #[derive(Debug, Clone, Eq)]
 pub struct Certificate {
@@ -63,7 +70,7 @@ pub struct Certificate {
     basic_constraints: BasicConstraints,
     key_usage: Option<KeyUsage>,
     subject_key_id: Option<Vec<u8>>,
-    stamps_time: bool,
+    ext_key_usage: Option<ExtendedKeyUsage>,
     has_unknown_critical_extension: bool,
     algorithm: Option<SignatureAlgorithm>,
     signature: Vec<u8>,
@@ -122,7 +129,7 @@ impl Certificate {
             basic_constraints: BasicConstraints::default(),
             key_usage: None,
             subject_key_id: None,
-            stamps_time: false,
+            ext_key_usage: None,
             has_unknown_critical_extension: false,
             algorithm: signature_algorithm(outer_algorithm.value, None)?,
             signature: signature.to_vec(),
@@ -182,9 +189,9 @@ impl Certificate {
             let mut list = Reader::enter_only(value, SEQUENCE)?;
             let mut purposes = Vec::new();
             while !list.is_empty() {
-                purposes.push(list.value(OID)?);
+                purposes.push(list.value(OID)?.to_vec());
             }
-            self.stamps_time = critical && purposes == [oid::TIME_STAMPING];
+            self.ext_key_usage = Some(ExtendedKeyUsage { critical, purposes });
         } else if id == oid::SUBJECT_KEY_ID {
             self.subject_key_id = Some(Reader::only(value, OCTET_STRING)?.to_vec());
         } else {
@@ -222,7 +229,33 @@ impl Certificate {
     /// Returns whether the key can sign time stamps. RFC 3161 (2.3) asks for
     /// a critical `extKeyUsage` with this one purpose.
     pub(crate) fn stamps_time(&self) -> bool {
-        self.stamps_time
+        self.ext_key_usage.as_ref().is_some_and(|eku| {
+            eku.critical
+                && eku.purposes.len() == 1
+                && eku.purposes[0].as_slice() == oid::TIME_STAMPING
+        })
+    }
+
+    pub(super) fn permits_document_signing(&self) -> bool {
+        self.ext_key_usage.as_ref().is_none_or(|eku| {
+            eku.purposes.iter().any(|purpose| {
+                matches!(
+                    purpose.as_slice(),
+                    oid::ANY_EXTENDED_KEY_USAGE | oid::DOCUMENT_SIGNING | oid::EMAIL_PROTECTION
+                )
+            })
+        })
+    }
+
+    pub(super) fn permits_timestamp_issuer(&self) -> bool {
+        self.ext_key_usage.as_ref().is_none_or(|eku| {
+            eku.purposes.iter().any(|purpose| {
+                matches!(
+                    purpose.as_slice(),
+                    oid::ANY_EXTENDED_KEY_USAGE | oid::TIME_STAMPING
+                )
+            })
+        })
     }
 
     pub(crate) fn issuer_and_serial(&self) -> Vec<u8> {

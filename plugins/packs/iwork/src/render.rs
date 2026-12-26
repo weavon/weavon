@@ -1,7 +1,7 @@
 use std::io::Write;
 
 use weavon_ast::json::value_to_json;
-use weavon_ast::{API_VERSION, Attr, Block, Meta, MetaValue};
+use weavon_ast::{Attr, Block, Meta, MetaValue, PANDOC_API_VERSION};
 use weavon_plugin_sdk::Failure;
 
 use crate::text::inlines;
@@ -33,12 +33,13 @@ impl<'a> DocumentWriter<'a> {
     }
 
     fn start(&mut self) -> Result<(), Failure> {
-        let Some(meta) = self.unwritten_meta.take() else {
+        let Some(mut meta) = self.unwritten_meta.take() else {
             return Ok(());
         };
-        let [major, minor, patch, build] = API_VERSION;
+        meta.0.sort_keys();
         let start = format!(
-            "{{\"pandoc-api-version\":[{major},{minor},{patch},{build}],\"meta\":{},\"blocks\":[",
+            "{{\"pandoc-api-version\":{},\"meta\":{},\"blocks\":[",
+            value_to_json(PANDOC_API_VERSION),
             value_to_json(&meta)
         );
         self.write(start.as_bytes())

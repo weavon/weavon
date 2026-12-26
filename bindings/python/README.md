@@ -63,13 +63,16 @@ text = weavon.convert(page, "markdown", "html",
                       main_content=True, clean=True, base_url="https://example.com/")
 ```
 
-With no input format, Weavon finds the format from the input. `CompatMode.PANDOC_3_14` gives output that is byte-identical to <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. `CompatMode.PANDOC_3_13` is an alias of `CompatMode.PANDOC_3_14`, so older code keeps working.
+With no input format, Weavon finds the format from the input. For output that is byte-identical to <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, pass `mode=CompatMode.PANDOC`. If you use a string, pass `compat="pandoc"`.
 
 ```python
+import weavon
 from weavon import CompatMode
 
-weavon.convert("*x*", "html", "markdown", mode=CompatMode.PANDOC_3_14)
+weavon.convert("*x*", "html", "markdown", mode=CompatMode.PANDOC)
 ```
+
+`CompatMode.PANDOC_3_15`, `CompatMode.PANDOC_3_14`, and `CompatMode.PANDOC_3_13` select the same mode.
 
 `weavon.formats()` gives the names of the input formats and the output formats. `weavon.formats("pandoc")` gives the names that Pandoc also has.
 
@@ -311,7 +314,7 @@ html = pypandoc.convert_text("# Hello", "html", format="md")
 pypandoc.convert_file("report.md", "pdf", outputfile="report.pdf")
 ```
 
-`convert_text`, `convert_file`, `get_pandoc_formats`, `get_pandoc_path`, and `get_pandoc_version` take the same arguments as in pypandoc, and the output matches <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. A PDF comes from the built-in engine, so it needs no TeX.
+`convert_text`, `convert_file`, `get_pandoc_formats`, `get_pandoc_path`, and `get_pandoc_version` take the same arguments as in pypandoc, and the output matches <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. A PDF comes from the built-in engine, so it needs no TeX.
 
 `extra_args` takes the options of `weavon.compat.SUPPORTED_EXTRA_ARGS`, for example `--citeproc`, `--bibliography=FILE`, `--template=FILE`, `--reference-doc=FILE`, `--lua-filter=FILE`, `--resource-path=FOLDERS`, `-M KEY=VALUE`, `-V KEY=VALUE`, `--wrap=none` and `--number-sections`. `filters` takes Lua files with the extension `.lua` and Python functions. The `ctypes` backend has `--standalone`, `--toc`, the math options, `--reference-doc=FILE` and `--pdf-engine=embedded`.
 

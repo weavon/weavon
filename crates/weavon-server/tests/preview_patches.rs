@@ -12,8 +12,9 @@
 use std::collections::HashSet;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::Path;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use weavon_server::preview::{PreviewConfig, PreviewFormat, PreviewHandle, start_preview};
@@ -85,7 +86,11 @@ impl Socket {
     }
 
     fn pong(&mut self, payload: &[u8]) {
-        let mut frame = vec![0x80 | ws::PONG, 0x80 | u8::try_from(payload.len()).unwrap()];
+        self.send(ws::PONG, payload);
+    }
+
+    fn send(&mut self, opcode: u8, payload: &[u8]) {
+        let mut frame = vec![0x80 | opcode, 0x80 | u8::try_from(payload.len()).unwrap()];
         frame.extend(MASK);
         frame.extend(payload.iter().zip(MASK.iter().cycle()).map(|(a, b)| a ^ b));
         self.0.write_all(&frame).unwrap();
@@ -1727,4 +1732,217 @@ fn the_page_and_its_header_have_the_same_version() {
         );
         assert!(raw.contains(&format!("Paragraph {count}.")), "{raw}");
     }
+}
+
+#[test]
+fn a_client_gets_only_the_positions_of_a_different_client() {
+    let handle = preview();
+    let addr = handle.local_addr();
+    let mut sender = Socket::open(addr, "/ws?patch");
+    let mut receiver = Socket::open(addr, "/ws?patch");
+    for socket in [&mut sender, &mut receiver] {
+        assert_eq!(socket.any_message()["type"], "connected");
+    }
+    for ignored in [
+        "{\"type\":\"scroll\" NOT VALID JSON \0",
+        r#"{"type":"scroll""#,
+        r#"{"type":"scroll"}"#,
+        r#"{"type":"scroll","line":0}"#,
+        r#"{"type":"scroll","line":"3"}"#,
+        r#"{"type":"scroll","line":3,"endLine":2}"#,
+        r#"{"type":"scroll","line":3,"file":7}"#,
+        r#"{"type":"scroll","line":3} {}"#,
+        r#"{"type":"scroll","line":3,"type":"reload","version":99}"#,
+        r#"{"type":"cursor","line":-1}"#,
+        r#"{"type":"cursor","line":3,"jump":"yes"}"#,
+        r#"{"type":"reload","version":99}"#,
+        r#"[{"type":"scroll","line":3}]"#,
+        "3",
+    ] {
+        sender.send(ws::TEXT, ignored.as_bytes());
+        let position = json!({"type": "scroll", "line": 5});
+        sender.send(ws::TEXT, position.to_string().as_bytes());
+        assert_eq!(receiver.any_message(), position, "after {ignored}");
+    }
+    for position in [
+        json!({"type": "scroll", "line": 3, "endLine": 4, "file": "doc.md"}),
+        json!({"type": "cursor", "line": 3, "source": "preview", "jump": true}),
+    ] {
+        sender.send(ws::TEXT, position.to_string().as_bytes());
+        assert_eq!(receiver.any_message(), position);
+    }
+}
+
+#[test]
+fn a_client_that_does_not_read_delays_no_other_client() {
+    const EDITS: u64 = 240;
+    let preview = preview();
+    let addr = preview.local_addr();
+    let text = |edit: u64| {
+        let long = format!("edit{edit} words ").repeat(1_800);
+        format!("# Title\n\nintro\n\n{long}\n\nend\n")
+    };
+    preview.update("doc.md", &text(0));
+    let silent = ["/ws?patch", "/ws?patch", "/events?patch"].map(|path| {
+        let mut stream = TcpStream::connect(addr).unwrap();
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+        )
+        .unwrap();
+        stream.read_exact(&mut [0; 16]).unwrap();
+        stream
+    });
+    let mut reader = Socket::open(addr, "/ws?patch");
+    let mut slowest = Duration::ZERO;
+    for edit in 1..=EDITS {
+        let started = Instant::now();
+        preview.update("doc.md", &text(edit));
+        let message = reader.message();
+        slowest = slowest.max(started.elapsed());
+        assert_eq!(message["version"], preview.version());
+        assert!(
+            message["html"]
+                .as_str()
+                .is_some_and(|html| html.contains(&format!("edit{edit} "))),
+            "edit {edit} gives no patch"
+        );
+    }
+    if std::env::var_os("WEAVON_TIMING").is_some() {
+        assert!(slowest < Duration::from_secs(9), "{slowest:?}");
+    }
+
+    // The server closes a client that has too much text to read.
+    for mut stream in silent {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        let end = std::io::copy(&mut stream, &mut std::io::sink());
+        let is_open = end.is_err_and(|error| {
+            matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+        });
+        assert!(!is_open, "the stream stays open");
+    }
+}
+
+fn watch(input: &Path) -> PreviewHandle {
+    start_preview(PreviewConfig {
+        input: Some(input.to_owned()),
+        from: None,
+        format: PreviewFormat::Html,
+        addr: "127.0.0.1:0".to_owned(),
+    })
+    .unwrap()
+}
+
+/// Returns each different page until a page contains `text` or the time ends.
+fn pages_until(preview: &PreviewHandle, text: &str) -> Vec<String> {
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut pages = Vec::new();
+    while Instant::now() < end {
+        let page = get(preview.local_addr(), "/content");
+        let is_last = page.contains(text);
+        if pages.last() != Some(&page) {
+            pages.push(page);
+        }
+        if is_last {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    pages
+}
+
+fn shows(preview: &PreviewHandle, text: &str) -> bool {
+    pages_until(preview, text)
+        .last()
+        .is_some_and(|page| page.contains(text))
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pipe_in_place_of_the_input_does_not_stop_later_updates() {
+    let folder = std::env::temp_dir().join(format!("weavon-preview-pipe-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let input = folder.join("doc.md");
+    let replace_input = |new: &str| std::fs::rename(folder.join(new), &input).unwrap();
+    std::fs::write(&input, "first\n").unwrap();
+    std::fs::write(folder.join("new.md"), "second\n").unwrap();
+    let made = Command::new("mkfifo").arg(folder.join("pipe")).status();
+    assert!(made.unwrap().success());
+
+    let preview = watch(&input);
+    assert!(shows(&preview, "first"));
+    replace_input("pipe");
+    let shows_error = shows(&preview, "not a regular file");
+    replace_input("new.md");
+    let shows_new_text = shows(&preview, "second");
+    std::fs::remove_dir_all(&folder).unwrap();
+    if !(shows_error && shows_new_text) {
+        // A watcher that waits for the pipe never ends, and a drop waits for it.
+        std::mem::forget(preview);
+        panic!("error: {shows_error}, new text: {shows_new_text}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_place_of_the_input_shows_no_text_of_its_target() {
+    let base = std::env::temp_dir().join(format!("weavon-preview-link-{}", std::process::id()));
+    let folder = base.join("folder");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(base.join("outside.md"), "secret\n").unwrap();
+    let input = folder.join("doc.md");
+    std::fs::write(&input, "first\n").unwrap();
+    let preview = watch(&input);
+    assert!(shows(&preview, "first"));
+    for (target, new_text) in [
+        (base.join("outside.md"), "second"),
+        ("../outside.md".into(), "third"),
+        ("/etc/passwd".into(), "fourth"),
+    ] {
+        std::os::unix::fs::symlink(&target, folder.join("link")).unwrap();
+        std::fs::rename(folder.join("link"), &input).unwrap();
+        let pages = pages_until(&preview, "wv-error");
+        assert!(
+            pages.last().is_some_and(|page| page.contains("wv-error")),
+            "{}: {pages:?}",
+            target.display()
+        );
+        for text in ["secret", "root:"] {
+            assert!(!pages.concat().contains(text), "{pages:?}");
+        }
+        std::fs::write(folder.join("new.md"), new_text).unwrap();
+        std::fs::rename(folder.join("new.md"), &input).unwrap();
+        let pages = pages_until(&preview, new_text);
+        assert!(
+            pages.last().is_some_and(|page| page.contains(new_text)),
+            "{pages:?}"
+        );
+    }
+    drop(preview);
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn an_input_above_the_size_limit_shows_an_error() {
+    const LIMIT: u64 = 64 << 20;
+    let folder = std::env::temp_dir().join(format!("weavon-preview-size-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let input = folder.join("doc.md");
+    std::fs::File::create(&input)
+        .unwrap()
+        .set_len(LIMIT + 1)
+        .unwrap();
+    let preview = watch(&input);
+    let page = get(preview.local_addr(), "/content");
+    std::fs::write(&input, "small\n").unwrap();
+    let shows_new_text = shows(&preview, "small");
+    drop(preview);
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(
+        page.contains("the file is larger than 67108864 bytes"),
+        "{page:.200}"
+    );
+    assert!(shows_new_text);
 }

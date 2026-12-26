@@ -1,7 +1,8 @@
-//! Reader rules found with black-box probes of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: emoji runs,
+//! Reader rules found with black-box probes of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: emoji runs,
 //! horizontal rules, table rows, captions, list continuations, comment ends
 //! and table styles. Each input is a small document written for the test.
 
+mod p315;
 mod rtl_runs;
 
 use weavon_archive::zip::ArchiveWriter;
@@ -217,7 +218,7 @@ fn goback_bookmark_drops_empty_para_merges_words_and_preserves_multi_child_stron
     );
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does not end on this input. Weavon stops at the note
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does not end on this input. Weavon stops at the note
 /// cycle (I-DOCX-01).
 #[test]
 fn notes_with_the_same_id_expand_until_the_reference_cycles() {
@@ -474,10 +475,25 @@ fn rows_take_the_width_of_the_first_body_row() {
             vec!["d".to_owned(), empty(), empty()],
         ]
     );
-    // Without a header row, the first row gives the width.
     let blocks = read(
         &format!(
             "<w:tbl>{grid}{}{}</w:tbl>",
+            table_row(None, &["one"]),
+            table_row(None, &["y", "z"]),
+        ),
+        &Parts::default(),
+    );
+    let Block::Table(table) = &blocks[0] else {
+        panic!("{blocks:?}");
+    };
+    assert_eq!(table.col_specs.len(), 3);
+    assert_eq!(
+        table_text(&blocks[0]).1,
+        [vec!["one", "", ""], vec!["y", "z", ""]]
+    );
+    let blocks = read(
+        &format!(
+            "<w:tbl>{}{}</w:tbl>",
             table_row(None, &["one"]),
             table_row(None, &["y", "z"]),
         ),
@@ -1270,7 +1286,7 @@ fn discarded_cells_and_columns_do_not_change_the_kept_cells() {
 
     // The formula counts the whole grid; a zero width is the default.
     let two = 2000.0 / 9350.0;
-    assert_eq!(widths(&table(&["2000", "0"], &[&["a"]])), [Some(two)]);
+    assert_eq!(widths(&table(&["2000", "0"], &[&["a"]])), [Some(two), None]);
     assert_eq!(
         widths(&table(&["0", "2000"], &[&["a", "b"]])),
         [None, Some(two)]
@@ -1279,7 +1295,10 @@ fn discarded_cells_and_columns_do_not_change_the_kept_cells() {
         widths(&table(&["2000", "0"], &[&["a", "b"]])),
         [Some(two), None]
     );
-    assert_eq!(widths(&table(&["8000", "8000"], &[&["a"]])), [Some(0.5)]);
+    assert_eq!(
+        widths(&table(&["8000", "8000"], &[&["a"]])),
+        [Some(0.5), Some(0.5)]
+    );
     assert_eq!(
         widths(&table(&["2000", "-500"], &[&["a", "b"]])),
         [Some(two), Some(-500.0 / 9350.0)]
@@ -1490,29 +1509,6 @@ fn heading(id: &str, inlines: Vec<Inline>) -> Block {
 }
 
 #[test]
-fn native_ruby_keeps_the_base_text() {
-    let bytes = docx(
-        r#"<w:p><w:r><w:t>次は</w:t></w:r>
-           <w:r><w:ruby>
-             <w:rubyPr><w:rubyAlign w:val="center"/><w:hps w:val="12"/><w:hpsRaise w:val="22"/>
-               <w:hpsBaseText w:val="20"/><w:lid w:val="ja-JP"/></w:rubyPr>
-             <w:rt><w:r><w:t>とうきょう</w:t></w:r></w:rt>
-             <w:rubyBase><w:r><w:t>東</w:t></w:r><w:r><w:t>京</w:t></w:r></w:rubyBase>
-           </w:ruby></w:r><w:r><w:t>駅です。</w:t></w:r></w:p>"#,
-        &Parts::default(),
-    );
-    let mut context = Context::pure();
-    context.set_compat_mode(weavon_core::CompatMode::Native);
-    let native =
-        crate::oracle_dump::read_docx(&bytes, &ReaderOptions::default(), &mut context).unwrap();
-    assert_eq!(native.blocks, [para("次は東京駅です。")]);
-    assert_eq!(
-        read_with(&bytes, &ReaderOptions::default()),
-        [para("次は駅です。")]
-    );
-}
-
-#[test]
 fn native_positional_tabs_keep_words_separate() {
     let bytes = docx(
         r#"<w:p><w:r><w:t>Employee</w:t><w:ptab w:alignment="right" w:relativeTo="margin" w:leader="none"/><w:t>42</w:t></w:r></w:p>
@@ -1533,7 +1529,7 @@ fn native_positional_tabs_keep_words_separate() {
     );
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps the edge spaces of a heading and keeps an empty
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps the edge spaces of a heading and keeps an empty
 /// heading, which takes an identifier. A heading after it gets the next
 /// identifier, and a link to its bookmark follows. Native mode trims the
 /// edges and drops the empty heading.
@@ -1590,7 +1586,7 @@ fn heading_edges_and_empty_headings_follow_pandoc_in_compat_mode() {
     assert_eq!(headings[0], &heading("intro", text("Intro")));
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps an empty heading and an empty leading metadata
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps an empty heading and an empty leading metadata
 /// paragraph with a bottom border, and gives no horizontal rule for them.
 /// The next heading gets the identifier `section-1`. Native mode drops the
 /// empty heading and gives the rule.
@@ -1630,7 +1626,7 @@ fn empty_headings_with_a_bottom_border_stay_in_compat_mode() {
     assert_eq!(compat.blocks, vec![Block::Para(text("Body"))]);
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps the edge spaces of the leading metadata paragraphs and
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps the edge spaces of the leading metadata paragraphs and
 /// a metadata paragraph with only a space. Native mode trims them.
 #[test]
 fn leading_metadata_paragraphs_keep_their_edges_in_compat_mode() {

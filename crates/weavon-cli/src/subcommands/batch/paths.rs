@@ -1,11 +1,9 @@
-//! Path checks and the atomic file write of the batch.
+//! Path checks of the batch.
 
 use super::*;
 use crate::Result;
 use weavon::config::{is_inline_css, names_css_file};
 use weavon::shared::IntoText as _;
-
-static ATOMIC_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Resolves `path` to a real canonical path even when trailing directories or
 /// files do not exist yet, expanding symlinks (including dangling symlinks and
@@ -290,52 +288,6 @@ pub(super) fn check_metadata_css(
                 ensure_within_root(root, &path, key, css)?;
             }
         }
-    }
-    Ok(())
-}
-
-/// Writes `bytes` atomically via a unique sibling temp file and rename so a
-/// failed or cancelled write never leaves a truncated output behind.
-pub(in crate::subcommands) fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent)
-        .map_err(|error| crate::io_error(&parent.to_string_lossy(), "createDirectory", &error))?;
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("weavon-out");
-    let seq = ATOMIC_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp = parent.join(format!(".{name}.weavon-tmp-{}-{seq}", std::process::id()));
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .map_err(|error| crate::io_error(&tmp.to_string_lossy(), "withFile", &error))?;
-    if let Err(error) = file.write_all(bytes).and_then(|()| file.flush()) {
-        drop(file);
-        let _ = std::fs::remove_file(&tmp);
-        return Err(crate::io_error(&path.to_string_lossy(), "withFile", &error));
-    }
-    drop(file);
-    if let Err(error) = std::fs::rename(&tmp, path) {
-        #[cfg(windows)]
-        {
-            if path.exists()
-                && std::fs::remove_file(path).is_ok()
-                && std::fs::rename(&tmp, path).is_ok()
-            {
-                return Ok(());
-            }
-        }
-        let _ = std::fs::remove_file(&tmp);
-        return Err(crate::io_error(
-            &path.to_string_lossy(),
-            "renameFile",
-            &error,
-        ));
     }
     Ok(())
 }

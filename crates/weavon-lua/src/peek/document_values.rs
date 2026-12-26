@@ -327,7 +327,7 @@ impl Cx<'_> {
     }
 
     /// Reads the `bodies` argument of `pandoc.Table`: one table body, or
-    /// else a list of table bodies. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives "all choices failed"
+    /// else a list of table bodies. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives "all choices failed"
     /// when neither form converts.
     pub(crate) fn stable_bodies(&self, value: &Value) -> Peek<Vec<STableBody>> {
         let one = self.stable_body_fuzzy(value).map(|body| vec![body]);
@@ -355,7 +355,10 @@ impl Cx<'_> {
     }
 
     pub(crate) fn meta_value(&self, value: &Value, depth: usize) -> Peek<MetaValue> {
-        self.smeta_value(value, depth).map(|value| value.to_ast())
+        let smeta = self.smeta_value(value, depth)?;
+        let (_, expanded_nodes, expanded_bytes, _) = smeta.stats();
+        crate::tree::check_materialize_ast(self.lua, expanded_nodes, expanded_bytes)?;
+        Ok(smeta.to_ast())
     }
 
     fn smeta_value_seen(
@@ -447,7 +450,10 @@ impl Cx<'_> {
 
     /// Reads the metadata of a document as `weavon_ast::Meta`.
     pub(crate) fn meta(&self, value: &Value) -> Peek<Meta> {
-        self.smeta(value).map(|meta| meta.to_ast())
+        let smeta = self.smeta(value)?;
+        let (_, expanded_nodes, expanded_bytes, _) = smeta.stats();
+        crate::tree::check_materialize_ast(self.lua, expanded_nodes, expanded_bytes)?;
+        Ok(smeta.to_ast())
     }
 
     /// Reads a shared `Pandoc` object (`O(1)` when unmodified).

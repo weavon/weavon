@@ -453,13 +453,14 @@ impl W<'_> {
     fn header(&mut self, level: i64, attr: &Attr, inlines: &[Inline]) -> Result<()> {
         let has_lb = !self.breaks_as_spaces
             && self.variant == Variant::Commonmark
+            && (1..=2).contains(&level)
             && has_line_break(inlines);
         let setext = self.opts.setext_headers && (1..=2).contains(&level);
         let gutenberg = self.plain() && self.has(Extension::Gutenberg);
         self.heading_has_breaks = has_lb || setext && self.variant == Variant::Commonmark;
         let upper = self.upper;
         self.upper = upper || gutenberg && level == 1;
-        let underlined = !self.plain() && (setext || has_lb && (1..=2).contains(&level));
+        let underlined = !self.plain() && (setext || has_lb);
         let literate = self.has(Extension::LiterateHaskell);
         let markua = self.variant == Variant::Markua;
         let recorded = if underlined || literate {

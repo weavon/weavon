@@ -1,5 +1,6 @@
 mod accessibility;
 mod chapters;
+mod compat;
 mod conform;
 mod css;
 mod elements;
@@ -85,6 +86,9 @@ fn write(
     };
     let mut resources = Resources::new(context.limits.max_archive_size, context.compat_mode());
     let mut doc = doc.clone();
+    if !native && !modern {
+        compat::sanitize_epub2_attributes(&mut doc);
+    }
     embed::embed_media(
         &mut doc,
         &options.html_math_method,
@@ -189,32 +193,26 @@ fn write(
         &pages, &nav_body, &metadata, &doc.meta, options, context, version,
     )?;
     let mut nav = Page::new("nav.xhtml", nav);
-    let mut content = None;
-    if native {
-        let mut conform = Conform {
+    let content = if native {
+        Some(conform_native_pages(
             modern,
-            media: HashSet::new(),
-            targets: HashMap::new(),
-            content: Content::default(),
-        };
-        for file in &resources.media {
-            conform.media.insert(file.href.clone());
+            &resources,
+            &headings,
+            &mut chapters,
+            title_page.as_mut().map(|(page, _)| page),
+            &mut nav,
+            context,
+        ))
+    } else {
+        if !modern {
+            compat::ensure_well_formed_epub2_pages(
+                &mut chapters,
+                title_page.as_mut().map(|(page, _)| page),
+                &mut nav,
+            );
         }
-        conform
-            .targets
-            .insert("text/cover.xhtml".into(), String::new());
-        let mut each = |step: &mut dyn FnMut(&mut Page)| {
-            chapters.iter_mut().for_each(&mut *step);
-            if let Some((page, _)) = &mut title_page {
-                step(page);
-            }
-            step(&mut nav);
-        };
-        each(&mut |page| conform.page(page));
-        each(&mut |page| conform.resolve(page, context));
-        conform.content.headings = !headings.is_empty();
-        content = Some(conform.content);
-    }
+        None
+    };
     let (cover, body_media) = if cover_page.is_some() {
         resources
             .media
@@ -248,6 +246,40 @@ fn write(
         metadata::text(&doc.meta, "page-progression-direction").as_deref(),
     );
     files.write_package(context, metadata.timestamp, subdir, &opf)
+}
+
+fn conform_native_pages(
+    modern: bool,
+    resources: &Resources,
+    headings: &[chapters::Heading],
+    chapters: &mut [Page],
+    mut title_page: Option<&mut Page>,
+    nav: &mut Page,
+    context: &mut Context,
+) -> Content {
+    let mut conform = Conform {
+        modern,
+        media: HashSet::new(),
+        targets: HashMap::new(),
+        content: Content::default(),
+    };
+    for file in &resources.media {
+        conform.media.insert(file.href.clone());
+    }
+    conform
+        .targets
+        .insert("text/cover.xhtml".into(), String::new());
+    let mut each = |step: &mut dyn FnMut(&mut Page)| {
+        chapters.iter_mut().for_each(&mut *step);
+        if let Some(page) = title_page.as_deref_mut() {
+            step(page);
+        }
+        step(nav);
+    };
+    each(&mut |page| conform.page(page));
+    each(&mut |page| conform.resolve(page, context));
+    conform.content.headings = !headings.is_empty();
+    conform.content
 }
 
 fn merge(fields: &mut TemplateContext, more: &TemplateContext) {

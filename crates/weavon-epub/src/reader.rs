@@ -9,7 +9,7 @@ use weavon_archive::media::{image_size_and_mime, mime_from_extension};
 use weavon_archive::xml::{self, XmlElement, XmlError, XmlOptions, XmlParseError};
 use weavon_archive::zip::{Archive, ArchiveLimits};
 use weavon_ast::walk::{VisitorMut, walk_mut};
-use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target, Text};
+use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, OrderedMap, Pandoc, Target, Text};
 use weavon_core::{
     BinaryReader, Context, Error, Extension, MediaItem, Reader, ReaderOptions, Sources,
 };
@@ -223,6 +223,8 @@ fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<
         let original = context.limits;
         let depth = original.max_nesting_depth.min(tree::STACK_DEPTH);
         let text = utf8(&bytes)?;
+        xml.charge_chapter(text)
+            .map_err(|error| xml_error(&error, &archive_path))?;
         if context.compat_mode().is_native() {
             xml.check_entities(text)
                 .map_err(|error| xml_error(&error, &archive_path))?;
@@ -404,14 +406,16 @@ fn read_metadata(metadata: Option<&XmlElement>, native: bool) -> Meta {
             _ => continue,
         };
         let entry = MetaValue::MetaInlines(vec![Inline::Str(element.all_text())]);
-        if let Some((_, list)) = values.iter_mut().find(|(k, _)| k.as_str() == name) {
-            list.push(entry);
-        } else {
-            values.push((weavon_core::shared::text_from(name), vec![entry]));
-        }
+        let (key, mut list) = match values.iter().position(|(key, _)| key.as_str() == name) {
+            Some(index) => values.remove(index),
+            None => (weavon_core::shared::text_from(name), Vec::new()),
+        };
+        list.push(entry);
+        values.push((key, list));
     }
-    let mut map = std::collections::BTreeMap::new();
-    for (key, mut entries) in values {
+    let mut map = OrderedMap::new();
+    // Pandoc puts the last element first.
+    for (key, mut entries) in values.into_iter().rev() {
         let value = if entries.len() == 1 {
             entries
                 .pop()

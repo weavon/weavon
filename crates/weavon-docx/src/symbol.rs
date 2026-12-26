@@ -43,7 +43,7 @@ pub(crate) struct SymbolDecoder {
 }
 
 impl SymbolDecoder {
-    /// The decoder of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. It compares the case of the name, and it
+    /// The decoder of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. It compares the case of the name, and it
     /// changes no text in a different font.
     pub(crate) fn compat(font: Option<&str>) -> Self {
         Self {
@@ -176,7 +176,7 @@ fn common_form(c: char) -> char {
 }
 
 // Provenance of the 5 symbol tables stored in `crate::cold` (`SYM_SYMBOL`..=`SYM_WEBDINGS`):
-// each table is the observed output of the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> binary for a
+// each table is the observed output of the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> binary for a
 // document with one `w:sym` for each code 0x20 to 0xFF. The Symbol table agrees
 // with the Unicode Consortium mapping `MAPPINGS/VENDORS/ADOBE/symbol.txt`,
 // licensed under the Unicode License v3 (`Unicode-3.0`, see

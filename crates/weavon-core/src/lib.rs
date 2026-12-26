@@ -97,7 +97,7 @@ pub use weavon_data::{inflate_text, lzma_decompress_prefix};
 pub use weavon_templates as templates;
 
 /// The Pandoc version that Weavon is compatible with.
-pub const PANDOC_VERSION: &str = "3.14";
+pub const PANDOC_VERSION: &str = "3.15";
 
 /// Compiles the built-in default template for `writer` using embedded template
 /// data, returning `Ok(None)` when the format has no default template.

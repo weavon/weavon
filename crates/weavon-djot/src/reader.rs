@@ -201,6 +201,7 @@ struct Frame {
     blocks: Vec<Block>,
     sections: Vec<Section>,
     pending: Attr,
+    pending_separated: bool,
 }
 
 impl Frame {
@@ -237,15 +238,19 @@ impl<'s> State<'_, 's> {
             };
             let trimmed = line.trim();
             if trimmed.text.is_empty() {
+                frame.pending_separated = true;
                 cursor += 1;
                 continue;
             }
-            if let Some((attr, rest)) = attrs::parse(trimmed.text)
-                && rest.trim().is_empty()
-            {
+            if let Some((attr, used)) = self.block_attrs(lines, cursor) {
                 attrs::merge(&mut frame.pending, attr);
-                cursor += 1;
+                frame.pending_separated = false;
+                cursor += used;
                 continue;
+            }
+            if frame.pending_separated {
+                frame.pending = Attr::default();
+                frame.pending_separated = false;
             }
             let level_depth = frame.depth + frame.sections.len();
             self.check_depth(level_depth)?;
@@ -515,15 +520,13 @@ impl<'s> State<'_, 's> {
             cursor = end;
             Block::Table(Box::new(table))
         } else {
-            let mut parts = vec![line];
-            while let Some(next) = lines.get(cursor).copied() {
-                let next = next.trim();
-                if next.text.is_empty() || self.one_line(line.text) || self.closes_div(next.text) {
-                    break;
-                }
-                parts.push(next);
-                cursor += 1;
-            }
+            cursor = self.brace_para_end(lines, start, true);
+            let parts: Vec<Line<'s>> = lines
+                .get(start..cursor)
+                .unwrap_or_default()
+                .iter()
+                .map(|line| line.trim())
+                .collect();
             Block::Para(self.inline_lines(&parts, depth)?)
         };
         let last_line = lines.get(cursor.saturating_sub(1)).copied().unwrap_or(line);
@@ -559,10 +562,71 @@ impl<'s> State<'_, 's> {
         })
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> ends a paragraph
-    /// that starts with a brace at the end of its first line.
-    fn one_line(&self, text: &str) -> bool {
-        text.starts_with('{') && self.context.compat_mode().is_compat()
+    fn block_attrs(&self, lines: &[Line<'s>], cursor: usize) -> Option<(Attr, usize)> {
+        let first = lines.get(cursor)?.trim();
+        let after_brace = first.text.strip_prefix('{')?;
+        let mut scanner = AttrBraceScanner::default();
+        if scanner.scan_line(after_brace) {
+            let (attr, rest) = attrs::parse(first.text)?;
+            return rest.trim().is_empty().then_some((attr, 1));
+        }
+        let compat = self.context.compat_mode().is_compat();
+        let mut used = 1;
+        while let Some(next) = lines.get(cursor + used).copied() {
+            let next = next.trim();
+            if next.text.is_empty()
+                || (compat && next.column <= first.column)
+                || self.closes_div(next.text)
+            {
+                break;
+            }
+            used += 1;
+            if scanner.scan_line(next.text) {
+                let joined = join_trimmed_lines(&lines[cursor..cursor + used]);
+                let (attr, rest) = attrs::parse(&joined)?;
+                return rest.trim().is_empty().then_some((attr, used));
+            }
+        }
+        None
+    }
+
+    pub(super) fn brace_para_end(
+        &self,
+        lines: &[Line<'s>],
+        start: usize,
+        check_div: bool,
+    ) -> usize {
+        let first = lines[start].trim();
+        let mut stop = start + 1;
+        let brace_compat = first.text.starts_with('{') && self.context.compat_mode().is_compat();
+        let mut scanner = AttrBraceScanner::default();
+        let mut attr_resolved = !brace_compat;
+        if let Some(after_brace) = brace_compat.then(|| first.text.strip_prefix('{')).flatten()
+            && scanner.scan_line(after_brace)
+        {
+            if attrs::parse(first.text).is_some() {
+                return stop;
+            }
+            attr_resolved = true;
+        }
+        while let Some(next) = lines.get(stop).copied() {
+            let next = next.trim();
+            if next.text.is_empty()
+                || (brace_compat && next.column <= first.column)
+                || (check_div && self.closes_div(next.text))
+            {
+                break;
+            }
+            stop += 1;
+            if !attr_resolved && scanner.scan_line(next.text) {
+                attr_resolved = true;
+                let joined = join_trimmed_lines(&lines[start..stop]);
+                if attrs::parse(&joined).is_some() {
+                    break;
+                }
+            }
+        }
+        stop
     }
 
     fn line_boundary(&self, line: Line<'_>) -> (usize, usize) {
@@ -641,6 +705,60 @@ impl<'s> State<'_, 's> {
         }
         Ok(nodes)
     }
+}
+
+#[derive(Default)]
+struct AttrBraceScanner {
+    in_quote: bool,
+    in_comment: bool,
+    escaped: bool,
+}
+
+impl AttrBraceScanner {
+    fn scan_line(&mut self, text: &str) -> bool {
+        for c in text.chars() {
+            if self.in_comment {
+                if c == '%' {
+                    self.in_comment = false;
+                } else if c == '}' {
+                    return true;
+                }
+                continue;
+            }
+            if self.in_quote {
+                if self.escaped {
+                    self.escaped = false;
+                } else if c == '\\' {
+                    self.escaped = true;
+                } else if c == '"' {
+                    self.in_quote = false;
+                }
+                continue;
+            }
+            match c {
+                '%' => self.in_comment = true,
+                '"' => self.in_quote = true,
+                '}' => return true,
+                _ => {}
+            }
+        }
+        if self.in_quote && self.escaped {
+            self.escaped = false;
+        }
+        false
+    }
+}
+
+fn join_trimmed_lines(lines: &[Line<'_>]) -> String {
+    let cap: usize = lines.iter().map(|line| line.trim().text.len() + 1).sum();
+    let mut joined = String::with_capacity(cap);
+    for (idx, line) in lines.iter().enumerate() {
+        if idx > 0 {
+            joined.push('\n');
+        }
+        joined.push_str(line.trim().text);
+    }
+    joined
 }
 
 fn end(line: Line<'_>) -> (usize, usize) {

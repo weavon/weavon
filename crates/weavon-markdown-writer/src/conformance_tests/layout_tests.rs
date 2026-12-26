@@ -1,5 +1,5 @@
 //! The spaces and the padding of a line, checked against
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use super::*;
 

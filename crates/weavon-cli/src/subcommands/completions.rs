@@ -183,7 +183,7 @@ fn model() -> Model {
     }
     let mut flags = vec![Flag {
         names: vec!["--compat".to_owned()],
-        value: Value::Words(vec!["native", "pandoc-3.14", "pandoc-3.13"]),
+        value: Value::Words(vec!["native", "pandoc-3.15", "pandoc-3.14", "pandoc-3.13"]),
     }];
     for def in crate::opts::OPTIONS {
         let arg = match def.arg() {
@@ -416,7 +416,7 @@ mod tests {
         assert!(engines.contains(&"embedded") && engines.contains(&"typst"));
         assert_eq!(
             flag(&model, "--compat").value,
-            Value::Words(vec!["native", "pandoc-3.14", "pandoc-3.13"])
+            Value::Words(vec!["native", "pandoc-3.15", "pandoc-3.14", "pandoc-3.13"])
         );
         assert_eq!(
             flag(&model, "--diagnostics").value,
@@ -424,7 +424,7 @@ mod tests {
         );
         assert_eq!(
             flag(&model, "--filter-api").value,
-            Value::Words(vec!["1.22", "1.23"])
+            Value::Words(vec!["1.22", "1.24"])
         );
         assert_eq!(flag(&model, "-o").value, Value::Path);
         assert_eq!(flag(&model, "--lua-filter").value, Value::Path);

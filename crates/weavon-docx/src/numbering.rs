@@ -296,7 +296,7 @@ impl LazyNumbering {
             .at(entry.abs_start as usize..entry.abs_end as usize);
         let abs_levels = self.abstract_nums.get(abs_id)?;
         if (ilvl == 0 || ilvl == 1) && entry.simple_overrides {
-            let lvl = find_abs_level(abs_levels, ilvl)?;
+            let lvl = find_abs_level(abs_levels, ilvl, native)?;
             let raw = entry.fast_starts[ilvl as usize];
             let start_ov = (raw != NO_FAST_START_OV).then_some(i64::from(raw));
             let start = start_ov.unwrap_or(lvl.start);
@@ -318,7 +318,7 @@ impl LazyNumbering {
         let start_ov = ov.and_then(|o| o.start_override(ilvl));
         let lvl = ov
             .and_then(|o| o.lvl_override(ilvl))
-            .or_else(|| find_abs_level(abs_levels, ilvl))?;
+            .or_else(|| find_abs_level(abs_levels, ilvl, native))?;
         let start = start_ov.unwrap_or(lvl.start);
         let kind = resolve_level_kind(lvl, start, native)?;
         Some(ResolvedListItem {
@@ -391,7 +391,7 @@ impl LazyNumbering {
                 return lvl.indent;
             }
         }
-        find_abs_level(abs_levels, ilvl)?.indent
+        find_abs_level(abs_levels, ilvl, true)?.indent
     }
 
     #[cfg(test)]
@@ -457,11 +457,26 @@ impl Numbering {
         let ns = DocxNs::from_doc(doc);
         let root = doc.root();
         let mut out = EagerNumbering::default();
+        let style_link = |abs, name| {
+            ns.w_child(abs, name)
+                .and_then(|link| ns.w_attr(link, "val"))
+        };
+        let mut styles = TextMap::default();
+        for abs in ns.w_children(root, "abstractNum") {
+            if let Some(style) = style_link(abs, "styleLink") {
+                styles.insert(text_from(style), abs);
+            }
+        }
 
         for abs in ns.w_children(root, "abstractNum") {
             let Some(abs_id) = ns.w_attr(abs, "abstractNumId") else {
                 continue;
             };
+            // A definition without levels uses those of the numbering style.
+            let abs = style_link(abs, "numStyleLink")
+                .filter(|_| ns.w_child(abs, "lvl").is_none())
+                .and_then(|style| styles.get(style).copied())
+                .unwrap_or(abs);
             let mut levels: Vec<(i64, LevelDef)> = Vec::new();
             for lvl in ns.w_children(abs, "lvl") {
                 if let Some((ilvl, def)) = parse_lvl(lvl, &ns) {
@@ -594,7 +609,7 @@ impl Numbering {
                 let ov = num.get_override(ilvl);
                 let lvl = ov
                     .and_then(|o| o.lvl_override.as_ref())
-                    .or_else(|| find_abs_level(abs, ilvl))?;
+                    .or_else(|| find_abs_level(abs, ilvl, native))?;
                 let start_ov = ov.and_then(|o| o.start_override);
                 let start = start_ov.unwrap_or(lvl.start);
                 let kind = resolve_level_kind(lvl, start, native)?;
@@ -652,18 +667,19 @@ impl EagerNumbering {
         let ov = num.get_override(ilvl);
         let lvl = ov
             .and_then(|o| o.lvl_override.as_ref())
-            .or_else(|| find_abs_level(abs, ilvl))?;
+            .or_else(|| find_abs_level(abs, ilvl, true))?;
         Some((lvl, ov))
     }
 }
 
+/// Returns the definition of a level. Without one, the native reader uses the
+/// first level, and Pandoc finds no list.
 #[inline]
-fn find_abs_level(abs: &[(i64, LevelDef)], ilvl: i64) -> Option<&LevelDef> {
+fn find_abs_level(abs: &[(i64, LevelDef)], ilvl: i64, native: bool) -> Option<&LevelDef> {
     abs.iter()
         .find_map(|(k, v)| (*k == ilvl).then_some(v))
         .or_else(|| {
-            (0..=8)
-                .contains(&ilvl)
+            (native && (0..=8).contains(&ilvl))
                 .then(|| abs.iter().find_map(|(k, v)| (*k == 0).then_some(v)))
                 .flatten()
         })
@@ -683,14 +699,21 @@ fn resolve_level_kind(lvl: &LevelDef, start: i64, native: bool) -> Option<ListKi
         }
         fmt => {
             let style = weavon_ast::match_name! { fmt,
-                "decimal" | "decimalZero" => ListNumberStyle::Decimal,
+                "decimal" => ListNumberStyle::Decimal,
+                "decimalZero" => {
+                    if native {
+                        ListNumberStyle::Decimal
+                    } else {
+                        ListNumberStyle::DefaultStyle
+                    }
+                },
                 "lowerLetter" => ListNumberStyle::LowerAlpha,
                 "upperLetter" => ListNumberStyle::UpperAlpha,
                 "lowerRoman" => ListNumberStyle::LowerRoman,
                 "upperRoman" => ListNumberStyle::UpperRoman,
                 _ => ListNumberStyle::DefaultStyle,
             };
-            let delim = parse_delimiter(&lvl.lvl_text);
+            let delim = parse_delimiter(&lvl.lvl_text, native);
             Some(ListKind::Ordered {
                 start,
                 style,
@@ -761,7 +784,7 @@ fn parse_lvl(el: ElemRef<'_>, ns: &DocxNs) -> Option<(i64, LevelDef)> {
     ))
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> finds only a checkbox that is not in a symbol font.
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> finds only a checkbox that is not in a symbol font.
 fn detect_checkbox(lvl_text: &str, font: Option<&str>, native: bool) -> Option<&'static str> {
     let ch = lvl_text.chars().next()?;
     let decoded = if native {
@@ -776,8 +799,20 @@ fn detect_checkbox(lvl_text: &str, font: Option<&str>, native: bool) -> Option<&
     }
 }
 
-fn parse_delimiter(lvl_text: &str) -> ListNumberDelim {
+fn parse_delimiter(lvl_text: &str, native: bool) -> ListNumberDelim {
     let trimmed = lvl_text.trim();
+    // Pandoc finds a delimiter only when the text has nothing else but the number.
+    let number = lvl_text
+        .trim_start_matches('(')
+        .trim_end_matches(['.', ')']);
+    let is_number = number.strip_prefix('%').is_some_and(|level| {
+        level.len() == 1
+            && lvl_text.len() <= number.len() + if lvl_text.starts_with('(') { 2 } else { 1 }
+            && !(lvl_text.starts_with('(') && lvl_text.ends_with('.'))
+    });
+    if !native && !is_number {
+        return ListNumberDelim::DefaultDelim;
+    }
     if trimmed.matches('%').count() > 1 {
         return ListNumberDelim::DefaultDelim;
     }

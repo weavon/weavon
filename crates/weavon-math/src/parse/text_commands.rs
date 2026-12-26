@@ -42,7 +42,8 @@ const TEXT_COMMANDS: &str = concat!(
     "ldots\t…\n",
     "o\tø\n",
     "oe\tœ\n",
-    "quad\t\u{2000}\n",
+    "qquad\t\u{2003}\u{2003}\n",
+    "quad\t\u{2003}\n",
     "ss\tß\n",
     "textasciicircum\t^\n",
     "textasciitilde\t~\n",
@@ -71,17 +72,13 @@ pub(super) fn text_command(name: &str) -> Option<TextCommand> {
     })
 }
 
-pub(super) fn longest_word_prefix(word: &str) -> Option<&'static str> {
-    text_commands()
-        .map(|(name, _)| name)
-        .filter(|name| {
-            name.starts_with(|c: char| c.is_ascii_alphabetic()) && word.starts_with(name)
-        })
-        .max_by_key(|name| name.len())
-}
-
-pub(super) fn starts_command_name(word: &str) -> bool {
+pub(super) fn starts_text_command(word: &str) -> bool {
     text_commands().any(|(name, _)| name.len() > word.len() && name.starts_with(word))
+        || [
+            "text", "mbox", "textrm", "textbf", "textit", "textsf", "texttt",
+        ]
+        .iter()
+        .any(|name| name.len() > word.len() && name.starts_with(word))
 }
 
 pub(super) fn push_text_command_tokens(out: &mut String) {

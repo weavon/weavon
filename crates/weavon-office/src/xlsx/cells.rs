@@ -69,26 +69,31 @@ impl StringItem<'_> {
 }
 
 pub(super) fn read_sheet<'a>(
-    package: &Package<'_>,
+    book: &Book<'_>,
     bytes: &'a [u8],
-    ns: &str,
     keep_rows: bool,
 ) -> Result<(PartXml, Option<Vec<SheetCell<'a>>>)> {
+    let ns = &book.ns;
+    let place = |reference: &str| coordinate_in(reference, book.native);
     if !keep_rows
         && let Some((part, cells)) =
-            plain_part(&package.xml_budget, bytes, "sheetData", 1, plain_rows)
+            plain_part(&book.package.xml_budget, bytes, "sheetData", 1, |stream| {
+                plain_rows(stream, place)
+            })
     {
         let has_data = part.root.child(ns, "sheetData").is_some();
         return Ok((part, has_data.then_some(cells)));
     }
-    let part = package.parse(bytes)?;
+    let part = book.package.parse(bytes)?;
     let Some(data) = part.root.child(ns, "sheetData") else {
         return Ok((part, None));
     };
     let mut cells = Vec::new();
     for row in data.children_ns(ns, "row") {
         for cell in row.children_ns(ns, "c") {
-            cells.extend(tree_cell(cell, ns));
+            if let Some(place) = cell.attr_unqualified("r").and_then(place) {
+                cells.push(tree_cell(cell, ns, place));
+            }
         }
     }
     Ok((part, Some(cells)))
@@ -135,12 +140,18 @@ fn plain_part<'a, T>(
     depth: usize,
     read: impl FnOnce(&mut Stream<'a>) -> std::result::Result<T, NeedsTree>,
 ) -> Option<(PartXml, T)> {
+    if crate::package::xml_needs_transcoding(bytes) {
+        return None;
+    }
     let mut stream = Stream::open(decode_utf8(bytes).ok()?, container, budget)?;
     let content = read(&mut stream).ok()?;
     Some((stream.finish(container, depth)?, content))
 }
 
-fn plain_rows<'a>(stream: &mut Stream<'a>) -> std::result::Result<Vec<SheetCell<'a>>, NeedsTree> {
+fn plain_rows<'a>(
+    stream: &mut Stream<'a>,
+    place: impl Fn(&str) -> Option<CellPos>,
+) -> std::result::Result<Vec<SheetCell<'a>>, NeedsTree> {
     let mut cells = Vec::new();
     while let Some(name) = stream.next_child()? {
         if name != "row" {
@@ -148,7 +159,7 @@ fn plain_rows<'a>(stream: &mut Stream<'a>) -> std::result::Result<Vec<SheetCell<
             continue;
         }
         while let Some(name) = stream.next_child()? {
-            match stream.attr("r").and_then(coordinate) {
+            match stream.attr("r").and_then(&place) {
                 Some(place) if name == "c" => cells.push(plain_cell(stream, place)?),
                 _ => stream.skip()?,
             }
@@ -224,10 +235,10 @@ fn is_struck(value: Option<&str>) -> bool {
     value.is_none_or(|value| parse_excel_bool(value) == Some(true))
 }
 
-fn tree_cell(cell: &XmlElement, ns: &str) -> Option<SheetCell<'static>> {
+fn tree_cell(cell: &XmlElement, ns: &str, place: CellPos) -> SheetCell<'static> {
     let kind = CellKind::of(cell.attr_unqualified("t"));
-    Some(SheetCell {
-        place: cell.attr_unqualified("r").and_then(coordinate)?,
+    SheetCell {
+        place,
         kind,
         style: index(cell, "s"),
         value: child_text(cell, ns, "v").unwrap_or_default(),
@@ -235,7 +246,7 @@ fn tree_cell(cell: &XmlElement, ns: &str) -> Option<SheetCell<'static>> {
             .child(ns, "is")
             .filter(|_| kind == CellKind::Inline)
             .map(|item| Box::new(tree_item(item, ns))),
-    })
+    }
 }
 
 fn tree_item(item: &XmlElement, ns: &str) -> StringItem<'static> {

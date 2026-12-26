@@ -166,6 +166,17 @@ impl HttpState {
     }
 }
 
+fn has_unsupported_transfer_encoding(request: &Request) -> bool {
+    if request.header("content-length").is_some() {
+        return false;
+    }
+    let mut transfer = request.headers("transfer-encoding");
+    let Some(coding) = transfer.next() else {
+        return false;
+    };
+    transfer.next().is_none() && !coding.eq_ignore_ascii_case("chunked")
+}
+
 fn serve_http(state: &HttpState, stream: &TcpStream) {
     let mut reader = RequestReader::new(stream, Deadline::new(Duration::from_secs(30)));
     let mut out = stream;
@@ -207,7 +218,15 @@ fn serve_http(state: &HttpState, stream: &TcpStream) {
                     let message = too_large("message", limit, config.max_input);
                     return reply(413, &[], message.as_bytes());
                 }
-                Err(_) => return reply(413, &[], b""),
+                Err(ReadError::BadRequest) if has_unsupported_transfer_encoding(&request) => {
+                    return reply(501, &[], b"");
+                }
+                Err(error) => {
+                    if let Some(status) = error.status(true) {
+                        reply(status, &[], b"");
+                    }
+                    return;
+                }
             };
             // An `initialize` request is one message, never a batch.
             let parsed = rpc::parse(&body);
@@ -360,6 +379,59 @@ mod tests {
             );
         }
         assert_eq!(exchange(&state, String::new()), "");
+    }
+
+    #[test]
+    fn body_read_errors_return_rfc_status_codes() {
+        let state = state();
+        for (request, expected) in [
+            (
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nContent-Length: abc\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 400 Bad Request\r\n",
+            ),
+            (
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nTransfer-Encoding: gzip\r\nConnection: close\r\n\r\n0\r\n\r\n",
+                "HTTP/1.1 501 Not Implemented\r\n",
+            ),
+            (
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 400 Bad Request\r\n",
+            ),
+            (
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nExpect: foo\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                "HTTP/1.1 417 Expectation Failed\r\n",
+            ),
+        ] {
+            let response = exchange(&state, request.to_owned());
+            assert!(
+                response.starts_with(expected),
+                "{request:?}: got {response:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cross_port_loopback_origin_returns_403() {
+        let state = state();
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#;
+        let cross_port = format!(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:45678\r\nOrigin: http://127.0.0.1:9999\r\nAccept: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let denied = exchange(&state, cross_port);
+        assert!(
+            denied.starts_with("HTTP/1.1 403 Forbidden\r\n"),
+            "cross-port origin was not rejected: {denied:?}"
+        );
+        let same_origin = format!(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:45678\r\nOrigin: http://127.0.0.1:45678\r\nAccept: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let allowed = exchange(&state, same_origin);
+        assert!(
+            allowed.starts_with("HTTP/1.1 200 OK\r\n"),
+            "same-origin request was rejected: {allowed:?}"
+        );
     }
 
     fn initialize(state: &HttpState, version: &str) -> String {

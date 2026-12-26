@@ -9,6 +9,25 @@ fn rest_line(lines: &[Ln], at: usize, rest: &str, n: u32) -> Ln {
         .map_or_else(|| Ln::new(rest, n), |line| line.tail(rest, n))
 }
 
+fn slice_line(lines: &[Ln], at: usize, start: usize, end: usize, n: u32) -> Ln {
+    match lines.get(at) {
+        Some(line) if start <= end && end <= line.t().len() => {
+            let mut out = line.clone();
+            out.end = line.off.get() + end;
+            out.skip_to(start);
+            out.n = n;
+            out
+        }
+        _ => Ln::new(
+            lines
+                .get(at)
+                .and_then(|line| line.t().get(start..end))
+                .unwrap_or(""),
+            n,
+        ),
+    }
+}
+
 struct ElementTag<'t> {
     first: &'t Ln,
     name: &'t str,
@@ -90,12 +109,19 @@ fn element_content(
     if close_line == tag_lines {
         let before = first_line.get(first_rest_start..close_pos).unwrap_or("");
         if !blank(before) {
-            inner.push(Ln::new(content_start(before, native_div), first_n));
+            let content = content_start(before, native_div);
+            let start = close_pos - content.len();
+            inner.push(slice_line(lines, tag_lines, start, close_pos, first_n));
             closer_own_line = false;
         }
     } else {
         if !blank(first_rest) {
-            inner.push(Ln::new(content_start(first_rest, native_div), first_n));
+            inner.push(rest_line(
+                lines,
+                tag_lines,
+                content_start(first_rest, native_div),
+                first_n,
+            ));
         }
         // Spaces before the closing tag of a native div end its content
         // like text does: the last paragraph is a Plain.
@@ -116,7 +142,7 @@ fn element_content(
         if let Some(line) = lines.get(close_line) {
             let before = line.t().get(..close_pos).unwrap_or("");
             if !blank(before) {
-                inner.push(Ln::new(before, line.n));
+                inner.push(slice_line(lines, close_line, 0, close_pos, line.n));
                 closer_own_line = false;
             } else if spaced_div_closer(before) {
                 closer_own_line = false;
@@ -367,21 +393,22 @@ impl Cold<'_> {
         let saved_inside = std::mem::replace(&mut self.markdown_inside, inside);
         let saved_cut = std::mem::replace(&mut self.cut_line, lines.get(close_line).map(|l| l.n));
         self.gobble = content_indent;
-        let blocks = if whole_lines {
-            self.cover_tokens(lines, t.tag_lines);
-            let content = lines.get(t.tag_lines + 1..close_line).unwrap_or(&[]);
-            self.blocks_open(content, native_div)
-        } else {
-            if native_div && closer_own_line {
-                inner.push(Ln::new("", 0));
-            }
-            self.blocks(&inner)
-        };
-        self.in_list = saved;
-        self.markdown_inside = saved_inside;
-        self.cut_line = saved_cut;
-        let blocks = blocks?;
         if native_div {
+            let blocks = if whole_lines {
+                self.cover_tokens(lines, t.tag_lines);
+                let content = lines.get(t.tag_lines + 1..close_line).unwrap_or(&[]);
+                self.blocks_open(content, true)
+            } else {
+                if closer_own_line {
+                    inner.push(Ln::new("", 0));
+                }
+                let no_nl = !closer_own_line && self.last_line_needs_newline(&inner);
+                self.blocks_sub(&inner, no_nl)
+            };
+            self.in_list = saved;
+            self.markdown_inside = saved_inside;
+            self.cut_line = saved_cut;
+            let blocks = blocks?;
             let attr = html_attr(tag);
             out.push(Block::div(attr, blocks));
         } else {
@@ -391,7 +418,18 @@ impl Cold<'_> {
                 render_start_tag(tag)
             };
             out.push(Block::raw_block(Format::new("html"), start));
-            out.extend(blocks);
+            let res = if whole_lines {
+                self.cover_tokens(lines, t.tag_lines);
+                let content = lines.get(t.tag_lines + 1..close_line).unwrap_or(&[]);
+                self.blocks_into(content, false, false, out)
+            } else {
+                let no_nl = !closer_own_line && self.last_line_needs_newline(&inner);
+                self.blocks_into(&inner, false, no_nl, out)
+            };
+            self.in_list = saved;
+            self.markdown_inside = saved_inside;
+            self.cut_line = saved_cut;
+            res?;
             if let Some((closer, _)) = &close {
                 out.push(Block::raw_block(Format::new("html"), closer.clone()));
             }
@@ -420,12 +458,9 @@ impl Cold<'_> {
         out: &mut Vec<Block>,
     ) -> Result<Option<usize>> {
         let (tag, tag_lines, open_byte) = (t.tag, t.tag_lines, t.open_byte);
-        // With no closing tag, for an element that can be inline, and
-        // for a self-closing tag, the raw block is the tag alone
-        // (oracle: `<pre/>`, `x`, `</pre>` gives three blocks).
         let inline_element = !verbatim
             && (NON_INTERRUPTING_TAGS.contains(&t.name) || MID_LINE_INLINE_TAGS.contains(&t.name));
-        let end = if inline_element || tag.ends_with("/>") {
+        let end = if inline_element || holds_nothing(t.name, tag) {
             None
         } else {
             let body_byte = match tag.rfind('\n') {
@@ -513,41 +548,39 @@ impl Cold<'_> {
         // `Plain` before an outer closing tag (oracle: `<ol>`, `<li>one`,
         // `</ol>`).
         let end_blank = self.end_blank;
-        let blocks = if blank(text) {
-            if holds_nothing(t.name, tag) {
-                // An element with no content: only the next line loses
-                // the spaces.
-                if let Some(next) = following.first() {
-                    next.gobble(content_indent);
-                }
-            } else {
-                self.gobble = content_indent;
-            }
-            self.blocks_open(following, end_blank)
-        } else if let Some(line) = lines.get(tag_lines).filter(|l| l.t().ends_with(text)) {
-            // The content starts after the tag on its line: the line
-            // starts there while the content is read, so the content is
-            // a part of these lines and shares their token index.
-            self.cover_tokens(lines, tag_lines.saturating_sub(1));
-            let saved = line.skip_to(line.t().len() - text.len());
-            let blocks = self.blocks_open(lines.get(tag_lines..).unwrap_or(&[]), end_blank);
-            line.restore(saved);
-            blocks
-        } else {
-            let mut inner = vec![rest_line(
-                lines,
-                tag_lines,
-                text,
-                first_n_of(lines, tag_lines),
-            )];
-            inner.extend(following.iter().cloned());
-            self.blocks_open(&inner, end_blank)
+        let finish = |parser: &mut Self| {
+            parser.depth -= extra;
+            parser.in_list = saved;
+            parser.markdown_inside = saved_inside;
         };
-        self.depth -= extra;
-        self.in_list = saved;
-        self.markdown_inside = saved_inside;
-        let mut blocks = blocks?;
         if native_div {
+            let blocks = if blank(text) {
+                if holds_nothing(t.name, tag) {
+                    if let Some(next) = following.first() {
+                        next.gobble(content_indent);
+                    }
+                } else {
+                    self.gobble = content_indent;
+                }
+                self.blocks_open(following, end_blank)
+            } else if let Some(line) = lines.get(tag_lines).filter(|l| l.t().ends_with(text)) {
+                self.cover_tokens(lines, tag_lines.saturating_sub(1));
+                let saved_line = line.skip_to(line.t().len() - text.len());
+                let blocks = self.blocks_open(lines.get(tag_lines..).unwrap_or(&[]), end_blank);
+                line.restore(saved_line);
+                blocks
+            } else {
+                let mut inner = vec![rest_line(
+                    lines,
+                    tag_lines,
+                    text,
+                    first_n_of(lines, tag_lines),
+                )];
+                inner.extend(following.iter().cloned());
+                self.blocks_open(&inner, end_blank)
+            };
+            finish(self);
+            let mut blocks = blocks?;
             let last = self.last_line();
             let close = self.pos(last);
             for (attr, column) in attrs.into_iter().rev() {
@@ -559,9 +592,144 @@ impl Cold<'_> {
             out.extend(blocks);
         } else {
             out.push(Block::raw_block(Format::new("html"), text_from(tag)));
-            out.extend(blocks);
+            let res = if blank(text) {
+                if holds_nothing(t.name, tag) {
+                    if let Some(next) = following.first() {
+                        next.gobble(content_indent);
+                    }
+                } else {
+                    self.gobble = content_indent;
+                }
+                self.blocks_into(following, end_blank, false, out)
+            } else if let Some(line) = lines.get(tag_lines).filter(|l| l.t().ends_with(text)) {
+                self.cover_tokens(lines, tag_lines.saturating_sub(1));
+                let saved_line = line.skip_to(line.t().len() - text.len());
+                let res =
+                    self.blocks_into(lines.get(tag_lines..).unwrap_or(&[]), end_blank, false, out);
+                line.restore(saved_line);
+                res
+            } else {
+                let mut inner = vec![rest_line(
+                    lines,
+                    tag_lines,
+                    text,
+                    first_n_of(lines, tag_lines),
+                )];
+                inner.extend(following.iter().cloned());
+                self.blocks_into(&inner, end_blank, false, out)
+            };
+            finish(self);
+            res?;
         }
         Ok(Some(lines.len()))
+    }
+
+    fn last_line_needs_newline(&self, inner: &[Ln]) -> bool {
+        let Some(last) = inner.last() else {
+            return false;
+        };
+        let s = last.t();
+        let ind = indent(s);
+        let lone_marker = ind <= 3
+            && !is_hrule(s)
+            && self.marker(s, None).is_some()
+            && s.get(ind..).is_some_and(|t| !t.contains([' ', '\t']));
+        let lone_line_block = self.ext(Extension::LineBlocks) && s == "|";
+        let setext = inner.len() >= 2
+            && is_setext_underline(s)
+            && (s.trim_matches(SPACE) != "-"
+                || inner
+                    .get(inner.len() - 2)
+                    .is_some_and(|prev| !prev.is_blank() && self.marker(prev.t(), None).is_none()));
+        lone_marker || lone_line_block || self.atx(s).is_some() || is_hrule(s) || setext
+    }
+
+    fn blocks_into(
+        &mut self,
+        lines: &[Ln],
+        end_blank: bool,
+        no_final_newline: bool,
+        out: &mut Vec<Block>,
+    ) -> Result<()> {
+        let open = self.depth > 0 && lines.last().is_some_and(Ln::is_past);
+        if open || self.depth == 0 {
+            let blocks = if no_final_newline {
+                self.blocks_sub(lines, true)?
+            } else {
+                self.blocks_open(lines, end_blank)?
+            };
+            crate::step(blocks.len());
+            out.extend(blocks);
+            return Ok(());
+        }
+        let gobble = std::mem::take(&mut self.gobble);
+        if self.depth >= self.max_depth {
+            let text: Vec<&str> = lines.iter().map(|l| l.t()).collect();
+            let text = text.join("\n");
+            if !blank(&text) {
+                out.push(Block::Para(vec![Inline::Str(text_from(
+                    text.trim_matches(SPACE),
+                ))]));
+            }
+            return Ok(());
+        }
+        let depth = self.depth;
+        if self.stop_if_too_deep(depth) {
+            return Ok(());
+        }
+        let saved_end = std::mem::replace(&mut self.end_blank, end_blank);
+        let saved_no_nl = std::mem::replace(&mut self.no_final_newline, no_final_newline);
+        self.depth += 1;
+        let mut fences = self.fence_memo(lines);
+        self.token_scopes.push(fences.tokens.clone());
+        let saved_line = self.source_line;
+        let mut result = Ok(());
+        let mut i = 0;
+        while i < lines.len() && self.can_read() {
+            crate::step(1);
+            let Some(line) = lines.get(i) else { break };
+            if line.is_blank() {
+                i += 1;
+                continue;
+            }
+            let shift = match self.gobbled {
+                (src, _, n, shift) if gobble == 0 && src == line.src_id() && n == line.n => shift,
+                _ => line.indent().min(gobble),
+            };
+            self.gobbled = (line.src_id(), line.text_start(), line.n, shift);
+            line.gobble(gobble);
+            let prev_blank = i == 0 || lines.get(i - 1).is_some_and(|l| l.is_blank());
+            fences.tokens.skip_to(lines, i, self.cold);
+            let before = if self.has_spans {
+                (self.cold.span_before_block)(self, out, line)
+            } else {
+                None
+            };
+            let used = match self.block_at(lines, i, prev_blank, &mut fences, out) {
+                Ok(used) => used,
+                Err(err) => {
+                    result = Err(err);
+                    break;
+                }
+            };
+            if let Some((count, mark, start)) = before {
+                (self.cold.span_record_block)(
+                    self,
+                    lines.get(i..i + used.max(1)).unwrap_or(&[]),
+                    out,
+                    count,
+                    mark,
+                    start,
+                );
+            }
+            i += used.max(1);
+        }
+        self.source_line = saved_line;
+        self.token_scopes.pop();
+        self.depth -= 1;
+        self.no_final_newline = saved_no_nl;
+        self.end_blank = saved_end;
+        result
     }
 
     /// Reads the last `len` bytes of `lines[at]`, the text after an element,

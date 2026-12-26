@@ -88,7 +88,7 @@ async function rawInstance() {
 
 await check("version lists the versions and features", () => {
   const version = weavon.version();
-  assert.equal(version.pandoc_version, "3.14");
+  assert.equal(version.pandoc_version, "3.15");
   assert.match(version.version, /^\d+\.\d+\.\d+/);
   assert.ok(version.features.includes("markdown"));
   assert.ok(version.features.includes("html"));
@@ -181,8 +181,8 @@ await check("convert supports extended Pandoc options", () => {
 
 await check("convert in compat mode gives the output of Pandoc", () => {
   const html = weavon.convert({ input: "*hi* $x$", to: "html", compat: "pandoc-3.14" });
-  // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> wraps the line before the MathML element.
-  assert.ok(html.startsWith('<p><em>hi</em>\n<math display="inline"'), html);
+  // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> wraps the line before the MathML element.
+  assert.ok(html.startsWith('<p><em>hi</em>\n<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"'), html);
 });
 
 await check("compat mode refuses SVG math", () => {

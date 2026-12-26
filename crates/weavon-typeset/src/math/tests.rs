@@ -242,3 +242,121 @@ fn vector_nabla_at_4_1pt_keeps_its_place_in_hundredths_of_a_point() {
         .collect();
     assert_eq!(points, [[33, 262], [254, 262], [143, 16]]);
 }
+
+fn drawn_glyphs(list: &DisplayList) -> Vec<u16> {
+    let mut out = Vec::new();
+    for op in list.ops() {
+        if let DrawOp::Text(text) = op {
+            for run in &text.runs {
+                out.extend_from_slice(&run.glyphs);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn rtl_text_in_math_matches_body_visual_glyph_order() {
+    let mut fonts = Fonts::core().unwrap();
+    let body_glyphs = |fonts: &mut Fonts, word: &str| {
+        let mut out = DisplayList::new(TEST_CANVAS);
+        fonts.show(
+            &mut out,
+            word,
+            Font::REGULAR,
+            10.0,
+            [0.0; 3],
+            (0.0, 0.0),
+            Direction::Rtl,
+            1.0,
+        );
+        drawn_glyphs(&out)
+    };
+    let hebrew = body_glyphs(&mut fonts, "שלום");
+    let arabic = body_glyphs(&mut fonts, "مرحبا");
+    assert_eq!(hebrew.len(), 4);
+    assert_eq!(arabic.len(), 5);
+
+    for (tex, expected) in [
+        (r"\text{שלום}", &hebrew),
+        (r"\mathrm{שלום}", &hebrew),
+        (r"\operatorname{שלום}", &hebrew),
+        (r"\text{مرحبا}", &arabic),
+        (r"\mathrm{مرحبا}", &arabic),
+        (r"\operatorname{مرحبا}", &arabic),
+    ] {
+        let list = layout_tex(tex, false, 64, &fonts).unwrap();
+        let mut out = DisplayList::new(TEST_CANVAS);
+        draw(
+            &list,
+            &mut fonts,
+            &mut out,
+            (10.0, 100.0),
+            10.0,
+            [0.0; 3],
+            false,
+        );
+        assert_eq!(drawn_glyphs(&out), *expected, "{tex}");
+    }
+
+    let sub_list = layout_tex(r"x_{\text{שלום}}", false, 64, &fonts).unwrap();
+    let mut sub_out = DisplayList::new(TEST_CANVAS);
+    draw(
+        &sub_list,
+        &mut fonts,
+        &mut sub_out,
+        (10.0, 100.0),
+        10.0,
+        [0.0; 3],
+        false,
+    );
+    let sub_glyphs = drawn_glyphs(&sub_out);
+    assert!(
+        sub_glyphs.ends_with(&hebrew),
+        "expected subscript glyphs to end with visual Hebrew {hebrew:?}, got {sub_glyphs:?}"
+    );
+
+    let mixed = layout_tex(r"\text{A שלום}", false, 64, &fonts).unwrap();
+    let mut mixed_out = DisplayList::new(TEST_CANVAS);
+    draw(
+        &mixed,
+        &mut fonts,
+        &mut mixed_out,
+        (10.0, 100.0),
+        10.0,
+        [0.0; 3],
+        false,
+    );
+    let mixed_glyphs = drawn_glyphs(&mixed_out);
+    assert!(
+        mixed_glyphs.ends_with(&hebrew),
+        "expected mixed bidi text to draw Hebrew visually {hebrew:?}, got {mixed_glyphs:?}"
+    );
+}
+
+#[test]
+fn rtl_math_with_embedded_digits_and_latin_matches_text_visual_order() {
+    let mut fonts = Fonts::core().unwrap();
+    let render_glyphs = |fonts: &mut Fonts, tex: &str| {
+        let list = layout_tex(tex, false, 64, fonts).unwrap();
+        let mut out = DisplayList::new(TEST_CANVAS);
+        draw(&list, fonts, &mut out, (10.0, 100.0), 10.0, [0.0; 3], false);
+        drawn_glyphs(&out)
+    };
+    for (reference, candidate) in [
+        (r"\text{אב12גד}", r"\mathrm{אב12גד}"),
+        (r"\text{אב12גד}", r"\operatorname{אב12גד}"),
+        (r"\text{שלום123ABC}", r"\mathrm{שלום123ABC}"),
+        (r"\text{שלום123ABC}", r"\operatorname{שלום123ABC}"),
+        (r"\text{مرحبا123ABC}", r"\mathrm{مرحبا123ABC}"),
+        (r"\text{ABCאב12גדDEF}", r"\mathrm{ABCאב12גדDEF}"),
+        (r"x_{\text{אב12גד}}", r"x_{\mathrm{אב12גד}}"),
+    ] {
+        let want = render_glyphs(&mut fonts, reference);
+        let got = render_glyphs(&mut fonts, candidate);
+        assert_eq!(got, want, "{candidate} differed from {reference}");
+    }
+    let frac = render_glyphs(&mut fonts, r"\frac{\text{אב12גד}}{\mathrm{אב12גד}}");
+    let single = render_glyphs(&mut fonts, r"\text{אב12גד}");
+    assert_eq!(frac, [single.as_slice(), single.as_slice()].concat());
+}

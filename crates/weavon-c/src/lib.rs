@@ -78,9 +78,13 @@ pub const WEAVON_ERR_TIMEOUT: i32 = 6;
 
 /// The Weavon behaviour, with the native extensions and steps.
 pub const WEAVON_MODE_NATIVE: i32 = 0;
-/// Output compatible with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// Output compatible with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
+pub const WEAVON_MODE_COMPAT_PANDOC: i32 = 1;
+/// Alias for [`WEAVON_MODE_COMPAT_PANDOC`] targeting <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
+pub const WEAVON_MODE_COMPAT_PANDOC_3_15: i32 = 1;
+/// Backward-compatible alias for [`WEAVON_MODE_COMPAT_PANDOC`].
 pub const WEAVON_MODE_COMPAT_PANDOC_3_14: i32 = 1;
-/// Backward-compatible alias for [`WEAVON_MODE_COMPAT_PANDOC_3_14`].
+/// Backward-compatible alias for [`WEAVON_MODE_COMPAT_PANDOC`].
 pub const WEAVON_MODE_COMPAT_PANDOC_3_13: i32 = 1;
 
 /// The stack size of the thread that runs the work of a call. The server
@@ -133,7 +137,7 @@ impl WeavonResult {
 pub struct WeavonConvertOptions {
     /// Size of this struct in bytes (`std::mem::size_of::<WeavonConvertOptions>()`).
     pub struct_size: usize,
-    /// [`WEAVON_MODE_NATIVE`] (`0`) or [`WEAVON_MODE_COMPAT_PANDOC_3_14`] (`1`).
+    /// [`WEAVON_MODE_NATIVE`] (`0`) or [`WEAVON_MODE_COMPAT_PANDOC`] (`1`).
     pub mode: i32,
     /// Non-zero: HTML input keeps only the main article (native mode).
     pub main_content: i32,
@@ -1016,11 +1020,10 @@ mod tests {
 
     #[test]
     fn convert_ex_supports_standalone_math_method_and_pandoc_3_14_constant() {
-        assert_eq!(WEAVON_MODE_COMPAT_PANDOC_3_14, 1);
-        assert_eq!(
-            WEAVON_MODE_COMPAT_PANDOC_3_13,
-            WEAVON_MODE_COMPAT_PANDOC_3_14
-        );
+        assert_eq!(WEAVON_MODE_COMPAT_PANDOC, 1);
+        assert_eq!(WEAVON_MODE_COMPAT_PANDOC_3_15, WEAVON_MODE_COMPAT_PANDOC);
+        assert_eq!(WEAVON_MODE_COMPAT_PANDOC_3_14, WEAVON_MODE_COMPAT_PANDOC);
+        assert_eq!(WEAVON_MODE_COMPAT_PANDOC_3_13, WEAVON_MODE_COMPAT_PANDOC);
         #[cfg(target_pointer_width = "64")]
         assert_eq!(std::mem::size_of::<WeavonConvertOptions>(), 64);
 
@@ -1055,9 +1058,8 @@ mod tests {
         );
         assert!(html.contains("<svg"), "{html}");
 
-        // Compat mode with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> constant + plain math + standalone.
         let mut compat_opts = weavon_convert_options_default();
-        compat_opts.mode = WEAVON_MODE_COMPAT_PANDOC_3_14;
+        compat_opts.mode = WEAVON_MODE_COMPAT_PANDOC_3_15;
         compat_opts.standalone = 1;
         compat_opts.math_method = plain.as_ptr();
         let mut res2 = unsafe {
@@ -1227,7 +1229,7 @@ mod tests {
         // Partial struct smaller than size_of::<WeavonConvertOptions>() is rejected.
         let prefix = PrefixOptions {
             struct_size: std::mem::size_of::<PrefixOptions>(),
-            mode: WEAVON_MODE_COMPAT_PANDOC_3_14,
+            mode: WEAVON_MODE_COMPAT_PANDOC,
             main_content: 0,
             clean: 0,
             base_url: ptr::null(),

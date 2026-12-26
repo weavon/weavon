@@ -74,7 +74,7 @@ fn io_detail(error: &std::io::Error) -> String {
 ///
 /// The messages of `UnknownReader`, `UnknownWriter`, `UnsupportedExtension`,
 /// `Parse`, `CouldNotFindDataFile`, `CouldNotFindMetadataFile` and `Filter` are
-/// verified against <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. Verify each other message
+/// verified against <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. Verify each other message
 /// against the oracle when a workstream first produces it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -89,7 +89,7 @@ pub enum Error {
     /// A command-line option or a defaults file is not valid.
     Option(Text),
     /// A format specification has a syntax error. The text is the full message.
-    /// The Pandoc manual does not list this error. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> exits with 20.
+    /// The Pandoc manual does not list this error. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> exits with 20.
     Format(Text),
     /// The input format is not known.
     UnknownReader(Text),
@@ -196,7 +196,7 @@ pub enum Error {
 /// An exception that the Haskell program of Pandoc does not catch, by the
 /// place that raises it.
 ///
-/// The call stack is the text of the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> release binary. Its file names,
+/// The call stack is the text of the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> release binary. Its file names,
 /// line numbers and package names come from the GHC and library builds of
 /// that binary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -241,18 +241,11 @@ impl Error {
         )
     }
 
-    /// Returns the error of a step in which Pandoc does not catch a failed
-    /// file operation, for example the write of the output file. In compat
-    /// mode an [`Error::Io`] becomes [`Error::uncaught`] with
-    /// [`Uncaught::Io`]. Native mode and each other error keep their form.
-    pub fn uncaught_io(self, mode: CompatMode) -> Error {
-        match self {
-            Self::Io(ref message) if mode.is_compat() => Error::uncaught(
-                self.details().map_or(message.as_str(), |d| d.message),
-                Uncaught::Io,
-            ),
-            other => other,
-        }
+    /// Returns the error as it is. Pandoc prints a failed file operation with
+    /// its plain message and no call stack, as [`Error::Io`] does.
+    #[deprecated(since = "0.3.3", note = "use the error as it is")]
+    pub fn uncaught_io(self, _mode: CompatMode) -> Error {
+        self
     }
 
     /// Returns the message of the error without the call stack that
@@ -699,10 +692,6 @@ mod tests {
             error.record("Access denied.", Some("row")).address,
             Some("row")
         );
-        assert_eq!(
-            error.uncaught_io(CompatMode::Pandoc3_14).message(),
-            "pandoc: Access denied."
-        );
     }
 
     #[test]
@@ -839,20 +828,5 @@ mod tests {
             assert!(error.native_code().starts_with("E_"));
             assert!(error.native_code().len() > 2);
         }
-    }
-
-    #[test]
-    fn an_uncaught_file_failure_has_the_text_of_ghc_only_in_compat_mode() {
-        let failure = || Error::Io("dir: withFile: inappropriate type (Is a directory)".into());
-        let compat = failure().uncaught_io(CompatMode::Pandoc3_14);
-        assert_eq!(compat.exit_code(), 1);
-        let text = compat.to_string();
-        assert!(text.starts_with(
-            "pandoc: dir: withFile: inappropriate type (Is a directory)\nHasCallStack backtrace:\n"
-        ));
-        assert!(text.ends_with("in ghc-internal:GHC.Internal.IO.Exception\n\n"));
-        assert_eq!(failure().uncaught_io(CompatMode::Native), failure());
-        let syntax = Error::SyntaxMap("bad".into());
-        assert_eq!(syntax.clone().uncaught_io(CompatMode::Pandoc3_14), syntax);
     }
 }

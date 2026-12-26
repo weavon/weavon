@@ -202,6 +202,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             .is_some_and(|tok| self.is_word(tok, "label"))
         {
             self.bump();
+            self.skip_options()?;
             attr.id = self.argument_text()?;
             self.identifiers.register(&attr.id);
             if let Some(number) = number {
@@ -321,9 +322,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     if !nw.starts_with("start") {
                         continue;
                     }
-                } else if is_latex_unknown_command(nw, self.native_features)
-                    && !self.is_active_definition(nw)
-                    && !nw.starts_with("start")
+                } else if is_raw_block_command(nw, self.native_features) && !nw.starts_with("start")
+                    || matches!(
+                        nw,
+                        "newpage" | "clearpage" | "pagebreak" | "rule" | "centerline"
+                    )
                 {
                     return Ok(None);
                 }
@@ -374,29 +377,27 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     pub(super) fn stray_end(&mut self, end: End) -> Stop {
         match end {
-            End::Environment(name) | End::Item(name) => {
-                self.bump();
-                let expecting = weavon_ast::join_text!("expecting \\end{", name, "}");
-                self.skip_spaces();
-                match self.peek_raw() {
-                    Some(tok) if tok.tag() != KindTag::Open => self.error_at(
-                        tok,
-                        &weavon_ast::join_text!(
-                            "unexpected ",
-                            self.tok_first_text(tok),
-                            "\n",
-                            expecting
-                        ),
-                    ),
-                    _ => {
-                        self.argument_tokens();
-                        let SourcePos { line, column, .. } = self.position_of_next();
-                        self.error_at_position(line, column, &expecting)
-                    }
-                }
-            }
+            End::Environment(name) | End::Item(name) => self.expecting_end(name),
+            End::BlockGroup => self.expecting_end("document"),
             End::Input if self.copies == 0 => self.unexpected(),
             End::Input | End::Close => self.unexpected_word(),
+        }
+    }
+
+    fn expecting_end(&mut self, name: &str) -> Stop {
+        self.bump();
+        let expecting = weavon_ast::join_text!("expecting \\end{", name, "}");
+        self.skip_spaces();
+        match self.peek_raw() {
+            Some(tok) if tok.tag() != KindTag::Open => self.error_at(
+                tok,
+                &weavon_ast::join_text!("unexpected ", self.tok_first_text(tok), "\n", expecting),
+            ),
+            _ => {
+                self.argument_tokens();
+                let SourcePos { line, column, .. } = self.position_of_next();
+                self.error_at_position(line, column, &expecting)
+            }
         }
     }
 }

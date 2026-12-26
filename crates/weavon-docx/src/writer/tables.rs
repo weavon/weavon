@@ -13,7 +13,7 @@ use super::xml::{Arg, Xml, block_bookmark_end, bookmark_end};
 
 #[derive(Clone, Copy, Default)]
 struct Span {
-    rows: usize,
+    end: usize,
     cols: usize,
 }
 
@@ -22,7 +22,9 @@ struct RowSpec<'r> {
     row: &'r Row,
     header: bool,
     row_head: usize,
-    rows_left: usize,
+    row_index: usize,
+    section_end: usize,
+    all_rows: &'r [(&'r Row, bool, usize, usize)],
 }
 
 impl Renderer<'_> {
@@ -94,7 +96,7 @@ impl Renderer<'_> {
             .col_specs
             .iter()
             .any(|spec| matches!(spec.width, ColWidth::ColWidth(_)));
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives all columns the same width when one width is 0
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives all columns the same width when one width is 0
         // or missing. A negative or infinite width counts as 0 here: Pandoc
         // writes a negative width, which Word cannot read.
         let equal = !self.native
@@ -198,32 +200,35 @@ impl Renderer<'_> {
             tbl.fill("<w:gridCol w:w=\"\0\" />", &[Arg::I64(width as i64)]);
         }
         tbl.raw("</w:tblGrid>");
-        let mut active = vec![Span::default(); cols];
-        let mut remaining_rows = num_rows;
-        let mut emit_section = |rows: &[Row], header: bool, row_head: usize| -> Result<()> {
-            for (index, row) in rows.iter().enumerate() {
-                let spec = RowSpec {
-                    row,
-                    header,
-                    row_head,
-                    rows_left: if self.native {
-                        remaining_rows
-                    } else {
-                        rows.len() - index
-                    },
-                };
-                self.table_row(&mut tbl, table, spec, &mut active, table_flow, depth + 1)?;
-                remaining_rows -= 1;
+        let mut all_rows: Vec<(&Row, bool, usize, usize)> = Vec::with_capacity(num_rows);
+        for (rows, header, row_head) in std::iter::once((table.head.rows.as_slice(), true, 0))
+            .chain(table.bodies.iter().flat_map(|body| {
+                let row_head = span_width(body.row_head_columns, cols, 0);
+                [
+                    (body.head.as_slice(), false, 0),
+                    (body.body.as_slice(), false, row_head),
+                ]
+            }))
+            .chain(std::iter::once((table.foot.rows.as_slice(), false, 0)))
+        {
+            let section_end = all_rows.len() + rows.len();
+            for row in rows {
+                all_rows.push((row, header, row_head, section_end));
             }
-            Ok(())
-        };
-        emit_section(&table.head.rows, true, 0)?;
-        for body in &table.bodies {
-            let row_head = span_width(body.row_head_columns, cols, 0);
-            emit_section(&body.head, false, 0)?;
-            emit_section(&body.body, false, row_head)?;
         }
-        emit_section(&table.foot.rows, false, 0)?;
+
+        let mut active = vec![Span::default(); cols];
+        for (row_index, &(row, header, row_head, section_end)) in all_rows.iter().enumerate() {
+            let spec = RowSpec {
+                row,
+                header,
+                row_head,
+                row_index,
+                section_end,
+                all_rows: &all_rows,
+            };
+            self.table_row(&mut tbl, table, spec, &mut active, table_flow, depth + 1)?;
+        }
         tbl.raw("</w:tbl>");
         Ok(Some(tbl))
     }
@@ -248,24 +253,39 @@ impl Renderer<'_> {
         flow: Flow<'_>,
         depth: usize,
     ) -> Result<()> {
+        let RowSpec { row, header, .. } = spec;
+        out.raw("<w:tr>");
+        let row_change = (!self.has_change())
+            .then(|| self.enter_change(Some(&row.attr)))
+            .flatten();
+        self.write_tr_pr(out, header, row);
+        let result = self.table_row_cells(out, table, spec, active, flow, depth);
+        self.leave_change(row_change);
+        result?;
+        out.raw("</w:tr>");
+        Ok(())
+    }
+
+    fn table_row_cells(
+        &mut self,
+        out: &mut Xml,
+        table: &Table,
+        spec: RowSpec<'_>,
+        active: &mut [Span],
+        flow: Flow<'_>,
+        depth: usize,
+    ) -> Result<()> {
         let RowSpec {
             row,
-            header,
             row_head,
-            rows_left,
+            row_index,
+            ..
         } = spec;
-        out.raw("<w:tr>");
-        if header {
-            out.raw(r#"<w:trPr><w:tblHeader w:val="on" /></w:trPr>"#);
-        }
         let mut column = 0;
         let mut cells = row.cells.iter();
         while column < active.len() {
             let span = active[column];
-            if span.rows > 0 {
-                for entry in active.at_mut(column..column + span.cols) {
-                    entry.rows -= 1;
-                }
+            if span.end > row_index {
                 open_cell(out, span.cols, Some("continue"));
                 out.raw("<w:p><w:pPr /></w:p></w:tc>");
                 column += span.cols;
@@ -288,12 +308,21 @@ impl Renderer<'_> {
                 let cols = span_width(cell.col_span, end - column, 1);
                 let cols = active[column..column + cols]
                     .iter()
-                    .take_while(|entry| entry.rows == 0)
+                    .take_while(|entry| entry.end <= row_index)
                     .count();
+                let rows_left = allowed_row_span(
+                    self.native,
+                    &spec,
+                    active,
+                    column,
+                    cols,
+                    cell.row_span,
+                    cells.as_slice(),
+                );
                 let rows = span_width(cell.row_span, rows_left, 1);
                 if rows > 1 {
                     active.at_mut(column..column + cols).fill(Span {
-                        rows: rows - 1,
+                        end: row_index + rows,
                         cols,
                     });
                 }
@@ -318,7 +347,6 @@ impl Renderer<'_> {
             out.raw("</w:tc>");
             self.budget.check()?;
         }
-        out.raw("</w:tr>");
         Ok(())
     }
 
@@ -716,7 +744,128 @@ fn span_width(value: i64, available: usize, minimum: i64) -> usize {
         .min(available)
 }
 
-/// Returns the width in twips of a grid column as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes it: a
+fn allowed_row_span(
+    native: bool,
+    spec: &RowSpec<'_>,
+    active: &[Span],
+    col: usize,
+    col_span: usize,
+    requested: i64,
+    remaining_cells: &[weavon_ast::Cell],
+) -> usize {
+    let section_left = spec.section_end - spec.row_index;
+    let wanted = usize::try_from(requested.max(1))
+        .unwrap_or(usize::MAX)
+        .min(spec.all_rows.len() - spec.row_index);
+    if !native {
+        return section_left;
+    }
+    if wanted <= 1 {
+        return 1;
+    }
+    let mut allowed = 1;
+    for candidate in 2..=wanted {
+        if !span_fits(
+            spec,
+            active,
+            col,
+            col_span,
+            spec.row_index + candidate,
+            remaining_cells,
+        ) {
+            break;
+        }
+        allowed = candidate;
+    }
+    allowed
+}
+
+struct RowPlacement {
+    row_index: usize,
+    row_head: usize,
+    section_end: usize,
+    total_rows: usize,
+    start_col: usize,
+}
+
+fn span_fits(
+    spec: &RowSpec<'_>,
+    active: &[Span],
+    col: usize,
+    col_span: usize,
+    candidate_end: usize,
+    remaining_cells: &[weavon_ast::Cell],
+) -> bool {
+    let mut ends: Vec<usize> = active.iter().map(|s| s.end).collect();
+    ends[col..col + col_span].fill(candidate_end);
+    let mut max_end = candidate_end;
+    let total_rows = spec.all_rows.len();
+    let first = RowPlacement {
+        row_index: spec.row_index,
+        row_head: spec.row_head,
+        section_end: spec.section_end,
+        total_rows,
+        start_col: col + col_span,
+    };
+    if !place_docx_cells(&mut ends, &mut max_end, first, remaining_cells) {
+        return false;
+    }
+    let mut r = spec.row_index + 1;
+    while r < total_rows && r < max_end {
+        let (row, _, row_head, section_end) = spec.all_rows[r];
+        let next = RowPlacement {
+            row_index: r,
+            row_head,
+            section_end,
+            total_rows,
+            start_col: 0,
+        };
+        if !place_docx_cells(&mut ends, &mut max_end, next, &row.cells) {
+            return false;
+        }
+        r += 1;
+    }
+    true
+}
+
+fn place_docx_cells(
+    ends: &mut [usize],
+    max_end: &mut usize,
+    place: RowPlacement,
+    cells: &[weavon_ast::Cell],
+) -> bool {
+    let width = ends.len();
+    let mut col = place.start_col;
+    for cell in cells {
+        while col < width && ends[col] > place.row_index {
+            col += 1;
+        }
+        if col >= width {
+            return false;
+        }
+        let end_col = if col < place.row_head {
+            place.row_head
+        } else {
+            width
+        };
+        let span = span_width(cell.col_span, end_col - col, 1);
+        let avail = ends[col..col + span]
+            .iter()
+            .take_while(|&&end| end <= place.row_index)
+            .count();
+        if avail == 0 {
+            return false;
+        }
+        let rs = span_width(cell.row_span, place.section_end - place.row_index, 1);
+        let end = (place.row_index + rs).min(place.total_rows);
+        ends[col..col + avail].fill(end);
+        *max_end = (*max_end).max(end);
+        col += avail;
+    }
+    true
+}
+
+/// Returns the width in twips of a grid column as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes it: a
 /// fraction of a fixed text width of 7920 twips, rounded down. The page of
 /// the reference document changes only images.
 fn pandoc_grid_width(fraction: f64) -> f64 {

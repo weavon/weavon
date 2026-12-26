@@ -415,7 +415,7 @@ assert(pandoc.write(soft, 'markdown', {wrap_text = 'none'}) == 'one two\n')
     .unwrap();
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> parses an assigned option value when a function uses
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> parses an assigned option value when a function uses
 /// the options, so a later assignment can correct a wrong value.
 #[test]
 fn an_assigned_option_value_is_parsed_when_a_function_uses_it() {
@@ -504,7 +504,7 @@ assert(pandoc.read('x', 'markdown', reader).blocks[1].tag == 'Para')
     .unwrap();
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses a table that a filter read from the options
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses a table that a filter read from the options
 /// and then changed.
 #[test]
 fn a_changed_table_of_the_options_applies_at_the_next_use() {
@@ -543,7 +543,7 @@ assert(tostring(pandoc.WriterOptions(PANDOC_WRITER_OPTIONS).variables.foo) == 'g
     .unwrap();
 }
 
-/// After a filter reads `variables`, <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads an empty
+/// After a filter reads `variables`, <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads an empty
 /// list of the context back as an empty map, which a template counts as a
 /// value.
 #[test]
@@ -579,7 +579,7 @@ assert(show() == 'x-yes y-yes [i]\n', show())
 }
 
 /// A style table that a filter read keeps its style until the filter
-/// changes it, as in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// changes it, as in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 #[test]
 fn a_changed_style_table_applies_and_an_unchanged_one_keeps_its_style() {
     let source = br#"

@@ -12,6 +12,7 @@ pub mod raw_fast;
 mod recorders;
 pub mod sections;
 pub mod stream;
+mod token_text;
 
 pub use arguments::{
     name_in, name_in_cow, parameter_count, skip_option_gap, tokens_text_in, tokens_text_in_checked,
@@ -20,9 +21,9 @@ pub use arguments::{
 pub use conditional_marks::{BranchEnd, CondMark, ConditionalMarks, FiProfile, Nesting, Role};
 pub use groups::{GroupDepths, GroupEnds};
 pub use inline_content::{
-    URL_ESCAPES, is_declaration, is_env_word, plain_cell_inlines, push_extracting_spaces_from,
-    scan_plain_group_inlines, scan_plain_inlines, scan_plain_inlines_end, scan_plain_source_group,
-    skip_table_ws, unescape, unescape_checked,
+    URL_ESCAPES, add_blocks, is_declaration, is_env_word, plain_cell_inlines,
+    push_extracting_spaces_from, scan_plain_group_inlines, scan_plain_inlines,
+    scan_plain_inlines_end, scan_plain_source_group, skip_table_ws, unescape, unescape_checked,
 };
 pub use known_words::is_maybe_known_word;
 pub use macros::{BodyFacts, Macro};
@@ -146,8 +147,17 @@ pub fn plain_scans() -> bool {
 pub enum End<'a> {
     Input,
     Close,
+    BlockGroup,
     Environment(&'a str),
     Item(&'a str),
+}
+
+/// How an opening group token (`{`, `\bgroup`, `\begingroup`) is parsed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupMode {
+    Inline,
+    Block,
+    UnclosedNoBlock,
 }
 
 /// Where a sequence of inlines ends.
@@ -195,7 +205,7 @@ pub struct Branch {
 /// The state of a figure or a table environment.
 #[derive(Debug, Default)]
 pub struct Float {
-    pub caption: Option<(Option<Vec<Inline>>, Vec<Inline>)>,
+    pub caption: Option<(Option<Vec<Inline>>, Vec<Block>)>,
     pub label: Option<Text>,
     pub is_figure: bool,
 }
@@ -260,6 +270,7 @@ pub enum Processor {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum DelimiterKey {
     Word(Text),
+    CtrlWord(Text),
     Kind(Kind),
 }
 
@@ -267,6 +278,7 @@ impl DelimiterKey {
     fn matches(&self, kind: Kind, text: &str) -> bool {
         match self {
             Self::Word(word) => kind == Kind::Letters && word == text,
+            Self::CtrlWord(word) => kind == Kind::Word && word == text,
             Self::Kind(want) => *want == kind,
         }
     }
@@ -294,6 +306,7 @@ impl Delimiter {
             }
             keys.push(match tok.literal_kind() {
                 Kind::Letters => DelimiterKey::Word(text_of(tok)),
+                Kind::Word => DelimiterKey::CtrlWord(text_of(tok)),
                 kind => DelimiterKey::Kind(kind),
             });
         }
@@ -371,6 +384,7 @@ pub struct TheoremDefinition {
     pub title: Arc<[Tok]>,
     pub counter: Text,
     pub style: TheoremStyle,
+    pub numbered: bool,
 }
 
 #[derive(Default)]
@@ -417,7 +431,8 @@ pub struct ColdHooks {
     pub is_active_definition: for<'a, 'c> fn(&Parser<'a, 'c>, &str) -> bool,
     pub field_definition_name: for<'a, 'c> fn(&Parser<'a, 'c>) -> Option<Text>,
     pub consume_field_definition: for<'a, 'c> fn(&mut Parser<'a, 'c>, &str) -> R<()>,
-    pub group_holds_block: for<'a, 'c> fn(&Parser<'a, 'c>) -> bool,
+    pub group_mode: for<'a, 'c> fn(&Parser<'a, 'c>) -> GroupMode,
+    pub inline_cmd_holds_block: for<'a, 'c> fn(&Parser<'a, 'c>, &str) -> bool,
     pub color_holds_block: for<'a, 'c> fn(&Parser<'a, 'c>) -> bool,
     pub raw_inline_suffix: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> R<()>,
     pub expands_raw_token: for<'a, 'c> fn(&Parser<'a, 'c>, &Tok) -> bool,
@@ -445,6 +460,7 @@ pub fn is_builtin_expandable_prefix(b0: u8, b1: u8, len: usize) -> bool {
         && match (b0, b1) {
             (b't', b'o') => len >= 10,
             (b'b', b'g')
+            | (b'c', b's')
             | (b'e', b'g' | b'x')
             | (b'x', b's')
             | (b'i', b'f' | b'n')
@@ -482,10 +498,6 @@ pub struct Parser<'a, 'c> {
     pub overlay_end: usize,
     /// The spaces between a control word and the overlay after it.
     pub overlay_spaces: Text,
-    /// For each group word of the paragraph that Pandoc first tries to read
-    /// as a group, the messages of the word itself. A message hold of the
-    /// context collects the messages after it.
-    pub group_trials: Vec<Vec<LogMessage>>,
     pub fi_profile: FiProfile,
     pub macros: Scoped<Macro>,
     pub environments: Scoped<EnvironmentMacro>,
@@ -541,14 +553,16 @@ pub struct Parser<'a, 'c> {
     pub source_name: Text,
     pub copies: usize,
     pub copied: usize,
+    pub repeated_cell_bytes: usize,
     pub div_rule: DivRule,
     pub environment_marks: std::cell::OnceCell<EnvironmentMarks>,
     pub group_ends: std::cell::OnceCell<GroupEnds>,
     /// The [`GroupDepths`] of the input tokens.
     pub group_depths: std::cell::OnceCell<GroupDepths>,
     pub closes: ClosesTables,
-    /// For each input token, the index of the next token that starts a block.
-    pub next_block_tokens: std::cell::OnceCell<Vec<u32>>,
+    /// For each input token, the index of the next token that starts a block,
+    /// plus whether any conditional or include command appears in the input.
+    pub next_block_tokens: std::cell::OnceCell<(Vec<u32>, bool)>,
     /// Budget for bounded local block-group scans before building `next_block_tokens`.
     pub group_block_scans: std::cell::Cell<usize>,
     pub failed_arguments: Option<(usize, usize, usize)>,
@@ -646,7 +660,6 @@ impl<'a, 'c> Parser<'a, 'c> {
             block_start: false,
             overlay_end: usize::MAX,
             overlay_spaces: Text::default(),
-            group_trials: Vec::new(),
             fi_profile: FiProfile::default(),
             macros: Scoped::default(),
             environments: Scoped::default(),
@@ -694,6 +707,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             source_name: Text::default(),
             copies: 0,
             copied: 0,
+            repeated_cell_bytes: 0,
             div_rule: DivRule::default(),
             environment_marks: std::cell::OnceCell::new(),
             group_ends: std::cell::OnceCell::new(),

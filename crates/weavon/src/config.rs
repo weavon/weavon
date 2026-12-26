@@ -269,7 +269,7 @@ pub struct ResolvedConfig {
     pub diagnostics: Option<String>,
     /// The JSON filter API version: `1.22` or `1.23` (`filter-api`).
     pub filter_api: Option<String>,
-    /// The conversion mode: `native` or `pandoc-<!-- fact:pandoc_version_num -->3.14<!-- /fact -->` (`compat`).
+    /// The conversion mode: `native` or `pandoc-<!-- fact:pandoc_version_num -->3.15<!-- /fact -->` (`compat`).
     pub compat: Option<String>,
     /// The number of batch workers (`jobs`).
     pub jobs: Option<usize>,

@@ -820,7 +820,7 @@ mod tests {
 
     #[test]
     fn punctuation_moves_into_a_quote_at_the_end_of_a_formatted_part() {
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> with the default style: a book titled `Notes on "the sea"`
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> with the default style: a book titled `Notes on "the sea"`
         // gives `*Notes on "the Sea."*`, and `Notes on **"the sea"**` gives
         // `*Notes on **"the Sea."***`.
         let quoted = |parts: Vec<Inline>| Inline::Quoted(QuoteType::DoubleQuote, parts);
@@ -842,7 +842,7 @@ mod tests {
 
     #[test]
     fn punctuation_stops_at_the_first_quote_and_at_text_after_it() {
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: `"a 'deep'"` gives `"A 'Deep'."`, and
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: `"a 'deep'"` gives `"A 'Deep'."`, and
         // `Notes on "the sea" now` keeps the period after the title.
         let quoted = |parts: Vec<Inline>| Inline::Quoted(QuoteType::DoubleQuote, parts);
         let inner = quoted(vec![Inline::Str("deep".into())]);

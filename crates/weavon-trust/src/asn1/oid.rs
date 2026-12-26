@@ -60,5 +60,11 @@ pub(crate) const BASIC_CONSTRAINTS: &[u8] = &[0x55, 0x1D, 0x13];
 pub(crate) const SUBJECT_KEY_ID: &[u8] = &[0x55, 0x1D, 0x0E];
 /// `id-ce-extKeyUsage`, 2.5.29.37.
 pub(crate) const EXTENDED_KEY_USAGE: &[u8] = &[0x55, 0x1D, 0x25];
+/// `anyExtendedKeyUsage`, 2.5.29.37.0.
+pub(crate) const ANY_EXTENDED_KEY_USAGE: &[u8] = &[0x55, 0x1D, 0x25, 0x00];
+/// `id-kp-emailProtection`, 1.3.6.1.5.5.7.3.4.
+pub(crate) const EMAIL_PROTECTION: &[u8] = &[0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x04];
 /// `id-kp-timeStamping`, 1.3.6.1.5.5.7.3.8.
 pub(crate) const TIME_STAMPING: &[u8] = &[0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x08];
+/// `id-kp-documentSigning`, 1.3.6.1.5.5.7.3.36 (RFC 9336).
+pub(crate) const DOCUMENT_SIGNING: &[u8] = &[0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x24];

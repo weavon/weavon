@@ -213,6 +213,7 @@ impl<'a> Evaluator<'a, '_> {
             options: self.options,
             context: self.context,
             meta: super::Meta::default(),
+            document: super::Meta::default(),
             settings: super::Rc::default(),
             scopes: Vec::new(),
             rules: Vec::new(),

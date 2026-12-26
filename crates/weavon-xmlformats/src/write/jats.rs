@@ -1,5 +1,5 @@
 use crate::CrateResult as Result;
-use weavon_ast::{Attr, Block, Inline, MetaValue, Pandoc};
+use weavon_ast::{Attr, Block, Inline, MetaValue, OrderedMap, Pandoc};
 
 use super::{Tape, Write, is_letter, meta_items};
 use weavon_core::shared::stringify_meta;
@@ -359,7 +359,7 @@ impl Write<'_> {
         ] {
             let parts: Vec<_> = keys
                 .iter()
-                .filter_map(|key| author.get(*key))
+                .filter_map(|key| author.get(key))
                 .map(stringify_meta)
                 .filter(|value| !value.is_empty())
                 .collect();
@@ -384,7 +384,7 @@ fn can_be_empty(block: &Block) -> bool {
     }
 }
 
-pub(super) type Fields = std::collections::BTreeMap<weavon_ast::Text, MetaValue>;
+pub(super) type Fields = OrderedMap<MetaValue>;
 
 /// Returns the cited references with their identifiers, in metadata order.
 pub(super) fn reference_index(doc: &Pandoc) -> Vec<(weavon_ast::Text, &Fields)> {

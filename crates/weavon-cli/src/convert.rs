@@ -47,7 +47,7 @@ pub use resources::{
 };
 pub(crate) use resources::{
     caller_font_files, doc_has_classified_code, read_outside_as_missing,
-    read_syntax_definition_paths,
+    read_syntax_definition_paths, resource_name,
 };
 pub(crate) use tracks::outputs;
 pub use tracks::{OutputFile, Step};
@@ -73,7 +73,7 @@ use crate::subsystem::Subsystem;
 use crate::template::{Includes, TemplateFiles, TemplateText, find_template};
 use ast_cache::read_cached_document;
 use input::{
-    InputReader, RawInput, format_spec, guess_format, guess_output_format, input_files,
+    InputReader, RawInput, format_spec, guess_format, guess_output_format, input_files, input_path,
     read_inputs, reader_options,
 };
 use metadata::{
@@ -637,11 +637,10 @@ pub(crate) fn run_with(
                     write_chunked_html_dir(dir, &bytes)
                 }
                 (path, Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes)) => {
-                    write_output(path, &bytes)
+                    write_output(settings.native.mode, path, &bytes)
                 }
                 (_, Converted::Streamed) => Ok(()),
             }
-            .map_err(|error| Error::from(error).uncaught_io(settings.native.mode).into())
         }
         Err(error) => {
             if settings.native.mode.is_native() && !settings.native.json.enabled() {
@@ -756,7 +755,9 @@ fn check_written_file(
     let inputs = inputs
         .iter()
         .filter(|input| *input != "-" && !is_http_url(input))
-        .map(|input| ("an input", input));
+        .map(|input| input_path(input, settings.native.mode).into_owned())
+        .collect_vec();
+    let inputs = inputs.iter().map(|input| ("an input", input));
     let outputs = settings
         .native
         .outputs
@@ -974,7 +975,6 @@ fn can_passthrough_json(
         || !settings.bibliography.is_empty()
         || settings.csl.is_some()
         || settings.citation_abbreviations.is_some()
-        || !settings.citation_abbreviations_options.is_empty()
         || !settings.variables.is_empty()
         || settings.shift_heading_level_by != 0
         || settings.strip_comments
@@ -1051,7 +1051,7 @@ mod json_passthrough_tests {
 
     #[test]
     fn canonical_json_passthrough_matches_decode_encode_with_and_without_newline() {
-        let canonical = br#"{"pandoc-api-version":[1,23,1,2],"meta":{"a":{"t":"MetaBool","c":true},"b":{"t":"MetaString","c":"hi"}},"blocks":[{"t":"Header","c":[1,["h",[],[]],[{"t":"Str","c":"Title"}]]},{"t":"Para","c":[{"t":"Str","c":"Hello"},{"t":"Space"},{"t":"Str","c":"world!"}]}]}"#;
+        let canonical = br#"{"pandoc-api-version":[1,24],"meta":{"a":{"t":"MetaBool","c":true},"b":{"t":"MetaString","c":"hi"}},"blocks":[{"t":"Header","c":[1,["h",[],[]],[{"t":"Str","c":"Title"}]]},{"t":"Para","c":[{"t":"Str","c":"Hello"},{"t":"Space"},{"t":"Str","c":"world!"}]}]}"#;
         let mut with_nl = canonical.to_vec();
         with_nl.push(b'\n');
 
@@ -1067,32 +1067,32 @@ mod json_passthrough_tests {
             // Extra whitespace
             (
                 br#" { "pandoc-api-version" : [1, 23, 1, 2], "meta" : {}, "blocks" : [] } "#,
-                "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+                "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
             ),
-            // Unsorted MetaMap keys
+            // The keys of the metadata keep their order
             (
                 br#"{"pandoc-api-version":[1,23,1,2],"meta":{"b":{"t":"MetaBool","c":true},"a":{"t":"MetaBool","c":false}},"blocks":[]}"#,
-                "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"a\":{\"t\":\"MetaBool\",\"c\":false},\"b\":{\"t\":\"MetaBool\",\"c\":true}},\"blocks\":[]}\n",
+                "{\"pandoc-api-version\":[1,24],\"meta\":{\"b\":{\"t\":\"MetaBool\",\"c\":true},\"a\":{\"t\":\"MetaBool\",\"c\":false}},\"blocks\":[]}\n",
             ),
-            // Duplicate MetaMap keys (first wins as in Pandoc)
+            // Duplicate MetaMap keys (last wins as in Pandoc)
             (
                 br#"{"pandoc-api-version":[1,23,1,2],"meta":{"a":{"t":"MetaBool","c":true},"a":{"t":"MetaBool","c":false}},"blocks":[]}"#,
-                "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"a\":{\"t\":\"MetaBool\",\"c\":true}},\"blocks\":[]}\n",
+                "{\"pandoc-api-version\":[1,24],\"meta\":{\"a\":{\"t\":\"MetaBool\",\"c\":false}},\"blocks\":[]}\n",
             ),
-            // Older compatible 1.23 API version rewritten to 1.23.1.2
+            // An older API version changes to the current one
             (
                 br#"{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[]}"#,
-                "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+                "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
             ),
             // Escaped solidus normalized to raw '/'
             (
                 br#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a\/b"}]}]}"#,
-                "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a/b\"}]}]}\n",
+                "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a/b\"}]}]}\n",
             ),
             // Non-canonical float normalized by show_double
             (
                 br#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Table","c":[["",[],[]],[null,[]],[[{"t":"AlignDefault"},{"t":"ColWidth","c":1.00}]],[["",[],[]],[]],[],[["",[],[]],[]]]}]}"#,
-                "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"\",[],[]],[null,[]],[[{\"t\":\"AlignDefault\"},{\"t\":\"ColWidth\",\"c\":1.0}]],[[\"\",[],[]],[]],[],[[\"\",[],[]],[]]]}]}\n",
+                "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"\",[],[]],[null,[]],[[{\"t\":\"AlignDefault\"},{\"t\":\"ColWidth\",\"c\":1.0}]],[[\"\",[],[]],[]],[],[[\"\",[],[]],[]]]}]}\n",
             ),
         ];
         for &(input, expected) in cases {
@@ -1107,7 +1107,7 @@ mod json_passthrough_tests {
         let err = run_json_to_json(&[("in.json", old)], &["in.json"], |_| {}).unwrap_err();
         assert_eq!(
             err.to_string(),
-            "JSON parse error: Error in $: Incompatible API versions: encoded with [1,22,2] but attempted to decode with [1,23,1,2]."
+            "JSON parse error: Error in $: Incompatible API versions: encoded with [1,22,2] but attempted to decode with [1,24]."
         );
 
         let bad = br#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Nonsense"}]}"#;
@@ -1121,7 +1121,7 @@ mod json_passthrough_tests {
 
     #[test]
     fn metadata_transform_standalone_and_crlf_bypass_passthrough() {
-        let canonical = br#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Header","c":[1,["h",[],[]],[{"t":"Str","c":"H"}]]}]}"#;
+        let canonical = br#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Header","c":[1,["h",[],[]],[{"t":"Str","c":"H"}]]}]}"#;
 
         // -M override
         let out = run_json_to_json(&[("in.json", canonical)], &["in.json"], |s| {
@@ -1182,7 +1182,7 @@ mod json_passthrough_tests {
         .unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"HorizontalRule\"},{\"t\":\"Para\",\"c\":[]}]}\n"
+            "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"HorizontalRule\"},{\"t\":\"Para\",\"c\":[]}]}\n"
         );
 
         // Filters (--filter / --lua-filter / --citeproc) bypass pass-through

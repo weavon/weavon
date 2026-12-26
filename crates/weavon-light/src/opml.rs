@@ -1,8 +1,11 @@
+use std::cell::RefCell;
+
 use crate::CrateResult as Result;
 use weavon_archive::xml::{
     self, QName, XmlBudget, XmlElement, XmlError, XmlNode, XmlOptions, XmlParseError, XmlPos,
 };
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::CellExt as _;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target};
@@ -27,10 +30,13 @@ pub(crate) fn read(input: &str, options: &ReaderOptions, context: &mut Context) 
         check_tags(input)?;
     }
     let mut meta = Meta::default();
-    for field in ["title", "date"] {
-        meta.insert(field, MetaValue::MetaInlines(Vec::new()));
+    for (field, value) in [
+        ("date", MetaValue::MetaInlines(Vec::new())),
+        ("author", MetaValue::MetaList(Vec::new())),
+        ("title", MetaValue::MetaInlines(Vec::new())),
+    ] {
+        meta.insert(field, value);
     }
-    meta.insert("author", MetaValue::MetaList(Vec::new()));
 
     let Some(Reader::Text(markdown)) = weavon_markdown::reader("markdown") else {
         return Err(crate::BoxError::from(Error::UnknownReader(
@@ -746,32 +752,44 @@ pub(crate) fn write(
     let Some(template) = &options.template else {
         return Ok(weavon_core::shared::text_owned(output));
     };
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> puts the metadata text in the template as it is, so
-    // `title: R&D` gives XML that is not well-formed. Native mode escapes it.
-    let native = options.native_features;
-    let text = |plain: weavon_ast::Text| {
-        if native {
-            let mut escaped = String::with_capacity(plain.len());
-            xml::escape_xml_text(&plain, &mut escaped);
-            literal(escaped)
-        } else {
-            literal(plain)
-        }
+    let Some(markdown) = weavon_markdown_writer::writer("markdown") else {
+        return Err(crate::BoxError::from(Error::UnknownWriter(
+            weavon_core::shared::text_from("markdown"),
+        )));
+    };
+    let max_depth = context.limits.max_nesting_depth;
+    let shared = RefCell::new(&mut *context);
+    let render_meta = |blocks: Vec<Block>| -> weavon_core::Result<weavon_layout::Doc> {
+        let doc = Pandoc {
+            meta: Meta::default(),
+            blocks,
+        };
+        let bytes = markdown
+            .write(&doc, &note_options, &mut shared.write_ref())?
+            .into_bytes();
+        let text = String::from_utf8(bytes)
+            .map_err(|_| crate::app_err("The metadata is not valid UTF-8."))?;
+        let trimmed = text.trim_end_matches('\n');
+        let mut escaped = String::with_capacity(trimmed.len());
+        xml::escape_xml_text_quot(trimmed, &mut escaped);
+        Ok(literal(escaped))
     };
     let mut vars = meta_context::meta_to_context(
         &doc.meta,
         &options.variables,
-        context.limits.max_nesting_depth,
-        &mut |blocks| Ok(text(weavon_core::shared::stringify_blocks(blocks))),
-        &mut |xs| Ok(text(weavon_core::shared::stringify(xs))),
+        max_depth,
+        &mut |blocks| render_meta(blocks.to_vec()),
+        &mut |xs| render_meta(vec![Block::Plain(xs.to_vec())]),
     )?;
-    let date = doc
-        .meta
-        .get("date")
-        .and_then(|date| meta_context::normalize_date(&stringify_meta(date)))
-        .and_then(|date| opml_date(&date))
-        .unwrap_or_default();
-    vars.insert("date", Val::text(date));
+    if options.variables.get("date").is_none() {
+        let date = doc
+            .meta
+            .get("date")
+            .and_then(|date| meta_context::normalize_date(&stringify_meta(date)))
+            .and_then(|date| opml_date(&date))
+            .unwrap_or_default();
+        vars.insert("date", Val::text(date));
+    }
     crate::write::render_template(context, template, &mut vars, output, budget)?
         .map(weavon_ast::Text::from)
         .ok_or_else(|| crate::app_err("The outline output is too large.").into())

@@ -22,7 +22,10 @@ pub(super) fn check(settings: &Settings, inputs: &[String]) -> Result<()> {
             cold!("is a folder. Give a file name.")
         } else if output.ends_with(std::path::is_separator) {
             cold!("ends with a path separator. Give a file name.")
-        } else if settings.to.is_none() && format_from_extension(output).is_none() {
+        } else if settings.to.is_none()
+            && weavon::formats::format_from_extension_with_mode(output, settings.native.mode)
+                .is_none()
+        {
             cold!(
                 "has an extension that names no format. Give a known extension, or give the format with -t."
             )
@@ -34,13 +37,19 @@ pub(super) fn check(settings: &Settings, inputs: &[String]) -> Result<()> {
         } else if inputs
             .iter()
             .filter(|input| *input != "-" && !is_http_url(input))
-            .any(|input| same_file(Path::new(input), Path::new(output)))
+            .any(|input| {
+                let input = super::input_path(input, settings.native.mode);
+                same_file(Path::new(&*input), Path::new(output))
+            })
         {
             "is an input file."
         } else {
             continue;
         };
         return Err(opt_err!("weavon: the output {} {}", output, problem));
+    }
+    for output in outputs {
+        crate::staged::replaced_permissions(Path::new(&output.path), output::OUTPUT_NEEDS)?;
     }
     if !outputs.is_empty() && settings.native.loss_report.is_some() {
         return Err(opt_err!(

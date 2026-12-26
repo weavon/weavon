@@ -24,7 +24,7 @@ mod scoped_api {
     use crate::native::FilterApiVersion;
 
     thread_local! {
-        static CURRENT: Cell<FilterApiVersion> = const { Cell::new(FilterApiVersion::V1_23) };
+        static CURRENT: Cell<FilterApiVersion> = const { Cell::new(FilterApiVersion::V1_24) };
     }
 
     pub(crate) struct Guard(FilterApiVersion);
@@ -273,12 +273,12 @@ pub(crate) fn run(
         let api_version = if use_v1_22 {
             weavon::ast::json::show_version(&weavon::ast::json::LEGACY_API_VERSION_1_22)
         } else {
-            weavon::ast::json::show_version(&weavon::ast::API_VERSION)
+            weavon::ast::json::show_version(weavon::ast::PANDOC_API_VERSION)
         };
         variables.push(("PANDOC_API_VERSION", api_version));
     }
     // Native mode runs a WebAssembly filter in the sandboxed interpreter.
-    // Compat mode starts it as a program, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does.
+    // Compat mode starts it as a program, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does.
     let output = if context.compat_mode().is_native() && is_wasm(path) {
         wasm::run(&found, args, &input, &variables, context)?
     } else {
@@ -342,6 +342,7 @@ fn stderr_mentions_api_version(stderr: &[u8]) -> bool {
     text.contains("pandoc-api-version")
         || text.contains("1.22")
         || text.contains("1.23")
+        || text.contains("1.24")
         || (text.contains("figure")
             && [
                 "unknown tag",
@@ -365,7 +366,7 @@ to send pandoc-api-version 1.22.2.1 JSON to legacy filters."
 }
 
 /// Reads the output of a filter in native mode. A document of API version
-/// 1.22 changes to version 1.23 (see [`weavon::ast::json::from_json_compat`]).
+/// 1.22 changes to the current version (see [`weavon::ast::json::from_json_compat`]).
 /// A document of another version gives an error that names the version of
 /// the filter and the versions of Weavon.
 fn read_output(label: &str, text: &str, use_v1_22: bool, context: &mut Context) -> Result<Pandoc> {
@@ -374,7 +375,7 @@ fn read_output(label: &str, text: &str, use_v1_22: bool, context: &mut Context) 
         from_json_with_limit, show_version,
     };
     let depth = context.limits.max_nesting_depth;
-    let ours = show_version(&weavon::ast::API_VERSION);
+    let ours = show_version(weavon::ast::PANDOC_API_VERSION);
     let sent = if use_v1_22 {
         show_version(&LEGACY_API_VERSION_1_22)
     } else {
@@ -429,8 +430,8 @@ fn read_output(label: &str, text: &str, use_v1_22: bool, context: &mut Context) 
             label,
             say!(
                 "The filter wrote pandoc-api-version {}, which Weavon cannot read.\n\
-                 Weavon writes pandoc-api-version {} to filters. It reads versions 1.23.x, \
-                 and 1.22.x with a change to version {}.\n{}",
+                 Weavon writes pandoc-api-version {} to filters. It reads versions 1.24.x and \
+                 1.23.x, and 1.22.x with a change to version {}.\n{}",
                 show_version(&found),
                 sent,
                 ours,
@@ -1032,7 +1033,7 @@ mod tests {
              \"abbreviations\":[\"Dr.\",\"Mr.\"],\"default-image-extension\":\"\",\
              \"track-changes\":\"accept-changes\",\"strip-comments\":false,\"typst-inputs\":[]}"
         );
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for `--typst-input=b=1 --typst-input=a=2 --typst-input=b=3`.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for `--typst-input=b=1 --typst-input=a=2 --typst-input=b=3`.
         let pairs = [("b", "1"), ("a", "2"), ("b", "3")].map(|(k, v)| (k.into(), v.into()));
         assert!(
             reader_options_json(&options, &pairs)

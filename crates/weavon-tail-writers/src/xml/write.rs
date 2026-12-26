@@ -1,7 +1,6 @@
-use std::collections::btree_map;
-
 use crate::CrateResult as Result;
 use weavon_archive::xml::{escape_xml_attr, escape_xml_text_quot};
+use weavon_ast::OrderedMap;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::*;
 use weavon_core::{Context, WriterOptions};
@@ -23,7 +22,7 @@ enum Next<'a> {
     Rows(&'a [Row]),
     Cells(&'a [Cell]),
     Metas(&'a [MetaValue]),
-    Entries(Box<btree_map::Iter<'a, Text, MetaValue>>),
+    Entries(Box<ordered_map::Iter<'a, MetaValue>>),
 }
 
 struct XmlWriter<'a> {
@@ -51,7 +50,14 @@ pub(crate) fn write(
     if options.template.is_some() {
         writer.push("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         writer.start("Pandoc");
-        writer.attr("api-version", "1,23,1,2");
+        let mut api_version = String::new();
+        for (index, part) in PANDOC_API_VERSION.iter().enumerate() {
+            if index > 0 {
+                api_version.push(',');
+            }
+            api_version.push_str(&weavon_data::i64_str(*part));
+        }
+        writer.attr("api-version", &api_version);
         writer.level = 1;
         writer.newline();
         writer.start("meta");
@@ -173,7 +179,11 @@ impl<'a> XmlWriter<'a> {
             if self.over_limit {
                 break;
             }
-            self.attr(key, value);
+            if key.is_empty() {
+                continue;
+            }
+            let escaped = escape_attr_name(key);
+            self.attr(&escaped, value);
         }
     }
 
@@ -205,7 +215,7 @@ impl<'a> XmlWriter<'a> {
         self.stack.push(Next::EndLines(name));
     }
 
-    fn entries(&mut self, name: &'static str, entries: &'a btree_map::BTreeMap<Text, MetaValue>) {
+    fn entries(&mut self, name: &'static str, entries: &'a OrderedMap<MetaValue>) {
         self.lines(name, Next::Entries(Box::new(entries.iter())));
     }
 
@@ -601,6 +611,83 @@ impl<'a> XmlWriter<'a> {
     }
 }
 
+fn is_xml_name_start(ch: char) -> bool {
+    matches!(
+        ch,
+        'A'..='Z'
+            | '_'
+            | 'a'..='z'
+            | '\u{C0}'..='\u{D6}'
+            | '\u{D8}'..='\u{F6}'
+            | '\u{F8}'..='\u{2FF}'
+            | '\u{370}'..='\u{37D}'
+            | '\u{37F}'..='\u{1FFF}'
+            | '\u{200C}'..='\u{200D}'
+            | '\u{2070}'..='\u{218F}'
+            | '\u{2C00}'..='\u{2FEF}'
+            | '\u{3001}'..='\u{D7FF}'
+            | '\u{F900}'..='\u{FDCF}'
+            | '\u{FDF0}'..='\u{FFFD}'
+            | '\u{10000}'..='\u{EFFFF}'
+    )
+}
+
+fn is_xml_name_char(ch: char) -> bool {
+    is_xml_name_start(ch)
+        || matches!(
+            ch,
+            '-' | '.' | '0'..='9' | '\u{B7}' | '\u{0300}'..='\u{036F}' | '\u{203F}'..='\u{2040}'
+        )
+}
+
+fn escape_attr_name(key: &str) -> std::borrow::Cow<'_, str> {
+    let mut chars = key.chars().peekable();
+    let mut index = 0usize;
+    let mut needs_escape = false;
+    while let Some(ch) = chars.next() {
+        let valid = if index == 0 {
+            is_xml_name_start(ch)
+        } else {
+            is_xml_name_char(ch)
+        };
+        if !valid || (ch == '_' && chars.peek() == Some(&'x')) {
+            needs_escape = true;
+            break;
+        }
+        index += 1;
+    }
+    if !needs_escape {
+        return std::borrow::Cow::Borrowed(key);
+    }
+    let mut out = String::with_capacity(key.len() + 8);
+    let mut chars = key.chars().peekable();
+    let mut index = 0usize;
+    while let Some(ch) = chars.next() {
+        let valid = if index == 0 {
+            is_xml_name_start(ch)
+        } else {
+            is_xml_name_char(ch)
+        };
+        if valid && !(ch == '_' && chars.peek() == Some(&'x')) {
+            out.push(ch);
+        } else {
+            out.push_str("_x");
+            let code = u64::from(u32::from(ch));
+            let width = if code > 0xF_FFFF {
+                6
+            } else if code > 0xFFFF {
+                5
+            } else {
+                4
+            };
+            weavon_data::push_hex(&mut out, code, width, true);
+            out.push('_');
+        }
+        index += 1;
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 fn align_name(align: weavon_ast::Alignment) -> &'static str {
     use weavon_ast::Alignment::*;
     match align {
@@ -654,5 +741,80 @@ fn math_name(kind: weavon_ast::MathType) -> &'static str {
     match kind {
         weavon_ast::MathType::DisplayMath => "DisplayMath",
         weavon_ast::MathType::InlineMath => "InlineMath",
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, reason = "test setup failure stops the test")]
+mod tests {
+    use super::*;
+    use weavon_templates::Template;
+
+    #[test]
+    fn standalone_xml_writes_current_api_version() {
+        let doc = Pandoc {
+            meta: Meta::default(),
+            blocks: vec![Block::Para(vec![Inline::Str("hi".into())])],
+        };
+        let mut options = WriterOptions::default();
+        let mut load = |_: &str| Err::<String, &str>("");
+        options.template = Some(Template::compile("$body$", "", 16, &mut load).expect("template"));
+        let out = write(&doc, &options, &mut Context::pure()).expect("write standalone xml");
+        assert!(
+            out.starts_with(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Pandoc api-version=\"1,24\">\n"
+            ),
+            "unexpected xml header: {out}"
+        );
+    }
+
+    #[test]
+    fn xml_escapes_invalid_attribute_names_and_round_trips() {
+        let attrs = vec![
+            ("@click".into(), "f".into()),
+            (":class".into(), "g".into()),
+            ("a b".into(), "1".into()),
+            ("1a".into(), "2".into()),
+            ("".into(), "drop".into()),
+            ("xml:lang".into(), "en".into()),
+            ("-a".into(), "3".into()),
+            (".a".into(), "4".into()),
+            ("_x0040_a".into(), "5".into()),
+            ("_x0000041_".into(), "10".into()),
+            ("a_b".into(), "6".into()),
+            ("\u{00E9}".into(), "7".into()),
+            ("\u{1F600}".into(), "8".into()),
+            ("\u{F0000}".into(), "9".into()),
+        ];
+        let doc = Pandoc {
+            meta: Meta::default(),
+            blocks: vec![Block::Para(vec![Inline::span(
+                Attr::new("", Vec::new(), attrs.clone()),
+                vec![Inline::Str("x".into())],
+            )])],
+        };
+        let out = write(&doc, &WriterOptions::default(), &mut Context::pure()).expect("write xml");
+        assert!(
+            out.contains(
+                r#"<Span _x0040_click="f" _x003A_class="g" a_x0020_b="1" _x0031_a="2" xml_x003A_lang="en" _x002D_a="3" _x002E_a="4" _x005F_x0040_a="5" _x005F_x0000041_="10" a_b="6" é="7" 😀="8" _xF0000_="9">x</Span>"#
+            ),
+            "unexpected xml output: {out}"
+        );
+        let wrapped = format!("<Pandoc><meta /><blocks>{out}</blocks></Pandoc>");
+        let parsed = super::super::read(
+            &weavon_core::Sources::from_text(wrapped),
+            &weavon_core::ReaderOptions::default(),
+            &mut Context::pure(),
+        )
+        .expect("parse xml");
+        let expected_attrs: Vec<(Text, Text)> =
+            attrs.into_iter().filter(|(k, _)| !k.is_empty()).collect();
+        assert_eq!(
+            parsed.blocks,
+            vec![Block::Para(vec![Inline::span(
+                Attr::new("", Vec::new(), expected_attrs),
+                vec![Inline::Str("x".into())],
+            )])]
+        );
     }
 }

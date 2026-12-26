@@ -17,7 +17,7 @@ use crate::cli::{filter_for, math_method};
 use crate::settings::{Eol, Filter, IpynbOutput, Settings, VarValue};
 use weavon_yaml::{Entrance, Kind, Limits, Mark, Node, Value, YamlError};
 
-use crate::node::{NodeExt, parse_json};
+use crate::node::NodeExt;
 
 use keys::{apply_key, paths};
 pub use value_type::{ConstructorKind, EnumKind, ValueType, value_type};
@@ -27,7 +27,8 @@ use value_type::{Decoded, decode, key_text, meta_value};
 pub trait Loader {
     /// Reads a file.
     fn read(&mut self, path: &str) -> std::io::Result<Vec<u8>>;
-    /// Returns the user data directory: `--data-dir` or the default directory.
+    /// Returns the user data directory: `--data-dir` or the default
+    /// directory. The text is empty when there is none.
     fn user_data_dir(&mut self, data_dir: Option<&str>) -> String;
     /// Returns additional absolute data directories from `PANDOC_DATA_DIRS`.
     fn extra_data_dirs(&mut self) -> Vec<String> {
@@ -95,7 +96,8 @@ fn apply_file(
     let mut data_dirs = vec![data_dir];
     data_dirs.extend(loader.extra_data_dirs());
     let mut candidates: Vec<String> = names.to_vec();
-    for dir in &data_dirs {
+    // An empty data folder is not the working folder here.
+    for dir in data_dirs.iter().filter(|dir| !dir.is_empty()) {
         for n in &names {
             candidates.push(crate::convert::data_file(dir, "defaults", n));
         }
@@ -130,6 +132,7 @@ fn apply_file(
     };
     let file = data_dirs
         .iter()
+        .filter(|dir| !dir.is_empty())
         .find_map(|dir| path.strip_prefix(&crate::convert::data_path(dir, "defaults/")))
         .map_or(path.clone(), |rest| {
             names
@@ -145,41 +148,20 @@ fn apply_file(
         )
         .into());
     }
-    // Pandoc picks JSON vs YAML on the raw bytes before stripping any UTF-8
-    // BOM, so a BOM followed by `{` parses as YAML (I-CLI-39).
-    let json = bytes
-        .iter()
-        .copied()
-        .find(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
-        == Some(b'{');
     let text = crate::node::utf8_text(&bytes)
-        .map_err(|error| crate::parse_err(&error.report(Entrance::DefaultsFile { name: &path })))?
-        .to_owned();
-    let root = if json {
-        match parse_json(&text) {
-            Ok(node) => node,
-            Err(message) => {
-                return Err(parse_err!("Error parsing {}:\n{}", file, message));
-            }
-        }
-    } else {
-        let limits = Limits {
-            max_depth: loader.max_depth(),
-            ..Limits::default()
-        };
-        weavon_yaml::parse_single(&text, limits).map_err(|error| {
-            crate::parse_err(&error.report(Entrance::DefaultsFile { name: &file }))
-        })?
+        .map_err(|error| crate::parse_err(&error.report(Entrance::DefaultsFile { name: &path })))?;
+    let limits = Limits {
+        max_depth: loader.max_depth(),
+        ..Limits::default()
     };
-    let source = Source {
-        file: &file,
-        text: &text,
-        json,
-    };
+    // Pandoc reads a JSON file as YAML too.
+    let root = weavon_yaml::parse_single(text, limits)
+        .map_err(|error| crate::parse_err(&error.report(Entrance::DefaultsFile { name: &file })))?;
+    let source = Source { file: &file, text };
     let Kind::Mapping(mut entries) = root.kind else {
         return Err(source.error("", cold!("Expected a mapping"), root.mark));
     };
-    let mut cursor = Cursor::new(&text);
+    let mut cursor = Cursor::new(text);
     for (key, value) in &mut entries {
         if let Some(mark) = empty_value_mark(&mut cursor, key, value) {
             value.mark = mark;
@@ -374,7 +356,6 @@ impl<'a> Cursor<'a> {
 struct Source<'a> {
     file: &'a str,
     text: &'a str,
-    json: bool,
 }
 
 impl Source<'_> {
@@ -387,30 +368,14 @@ impl Source<'_> {
             }
             _ => (String::new(), message),
         };
-        let file = self.file;
-        if self.json {
-            let key = if key.is_empty() {
-                String::new()
-            } else if key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-                weavon_data::concat2(".", key)
-            } else {
-                weavon_data::concat3("['", key, "']")
-            };
-            return parse_err!(
-                "Error parsing {}:\nError in ${}{}: {}",
-                file,
-                key,
-                item,
-                message
-            );
-        }
         let message = if key.is_empty() {
             message.to_owned()
         } else {
             weavon_data::concat4(key, &item, ": ", message)
         };
         crate::parse_err(
-            &YamlError::at(self.text, mark, message).report(Entrance::DefaultsFile { name: file }),
+            &YamlError::at(self.text, mark, message)
+                .report(Entrance::DefaultsFile { name: self.file }),
         )
     }
 }
@@ -646,7 +611,7 @@ mod tests {
         );
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> puts the mark of an empty value after the `:` that ends
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> puts the mark of an empty value after the `:` that ends
     // the key, also when the quoted key holds a `:` or an escape.
     #[test]
     fn the_mark_of_an_empty_value_follows_a_quoted_key() {
@@ -840,20 +805,6 @@ verbosity: ERROR\nfail-if-warnings: true\nlog-file: l\n";
 
     #[test]
     fn defaults_follow_the_round_3_rules_of_pandoc() {
-        // JSON: the first of two equal keys wins, also in `metadata`.
-        let (s, _) = load(
-            &[(
-                "d.json",
-                r#"{"from":"bad","from":"json","metadata":{"a":"1","a":"2"}}"#,
-            )],
-            "d.json",
-        );
-        let s = s.unwrap();
-        assert_eq!(s.from.as_deref(), Some("bad"));
-        assert_eq!(
-            s.metadata,
-            [("a".to_owned(), MetaValue::MetaString("1".into()))]
-        );
         // The first unknown key in sorted order is named.
         let (result, _) = load(&[("d.yaml", "foo: 1\nbar: 2\n")], "d.yaml");
         assert!(
@@ -960,7 +911,6 @@ verbosity: ERROR\nfail-if-warnings: true\nlog-file: l\n";
     #[test]
     fn a_long_filters_list_takes_linear_time() {
         let fastest = |size: usize| {
-            // JSON form: the YAML parser has its own time row (I-CLI-24).
             let text = format!("{{\"filters\":[{}]}}", vec!["\"x.lua\""; size].join(","));
             (0..5)
                 .map(|_| {
@@ -1072,25 +1022,45 @@ verbosity: ERROR\nfail-if-warnings: true\nlog-file: l\n";
         assert_eq!(settings.unwrap().from.as_deref(), Some("json"));
         let (settings, _) = load(&[("x.json", "{\"to\": \"json\", \"toc\": true}")], "x.json");
         assert!(settings.unwrap().toc);
-        let (result, _) = load(&[("x.json", "{")], "x.json");
+    }
+
+    #[test]
+    fn an_empty_data_folder_holds_no_defaults_files() {
+        let files = [
+            ("defaults/x.yaml", "from: json\n"),
+            ("outer.yaml", "data-dir: \"\"\ndefaults: x\n"),
+        ];
+        let (result, _) = load(&files, "outer.yaml");
         assert_eq!(
             result.unwrap_err().to_string(),
-            "Error parsing x.json:\nUnexpected end-of-input, expecting record key literal or }"
+            "x: withBinaryFile: does not exist (No such file or directory)"
         );
     }
 
     #[test]
-    fn utf8_bom_before_brace_parses_defaults_as_yaml() {
-        let bom_json = "\u{feff}{\"columns\":2,\"columns\":3}\n";
-        let (result, _) = load(&[("d.yaml", bom_json)], "d.yaml");
-        let error = result.unwrap_err();
-        assert_eq!(error.exit_code(), 64);
-        assert!(error.to_string().contains("duplicate key"), "{error}");
-
-        // Without a BOM, `{...}` parses as JSON where the first key wins.
-        let plain_json = "{\"columns\":2,\"columns\":3}\n";
-        let (settings, _) = load(&[("d.yaml", plain_json)], "d.yaml");
-        assert_eq!(settings.unwrap().columns, 2);
+    fn a_json_defaults_file_reads_as_yaml() {
+        let error = |text: &str| {
+            let error = load(&[("d.json", text)], "d.json").0.unwrap_err();
+            assert_eq!(error.exit_code(), 64, "{text}");
+            error.to_string()
+        };
+        let unterminated = error("{");
+        assert!(
+            unterminated.contains("d.json:1:1: unterminated flow mapping"),
+            "{unterminated}"
+        );
+        for text in [
+            "{\"columns\":2,\"columns\":3}\n",
+            "\u{feff}{\"columns\":2,\"columns\":3}\n",
+            "{\"metadata\":{\"a\":\"1\",\"a\":\"2\"}}\n",
+        ] {
+            let message = error(text);
+            assert!(message.contains("duplicate key"), "{message}");
+        }
+        let wrong = error("{\"columns\": \"x\"}");
+        assert!(wrong.contains("d.json:1:13: columns: "), "{wrong}");
+        let (settings, _) = load(&[("d.json", "{columns: 0x10,}")], "d.json");
+        assert_eq!(settings.unwrap().columns, 16);
     }
 
     #[test]

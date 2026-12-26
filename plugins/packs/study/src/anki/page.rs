@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use std::io::Write;
 
 use weavon_ast::json::ToJson;
-use weavon_ast::{API_VERSION, Attr, Block};
+use weavon_ast::json::value_to_json;
+use weavon_ast::{Attr, Block, PANDOC_API_VERSION};
 use weavon_plugin_kit::doc::{text_cell, words};
 use weavon_plugin_kit::work::{Work, check_fuel};
 use weavon_plugin_sdk::Failure;
@@ -37,9 +38,9 @@ pub(super) fn write(
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
     let Collection { note_types, decks } = collection;
-    let [major, minor, patch, build] = API_VERSION;
     let start = format!(
-        r#"{{"pandoc-api-version":[{major},{minor},{patch},{build}],"meta":{{}},"blocks":["#
+        r#"{{"pandoc-api-version":{},"meta":{{}},"blocks":["#,
+        value_to_json(PANDOC_API_VERSION)
     );
     let mut page = Page {
         out,

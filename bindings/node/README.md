@@ -6,7 +6,7 @@ The published npm package has the Weavon WebAssembly module (`weavon_wasm.wasm`)
 
 ## Supported formats
 
-The package reads <!-- fact:native_inputs -->56<!-- /fact --> formats and writes <!-- fact:native_outputs -->83<!-- /fact --> formats, for example Markdown, HTML, Pandoc JSON, DOCX, LaTeX, EPUB, PPTX, ODT, RST, Org and Typst. The built-in engine writes PDF 1.7 and needs no TeX. The outputs of `diff` are `criticmarkup`, `html`, `markdown`, `docx`, `json` and `pdf`.
+The package reads <!-- fact:native_inputs -->67<!-- /fact --> formats and writes <!-- fact:native_outputs -->86<!-- /fact --> formats, for example Markdown, HTML, Pandoc JSON, DOCX, LaTeX, EPUB, PPTX, ODT, RST, Org and Typst. The built-in engine writes PDF 1.7 and needs no TeX. The outputs of `diff` are `criticmarkup`, `html`, `markdown`, `docx`, `json` and `pdf`.
 
 `formats()` returns the format names that `from` and `to` accept in the loaded module. A module that you build from the repository with fewer Cargo features has fewer formats, and a page loads it faster.
 
@@ -44,7 +44,7 @@ const pdf = weavon.convertBytes({ input: "# Report", to: "pdf" });
 weavon.sniffFormat(bytes); // "html", "pdf", or null for plain text and Markdown
 ```
 
-`sniffFormat` returns `null` when no file signature matches, including plain text and Markdown, and `convert` defaults to `markdown` in that case. `compat: "pandoc-<!-- fact:pandoc_version_num -->3.14<!-- /fact -->"` gives output that is byte-identical to <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. `"pandoc-3.13"` is an alias of `"pandoc-<!-- fact:pandoc_version_num -->3.14<!-- /fact -->"`, so older code keeps working.
+`sniffFormat` returns `null` when no file signature matches, including plain text and Markdown, and `convert` defaults to `markdown` in that case. `compat: "pandoc-<!-- fact:pandoc_version_num -->3.15<!-- /fact -->"` gives output that is byte-identical to <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. `"pandoc-3.13"` is an alias of `"pandoc-<!-- fact:pandoc_version_num -->3.15<!-- /fact -->"`, so older code keeps working.
 
 `convertWithLog` returns `{ output, log, diagnostics }`. `log` has the warnings in the JSON format of Pandoc.
 

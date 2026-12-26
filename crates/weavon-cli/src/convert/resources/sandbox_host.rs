@@ -2,6 +2,7 @@
 //! that the caller names.
 
 use super::*;
+use crate::convert::input::input_path;
 use crate::lists::PushAll as _;
 use weavon::shared::IntoText;
 
@@ -104,21 +105,20 @@ impl SandboxHost {
     /// named file and a highlighting theme file. Templates are read past
     /// this host (`TemplateFiles`).
     pub fn new(settings: &Settings, inputs: &[String], data_dir: &str) -> Self {
-        let mut permitted: HashSet<String> = inputs
+        let mode = settings.native.mode;
+        let input_paths = inputs
             .iter()
-            .chain(&settings.metadata_files)
+            .map(|input| input_path(input, mode).into_owned());
+        let mut permitted: HashSet<String> = settings
+            .metadata_files
+            .iter()
             .chain(&settings.css)
-            .chain(&settings.bibliography)
             .chain(&settings.syntax_definitions)
-            .chain(&settings.epub_fonts)
             .chain(settings.abbreviations.iter())
-            .chain(settings.reference_doc.iter())
             .chain(settings.epub_metadata.iter())
-            .chain(settings.epub_cover_image.iter())
-            .chain(settings.csl.iter())
-            .chain(settings.citation_abbreviations.iter())
-            .chain(&settings.citation_abbreviations_options)
             .cloned()
+            .chain(sandbox_named_files(settings))
+            .chain(input_paths)
             .collect();
         for include in settings
             .include_in_header
@@ -126,7 +126,9 @@ impl SandboxHost {
             .chain(&settings.include_before_body)
             .chain(&settings.include_after_body)
         {
-            permitted.extend(resource_candidates(include, &settings.resource_path));
+            if let Ok(name) = resource_name(include, mode) {
+                permitted.extend(resource_candidates(&name, &settings.resource_path));
+            }
         }
         if settings.syntax_highlighting.ends_with(".theme") {
             permitted.insert(settings.syntax_highlighting.clone());
@@ -289,9 +291,6 @@ impl weavon::Host for SandboxHost {
         weavon::Host::path_kind(&mut weavon::NativeHost, path, follow_links)
     }
 
-    /// Confined write path for `--extract-media` under `--sandbox`: writes only
-    /// inside the user-specified `--extract-media` directory without following symlinks,
-    /// while keeping all other filesystem writes and arbitrary reads disabled.
     fn write_media_file(
         &mut self,
         root_dir: &str,
@@ -299,7 +298,10 @@ impl weavon::Host for SandboxHost {
         contents: &[u8],
     ) -> std::io::Result<()> {
         if self.extract_media.as_deref() == Some(root_dir) {
-            weavon::write_real_media_file(root_dir, rel_path, contents)
+            let base = sandbox_media_write_root(root_dir, self.current_folder_only)?;
+            let policy = weavon::CapabilityPolicy::deny_all().allow_write_root(base);
+            let mut host = weavon::PolicyHost::new(weavon::NativeHost, policy);
+            weavon::Host::write_media_file(&mut host, root_dir, rel_path, contents)
         } else {
             Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
@@ -354,10 +356,24 @@ impl weavon::Host for SandboxHost {
         weavon::Host::processor_time(&mut weavon::NativeHost)
     }
 
+    /// Gives the time of `SOURCE_DATE_EPOCH`, else the time of the system.
+    fn current_time(&mut self) -> weavon::Timestamp {
+        let fixed = std::env::var("SOURCE_DATE_EPOCH")
+            .ok()
+            .and_then(|value| value.parse().ok());
+        match fixed {
+            Some(unix_seconds) => weavon::Timestamp {
+                unix_seconds,
+                ..weavon::Timestamp::default()
+            },
+            None => weavon::Host::current_time(&mut weavon::NativeHost),
+        }
+    }
+
     /// Gives the filter search and the filter runner their variables, as
     /// without `--sandbox`: Pandoc runs filters outside the sandbox. The
     /// readers and writers see no environment (oracle: `SOURCE_DATE_EPOCH`
-    /// gives no `pdf-trailer-id`, and `\today` is 1970-01-01).
+    /// gives no `pdf-trailer-id`).
     fn environment_variable(&mut self, name: &str) -> Option<weavon::Text> {
         if crate::filter::ENVIRONMENT_VARIABLES.contains(&name) {
             weavon::Host::environment_variable(&mut self.filter_host, name)
@@ -406,6 +422,93 @@ impl weavon::Host for SandboxHost {
     ) -> std::io::Result<weavon::ProcessOutput> {
         weavon::Host::run_process_until(&mut self.filter_host, request, deadline, cancel)
     }
+}
+
+pub(super) fn sandbox_media_write_root(
+    root_dir: &str,
+    current_folder_only: bool,
+) -> std::io::Result<String> {
+    let root = Path::new(root_dir);
+    let cwd = std::env::current_dir()?.canonicalize()?;
+    if root.is_relative() || current_folder_only || ancestor_in_dir(root, &cwd) {
+        return Ok(".".to_owned());
+    }
+    verify_absolute_media_root(root)
+}
+
+fn ancestor_in_dir(root: &Path, cwd: &Path) -> bool {
+    root.ancestors().any(|ancestor| {
+        ancestor
+            .canonicalize()
+            .is_ok_and(|real| real.starts_with(cwd))
+    })
+}
+
+fn verify_absolute_media_root(root: &Path) -> std::io::Result<String> {
+    let denied = || {
+        std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            say!(
+                "{}: media extraction path is not permitted in sandbox",
+                display: root.display()
+            ),
+        )
+    };
+    let mut current = std::path::PathBuf::new();
+    let mut existing = None;
+    let mut after_root = false;
+    for component in root.components() {
+        match component {
+            Component::Prefix(prefix) => {
+                current.push(prefix.as_os_str());
+                existing = Some(current.clone());
+            }
+            Component::RootDir => {
+                current.push(component.as_os_str());
+                existing = Some(current.clone());
+                after_root = true;
+            }
+            Component::CurDir => {}
+            Component::ParentDir => return Err(denied()),
+            Component::Normal(segment) => {
+                current.push(segment);
+                let first_after_root = after_root;
+                after_root = false;
+                match std::fs::symlink_metadata(&current) {
+                    Ok(meta) if meta.file_type().is_symlink() => {
+                        if first_after_root && is_macos_system_alias(&current) {
+                            existing = Some(current.clone());
+                        } else {
+                            return Err(denied());
+                        }
+                    }
+                    Ok(meta) if meta.is_dir() => {
+                        existing = Some(current.clone());
+                    }
+                    Ok(_) => return Err(denied()),
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
+                    Err(err) => return Err(err),
+                }
+            }
+        }
+    }
+    existing
+        .and_then(|path| path.to_str().map(str::to_owned))
+        .ok_or_else(denied)
+}
+
+#[cfg(target_os = "macos")]
+fn is_macos_system_alias(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(std::ffi::OsStr::to_str) else {
+        return false;
+    };
+    matches!(name, "tmp" | "var" | "etc")
+        && std::fs::read_link(path).is_ok_and(|target| target == Path::new("private").join(name))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_macos_system_alias(_path: &Path) -> bool {
+    false
 }
 
 /// Reads `path` strictly as a regular non-symlink file (`O_NOFOLLOW | O_NONBLOCK`

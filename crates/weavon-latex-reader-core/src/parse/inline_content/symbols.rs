@@ -98,7 +98,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             {
                 out.push_char(c);
             }
-            '\'' | '`' | '^' | '"' | '~' | '=' | '.' => self.accent(c, out)?,
+            '\'' | '`' | '^' | '"' | '~' | '=' | '.' | '|' => self.accent(c, out)?,
             _ => {}
         }
         Ok(())

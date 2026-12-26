@@ -244,30 +244,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             };
             match name_str {
                 "bgroup" | "egroup" => {
-                    let is_bgroup = name_str == "bgroup";
-                    let before = self.bumps;
-                    // The word is read again after `unread`, and recorded then.
-                    let Some(mut token) = self.unrecorded(|parser| {
-                        let token = parser.bump();
-                        parser.skip_word_spaces();
-                        token
-                    }) else {
-                        return Ok(());
-                    };
-                    // As in Pandoc, the text of the word holds the spaces after it.
-                    if self.bumps > before + 1 && token.span.is_source() {
-                        let start = token.span.byte_start();
-                        let end = start + token.span.len();
-                        let spaces = self.input[end..]
-                            .bytes()
-                            .take_while(|byte| matches!(byte, b' ' | b'\t'))
-                            .count();
-                        if let Ok(span) = TextSpan::try_source(start, token.span.len() + spaces) {
-                            token.span = span;
-                        }
+                    self.expand_group_word(name_str == "bgroup");
+                    return Ok(());
+                }
+                "csname" => {
+                    if self.expand_csname(macros, depth)? {
+                        expanded_any = true;
+                        continue;
                     }
-                    token.set_group_word(is_bgroup);
-                    self.unread(vec![token]);
                     return Ok(());
                 }
                 "expandafter" => {
@@ -408,12 +392,106 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
     }
 
+    fn expand_group_word(&mut self, is_bgroup: bool) {
+        let before = self.bumps;
+        let Some(mut token) = self.unrecorded(|parser| {
+            let token = parser.bump();
+            parser.skip_word_spaces();
+            token
+        }) else {
+            return;
+        };
+        if self.bumps > before + 1 && token.span.is_source() {
+            let start = token.span.byte_start();
+            let end = start + token.span.len();
+            let spaces = self.input[end..]
+                .bytes()
+                .take_while(|byte| matches!(byte, b' ' | b'\t'))
+                .count();
+            if let Ok(span) = TextSpan::try_source(start, token.span.len() + spaces) {
+                token.span = span;
+            }
+        }
+        token.set_group_word(is_bgroup);
+        self.unread(vec![token]);
+    }
+
+    #[inline(never)]
+    fn expand_csname(&mut self, macros: bool, depth: u32) -> R<bool> {
+        let Some(name) = self.take_csname() else {
+            return Ok(false);
+        };
+        let is_known = (macros && self.macros.contains_key(&name))
+            || name.chars().all(char::is_alphabetic)
+                && (!is_latex_unknown_command(&name, self.native_features)
+                    || self.is_active_definition(&name));
+        if is_known {
+            let tok = self.synthetic(Kind::Word, &weavon_ast::join_text!("\\", name))?;
+            self.push_tokens("csname", depth, vec![tok])?;
+            return Ok(true);
+        }
+        let mut characters = name.chars();
+        if let (Some(symbol), None) = (characters.next(), characters.next())
+            && is_symbol_command(symbol)
+        {
+            self.skip_word_spaces();
+            let tok = self.synthetic(Kind::Symbol(symbol), &weavon_ast::join_text!("\\", name))?;
+            self.push_tokens("csname", depth, vec![tok])?;
+            return Ok(true);
+        }
+        let raw = weavon_ast::join_text!("\\csname ", name, "\\endcsname");
+        let mut tok = self.synthetic(Kind::Word, &raw)?;
+        tok.frozen = true;
+        self.unread(vec![tok]);
+        Ok(false)
+    }
+
+    /// Takes `\csname name\endcsname` and returns the name. Like Pandoc, it
+    /// takes a name of characters only. With a command, a group or a line end
+    /// between the two words, it takes nothing, and the reader reads each word
+    /// as a command and the tokens between them as text.
+    fn take_csname(&mut self) -> Option<Text> {
+        let mut look = self.ahead_from(1);
+        while look.next_if(|tok| tok.tag() == KindTag::Space).is_some() {}
+        let mut name = Text::default();
+        for tok in look.take(MAX_FAST_SCAN_TOKENS) {
+            match tok.kind() {
+                Kind::Letters
+                | Kind::Other(_)
+                | Kind::Space
+                | Kind::Dollar
+                | Kind::Tab
+                | Kind::Sup
+                | Kind::Sub
+                | Kind::Tilde => name.push_str(self.tok_text(tok)),
+                Kind::Word if !name.is_empty() && self.is_word(tok, "endcsname") => {
+                    while let Some(tok) = self.bump() {
+                        if self.is_word(&tok, "endcsname") {
+                            break;
+                        }
+                    }
+                    return Some(name);
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
     /// Expands the token after the next token, then puts the next token back.
     #[inline(never)]
     fn expand_after(&mut self, depth: u32) -> R<()> {
         let Some(mut next) = self.bump() else {
             return Ok(());
         };
+        if self
+            .peek_raw()
+            .is_some_and(|tok| self.is_word(tok, "csname"))
+            && let Some(name) = self.take_csname()
+        {
+            let word = self.synthetic(Kind::Word, &weavon_ast::join_text!("\\", name))?;
+            return self.push_tokens("expandafter", depth, vec![next, word]);
+        }
         let expands = self.peek_raw().is_some_and(|tok| {
             self.tok_word(tok).is_some_and(|name| {
                 self.macros.get(name).is_some_and(|definition| {
@@ -666,8 +744,18 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 end.push(self.group_word(false)?);
                 self.push_called(&name, depth, end, end_origin)?;
             }
+            let body_starts_with_space =
+                body.first().is_some_and(|tok| tok.tag() == KindTag::Space);
+            let begin_ends_with_word = begin
+                .iter()
+                .rev()
+                .find(|tok| tok.tag() != KindTag::Space)
+                .is_some_and(|tok| tok.tag() == KindTag::Word);
             self.push_called(&name, depth, body, Some(body_origin))?;
             open.extend(begin);
+            if body_starts_with_space && begin_ends_with_word {
+                open.push(self.synthetic(Kind::Comment, "")?);
+            }
             self.push_called(&name, depth, open, begin_origin)?;
             return Ok(true);
         }
@@ -783,6 +871,30 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         self.tokens_text_checked(&expanded)
     }
+}
+
+/// True for the character of a control symbol that Pandoc knows, such as `\&`.
+/// Pandoc does not know the command of another character in `\csname`.
+fn is_symbol_command(c: char) -> bool {
+    matches!(
+        c,
+        '"' | '$'
+            | '&'
+            | '\''
+            | '('
+            | ','
+            | '-'
+            | '.'
+            | '/'
+            | '='
+            | '@'
+            | '['
+            | '^'
+            | '_'
+            | '`'
+            | '|'
+            | '~'
+    )
 }
 
 /// The tokens of a macro body with its parameters replaced by arguments.

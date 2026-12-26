@@ -1083,9 +1083,9 @@ fn filtered_record_with_new_oracle_version_does_not_relabel_unrecorded_files() {
     assert!(f_json_v1.contains("\"oracle\": \"pandoc 3.13\""));
     assert!(g_json_v1.contains("\"oracle\": \"pandoc 3.13\""));
 
-    // 2. Filtered record of only `s/g` with version B (pandoc <!-- fact:pandoc_version_num -->3.14<!-- /fact -->).
+    // 2. Filtered record of only `s/g` with version B (pandoc <!-- fact:pandoc_version_num -->3.15<!-- /fact -->).
     // `s/g` must re-record (because oracle version changed even though input fingerprints
-    // did not) and be relabeled `pandoc <!-- fact:pandoc_version_num -->3.14<!-- /fact -->`, while untouched `s/f` MUST keep `pandoc 3.13`.
+    // did not) and be relabeled `pandoc <!-- fact:pandoc_version_num -->3.15<!-- /fact -->`, while untouched `s/f` MUST keep `pandoc 3.13`.
     assert!(
         record(fixture.session("record", &["--filter", "s/g"], &oracle_v2, &oracle_v2)).unwrap()
     );

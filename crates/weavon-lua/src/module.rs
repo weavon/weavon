@@ -89,6 +89,11 @@ pub(crate) fn install(lua: &Lua, max_depth: usize) -> Peek<()> {
         run_chunk(lua, crate::chunks::docs(), &native)?,
     )?;
     lua.set_named_registry_value(NATIVE, native.clone())?;
+    let weak_keys = lua.create_table()?;
+    push::raw_set_text(lua, &weak_keys, "__mode", "k")?;
+    let key_positions = lua.create_table()?;
+    key_positions.set_metatable(Some(weak_keys))?;
+    lua.set_named_registry_value(push::KEY_POSITIONS, key_positions)?;
     crate::bridge::install(lua, &native)?;
     let pandoc_error = native_function(lua, |lua, arguments| {
         let value = push::nth(&arguments, 0);
@@ -159,8 +164,11 @@ fn run_chunk(lua: &Lua, source: &'static str, native: &Table) -> Peek<Value> {
 #[inline(never)]
 fn set_version_globals(lua: &Lua) -> Peek<()> {
     for (name, parts) in [
-        ("PANDOC_VERSION", vec![3, 14]),
-        ("PANDOC_API_VERSION", weavon_ast::API_VERSION.to_vec()),
+        ("PANDOC_VERSION", vec![3, 15]),
+        (
+            "PANDOC_API_VERSION",
+            weavon_ast::PANDOC_API_VERSION.to_vec(),
+        ),
     ] {
         let version = Node::Version(SVersion::new_lua(lua, parts)?);
         push::set_value(&lua.globals(), name, new_object(lua, version)?)?;
@@ -401,14 +409,22 @@ fn list_operation(cx: &Cx, operation: &str, rest: &[Value]) -> Peek<Vec<Value>> 
         ListNode::Blocks(call.sblocks(0, "self")?)
     };
     match (operation, node) {
-        ("list_show", ListNode::Inlines(items)) => push::one(push::text(
-            lua,
-            &show_inlines(&inlines_to_ast(&items), cx.max_depth),
-        )?),
-        ("list_show", ListNode::Blocks(items)) => push::one(push::text(
-            lua,
-            &show_blocks(&blocks_to_ast(&items), cx.max_depth),
-        )?),
+        ("list_show", ListNode::Inlines(items)) => {
+            let stats = crate::tree::inlines_stats(&items);
+            crate::tree::check_materialize_ast(lua, stats.expanded_nodes, stats.expanded_bytes)?;
+            push::one(push::text(
+                lua,
+                &show_inlines(&inlines_to_ast(&items), cx.max_depth),
+            )?)
+        }
+        ("list_show", ListNode::Blocks(items)) => {
+            let stats = crate::tree::blocks_stats(&items);
+            crate::tree::check_materialize_ast(lua, stats.expanded_nodes, stats.expanded_bytes)?;
+            push::one(push::text(
+                lua,
+                &show_blocks(&blocks_to_ast(&items), cx.max_depth),
+            )?)
+        }
         ("list_clone", ListNode::Inlines(items)) => push::one(push::sinlines(lua, &items)?),
         ("list_clone", ListNode::Blocks(items)) => push::one(push::sblocks(lua, &items)?),
         (_, ListNode::Inlines(mut items)) => {
@@ -514,6 +530,13 @@ fn method(cx: &Cx, type_name: &str, name: &str, arguments: &[Value]) -> Peek<Val
         "clone" => {}
         "show" => {
             let stats = node.stats();
+            crate::tree::check_can_alloc_lua(
+                lua,
+                stats
+                    .expanded_nodes
+                    .saturating_mul(48)
+                    .saturating_add(stats.expanded_bytes.saturating_mul(2)),
+            )?;
             crate::runtime::charge_host_work(
                 lua,
                 1_000u64.saturating_add((stats.expanded_nodes as u64).saturating_mul(64)),
@@ -524,6 +547,13 @@ fn method(cx: &Cx, type_name: &str, name: &str, arguments: &[Value]) -> Peek<Val
         "normalize" => {
             if let Node::Pandoc(doc) = &mut node {
                 let stats = doc.stats();
+                crate::tree::check_can_alloc_lua(
+                    lua,
+                    stats
+                        .expanded_nodes
+                        .saturating_mul(48)
+                        .saturating_add(stats.expanded_bytes.saturating_mul(2)),
+                )?;
                 crate::runtime::charge_host_work(
                     lua,
                     1_000u64.saturating_add((stats.expanded_nodes as u64).saturating_mul(64)),
@@ -652,6 +682,10 @@ fn stringify_value(cx: &Cx, value: &Value) -> Peek<String> {
     let node = node_type_name(cx.lua, value)
         .map(|type_name| cx.object(type_name, value).map_err(PeekError::thrown))
         .transpose()?;
+    if let Some(ref n) = node {
+        let stats = n.stats();
+        crate::tree::check_materialize_ast(cx.lua, stats.expanded_nodes, stats.expanded_bytes)?;
+    }
     match node {
         Some(Node::Inline(inline)) => Ok((stringify(&[inline.to_ast()])).into_string()),
         Some(Node::Block(block)) => Ok((stringify_blocks(&[block.to_ast()])).into_string()),
@@ -688,7 +722,9 @@ fn stringify_value(cx: &Cx, value: &Value) -> Peek<String> {
             Err(mismatch(cx.lua, "table", value).thrown())
         }
         None => {
-            let meta = cx.meta_value(value, 1).map_err(PeekError::thrown)?;
+            let meta = cx
+                .meta_value(value, 1)
+                .map_err(PeekError::thrown_if_failure)?;
             Ok((stringify_meta(&meta)).into_string())
         }
     }

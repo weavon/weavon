@@ -14,7 +14,7 @@ use weavon_core::{
 use crate::{
     CALL_STACK_BYTES, MAX_NESTING_DEPTH, WEAVON_ERR_CANCELLED, WEAVON_ERR_CONVERT,
     WEAVON_ERR_INVALID_ARG, WEAVON_ERR_PANIC, WEAVON_ERR_TIMEOUT, WEAVON_ERR_UTF8,
-    WEAVON_MODE_COMPAT_PANDOC_3_14, WEAVON_MODE_NATIVE, WEAVON_OK, WeavonResult,
+    WEAVON_MODE_COMPAT_PANDOC, WEAVON_MODE_NATIVE, WEAVON_OK, WeavonResult,
 };
 
 /// Why a call failed.
@@ -209,9 +209,9 @@ fn panic_message(payload: &(dyn Any + Send)) -> String {
 pub(super) fn compat_mode(mode: i32) -> Result<CompatMode, Failure> {
     match mode {
         WEAVON_MODE_NATIVE => Ok(CompatMode::Native),
-        WEAVON_MODE_COMPAT_PANDOC_3_14 => Ok(CompatMode::Pandoc3_14),
+        WEAVON_MODE_COMPAT_PANDOC => Ok(CompatMode::Pandoc),
         _ => Err(Failure::InvalidArg(format!(
-            "unknown mode {mode}. The modes are 0 (native) and 1 (Pandoc 3.14)."
+            "unknown mode {mode}. The modes are 0 (native) and 1 (Pandoc 3.15)."
         ))),
     }
 }

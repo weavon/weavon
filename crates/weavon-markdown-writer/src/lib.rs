@@ -1,6 +1,6 @@
 //! The Markdown writer family of Weavon.
 //!
-//! One writer gives the output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for the formats `markdown`,
+//! One writer gives the output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the formats `markdown`,
 //! `markdown_strict`, `markdown_phpextra`, `markdown_mmd`, `markdown_github`,
 //! `gfm`, `commonmark`, `commonmark_x`, `plain` and `markua`. The extensions
 //! in [`WriterOptions::extensions`] select most of the syntax. The variant of
@@ -70,7 +70,7 @@ pub(crate) enum Variant {
 /// renders callouts in its own syntax.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Dialect {
-    /// The writers of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+    /// The writers of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
     Standard,
     /// Clean Markdown for language models ([`write_llm_markdown`]).
     Llm,
@@ -103,7 +103,7 @@ pub fn writer(format: &str) -> Option<Writer> {
 /// Renders a document as a Pandoc Markdown fragment in the forms that the
 /// Markdown reader reads back to the same document tree (for `weavon fmt`).
 ///
-/// The output differs from the `markdown` writer of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> in four
+/// The output differs from the `markdown` writer of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> in four
 /// places. An identifier that cannot follow `#` uses the quoted `id` form.
 /// Curly quotes in text stay curly, so that they do not become
 /// quoted text. Two ordered lists with different number styles have no

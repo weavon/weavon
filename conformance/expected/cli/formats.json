@@ -1,5 +1,5 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "extension-not-supported#cmd": {
       "key": "f76239203b631ecf",
@@ -64,13 +64,13 @@
     "input-file#cmd": {
       "key": "a3fb7746095b7a53",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "long-options#cmd": {
       "key": "5278932c8a7bc93a",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "missing-input-file#cmd": {

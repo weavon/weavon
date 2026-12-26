@@ -1,4 +1,4 @@
-//! Integration tests for <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compatibility features.
+//! Integration tests for <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compatibility features.
 
 #![allow(
     clippy::expect_used,
@@ -83,7 +83,7 @@ fn compat_target_defaults_to_3_14_and_accepts_3_13_alias() {
     let native_ver = run_stdin(&work, &["--version"], "", |_| {});
     assert_eq!(native_ver.code, 0, "{}", native_ver.stderr);
     assert!(
-        native_ver.stdout.contains("(compatible with Pandoc 3.14)"),
+        native_ver.stdout.contains("(compatible with Pandoc 3.15)"),
         "{}",
         native_ver.stdout
     );
@@ -93,7 +93,7 @@ fn compat_target_defaults_to_3_14_and_accepts_3_13_alias() {
     assert!(
         compat_pandoc
             .stdout
-            .contains("(compatible with Pandoc 3.14)"),
+            .contains("(compatible with Pandoc 3.15)"),
         "{}",
         compat_pandoc.stdout
     );
@@ -105,13 +105,13 @@ fn compat_target_defaults_to_3_14_and_accepts_3_13_alias() {
             cmd.arg0("pandoc");
         });
         assert_eq!(as_pandoc_argv0.code, 0, "{}", as_pandoc_argv0.stderr);
-        assert_eq!(as_pandoc_argv0.stdout.lines().next(), Some("pandoc 3.14"));
+        assert_eq!(as_pandoc_argv0.stdout.lines().next(), Some("pandoc 3.15"));
     }
 
     let compat_314 = run_stdin(&work, &["--compat=pandoc-3.14", "--version"], "", |_| {});
     assert_eq!(compat_314.code, 0, "{}", compat_314.stderr);
     assert!(
-        compat_314.stdout.contains("(compatible with Pandoc 3.14)"),
+        compat_314.stdout.contains("(compatible with Pandoc 3.15)"),
         "{}",
         compat_314.stdout
     );
@@ -119,7 +119,7 @@ fn compat_target_defaults_to_3_14_and_accepts_3_13_alias() {
     let compat_313 = run_stdin(&work, &["--compat=pandoc-3.13", "--version"], "", |_| {});
     assert_eq!(compat_313.code, 0, "{}", compat_313.stderr);
     assert!(
-        compat_313.stdout.contains("(compatible with Pandoc 3.14)"),
+        compat_313.stdout.contains("(compatible with Pandoc 3.15)"),
         "{}",
         compat_313.stdout
     );
@@ -542,7 +542,7 @@ Hello\pandocfootnotemark{1} world.
 fn eol_native_applies_to_streamed_json_and_json_passthrough_stdout_and_file() {
     let work = Work::new("eol-native-json");
     let native_eol: &[u8] = if cfg!(windows) { b"\r\n" } else { b"\n" };
-    let canonical = r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"hello"}]}]}"#;
+    let canonical = r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"hello"}]}]}"#;
 
     // 1. Streamed JSON (-f markdown -t json) to stdout and to a file.
     for (extra, expected_eol) in [

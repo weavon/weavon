@@ -1,5 +1,5 @@
 //! The head rows and the column alignment of a table. Each expected value
-//! is the output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! is the output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use weavon_ast::{Alignment, Block};
 use weavon_core::{CompatMode, Context, ReaderOptions};

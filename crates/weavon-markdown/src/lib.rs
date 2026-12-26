@@ -514,7 +514,7 @@ mod tests {
             .unwrap_or_default();
         assert_eq!(
             weavon_ast::json::to_json(&doc),
-            r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Emph","c":[{"t":"Str","c":"a"}]}]}]}"#
+            r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Emph","c":[{"t":"Str","c":"a"}]}]}]}"#
         );
     }
 

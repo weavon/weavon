@@ -1,7 +1,7 @@
 //! "Did you mean?" hints for unknown names in native mode (ADR 34 item 4).
 //!
 //! Compat mode never calls these functions, so its messages stay equal to
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use crate::lists::CollectVec as _;
 use std::path::Path;

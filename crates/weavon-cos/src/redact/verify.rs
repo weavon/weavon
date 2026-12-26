@@ -1,5 +1,7 @@
+mod patterns;
 mod remaining;
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use weavon_core::byte_source::ByteSource;
@@ -19,14 +21,16 @@ use crate::page_edit::{content_refs, join_content};
 use crate::pages::Page;
 use crate::redact::names::is_shown_text;
 use crate::redact::pattern::{self, Pattern};
-use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
+use crate::redact::walk::{
+    Fonts, Glyph, Mark, extracted_text, joined, line_end_hyphens, reading_order, walk,
+};
 use crate::redact::{RedactTarget, Uses, cmap_text, font_file, image, inline_image, readable};
 use crate::repair;
 use crate::stream::Codec;
 use crate::text;
 use crate::xref::XrefEntry;
 
-pub use remaining::{PdfAudit, RemainingText, audit_text, remaining_text};
+pub use remaining::{PdfAudit, RemainingText, audit_text, count_text_matches, remaining_text};
 
 /// The result of [`verify_redaction`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -248,6 +252,7 @@ fn needles(text: &str) -> Vec<Vec<u8>> {
 #[derive(Default)]
 struct Shown {
     glyphs: Vec<Glyph>,
+    actual_spans: Vec<(Range<usize>, String)>,
     painted: Vec<Bounds>,
 }
 
@@ -268,6 +273,7 @@ struct Check<'p> {
     walked: CosSet<u64>,
     work: FormWork,
     forms: CosMap<ObjRef, Option<Form>>,
+    active_areas: Vec<Bounds>,
     shows_text: bool,
     draws_images: bool,
 }
@@ -513,6 +519,7 @@ impl Check<'_> {
             };
             join_content(&mut data, &part.unwrap_or_default(), overlay.limits())?;
         }
+        self.active_areas = areas.iter().map(|&(_, area)| area).collect();
         let shown = self.glyphs(
             overlay,
             &data,
@@ -521,7 +528,8 @@ impl Check<'_> {
             Matrix::IDENTITY,
             &mut Vec::new(),
         )?;
-        self.page_text(&shown.glyphs, &refs);
+        self.active_areas.clear();
+        self.page_text(&shown.glyphs, &shown.actual_spans, &refs);
         let glyphs = shown.glyphs.iter().map(|glyph| glyph.bounds);
         self.area_leaks(areas, shown.painted.iter().copied().chain(glyphs));
         for annot in overlay.array(page.dict.get(b"Annots"))?.unwrap_or_default() {
@@ -566,8 +574,10 @@ impl Check<'_> {
         self.work = FormWork::default();
         self.forms.clear();
         let stack = &mut vec![r];
+        let prev = std::mem::take(&mut self.active_areas);
         let shown = self.glyphs(overlay, data, &[r], resources, Matrix::IDENTITY, stack)?;
-        self.page_text(&shown.glyphs, &[r]);
+        self.active_areas = prev;
+        self.page_text(&shown.glyphs, &shown.actual_spans, &[r]);
         Ok(())
     }
 
@@ -623,19 +633,42 @@ impl Check<'_> {
         }
     }
 
-    fn page_text(&mut self, glyphs: &[Glyph], owners: &[ObjRef]) {
+    fn page_text(
+        &mut self,
+        glyphs: &[Glyph],
+        actual_spans: &[(Range<usize>, String)],
+        owners: &[ObjRef],
+    ) {
         if let Some(reader) = &mut self.reader {
             reader.glyphs(glyphs);
         }
+        if self.patterns.is_empty() {
+            return;
+        }
         let place = self.shown_at(owners);
+        let stream_order: Vec<usize> = (0..glyphs.len()).collect();
         let order = reading_order(glyphs);
         let in_order_texts: Vec<&str> = glyphs.iter().map(|glyph| glyph.text.as_str()).collect();
         let read_texts: Vec<&str> = order.iter().map(|&at| glyphs[at].text.as_str()).collect();
+        let stream_skip = line_end_hyphens(glyphs, &stream_order);
+        let read_skip = line_end_hyphens(glyphs, &order);
+        let has_stream_skip = stream_skip.iter().any(|&skip| skip);
+        let has_read_skip = read_skip.iter().any(|&skip| skip);
+        let joined_stream = joined(glyphs);
+        let extracted_stream = extracted_text(glyphs, actual_spans, &stream_order);
+        let extracted_read = extracted_text(glyphs, actual_spans, &order);
         for (index, pattern) in self.patterns.iter().enumerate() {
             let one = std::slice::from_ref(pattern);
-            let in_order = !pattern::find(one, &in_order_texts).is_empty();
-            let read = !pattern::find(one, &read_texts).is_empty();
-            if in_order || read {
+            let hit = !pattern::find(one, &in_order_texts).is_empty()
+                || !pattern::find(one, &read_texts).is_empty()
+                || (has_stream_skip
+                    && !pattern::find_skipping(one, &in_order_texts, &stream_skip).is_empty())
+                || (has_read_skip
+                    && !pattern::find_skipping(one, &read_texts, &read_skip).is_empty())
+                || pattern::contains(pattern, &joined_stream)
+                || pattern::contains(pattern, &extracted_stream)
+                || pattern::contains(pattern, &extracted_read);
+            if hit {
                 self.leak(index, place);
             }
         }
@@ -680,14 +713,22 @@ impl Check<'_> {
                 _ => None,
             })
             .collect();
+        if !self.active_areas.is_empty() {
+            self.collect_pattern_areas(overlay, resources, &found.marks, ctm, stack, &mut painted)?;
+        }
         let mut out = Vec::with_capacity(found.glyphs.len());
-        let mut glyphs = found.glyphs.into_iter().peekable();
+        let mut actual_spans = Vec::new();
+        let mut new_index = vec![0usize; found.glyphs.len()];
+        let mut glyphs = found.glyphs.into_iter().enumerate().peekable();
         for &(index, ref mark) in &found.marks {
             let Mark::Form { r, ctm, .. } = mark else {
                 continue;
             };
-            while glyphs.peek().is_some_and(|glyph| glyph.item < index) {
-                out.extend(glyphs.next());
+            while glyphs.peek().is_some_and(|(_, glyph)| glyph.item < index) {
+                if let Some((old_idx, glyph)) = glyphs.next() {
+                    new_index[old_idx] = out.len();
+                    out.push(glyph);
+                }
             }
             if stack.contains(r) {
                 continue;
@@ -703,12 +744,37 @@ impl Check<'_> {
             stack.push(*r);
             let inner = self.glyphs(overlay, &form, &[*r], &own, *ctm, stack)?;
             stack.pop();
+            let base = out.len();
             out.extend(inner.glyphs);
+            actual_spans.extend(
+                inner
+                    .actual_spans
+                    .into_iter()
+                    .map(|(range, text)| (range.start + base..range.end + base, text)),
+            );
             painted.extend(inner.painted);
         }
-        out.extend(glyphs);
+        for (old_idx, glyph) in glyphs {
+            new_index[old_idx] = out.len();
+            out.push(glyph);
+        }
+        for (_, mark) in &found.marks {
+            if let Mark::Marked {
+                glyphs: range,
+                actual_text: Some(text),
+                ..
+            } = mark
+                && !range.is_empty()
+                && range.end <= new_index.len()
+            {
+                let start = new_index[range.start];
+                let end = new_index[range.end - 1] + 1;
+                actual_spans.push((start..end, text.clone()));
+            }
+        }
         Ok(Shown {
             glyphs: out,
+            actual_spans,
             painted,
         })
     }
@@ -856,7 +922,7 @@ fn holds_text(pattern: &Pattern, object: &Object) -> bool {
     match object {
         Object::Name(name) => pattern::in_name(pattern, name),
         Object::String(string) => {
-            pattern::contains(pattern, &text::decode(&string.bytes))
+            pattern::in_text(pattern, &text::decode(&string.bytes))
                 || pattern::in_bytes(pattern, &string.bytes)
         }
         Object::Array(items) => items.iter().any(|item| holds_text(pattern, item)),

@@ -634,9 +634,13 @@
   "generated_by": "weavon-harness run --matrix",
   "input_formats": {
     "asciidoc": {
+      "end_to_end": {
+        "passing": 2,
+        "total": 2
+      },
       "read": {
-        "passing": 16,
-        "total": 16
+        "passing": 17,
+        "total": 17
       },
       "status": "passing"
     },
@@ -648,9 +652,13 @@
       "status": "passing"
     },
     "bibtex": {
+      "end_to_end": {
+        "passing": 2,
+        "total": 2
+      },
       "read": {
-        "passing": 17,
-        "total": 17
+        "passing": 18,
+        "total": 18
       },
       "status": "passing"
     },
@@ -669,9 +677,13 @@
       "status": "passing"
     },
     "commonmark_x": {
+      "end_to_end": {
+        "passing": 2,
+        "total": 2
+      },
       "read": {
-        "passing": 614,
-        "total": 614
+        "passing": 615,
+        "total": 615
       },
       "status": "passing"
     },
@@ -684,12 +696,12 @@
     },
     "csljson": {
       "end_to_end": {
-        "passing": 186,
-        "total": 186
+        "passing": 188,
+        "total": 188
       },
       "read": {
-        "passing": 162,
-        "total": 162
+        "passing": 163,
+        "total": 163
       },
       "status": "passing"
     },
@@ -708,9 +720,13 @@
       "status": "passing"
     },
     "docbook": {
+      "end_to_end": {
+        "passing": 4,
+        "total": 4
+      },
       "read": {
-        "passing": 16,
-        "total": 16
+        "passing": 18,
+        "total": 18
       },
       "status": "passing"
     },
@@ -743,9 +759,13 @@
       "status": "passing"
     },
     "fb2": {
+      "end_to_end": {
+        "passing": 2,
+        "total": 2
+      },
       "read": {
-        "passing": 16,
-        "total": 16
+        "passing": 17,
+        "total": 17
       },
       "status": "passing"
     },
@@ -785,9 +805,13 @@
       "status": "passing"
     },
     "jats": {
+      "end_to_end": {
+        "passing": 2,
+        "total": 2
+      },
       "read": {
-        "passing": 16,
-        "total": 16
+        "passing": 17,
+        "total": 17
       },
       "status": "passing"
     },
@@ -829,12 +853,12 @@
     },
     "markdown": {
       "end_to_end": {
-        "passing": 1851,
-        "total": 1851
+        "passing": 1855,
+        "total": 1855
       },
       "read": {
-        "passing": 3091,
-        "total": 3091
+        "passing": 3093,
+        "total": 3093
       },
       "status": "passing"
     },
@@ -906,9 +930,13 @@
       "status": "passing"
     },
     "opml": {
+      "end_to_end": {
+        "passing": 2,
+        "total": 2
+      },
       "read": {
-        "passing": 16,
-        "total": 16
+        "passing": 17,
+        "total": 17
       },
       "status": "passing"
     },
@@ -934,9 +962,13 @@
       "status": "passing"
     },
     "ris": {
+      "end_to_end": {
+        "passing": 2,
+        "total": 2
+      },
       "read": {
-        "passing": 40,
-        "total": 40
+        "passing": 41,
+        "total": 41
       },
       "status": "passing"
     },
@@ -994,16 +1026,24 @@
       "status": "passing"
     },
     "typst": {
+      "end_to_end": {
+        "passing": 2,
+        "total": 2
+      },
       "read": {
-        "passing": 17,
-        "total": 17
+        "passing": 18,
+        "total": 18
       },
       "status": "passing"
     },
     "vimwiki": {
+      "end_to_end": {
+        "passing": 2,
+        "total": 2
+      },
       "read": {
-        "passing": 40,
-        "total": 40
+        "passing": 41,
+        "total": 41
       },
       "status": "passing"
     },
@@ -1033,8 +1073,8 @@
     "ascii": {
       "status": "passing",
       "units": {
-        "passing": 48,
-        "total": 48
+        "passing": 50,
+        "total": 50
       }
     },
     "base-header-level": {
@@ -1058,8 +1098,8 @@
     "bibliography": {
       "status": "passing",
       "units": {
-        "passing": 12,
-        "total": 12
+        "passing": 13,
+        "total": 13
       }
     },
     "chunk-template": {
@@ -1072,15 +1112,15 @@
     "citation-abbreviations": {
       "status": "passing",
       "units": {
-        "passing": 2,
-        "total": 2
+        "passing": 4,
+        "total": 4
       }
     },
     "citeproc": {
       "status": "passing",
       "units": {
-        "passing": 13,
-        "total": 13
+        "passing": 16,
+        "total": 16
       }
     },
     "columns": {
@@ -1100,22 +1140,22 @@
     "csl": {
       "status": "passing",
       "units": {
-        "passing": 3,
-        "total": 3
+        "passing": 4,
+        "total": 4
       }
     },
     "css": {
       "status": "passing",
       "units": {
-        "passing": 85,
-        "total": 85
+        "passing": 86,
+        "total": 86
       }
     },
     "data-dir": {
       "status": "passing",
       "units": {
-        "passing": 20,
-        "total": 20
+        "passing": 21,
+        "total": 21
       }
     },
     "default-image-extension": {
@@ -1156,8 +1196,8 @@
     "embed-resources": {
       "status": "passing",
       "units": {
-        "passing": 11,
-        "total": 11
+        "passing": 12,
+        "total": 12
       }
     },
     "eol": {
@@ -1177,15 +1217,15 @@
     "epub-cover-image": {
       "status": "passing",
       "units": {
-        "passing": 5,
-        "total": 5
+        "passing": 6,
+        "total": 6
       }
     },
     "epub-embed-font": {
       "status": "passing",
       "units": {
-        "passing": 3,
-        "total": 3
+        "passing": 4,
+        "total": 4
       }
     },
     "epub-metadata": {
@@ -1233,8 +1273,8 @@
     "file-scope": {
       "status": "passing",
       "units": {
-        "passing": 5,
-        "total": 5
+        "passing": 6,
+        "total": 6
       }
     },
     "filter": {
@@ -1282,8 +1322,8 @@
     "id-prefix": {
       "status": "passing",
       "units": {
-        "passing": 25,
-        "total": 25
+        "passing": 26,
+        "total": 26
       }
     },
     "ignore-args": {
@@ -1464,8 +1504,8 @@
     "metadata-file": {
       "status": "passing",
       "units": {
-        "passing": 47,
-        "total": 47
+        "passing": 48,
+        "total": 48
       }
     },
     "natbib": {
@@ -1513,8 +1553,8 @@
     "pdf-engine": {
       "status": "passing",
       "units": {
-        "passing": 5,
-        "total": 5
+        "passing": 6,
+        "total": 6
       }
     },
     "pdf-engine-opt": {
@@ -1597,8 +1637,8 @@
     "sandbox": {
       "status": "passing",
       "units": {
-        "passing": 87,
-        "total": 87
+        "passing": 89,
+        "total": 89
       }
     },
     "section-divs": {
@@ -1674,15 +1714,15 @@
     "table-caption-position": {
       "status": "passing",
       "units": {
-        "passing": 6,
-        "total": 6
+        "passing": 7,
+        "total": 7
       }
     },
     "template": {
       "status": "passing",
       "units": {
-        "passing": 955,
-        "total": 955
+        "passing": 959,
+        "total": 959
       }
     },
     "title-prefix": {
@@ -1702,8 +1742,8 @@
     "toc": {
       "status": "passing",
       "units": {
-        "passing": 147,
-        "total": 147
+        "passing": 148,
+        "total": 148
       }
     },
     "toc-depth": {
@@ -1758,8 +1798,8 @@
     "verbose": {
       "status": "passing",
       "units": {
-        "passing": 7,
-        "total": 7
+        "passing": 11,
+        "total": 11
       }
     },
     "version": {
@@ -1779,12 +1819,12 @@
     "wrap": {
       "status": "passing",
       "units": {
-        "passing": 111,
-        "total": 111
+        "passing": 114,
+        "total": 114
       }
     }
   },
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "output_formats": {
     "ansi": {
       "end_to_end": {
@@ -2255,8 +2295,8 @@
       },
       "status": "passing",
       "write": {
-        "passing": 202,
-        "total": 202
+        "passing": 196,
+        "total": 196
       }
     },
     "latex": {
@@ -2283,13 +2323,13 @@
     },
     "markdown": {
       "end_to_end": {
-        "passing": 3811,
-        "total": 3811
+        "passing": 3825,
+        "total": 3825
       },
       "status": "passing",
       "write": {
-        "passing": 3811,
-        "total": 3811
+        "passing": 3825,
+        "total": 3825
       }
     },
     "markdown_github": {
@@ -2382,13 +2422,13 @@
     },
     "native": {
       "end_to_end": {
-        "passing": 672,
-        "total": 672
+        "passing": 686,
+        "total": 686
       },
       "status": "passing",
       "write": {
-        "passing": 636,
-        "total": 636
+        "passing": 650,
+        "total": 650
       }
     },
     "odt": {
@@ -2436,7 +2476,7 @@
       }
     },
     "pdf": {
-      "reason": "The Pandoc 3.14 matrix has no PDF oracle comparison. Mock-engine tests cover external engines. Native --pdf-engine=embedded has separate tests in crates/weavon-pdf/tests/embedded_pdf.rs.",
+      "reason": "The Pandoc 3.15 matrix has no PDF oracle comparison. Mock-engine tests cover external engines. Native --pdf-engine=embedded has separate tests in crates/weavon-pdf/tests/embedded_pdf.rs.",
       "status": "not_applicable"
     },
     "plain": {
@@ -2650,11 +2690,11 @@
       "passing": 76
     },
     "units": {
-      "byte_identical": 67010,
-      "passing": 67143,
+      "byte_identical": 67262,
+      "passing": 67395,
       "regressions": 0,
       "skipped": 0,
-      "total": 67143
+      "total": 67395
     }
   }
 }

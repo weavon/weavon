@@ -44,6 +44,25 @@ fn xlsx_reads_serials_sparse_cells_and_fonts() {
 }
 
 #[test]
+fn a_small_column_letter_has_its_character_code_in_compat_mode() {
+    let bytes = xlsx(
+        r#"<c r="A1"><v>1</v></c><c r="b1"><v>2</v></c>"#,
+        "",
+        "worksheets/sheet.xml",
+    );
+    for (mode, columns) in [
+        (weavon_core::CompatMode::Pandoc3_14, 34),
+        (weavon_core::CompatMode::Native, 2),
+    ] {
+        let doc = read("xlsx", &bytes, &mut Context::pure().with_compat(mode)).unwrap();
+        let Some(Block::Table(table)) = doc.blocks.last() else {
+            panic!("table")
+        };
+        assert_eq!(table.col_specs.len(), columns, "{mode:?}");
+    }
+}
+
+#[test]
 fn xlsx_resolves_absolute_targets_and_reports_missing_entries() {
     let bytes = xlsx("", "", "/xl/worksheets/sheet.xml");
     let doc = read("xlsx", &bytes, &mut Context::pure()).unwrap();
@@ -204,7 +223,7 @@ fn xlsx_native_reads_inline_strings_and_rich_text_runs() {
             plain(&["Big", "Data"]),
         ]
     );
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compat mode also reads inline strings and rich text runs.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compat mode also reads inline strings and rich text runs.
     let doc = read("xlsx", &bytes, &mut Context::pure()).unwrap();
     assert_eq!(
         first_row(&doc),
@@ -284,7 +303,7 @@ fn xlsx_native_charges_inline_strings_to_the_text_budget() {
 }
 
 /// Regression: native mode read a boolean cell as `1.0` or `0.0` and an
-/// integral number as `10.0`. Compat mode keeps the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> text.
+/// integral number as `10.0`. Compat mode keeps the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> text.
 #[test]
 fn xlsx_native_reads_booleans_and_integral_numbers() {
     let cells = concat!(

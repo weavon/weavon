@@ -1,12 +1,11 @@
-use std::collections::BTreeMap;
 use std::slice::from_ref;
 
 use super::figure_v1_22::encode_figure_v1_22;
 use super::words::{CLOSE, OPEN, SOFT_BREAK, SPACE, write_words};
 use super::{Encode, Out, write_escaped_bytes, write_string_bytes};
 use crate::{
-    Alignment, Attr, Block, Caption, Cell, Citation, Inline, MetaValue, Row, Table, TableBody,
-    Target, Text,
+    Alignment, Attr, Block, Caption, Cell, Citation, Inline, MetaValue, OrderedMap, Row, Table,
+    TableBody, Target, Text,
 };
 
 #[derive(Clone, Copy)]
@@ -27,7 +26,7 @@ pub(super) enum Part<'a> {
     Rows(&'a [Row]),
     Cells(&'a [Cell]),
     Metas(&'a [MetaValue]),
-    MetaMap(&'a BTreeMap<Text, MetaValue>),
+    MetaMap(&'a OrderedMap<MetaValue>),
     MetaEntry(&'a Text, &'a MetaValue),
     FigureTarget(&'a Target),
 }

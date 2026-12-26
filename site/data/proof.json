@@ -3,27 +3,27 @@
   "receiptSchema": "https://weavon.org/data/proof.schema.json",
   "figures": [
     {
-      "text": "pandoc 3.14",
+      "text": "pandoc 3.15",
       "file": "spec/inventory/oracle.json",
       "pointer": "/version"
     },
     {
-      "text": "67,143",
+      "text": "67,395",
       "file": "spec/capabilities.json",
       "pointer": "/summary/units/passing"
     },
     {
-      "text": "67,143",
+      "text": "67,395",
       "file": "spec/capabilities.json",
       "pointer": "/summary/units/total"
     },
     {
-      "text": "67,010",
+      "text": "67,262",
       "file": "spec/capabilities.json",
       "pointer": "/summary/units/byte_identical"
     },
     {
-      "text": "67,143",
+      "text": "67,395",
       "file": "spec/capabilities.json",
       "pointer": "/summary/units/total"
     },
@@ -73,22 +73,22 @@
       "pointer": "/options"
     },
     {
-      "text": "2,228",
+      "text": "2,387",
       "file": "spec/pandoc-testsuite.json",
       "pointer": "/totals/pass"
     },
     {
-      "text": "2,231",
+      "text": "2,419",
       "file": "spec/pandoc-testsuite.json",
       "pointer": "/totals/run"
     },
     {
-      "text": "1,939",
+      "text": "1,998",
       "file": "spec/pandoc-testsuite.json",
       "pointer": "/totals/unsupported"
     },
     {
-      "text": "690",
+      "text": "678",
       "file": "spec/corpus.json",
       "pointer": "/totals/pass"
     },
@@ -98,12 +98,12 @@
       "pointer": "/totals/units"
     },
     {
-      "text": "67,885",
+      "text": "68,137",
       "file": "spec/server-summary.json",
       "pointer": "/matrixEqual"
     },
     {
-      "text": "67,900",
+      "text": "68,150",
       "file": "spec/server-summary.json",
       "pointer": "/matrixTotal"
     },

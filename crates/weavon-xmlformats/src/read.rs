@@ -79,8 +79,7 @@ fn read_xml_inner(
     };
     let nodes = parsed.map_err(|error| match error.native_refusal(dialect.name()) {
         Some(refusal) => refusal.into(),
-        None if dialect == Dialect::Fb2 => fb2_xml_error(error.into(), input),
-        None => xml_error(error.into()),
+        None => format_xml_error(dialect, error.into(), input),
     })?;
     let trace = recorder.and_then(|recorder| trace::Trace::new(recorder, &source, &nodes));
     let mut state = Read {
@@ -144,6 +143,87 @@ pub(crate) struct Read<'a, 'c> {
     depth: usize,
     pub(crate) context: &'c mut Context,
     meta: Meta,
+}
+
+fn format_xml_error(dialect: Dialect, error: XmlError, input: &str) -> crate::BoxError {
+    if let XmlError::Syntax {
+        start, ref detail, ..
+    } = error
+        && let Some(found) = detail.strip_prefix("Unexpected close tag ")
+    {
+        let line = weavon_data::usize_str(start.line);
+        let col = weavon_data::usize_str(start.column.saturating_add(2));
+        let end = input.char_indices().nth(start.offset);
+        let prefix = end.map_or(input, |(end, _)| weavon_core::shared::str_to(input, end));
+        let (expected, seen_root) = open_tag_at(prefix);
+        let message = if let Some(expected) = expected {
+            weavon_data::concat_slices(&[
+                &line,
+                ":",
+                &col,
+                ": mismatched end tag: expected </",
+                expected,
+                ">, found </",
+                found,
+                ">",
+            ])
+        } else if dialect != Dialect::Fb2 && seen_root {
+            weavon_data::concat_slices(&[
+                &line,
+                ":",
+                &col,
+                ": mismatched end tag: expected </w>, found </",
+                found,
+                ">",
+            ])
+        } else if !seen_root {
+            weavon_data::concat_slices(&[&line, ":", &col, ": expected the root element"])
+        } else {
+            let start_col = weavon_data::usize_str(start.column);
+            weavon_data::concat_slices(&[
+                &line,
+                ":",
+                &start_col,
+                ": unexpected content after the root element",
+            ])
+        };
+        return weavon_core::Error::Xml {
+            file: weavon_ast::Text::default(),
+            message: weavon_core::shared::text_owned(message),
+        }
+        .into();
+    }
+    if dialect == Dialect::Fb2 {
+        return fb2_xml_error(error, input);
+    }
+    xml_error(error)
+}
+
+fn open_tag_at(prefix: &str) -> (Option<&str>, bool) {
+    use weavon_core::shared::xml_scan::{Kind, Scanner};
+    let mut scanner = Scanner::new(prefix.as_bytes());
+    let mut stack: Vec<&str> = Vec::new();
+    let mut seen_root = false;
+    while let Ok(token) = scanner.read() {
+        match token.kind {
+            Kind::Eof => break,
+            Kind::Start => {
+                seen_root = true;
+                if let Some(body) = prefix.get(token.body) {
+                    let name = body.split([' ', '\t', '\r', '\n']).next().unwrap_or("");
+                    stack.push(name);
+                }
+            }
+            Kind::Empty => {
+                seen_root = true;
+            }
+            Kind::End => {
+                stack.pop();
+            }
+            _ => {}
+        }
+    }
+    (stack.pop(), seen_root)
 }
 
 fn fb2_xml_error(error: XmlError, input: &str) -> crate::BoxError {

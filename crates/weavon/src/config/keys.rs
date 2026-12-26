@@ -433,8 +433,8 @@ fn pdf_fallback(path: &str, key: &str, node: &Node) -> Result<PdfFallback> {
 fn filter_api(path: &str, key: &str, node: &Node) -> Result<String> {
     let value = text(path, key, node)?;
     match value.trim() {
-        version @ ("1.22" | "1.23") => Ok(version.to_owned()),
-        _ => Err(value_error(path, key, node, &value, "1.22 and 1.23")),
+        version @ ("1.22" | "1.23" | "1.24") => Ok(version.to_owned()),
+        _ => Err(value_error(path, key, node, &value, "1.22, 1.23 and 1.24")),
     }
 }
 

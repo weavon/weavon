@@ -1,0 +1,439 @@
+{
+  "oracle": "pandoc 3.15",
+  "units": {
+    "caption-end-owns-attributes#cmd": {
+      "key": "d1e7f172f5cc10ba",
+      "exit": 0,
+      "stdout": "[ Table\n    ( \"\" , [] , [] )\n    (Caption\n       Nothing\n       [ Plain\n           [ Str \"Cap\"\n           , Space\n           , Span ( \"\" , [ \"x\" ] , [] ) [ Str \"w\" ]\n           ]\n       ])\n    [ ( AlignDefault , ColWidthDefault ) ]\n    (TableHead\n       ( \"\" , [] , [] )\n       [ Row\n           ( \"\" , [] , [] )\n           [ Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"a\" ] ]\n           ]\n       ])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"b\" ] ]\n            ]\n        ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n, Table\n    ( \"\" , [] , [] )\n    (Caption\n       Nothing\n       [ Plain\n           [ Str \"Cap\" , Space , Code ( \"\" , [ \"x\" ] , [] ) \"c\" ]\n       ])\n    [ ( AlignDefault , ColWidthDefault ) ]\n    (TableHead\n       ( \"\" , [] , [] )\n       [ Row\n           ( \"\" , [] , [] )\n           [ Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"a\" ] ]\n           ]\n       ])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"b\" ] ]\n            ]\n        ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n, Table\n    ( \"\" , [ \"y\" ] , [] )\n    (Caption\n       Nothing\n       [ Plain\n           [ Str \"Cap\"\n           , Space\n           , Link ( \"\" , [ \"x\" ] , [] ) [ Str \"w\" ] ( \"u\" , \"\" )\n           ]\n       ])\n    [ ( AlignDefault , ColWidthDefault ) ]\n    (TableHead\n       ( \"\" , [] , [] )\n       [ Row\n           ( \"\" , [] , [] )\n           [ Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"a\" ] ]\n           ]\n       ])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"b\" ] ]\n            ]\n        ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n, Table\n    ( \"\" , [] , [] )\n    (Caption\n       Nothing [ Plain [ Str \"Cap\" , Space , Str \"{.x}\" ] ])\n    [ ( AlignDefault , ColWidthDefault ) ]\n    (TableHead\n       ( \"\" , [] , [] )\n       [ Row\n           ( \"\" , [] , [] )\n           [ Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"a\" ] ]\n           ]\n       ])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"b\" ] ]\n            ]\n        ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n, Table\n    ( \"\" , [ \"x\" ] , [] )\n    (Caption\n       Nothing [ Plain [ Str \"Cap\" , Space , Str \"(w)\" ] ])\n    [ ( AlignDefault , ColWidthDefault ) ]\n    (TableHead\n       ( \"\" , [] , [] )\n       [ Row\n           ( \"\" , [] , [] )\n           [ Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"a\" ] ]\n           ]\n       ])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"b\" ] ]\n            ]\n        ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n]\n",
+      "stderr": ""
+    },
+    "docbook-copyright#cmd": {
+      "key": "54dc7cf3d6270480",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"title\" , MetaInlines [ Str \"t\" ] )\n          , ( \"copyright\"\n            , MetaInlines [ Str \"20012002A\" , Space , Str \"BC\" ]\n            )\n          ]\n    }\n  [ Para [ Str \"x\" ] ]\n",
+      "stderr": ""
+    },
+    "docbook-index-terms#cmd": {
+      "key": "fd80119f6540f7dd",
+      "exit": 0,
+      "stdout": "[ Para\n    [ Str \"x\"\n    , Span\n        ( \"\"\n        , [ \"indexterm\" , \"r\" ]\n        , [ ( \"role\" , \"r\" )\n          , ( \"primary\" , \"a b\" )\n          , ( \"secondary\" , \"s\" )\n          , ( \"tertiary\" , \"t\" )\n          , ( \"see\" , \"u\" )\n          , ( \"seealso\" , \"v\" )\n          , ( \"significance\" , \"preferred\" )\n          , ( \"startref\" , \"q\" )\n          , ( \"class\" , \"singular\" )\n          ]\n        )\n        []\n    , Space\n    , Str \"y\"\n    , Span ( \"\" , [ \"indexterm\" ] , [ ( \"primary\" , \"k\" ) ] ) []\n    ]\n]\n",
+      "stderr": ""
+    },
+    "docbook-index-terms-without-namespace#cmd": {
+      "key": "a7e1c5ddedae99e5",
+      "exit": 0,
+      "stdout": "[ Para\n    [ Str \"x\"\n    , Span\n        ( \"\" , [ \"indexterm\" , \"r\" ] , [ ( \"role\" , \"r\" ) ] ) []\n    , Space\n    , Str \"y\"\n    ]\n]\n",
+      "stderr": ""
+    },
+    "docx-code-paragraphs-with-styles#cmd": {
+      "key": "9ac82e92e0b2d7b6",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"\",[],[[\"custom-style\",\"My Code\"]]],[{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"a = 1\\n\\nb = 2\"]}]]},{\"t\":\"Div\",\"c\":[[\"\",[],[[\"custom-style\",\"Source Code\"]]],[{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"c\\nd\"]}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},{\"t\":\"Div\",\"c\":[[\"\",[],[[\"custom-style\",\"My Code\"]]],[{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"e\"]}]]}]}\n",
+      "stderr": ""
+    },
+    "docx-missing-list-level#cmd": {
+      "key": "24612a4b489cf73c",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]},{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"UpperRoman\"},{\"t\":\"Period\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"c\"}]}]]]}]]]}]}\n",
+      "stderr": ""
+    },
+    "docx-number-delimiters#cmd": {
+      "key": "69a57897279bc1d6",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"0\"}]}]]]},{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]}]]]},{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"TwoParens\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]}]]]},{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"DefaultDelim\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"3\"}]}]]]},{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"DefaultDelim\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"4\"}]}]]]},{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"DefaultDelim\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"5\"}]}]]]},{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"DefaultDelim\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"6\"}]}]]]},{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"DefaultDelim\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"7\"}]}]]]},{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"DefaultDelim\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"8\"}]}]]]},{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"DefaultDelim\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"9\"}]}]]]},{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"DefaultStyle\"},{\"t\":\"Period\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"10\"}]}]]]}]}\n",
+      "stderr": ""
+    },
+    "docx-numbering-style-link#cmd": {
+      "key": "5546587e62dc84ce",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]},{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"UpperRoman\"},{\"t\":\"Period\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"c\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]]]}]}\n",
+      "stderr": ""
+    },
+    "epub-section-divs#cmd": {
+      "key": "7b98c005a7fd2a10",
+      "exit": 0,
+      "stdout": {
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "bytes": 0
+      },
+      "stderr": "",
+      "file_changes": {
+        "result.epub": {
+          "kind": "zip",
+          "sha256": "de3e64c55bc25e4a9c16c11fad2254b2ca42782a7f6e2641b438ca7534bb97b1",
+          "first_stored_mimetype": true
+        }
+      }
+    },
+    "epub-sections-of-two-files#cmd": {
+      "key": "911731a507a7b666",
+      "exit": 0,
+      "stdout": {
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "bytes": 0
+      },
+      "stderr": "",
+      "file_changes": {
+        "result.epub": {
+          "kind": "zip",
+          "sha256": "49ff0e849347e4cd016fc9f6952f197e61d33eea4dd02cfe968bb59833cd939d",
+          "first_stored_mimetype": true
+        }
+      }
+    },
+    "ipynb-terminal-colours#cmd": {
+      "key": "3f233668b47eba06",
+      "exit": 0,
+      "stdout": "[ Div\n    ( \"\"\n    , [ \"cell\" , \"code\" ]\n    , [ ( \"execution_count\" , \"1\" ) ]\n    )\n    [ CodeBlock ( \"\" , [ \"python\" ] , [] ) \"1\"\n    , Div\n        ( \"\"\n        , [ \"output\" , \"error\" ]\n        , [ ( \"ename\" , \"E\" ) , ( \"evalue\" , \"v\" ) ]\n        )\n        [ CodeBlock ( \"\" , [] , [] ) \"E: v\\nx \\ESC]0;t\\a y\\n\" ]\n    , Div\n        ( \"\" , [ \"output\" , \"stream\" , \"stdout\" ] , [] )\n        [ CodeBlock ( \"\" , [] , [] ) \"a b\\n\" ]\n    ]\n]\n",
+      "stderr": ""
+    },
+    "latex-repeated-caption-below#cmd": {
+      "key": "fb7a4c341ea089c7",
+      "exit": 0,
+      "stdout": "\\begin{longtable}[]{@{}l@{}}\n\\toprule\\noalign{}\na \\\\\n\\midrule\\noalign{}\n\\endhead\n\\bottomrule\\noalign{}\n\\tabularnewline\n\\caption[]{Cap \\emph{x}.}\n\\endfoot\n\\midrule\\noalign{}\nf \\\\\n\\bottomrule\\noalign{}\n\\tabularnewline\n\\caption{Cap \\emph{x}.}\n\\endlastfoot\n1 \\\\\n\\end{longtable}\n",
+      "stderr": ""
+    },
+    "latex-repeated-caption-with-no-text#cmd": {
+      "key": "65e3cfdeaf94c45a",
+      "exit": 0,
+      "stdout": "\\begin{longtable}[]{@{}l@{}}\n\\caption{}\\label{q}\\tabularnewline\n\\toprule\\noalign{}\na \\\\\n\\midrule\\noalign{}\n\\endfirsthead\n\\toprule\\noalign{}\na \\\\\n\\midrule\\noalign{}\n\\endhead\n\\bottomrule\\noalign{}\n\\endlastfoot\n1 \\\\\n\\end{longtable}\n",
+      "stderr": ""
+    },
+    "man-ascii-glyphs#cmd": {
+      "key": "2668389198c9350f",
+      "exit": 0,
+      "stdout": ".PP\n\\('e \\(ss \\(/L \\(*a \\(+h \\(-> \\(<= \\(mo \\C't+-' \\C'tmu' \\C'sqrt'\n\\C'integral' \\(HE \\C'u2022' \\(lqq\\(rq \\&...\n\\C'u1F600' \\(fi \\f[CR]\\(~n\\(->\\C'u2022'\\f[R]\n.SH \\(*W \\(Eu \\(12\n",
+      "stderr": ""
+    },
+    "man-table-head-is-bold#cmd": {
+      "key": "a888b7aa3d1d32a7",
+      "exit": 0,
+      "stdout": ".PP\n.TS\ntab(@);\nlb lb\nl l.\nT{\n\\f[BI]a \\f[CBI]b\\f[BI] c\\f[B]\nT}@T{\n\\f[B]d\\f[B] \\f[CB]e\\f[B]\nT}\n_\nT{\n\\f[I]a \\f[CI]b\\f[I] c\\f[R]\nT}@T{\n\\f[B]d\\f[R] \\f[CR]e\\f[R]\nT}\n.TE\n",
+      "stderr": ""
+    },
+    "mathml-mathematical-alphabets#cmd": {
+      "key": "28d9dd6be93f6b91",
+      "exit": 0,
+      "stdout": "x\\(\\int_{- \\infty}^{\\infty}\\)\n\nx\\(\\int_{- \\infty}^{\\infty}\\)\n\nx\\(\\sum\\limits_{n = 1}^{\\infty}\\)\n\nx\\(\\sum\\limits_{n = 1}^{\\infty}\\)\n\nx\\(\\sum\\limits_{n = 1}^{\\infty}\\)\n\nx\\(\\infty\\)\n\nx\\(\\infty\\)\n\nx\\(x^{\\infty}\\)\n\nx\\(x^{\\alpha}\\)\n\nx\\(x^{\\alpha}\\)\n\nx\\(x^{\\mathbb{N}}\\)\n\nx\\(x^{*}\\)\n\nx\\(x^{+}\\)\n\nx\\(x^{\\Gamma}\\)\n\nx\\(\\Gamma\\)\n\nx\\(x_{\\sin}\\)\n\nx\\(\\varnothing\\)\n\nx\\(\\mathbb{N}\\)\n\nx\\(ab\\)\n\nx\\(é\\)\n\nx\\(x^{\\mathbb{R}}\\)\n\nx\\({\\mathbb{R}}_{\\mathbb{R}}\\)\n\nx\\(\\frac{\\mathbb{R}}{x}\\)\n\nx\\(\\sqrt{\\mathbb{R}}\\)\n\nx\\(\\mathbf{A}\\)\n\nx\\(x^{\\mathbf{A}}\\)\n\nx\\(\\mathcal{A}\\)\n\nx\\(x^{\\mathcal{A}}\\)\n\nx\\(a\\)\n\nx\\(ab\\)\n\nx\\(x\\)\n\nx\\(\\mathbb{A}\\)\n\nx\\(\\mathbf{1}\\)\n\nx\\(\\mathsf{a}\\)\n\nx\\(\\mathtt{a}\\)\n\nx\\(\\mathfrak{A}\\)\n\nx\\(h\\)\n\nx\\(\\mathbf{A}\\mathbf{B}\\)\n\nx\\(\\mathbf{1}\\)\n\nx\\(\\mathbf{A}\\)\n\nx\\(\\mathbb{C}\\)\n\nx\\(\\mathbf{a}\\)\n\nx\\(\\mathcal{A}\\)\n\nx\\(\\mathsf{a}\\)\n\nx\\(\\mathfrak{C}\\)\n\nx\\(\\mathbf{a}\\)\n\nx\\(a\\mathbf{A}b\\)\n\nx\\(\\mathbf{a}\\mathbf{b}\\mathbf{c}\\)\n\nx\\(\\mathbf{1}\\mathbf{2}\\)\n\nx\\(\\text{𝐀}\\)\n\nx\\(\\imath\\)\n\nx\\(\\mathfrak{A}\\)\n\nx\\(\\mathbf{0}\\)\n\nx\\(\\mathbb{0}\\)\n\nx\\(\\mathsf{0}\\)\n\nx\\(\\mathbf{0}\\)\n\nx\\(\\mathtt{0}\\)\n\nx\\(\\mathcal{e}\\)\n\nx\\(\\mathcal{g}\\)\n\nx\\(\\mathcal{o}\\)\n\nx\\(\\ell\\)\n\nx\\(\\aleph\\)\n\nx\\(\\hslash\\)\n\nx\\(\\mathcal{a}\\)\n\nx\\(\\mathcal{a}\\)\n\nx\\(\\mathbb{a}\\)\n\nx\\(\\mathfrak{a}\\)\n\nx\\(\\mathbf{A}\\)\n\nx\\(\\mathsf{A}\\)\n\nx\\(\\mathbf{A}\\)\n\nx\\(\\mathtt{A}\\)\n\nx\\(A\\)\n\nx\\(\\mathbf{A}\\)\n\nx\\(\\mathbb{D}\\)\n\nx\\(\\mathbb{d}\\)\n\nx\\({\\mathbb{R}}x\\)\n\nx\\({\\mathbb{R}}^{2}\\)\n\nx\\({\\mathbb{A}}x\\)\n\nx\\({\\mathbb{A}}^{2}\\)\n\nx\\({\\mathbb{a}}x\\)\n\nx\\({\\mathbb{a}}^{2}\\)\n\nx\\({\\mathfrak{a}}x\\)\n\nx\\({\\mathfrak{a}}^{2}\\)\n\nx\\({\\mathfrak{A}}x\\)\n\nx\\({\\mathfrak{A}}^{2}\\)\n\nx\\(\\mathcal{A}x\\)\n\nx\\(\\mathcal{A}^{2}\\)\n\nx\\(\\mathcal{B}x\\)\n\nx\\(\\mathcal{B}^{2}\\)\n\nx\\({\\mathcal{a}}x\\)\n\nx\\({\\mathcal{a}}^{2}\\)\n\nx\\({\\mathcal{e}}x\\)\n\nx\\({\\mathcal{e}}^{2}\\)\n\nx\\(\\mathbf{A}x\\)\n\nx\\(\\mathbf{A}^{2}\\)\n\nx\\(\\mathbf{a}x\\)\n\nx\\(\\mathbf{a}^{2}\\)\n\nx\\(Ax\\)\n\nx\\(A^{2}\\)\n\nx\\(ax\\)\n\nx\\(a^{2}\\)\n\nx\\({\\mathbf{A}}x\\)\n\nx\\({\\mathbf{A}}^{2}\\)\n\nx\\({\\mathcal{A}}x\\)\n\nx\\({\\mathcal{A}}^{2}\\)\n\nx\\({\\mathfrak{A}}x\\)\n\nx\\({\\mathfrak{A}}^{2}\\)\n\nx\\(\\mathsf{A}x\\)\n\nx\\(\\mathsf{A}^{2}\\)\n\nx\\({\\mathbf{A}}x\\)\n\nx\\({\\mathbf{A}}^{2}\\)\n\nx\\({\\mathsf{A}}x\\)\n\nx\\({\\mathsf{A}}^{2}\\)\n\nx\\({\\mathbf{A}}x\\)\n\nx\\({\\mathbf{A}}^{2}\\)\n\nx\\(\\mathtt{A}x\\)\n\nx\\(\\mathtt{A}^{2}\\)\n\nx\\(\\mathbf{0}x\\)\n\nx\\(\\mathbf{0}^{2}\\)\n\nx\\({\\mathbb{0}}x\\)\n\nx\\({\\mathbb{0}}^{2}\\)\n\nx\\(hx\\)\n\nx\\(h^{2}\\)\n\nx\\(\\Im x\\)\n\nx\\(\\Im^{2}\\)\n\nx\\(\\Re x\\)\n\nx\\(\\Re^{2}\\)\n\nx\\({\\mathfrak{C}}x\\)\n\nx\\({\\mathfrak{C}}^{2}\\)\n\nx\\({\\mathbb{D}}x\\)\n\nx\\({\\mathbb{D}}^{2}\\)\n\nx\\({\\mathbb{d}}x\\)\n\nx\\({\\mathbb{d}}^{2}\\)\n\nx\\({\\mathbb{e}}x\\)\n\nx\\({\\mathbb{e}}^{2}\\)\n\nx\\({\\mathbf{A}\\mathbf{B}}\\mathbf{A}\\mathbf{1}x\\)\n\nx\\(\\mathbf{1}^{2}\\)\n\nx\\(\\mathbf{A}^{2}\\)\n\nx\\({\\mathbf{A}\\mathbf{B}}^{2}\\)\n",
+      "stderr": ""
+    },
+    "mathml-variant-of-identifier#cmd": {
+      "key": "3e42bfe39da34a77",
+      "exit": 0,
+      "stdout": "x\\(\\mathrm{\\infty}\\)\n\nx\\(x^{\\mathrm{\\alpha}}\\)\n\nx\\(x^{\\mathrm{a}}\\)\n\nx\\(x^{\\mathrm{\\infty}}\\)\n\nx\\(\\mathrm{\\Gamma}\\)\n\nx\\(\\mathrm{\\alpha}\\)\n\nx\\(ab\\)\n\nx\\(\\mathrm{1}\\)\n\nx\\(\\mathbf{\\infty}\\)\n\nx\\(\\mathrm{\\partial}\\)\n\nx\\(\\mathrm{\\hslash}\\)\n\nx\\(\\mathit{\\infty}\\)\n\nx\\(- \\mathrm{\\infty}\\)\n\nx\\(\\infty\\)\n\nx\\(\\mathrm{\\varnothing}\\)\n\nx\\(\\mathrm{+}\\)\n\nx\\(\\mathrm{\\ldots}\\)\n\nx\\(\\mathrm{\\top}\\)\n\nx\\(\\mathrm{\\Omega}\\)\n\nx\\(\\mathrm{\\nabla}\\)\n\nx\\(\\mathrm{\\aleph}\\)\n\nx\\(\\mathrm{\\pi}\\)\n\nx\\(\\mathrm{a}\\)\n\nx\\(\\alpha\\beta\\)\n\nx\\(a1\\)\n\nx\\(\\sin\\)\n\nx\\(12\\)\n\nx\\(a\\ b\\)\n\nx\\(\\mathrm{}\\)\n\nx\\(\\mathrm{}\\)\n\nx\\(\\mathrm{\\%}\\)\n\nx\\(\\mathrm{é}\\)\n\nx\\(\\mathrm{漢}\\)\n\nx\\(\\mathrm{\\mathbb{N}}\\)\n\nx\\(1\\)\n\nx\\(12\\)\n\nx\\(\\text{a}\\)\n\nx\\(\\text{“a”}\\)\n\nx\\(a\\)\n\nx\\(+\\)\n\nx\\(a\\)\n\nx\\(\\hat{\\mathrm{\\alpha}}\\)\n\nx\\(\\mathrm{e}^{x}\\)\n\nx\\(\\mathrm{d}\\)\n\nx\\(\\mathbb{R}\\)\n\nx\\(\\mathcal{R}\\)\n\nx\\(\\mathfrak{R}\\)\n\nx\\(\\mathsf{R}\\)\n\nx\\(\\mathtt{R}\\)\n\nx\\(\\mathbf{R}\\)\n\nx\\(\\mathbf{ab}\\)\n\nx\\(\\mathbf{1}\\)\n\nx\\(\\mathit{ab}\\)\n\nx\\(\\mathit{a}\\)\n\nx\\(\\mathsf{ab}\\)\n\nx\\(\\mathbb{N}\\)\n\nx\\(\\mathbf{A}\\)\n\nx\\(\\mathbf{\\alpha}\\)\n\nx\\(\\mathfrak{a}\\)\n\nx\\(\\mathcal{a}\\)\n\nx\\(\\mathbf{a}\\)\n\nx\\(\\mathsf{a}\\)\n\nx\\(\\mathbf{a}\\)\n\nx\\(\\mathrm{a}\\)\n\nx\\(\\mathrm{a}\\)\n\nx\\(\\mathrm{d}x\\)\n\nx\\(f\\mathrm{d}x\\)\n\nx\\(\\mathrm{a}(b)\\)\n\nx\\(\\mathrm{\\mathbb{R}}x\\)\n\nx\\(\\mathbf{\\mathbb{R}}\\)\n\nx\\(\\mathit{\\mathbb{R}}\\)\n\nx\\(\\mathbf{a}\\)\n\nx\\(\\mathbb{\\mathbf{A}}\\)\n\nx\\(ab\\)\n\nx\\(\\mathcal{ab}\\)\n\nx\\(\\mathsf{ab}\\)\n\nx\\(\\mathbf{AB}\\mathbf{Ab}\\mathit{A}\\mathit{AB}\\)\n\nx\\(\\mathrm{}x\\)\n",
+      "stderr": ""
+    },
+    "mathml-variant-of-style#cmd": {
+      "key": "06f15ed187d140c2",
+      "exit": 0,
+      "stdout": "x\\(\\mathrm{\\infty}\\)\n\nx\\(\\mathrm{ab}\\)\n\nx\\(\\mathrm{{ab} + 1}\\)\n\nx\\(\\mathrm{\\frac{a}{b}}\\)\n\nx\\(\\mathbf{a}\\)\n\nx\\(\\mathrm{\\mathbf{a}}\\)\n\nx\\(\\mathrm{\\infty}\\)\n\nx\\(\\mathbf{a}\\)\n\nx\\(\\mathbf{a1}\\)\n\nx\\(\\mathit{a}\\)\n\nx\\(\\mathbb{a}\\)\n\nx\\(\\mathrm{a}\\)\n\nx\\(\\mathrm{\\sin}\\)\n\nx\\(a\\)\n\nx\\(\\mathrm{a}\\)\n\nx\\(\\mathrm{}\\)\n\nx\\(\\mathrm{\\text{a}}\\)\n\nx\\(x^{\\mathrm{a}}\\)\n\nx\\(ab\\)\n\nx\\(\\mathbf{\\mathit{a}}\\)\n\nx\\(\\mathbf{a}\\)\n\nx\\(\\mathrm{a}\\)\n\nx\\(\\mathbf{\\mathrm{a}b}\\)\n\nx\\(\\mathbf{\\mathrm{a}b}\\)\n\nx\\(\\mathbf{\\frac{\\mathrm{a}}{b}}\\)\n\nx\\(\\mathbf{a}\\)\n\nx\\(\\mathit{\\mathrm{a}}\\)\n\nx\\(\\mathcal{\\mathrm{\\alpha}}\\)\n\nx\\(\\mathrm{a}\\)\n\nx\\(\\mathbf{a}\\)\n\nx\\(\\mathsf{a + b}\\)\n\nx\\(\\mathtt{a}\\)\n\nx\\(\\mathfrak{a}\\)\n\nx\\(\\mathfrak{a}\\)\n\nx\\(\\mathcal{a}\\)\n\nx\\(\\mathbf{a}\\)\n\nx\\(\\mathsf{a}\\)\n\nx\\(\\mathbf{a}\\)\n\nx\\(\\mathbf{a}\\)\n\nx\\(\\mathbf{a} + b\\)\n\nx\\(\\mathbf{a}^{2}\\)\n\nx\\(\\mathrm{ab}^{2}\\)\n\nx\\(\\mathbf{\\mathbb{R}}\\)\n\nx\\(\\mathrm{\\mathbf{A}}\\)\n\nx\\(\\mathit{a}\\)\n\nx\\(\\mathcal{a}\\)\n\nx\\(\\mathrm{\\mathit{a}}\\)\n\nx\\(\\mathbf{ab}\\)\n\nx\\(\\mathbf{ab}\\)\n\nx\\(\\mathbf{a}\\)\n\nx\\(\\mathrm{a}^{2}\\)\n\nx\\(\\mathrm{a}x\\)\n\nx\\(+ \\mathrm{+}x\\)\n\nx\\(\\mathrm{a}\\)\n\nx\\(\\mathrm{}x\\)\n\nx\\(\\hat{\\mathrm{a}}\\)\n\nx\\(\\frac{\\mathrm{a}}{\\mathbf{ab}}\\)\n\nx\\(\\left( \\mathrm{\\left. a \\right)} \\right.\\)\n",
+      "stderr": ""
+    },
+    "mdoc-argument-words#cmd": {
+      "key": "e49e47edd9c78a6a",
+      "exit": 0,
+      "stdout": "[ Header 1 ( \"\" , [] , [] ) [ Str \"A\" ]\n, Para\n    [ Str \"x\"\n    , Space\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"aa bb cc\"\n    , Space\n    , Str \"y\"\n    , Space\n    , Code ( \"\" , [ \"Fl\" ] , [] ) \"-a\"\n    , Space\n    , Code ( \"\" , [ \"Fl\" ] , [] ) \"-b\"\n    , Str \",\"\n    , Space\n    , Code ( \"\" , [ \"Fl\" ] , [] ) \"-c\"\n    , Space\n    , Str \"z\"\n    , Space\n    , Code ( \"\" , [ \"Cm\" ] , [] ) \"aa\"\n    , Str \"bb,\"\n    , Space\n    , Str \"cc\"\n    , Space\n    , Str \"|\"\n    , Space\n    , Str \"dd.\"\n    , Space\n    , Str \"y\"\n    , Space\n    , Code ( \"\" , [ \"Ev\" ] , [] ) \"E F\"\n    , Str \";\"\n    , Space\n    , Span\n        ( \"\" , [ \"Pa\" ] , [] ) [ Str \"/a\" , Space , Str \"/b\" ]\n    , Space\n    , Str \"z\"\n    ]\n]\n",
+      "stderr": ""
+    },
+    "mdoc-nested-enclosures#cmd": {
+      "key": "e82f7828c9be1af7",
+      "exit": 0,
+      "stdout": "[ Header 1 ( \"\" , [] , [] ) [ Str \"A\" ]\n, Para\n    [ Str \"(\"\n    , Quoted SingleQuote [ Str \"a\" ]\n    , Str \"),\"\n    , Space\n    , Str \"(\"\n    , Quoted SingleQuote [ Str \"a\" ]\n    , Str \").\"\n    , Space\n    , Quoted\n        DoubleQuote [ Code ( \"\" , [ \"Fl\" ] , [] ) \"-a\" , Str \",\" ]\n    , Space\n    , Quoted\n        DoubleQuote\n        [ Code ( \"\" , [ \"Fl\" ] , [] ) \"-a\"\n        , Str \",\"\n        , Space\n        , Code ( \"\" , [ \"Fl\" ] , [] ) \"-b\"\n        , Str \",\"\n        ]\n    , Space\n    , Str \"(\"\n    , Code ( \"\" , [ \"Ql\" ] , [] ) \"a, b, and c\"\n    , Str \").\"\n    , Space\n    , Str \"(\"\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"a\"\n    , Str \",\"\n    , Space\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"b\"\n    , Str \".)\"\n    , Space\n    , Quoted SingleQuote [ Str \"a\" ]\n    , Str \";\"\n    ]\n]\n",
+      "stderr": ""
+    },
+    "mdoc-quoted-literal#cmd": {
+      "key": "d2068a9871aedad4",
+      "exit": 0,
+      "stdout": "[ Header 1 ( \"\" , [] , [] ) [ Str \"A\" ]\n, Para\n    [ Str \"[[a]],\"\n    , Space\n    , Str \"[[\"\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"a\"\n    , Str \",]]\"\n    , Space\n    , Str \"[[\"\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"a\"\n    , Str \",\"\n    , Space\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"b\"\n    , Str \",]]\"\n    , Space\n    , Str \"[a,]\"\n    , Space\n    , Str \"[\"\n    , Emph [ Str \"a\" ]\n    , Str \",]\"\n    , Space\n    , Str \"[\"\n    , Span ( \"\" , [ \"Xr\" ] , [] ) [ Str \"a(1)\" ]\n    , Str \",]\"\n    ]\n]\n",
+      "stderr": ""
+    },
+    "mdoc-reference-fields#cmd": {
+      "key": "79118cb9051bf2dd",
+      "exit": 0,
+      "stdout": "[ Header 1 ( \"\" , [] , [] ) [ Str \"A\" ]\n, Para\n    [ Str \"a,\"\n    , Space\n    , Str \"t,\"\n    , Space\n    , Str \"b,\"\n    , Space\n    , Str \"i,\"\n    , Space\n    , Str \"j,\"\n    , Space\n    , Str \"r,\"\n    , Space\n    , Str \"n,\"\n    , Space\n    , Str \"v,\"\n    , Space\n    , Str \"u,\"\n    , Space\n    , Str \"p,\"\n    , Space\n    , Str \"q,\"\n    , Space\n    , Str \"c,\"\n    , Space\n    , Str \"d,\"\n    , Space\n    , Str \"o.\"\n    ]\n]\n",
+      "stderr": ""
+    },
+    "mdoc-spacing-mode#cmd": {
+      "key": "e1db7d7002cdc0f3",
+      "exit": 0,
+      "stdout": "[ Header 1 ( \"\" , [] , [] ) [ Str \"A\" ]\n, Para\n    [ Code ( \"\" , [ \"Ql\" ] , [] ) \"a,\"\n    , Space\n    , Code ( \"\" , [ \"Ql\" ] , [] ) \"\\8216a\\8217\"\n    , Str \",\"\n    , Space\n    , Str \"[\"\n    , Code ( \"\" , [ \"Nm\" ] , [] ) \"a\"\n    , Str \",]\"\n    , Space\n    , Str \"[\"\n    , Span ( \"\" , [ \"Pa\" ] , [] ) [ Str \"a\" ]\n    , Str \",\"\n    , Space\n    , Span ( \"\" , [ \"Pa\" ] , [] ) [ Str \"b\" ]\n    , Str \",]\"\n    , Space\n    , Str \"[a\"\n    , Space\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"b\"\n    , Str \",]\"\n    , Space\n    , Str \"[a\"\n    , Space\n    , Quoted SingleQuote [ Str \"b\" ]\n    , Str \"],\"\n    ]\n]\n",
+      "stderr": ""
+    },
+    "mdoc-spacing-mode-in-extended-arguments#cmd": {
+      "key": "81065c2b007161dd",
+      "exit": 0,
+      "stdout": "[ Header 1 ( \"\" , [] , [] ) [ Str \"DESCRIPTION\" ]\n, DefinitionList\n    [ ( [ Code ( \"\" , [ \"Fl\" ] , [] ) \"-D\"\n        , Space\n        , Str \"[\"\n        , Code ( \"\" , [ \"variable\" ] , [] ) \"address\"\n        , Str \":]\"\n        , Code ( \"\" , [ \"variable\" ] , [] ) \"port\"\n        ]\n      , [ [ Para [ Str \"text\" ] ] ]\n      )\n    ]\n, Para\n    [ Str \"words\"\n    , Space\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"a\"\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"b\"\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"c\"\n    , Space\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"d\"\n    ]\n, Para\n    [ Code ( \"\" , [ \"variable\" ] , [] ) \"a\"\n    , Space\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"b\"\n    , Code ( \"\" , [ \"Fl\" ] , [] ) \"-e\"\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"f\"\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"g\"\n    ]\n]\n",
+      "stderr": ""
+    },
+    "mdoc-spacing-mode-in-list#cmd": {
+      "key": "0ca3a01999f49a71",
+      "exit": 0,
+      "stdout": "[ Header 1 ( \"\" , [] , [] ) [ Str \"A\" ]\n, Para\n    [ Code ( \"\" , [ \"variable\" ] , [] ) \"a\"\n    , Str \"b\"\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"c\"\n    , Space\n    , Str \"d\"\n    , Space\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"e\"\n    ]\n, DefinitionList\n    [ ( [] , [] )\n    , ( [ Str \"a\"\n        , Code ( \"\" , [ \"variable\" ] , [] ) \"b\"\n        , Str \"c\"\n        ]\n      , [ [ Para\n              [ Str \"x\"\n              , Space\n              , Code ( \"\" , [ \"variable\" ] , [] ) \"y\"\n              , Space\n              , Str \"z\"\n              ]\n          ]\n        ]\n      )\n    ]\n]\n",
+      "stderr": ""
+    },
+    "mdoc-spacing-mode-without-an-end-or-an-argument#cmd": {
+      "key": "05a6cb82802d90a6",
+      "exit": 0,
+      "stdout": "[ Header 1 ( \"\" , [] , [] ) [ Str \"DESCRIPTION\" ]\n, Para\n    [ Code ( \"\" , [ \"variable\" ] , [] ) \"a Sm off\"\n    , Space\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"b\"\n    , Space\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"c\"\n    , Space\n    , Code ( \"\" , [ \"Fl\" ] , [] ) \"-a\"\n    , Space\n    , Code ( \"\" , [ \"Fl\" ] , [] ) \"-Sm\"\n    , Space\n    , Code ( \"\" , [ \"Fl\" ] , [] ) \"-off\"\n    , Space\n    , Code ( \"\" , [ \"Fl\" ] , [] ) \"-b\"\n    ]\n, Para\n    [ Str \"words\"\n    , Space\n    , Str \"more\"\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"a\"\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"b\"\n    ]\n, Para\n    [ Code ( \"\" , [ \"Fl\" ] , [] ) \"-e\"\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"f\"\n    , Str \"[\"\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"x\"\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"g\"\n    , Str \"]\"\n    ]\n, Para\n    [ Code ( \"\" , [ \"variable\" ] , [] ) \"b\"\n    , RawInline (Format \"mdoc\") \"Sm off\"\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"c\"\n    , Space\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"d\"\n    ]\n, Para\n    [ Code ( \"\" , [ \"Fl\" ] , [] ) \"-e\"\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"a\"\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"b\"\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"c\"\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"d\"\n    , Space\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"e\"\n    ]\n]\n",
+      "stderr": ""
+    },
+    "mediawiki-attribute-without-second-pipe#cmd": {
+      "key": "ab6f7be205700407",
+      "exit": 0,
+      "stdout": "[ Table\n    ( \"\" , [] , [] )\n    (Caption Nothing [])\n    [ ( AlignDefault , ColWidthDefault )\n    , ( AlignDefault , ColWidthDefault )\n    ]\n    (TableHead ( \"\" , [] , [] ) [])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"a\" ] ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"b\" ] ]\n            ]\n        ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n]\n",
+      "stderr": ""
+    },
+    "mediawiki-empty-table#cmd": {
+      "key": "84d182b4b8e4935a",
+      "exit": 0,
+      "stdout": "[ Table\n    ( \"\" , [] , [] )\n    (Caption Nothing [])\n    []\n    (TableHead ( \"\" , [] , [] ) [])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row ( \"\" , [] , [] ) [] ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n, Para [ Str \"x\" ]\n]\n",
+      "stderr": ""
+    },
+    "mediawiki-parameter-cell#cmd": {
+      "key": "6f2811a49874c45e",
+      "exit": 0,
+      "stdout": "[ Table\n    ( \"\" , [] , [] )\n    (Caption Nothing [])\n    [ ( AlignDefault , ColWidthDefault )\n    , ( AlignDefault , ColWidthDefault )\n    , ( AlignDefault , ColWidthDefault )\n    ]\n    (TableHead ( \"\" , [] , [] ) [])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Para [ RawInline (Format \"mediawiki\") \"{{{x}}}\" ] ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ RawBlock (Format \"mediawiki\") \"{{y}}\" ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Para\n                    [ RawInline (Format \"mediawiki\") \"{{{x|d}}}\"\n                    , Space\n                    , Str \"z\"\n                    ]\n                ]\n            ]\n        ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n]\n",
+      "stderr": ""
+    },
+    "mediawiki-stray-closing-tag-in-cell#cmd": {
+      "key": "2ed9ee0eaf24dff7",
+      "exit": 0,
+      "stdout": "[ Table\n    ( \"\" , [] , [] )\n    (Caption Nothing [])\n    [ ( AlignDefault , ColWidthDefault )\n    , ( AlignDefault , ColWidthDefault )\n    ]\n    (TableHead ( \"\" , [] , [] ) [])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"a\" ] ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"z\" ] ]\n            ]\n        , Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"b\" ] ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"z\" ] ]\n            ]\n        ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n]\n",
+      "stderr": ""
+    },
+    "mediawiki-unclosed-code#cmd": {
+      "key": "7756d2117b8ff23c",
+      "exit": 0,
+      "stdout": "[ Para\n    [ Str \"a\"\n    , Space\n    , RawInline (Format \"html\") \"<code>\"\n    , Str \"b\"\n    , Space\n    , Strong [ Str \"c\" ]\n    , Space\n    , Str \"d\"\n    ]\n, Para\n    [ Str \"e\"\n    , Space\n    , RawInline (Format \"html\") \"<tt>\"\n    , Str \"f\"\n    ]\n, Para [ Str \"g\" ]\n]\n",
+      "stderr": ""
+    },
+    "ms-ascii-glyphs#cmd": {
+      "key": "394b71b5ffae9cdc",
+      "exit": 0,
+      "stdout": ".LP\n\\('e \\(ss \\(/L \\(*a \\(+h \\(-> \\(<= \\(mo \\C't+-' \\C'tmu' \\C'sqrt'\n\\C'integral' \\(HE \\C'u2022' \\(lqq\\(rq \\&...\n\\C'u1F600' \\(fi \\f[CR]\\(~n\\(->\\C'u2022'\\f[R]\n",
+      "stderr": ""
+    },
+    "ms-table-head-is-bold#cmd": {
+      "key": "bfd056c5a938dc4f",
+      "exit": 0,
+      "stdout": ".PP\n.na\n.nr LLold \\n[LL]\n.TS\ndelim(@@) tab(\t);\nlbw(35.0n) lbw(35.0n)\nlbw(35.0n) lbw(35.0n)\nlw(35.0n) lw(35.0n).\nT{\n\\f[BI]a\\f[B]\nT}\tT{\n.SH 2\nb\nT}\nT{\n\\f[I]c\\f[R]\nT}\tT{\nd\nT}\n_\nT{\n.nr LL 35.0n\n\\f[I]e\\f[R]\nT}\tT{\n.nr LL 35.0n\nf\nT}\n.TE\n.nr LL \\n[LLold]\n.ad\n",
+      "stderr": ""
+    },
+    "opendocument-custom-style-names#cmd": {
+      "key": "ea4a518431335ff1",
+      "exit": 0,
+      "stdout": "<text:p text:style-name=\"My_20_Style_2f_1\">a</text:p>\n<text:p text:style-name=\"Text_20_body\"><text:span text:style-name=\"_2d_x_3a_y\">b</text:span>\n<text:span text:style-name=\"漢_20_字\">c</text:span>\n<text:span text:style-name=\"a_25__26_\">d</text:span></text:p>\n",
+      "stderr": ""
+    },
+    "org-metadata-order#cmd": {
+      "key": "b56dbc3c1c52e076",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"title\" , MetaString \"Q\" )\n          , ( \"author\"\n            , MetaInlines [ Str \"A\" , SoftBreak , Str \"B\" ]\n            )\n          , ( \"keywords\" , MetaInlines [ Str \"k\" ] )\n          , ( \"subtitle\" , MetaInlines [ Str \"s\" ] )\n          , ( \"a\" , MetaString \"2\" )\n          , ( \"b\" , MetaString \"1\" )\n          ]\n    }\n  [ RawBlock (Format \"org\") \"#+foo: 1\" , Para [ Str \"x\" ] ]\n",
+      "stderr": ""
+    },
+    "rst-authors-list#cmd": {
+      "key": "d4f4b3519da914b5",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"title\" , MetaInlines [ Str \"T\" ] )\n          , ( \"version\" , MetaInlines [ Str \"1\" ] )\n          , ( \"author\"\n            , MetaBlocks\n                [ BulletList\n                    [ [ Plain [ Str \"A\" ] ]\n                    , [ Plain [ Str \"B;\" , Space , Str \"C\" ] ]\n                    ]\n                ]\n            )\n          ]\n    }\n  []\n",
+      "stderr": ""
+    },
+    "rst-metadata-order#cmd": {
+      "key": "56bd6ddf093a7a56",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"subtitle\" , MetaInlines [ Str \"S\" ] )\n          , ( \"title\" , MetaInlines [ Str \"Other\" ] )\n          , ( \"address\"\n            , MetaInlines [ Str \"x\" , SoftBreak , Str \"y\" ]\n            )\n          , ( \"date\" , MetaInlines [ Str \"D\" ] )\n          , ( \"zz\" , MetaInlines [ Str \"1\" ] )\n          , ( \"aa\" , MetaInlines [ Str \"2\" ] )\n          , ( \"author\"\n            , MetaList\n                [ MetaInlines [ Str \"A\" , Space , Str \"B\" ]\n                , MetaInlines [ Str \"C\" ]\n                ]\n            )\n          ]\n    }\n  []\n",
+      "stderr": ""
+    },
+    "rtf-last-numbering-group-sets-list#cmd": {
+      "key": "060e0896ebc9ebcd",
+      "exit": 0,
+      "stdout": "[ OrderedList\n    ( 5 , Decimal , Period )\n    [ [ Para [ Str \"a\" ] ] , [ Para [ Str \"b\" ] ] ]\n]\n",
+      "stderr": ""
+    },
+    "rtf-list-level-without-number-format#cmd": {
+      "key": "6de30be468ff84a4",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]}]}\n",
+      "stderr": ""
+    },
+    "rtf-list-of-paragraph-style#cmd": {
+      "key": "7da11b87f4869e62",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"c\"}]}]]]}]}\n",
+      "stderr": ""
+    },
+    "rtf-list-override-before-list-table#cmd": {
+      "key": "e2b9e0880374c607",
+      "exit": 0,
+      "stdout": "[ BulletList [ [ Para [ Str \"a\" ] ] , [ Para [ Str \"b\" ] ] ]\n]\n",
+      "stderr": ""
+    },
+    "rtf-list-start-override#cmd": {
+      "key": "d1ac9c6aa7a496d1",
+      "exit": 0,
+      "stdout": "[ OrderedList\n    ( 1 , Decimal , Period )\n    [ [ Para [ Str \"a\" ] ] , [ Para [ Str \"b\" ] ] ]\n]\n",
+      "stderr": ""
+    },
+    "rtf-numbering-group-of-other-level#cmd": {
+      "key": "d93f5ff0b92683d3",
+      "exit": 0,
+      "stdout": "[ OrderedList\n    ( 1 , Decimal , Period )\n    [ [ Para [ Str \"a\" ] ] , [ Para [ Str \"b\" ] ] ]\n]\n",
+      "stderr": ""
+    },
+    "rtf-numbering-group-replaces-list-table#cmd": {
+      "key": "cc7f71526a566d66",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]}]}\n",
+      "stderr": ""
+    },
+    "rtf-numbering-groups-for-two-levels#cmd": {
+      "key": "a11f6fb0cb6fb57e",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"UpperRoman\"},{\"t\":\"Period\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]},{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"c\"}]}]]]}]]]}]}\n",
+      "stderr": ""
+    },
+    "t2t-settings-names#cmd": {
+      "key": "1db6deeb275f57d7",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"title\" , MetaString \"xyz\" )\n          , ( \"style\" , MetaString \"a.css\" )\n          , ( \"encoding\" , MetaString \"utf-8\" )\n          ]\n    }\n  [ Para [ Str \"x\" ] ]\n",
+      "stderr": ""
+    },
+    "t2t-settings-order#cmd": {
+      "key": "2fb6b4503c819d05",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"title\" , MetaString \"q\" )\n          , ( \"author\" , MetaList [ MetaInlines [ Str \"A\" ] ] )\n          , ( \"date\" , MetaInlines [ Str \"D\" ] )\n          , ( \"zz\" , MetaString \"1\" )\n          , ( \"a\" , MetaString \"2\" )\n          ]\n    }\n  [ Para [ Str \"x\" ] ]\n",
+      "stderr": ""
+    },
+    "typst-document-date-auto#cmd": {
+      "key": "1d30ddbe470d6f0d",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList [ ( \"date\" , MetaInlines [ Str \"auto\" ] ) ]\n    }\n  [ Para [ Str \"x\" ] ]\n",
+      "stderr": ""
+    },
+    "typst-document-empty-text#cmd": {
+      "key": "7297fec747bbc46f",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaInlines\",\"c\":[]}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}",
+      "stderr": ""
+    },
+    "typst-document-empty-title#cmd": {
+      "key": "6d9e85680365de73",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}",
+      "stderr": ""
+    },
+    "typst-document-two-rules#cmd": {
+      "key": "382de03efb459a4a",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"author\" , MetaList [ MetaInlines [ Str \"b\" ] ] )\n          , ( \"title\" , MetaInlines [ Str \"t\" ] )\n          ]\n    }\n  [ Para [ Str \"x\" ] ]\n",
+      "stderr": ""
+    },
+    "typst-empty-elements#cmd": {
+      "key": "916a9917439db80c",
+      "exit": 0,
+      "stdout": "[ Para\n    [ Str \"a\"\n    , Space\n    , Span ( \"\" , [ \"box\" ] , [] ) []\n    , Space\n    , Span ( \"\" , [ \"box\" ] , [] ) []\n    , Space\n    , Span ( \"\" , [ \"mark\" ] , [] ) []\n    , Space\n    , Strong []\n    , Space\n    , Underline []\n    , Space\n    , Emph []\n    , Space\n    , Strikeout []\n    , Space\n    , Str \"b\"\n    ]\n, Para [ Span ( \"\" , [] , [ ( \"align\" , \"center\" ) ] ) [] ]\n, Para\n    [ SmallCaps []\n    , Space\n    , Superscript []\n    , Space\n    , Subscript []\n    , Space\n    , Quoted DoubleQuote []\n    , Space\n    , Link ( \"\" , [] , [] ) [ Str \"u\" ] ( \"u\" , \"\" )\n    , Space\n    , Link ( \"\" , [] , [] ) [] ( \"u\" , \"\" )\n    , Space\n    , Span ( \"\" , [ \"rotate\" ] , [ ( \"angle\" , \"90.0\" ) ] ) []\n    , Space\n    , Strong []\n    ]\n, Para [ Strong [] , Space , Str \"b\" ]\n]\n",
+      "stderr": ""
+    },
+    "typst-horizontal-space#cmd": {
+      "key": "8f573a8f421caf52",
+      "exit": 0,
+      "stdout": "[ Para\n    [ Str \"a\\8203b\"\n    , Space\n    , Str \"a\\8202b\"\n    , Space\n    , Str \"a\\8198b\"\n    , Space\n    , Str \"a\\160b\"\n    , Space\n    , Str \"a\\8197b\"\n    , Space\n    , Str \"a\\8196b\"\n    , Space\n    , Str \"a\\8192b\"\n    , Space\n    , Str \"a\\8193b\"\n    , Space\n    , Str \"a\\8193b\"\n    ]\n, Para\n    [ Str \"a\\8192\\160\\8193b\"\n    , Space\n    , Str \"a\\8193\\8193b\"\n    , Space\n    , Str \"a\\8203b\"\n    , Space\n    , Str \"a\\8196b\"\n    , Space\n    , Str \"a\\8196b\"\n    , Space\n    , Str \"a\\173b\"\n    , Space\n    , Str \"a\\8196b\"\n    ]\n, Para [ Math InlineMath \"a\\\\quad b\\\\qquad c\" ]\n]\n",
+      "stderr": ""
+    },
+    "typst-horizontal-space-units#cmd": {
+      "key": "a3bda7a52badbbaa",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a b c d e f​g h i j k\"}]}]}\n",
+      "stderr": ""
+    },
+    "typst-math-accents#cmd": {
+      "key": "8f2f52b3027185e1",
+      "exit": 0,
+      "stdout": "[ Para\n    [ Math\n        InlineMath\n        \"\\\\dot{x}\\\\widetilde{ab}\\\\vec{x}\\\\overrightarrow{ab}\\\\dddot{x}\\\\mathring{x}\\\\overset{.}{x}\\\\tilde{x}\"\n    ]\n]\n",
+      "stderr": ""
+    },
+    "typst-math-alphabets#cmd": {
+      "key": "23657219aaeaeb39",
+      "exit": 0,
+      "stdout": "[ Para\n    [ Math InlineMath \"a\\\\mathbf{A}b\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"x + \\\\alpha\"\n    , Str \",\"\n    , Space\n    , Math\n        InlineMath\n        \"{\\\\mathcal{A}}{\\\\mathfrak{b}}{\\\\mathbb{S}}\\\\mathcal{H}\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"\\\\mathsf{A}\\\\imath\\\\mathbf{9}\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"\\\\overset{\\\\rightarrow}{\\\\alpha}\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"\\\\operatorname{lcm}(a,b)\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"a \\\\smile b\"\n    ]\n]\n",
+      "stderr": ""
+    },
+    "typst-math-functions-with-many-items#cmd": {
+      "key": "89f6410a2442d9ce",
+      "exit": 0,
+      "stdout": "[ Para\n    [ Math InlineMath \"\\\\left| {xy} \\\\right|\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"\\\\left| x_{i} \\\\right|\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"\\\\left| {- x} \\\\right|\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"\\\\left\\\\| {x - y} \\\\right\\\\|\"\n    , Str \",\"\n    , Space\n    , Math\n        InlineMath\n        \"\\\\left\\\\lfloor {\\\\frac{x}{2} + 1} \\\\right\\\\rfloor^{2}\"\n    , Str \",\"\n    , Space\n    , Math\n        InlineMath \"\\\\left\\\\lceil {{\\\\mathbb{N}}x} \\\\right\\\\rceil\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"|{\\\\mathbb{N}}|\"\n    ]\n, Para\n    [ Math InlineMath \"ab\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"a{}^{2}b\"\n    , Str \",\"\n    , Space\n    , Math\n        InlineMath\n        \"\\\\left| \\\\begin{aligned}\\nx & y\\n\\\\end{aligned} \\\\right|\"\n    , Str \",\"\n    , Space\n    , Math\n        InlineMath\n        \"\\\\left| \\\\begin{array}{r}\\nx \\\\\\\\\\ny\\n\\\\end{array} \\\\right|\"\n    ]\n]\n",
+      "stderr": ""
+    },
+    "typst-math-relations-take-limits#cmd": {
+      "key": "26c8151704abdf7e",
+      "exit": 0,
+      "stdout": "[ Para\n    [ Math InlineMath \"a\\\\overset{\\\\text{def }}{=}b\"\n    , Str \",\"\n    , Space\n    , Math\n        InlineMath \"a\\\\underset{g}{\\\\overset{f}{\\\\rightarrow}}b\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"x\\\\overset{\\\\ast}{\\\\leq}y\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"a\\\\underset{i}{\\\\equiv}b\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"u\\\\overset{2}{\\\\Rightarrow}v\"\n    ]\n, Para\n    [ Math InlineMath \"a +^{2}b\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"a \\\\land_{i}b\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"a \\\\times '^{2}b\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"\\\\overset{2}{\\\\approx}'b\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"\\\\rightarrow^{2}\"\n    ]\n]\n",
+      "stderr": ""
+    },
+    "typst-math-rows-in-groups#cmd": {
+      "key": "8b4b641135d75d15",
+      "exit": 0,
+      "stdout": "[ Para\n    [ Math\n        InlineMath\n        \"\\\\sum_{\\\\begin{array}{r}\\ni = 1 \\\\\\\\\\nj = 2\\n\\\\end{array}}^{n}\\\\left. \\\\begin{aligned}\\n(a & b)\\n\\\\end{aligned} \\\\right.^{2} = \\\\left. \\\\begin{array}{r}\\n\\\\lbrack a \\\\\\\\\\nb\\\\rbrack\\n\\\\end{array} \\\\right.\"\n    , Str \",\"\n    , Space\n    , Math\n        InlineMath\n        \"f\\\\left. \\\\begin{aligned}\\n(a \\\\\\\\\\nb,c & d)\\n\\\\end{aligned} \\\\right.\"\n    , Str \",\"\n    , Space\n    , Math\n        InlineMath\n        \"\\\\left. \\\\begin{array}{r}\\n(a \\\\\\\\\\n\\\\left. \\\\begin{array}{r}\\n(c \\\\\\\\\\nd)\\n\\\\end{array} \\\\right.)\\n\\\\end{array} \\\\right.'\"\n    ]\n, Para\n    [ Math\n        InlineMath\n        \"\\\\begin{pmatrix}\\n\\\\begin{array}{r}\\na \\\\\\\\\\nb\\n\\\\end{array} & c \\\\\\\\\\nd & e\\n\\\\end{pmatrix} + \\\\begin{pmatrix}\\n\\\\begin{aligned}\\na & b\\n\\\\end{aligned} \\\\\\\\\\nc\\n\\\\end{pmatrix} + \\\\begin{cases}\\na & b \\\\\\\\\\nc\\n\\\\end{cases}\"\n    , Str \",\"\n    , Space\n    , Math\n        InlineMath\n        \"\\\\frac{\\\\begin{array}{r}\\na \\\\\\\\\\nb\\n\\\\end{array}}{c}\"\n    , Str \",\"\n    , Space\n    , Math\n        InlineMath\n        \"\\\\sqrt{\\\\left. \\\\begin{array}{r}\\n(a \\\\\\\\\\nb)\\n\\\\end{array} \\\\right.}\"\n    ]\n, Para\n    [ Math\n        InlineMath\n        \"(\\\\left. \\\\begin{array}{r}\\n(a \\\\\\\\\\nb)\\n\\\\end{array} \\\\right.\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"\\\\begin{aligned}\\n(a & b\\n\\\\end{aligned}\"\n    , Str \",\"\n    , Space\n    , Math\n        InlineMath\n        \"\\\\begin{array}{r}\\n\\\\alpha(a \\\\\\\\\\nb)\\n\\\\end{array}\"\n    , Str \",\"\n    , Space\n    , Math\n        InlineMath\n        \"\\\\begin{array}{rlr}\\na & b \\\\\\\\\\nc & d & e\\n\\\\end{array}\"\n    , Str \",\"\n    , Space\n    , Math\n        InlineMath\n        \"\\\\begin{array}{rlr}\\na & & b \\\\\\\\\\n & c\\n\\\\end{array}\"\n    ]\n]\n",
+      "stderr": ""
+    },
+    "typst-math-space-symbols#cmd": {
+      "key": "c827c020d1d80387",
+      "exit": 0,
+      "stdout": "[ Para\n    [ Math InlineMath \"a\\\\ \"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"a~b\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"a\\\\quad b\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"a\\\\enspace b\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"a\\\\, b\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"a\\\\,b\"\n    ]\n, Para\n    [ Math InlineMath \"a\\\\;b\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"a\\\\:b\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"a\\\\hspace{0pt}b\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"90{^\\\\circ}\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"\\\\mathrm{\\\\Delta}^{2}f\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"x'\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"{\\\\mathbb{N}}'\"\n    ]\n]\n",
+      "stderr": ""
+    },
+    "typst-math-symbol-calls#cmd": {
+      "key": "bb43ed7183266f2c",
+      "exit": 0,
+      "stdout": "[ Para\n    [ Math InlineMath \"\\\\pi(x_{i})\"\n    , Str \",\"\n    , Space\n    , Math\n        InlineMath \"g = \\\\nabla(y_{i} - f\\\\left( x_{i} \\\\right))\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"a{\\\\land (x_{i})}^{2}b\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"{{\\\\mathbb{N}}(x)}^{2}\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"\\\\hat{x}(y_{i})\"\n    ]\n, Para\n    [ Math InlineMath \"\\\\overset{\\\\leftarrow}{xy}\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"\\\\tilde{x}\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"\\\\widetilde{xy}\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"\\\\dot{x}\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"{\\\\overset{-}{x}}^{2}\"\n    ]\n, Para\n    [ Math InlineMath \"\\\\left\\\\lbrack x_{i} \\\\right\\\\rbrack\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"\\\\left\\\\{ x \\\\right\\\\}\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"|xy|\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"\\\\left\\\\| x \\\\right\\\\|\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"\\\\left\\\\langle x \\\\right\\\\rangle\"\n    , Str \",\"\n    , Space\n    , Math InlineMath \"\\\\left( x_{i} \\\\right)\"\n    ]\n]\n",
+      "stderr": ""
+    },
+    "typst-shorthand-before-parenthesis#cmd": {
+      "key": "b6a8ef6c7cee3ae6",
+      "exit": 0,
+      "stdout": "\\(\\frac{- (a)}{2}\\)\n\n\\(a\\frac{- (b)}{c}\\)\n\n\\(e^{\\frac{- \\left( x^{2} \\right)}{2}}\\)\n\n\\(x - (b)c\\)\n\n\\(a\\frac{\\leq (b)}{c}\\)\n\n\\(\\frac{{- (a)}^{2}}{b}\\)\n\n\\(\\frac{\\ast (b)}{c}\\)\n\n\\(\\frac{a}{- (b)}\\)\n\n\\(x + \\frac{b}{c}\\)\n\n\\(- \\frac{a}{b}\\)\n",
+      "stderr": ""
+    },
+    "xml-entities-in-attribute#cmd": {
+      "key": "b61774bfe99087a2",
+      "exit": 44,
+      "stdout": "",
+      "stderr": "Invalid XML:\n3:21: undeclared entity 'foo'\n"
+    },
+    "xml-external-entity#cmd": {
+      "key": "5e0109473566ad0c",
+      "exit": 44,
+      "stdout": "",
+      "stderr": "Invalid XML:\n4:21: reference to external entity 'a' (external entities are not loaded)\n"
+    },
+    "xml-first-entity-declaration-binds#cmd": {
+      "key": "e3c767887ef82dfd",
+      "exit": 44,
+      "stdout": "",
+      "stderr": "Invalid XML:\n2:20: reference to external entity 'x' (external entities are not loaded)\n"
+    },
+    "xml-parameter-entity-reference#cmd": {
+      "key": "8d3865a7555fbad5",
+      "exit": 0,
+      "stdout": "[ Para [ Str \"x\" , Space , Str \"y\" ] ]\n",
+      "stderr": ""
+    },
+    "xml-undeclared-entity#cmd": {
+      "key": "e180313fbf5e0baa",
+      "exit": 44,
+      "stdout": "",
+      "stderr": "Invalid XML:\n2:14: undeclared entity 'foo'\n"
+    },
+    "xml-undeclared-entity-in-attribute-with-dtd#cmd": {
+      "key": "d8032d4b43da7190",
+      "exit": 0,
+      "stdout": "[ Para [ Str \"x\" ] ]\n",
+      "stderr": ""
+    },
+    "xml-undeclared-entity-with-dtd#cmd": {
+      "key": "205dbf770165d3cc",
+      "exit": 0,
+      "stdout": "[ Para [ Str \"x\" , Space , Str \"y\" ] ]\n",
+      "stderr": ""
+    }
+  }
+}

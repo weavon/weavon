@@ -19,13 +19,14 @@ use crate::escape::{
 
 pub(crate) fn read(sources: &Sources, opts: &ReaderOptions, ctx: &mut Context) -> Result<Pandoc> {
     let size = input_size(sources, ctx)?;
-    let lines = expand::expand(source_lines(sources, true), size, ctx)?;
+    let lines = expand::expand(source_lines(sources), size, ctx)?;
     let mut parser = Parser {
         limit: ctx.limits.max_nesting_depth,
         cells: ctx.limits.max_table_cells,
         meta: Meta::default(),
         ids: IdentifierSet::new(),
         extensions: opts.extensions,
+        trailing_newline: sources.0.last().is_some_and(|s| s.text.ends_with('\n')),
     };
     let blocks = parser.blocks(&mut Cursor::new(&lines), Stop::Document, 0)?;
     Ok(Pandoc {
@@ -40,6 +41,7 @@ struct Parser {
     meta: Meta,
     ids: IdentifierSet,
     extensions: Extensions,
+    trailing_newline: bool,
 }
 
 struct Cursor<'a> {
@@ -53,11 +55,17 @@ impl<'a> Cursor<'a> {
     }
 
     fn peek(&self) -> Option<&'a Line<'a>> {
-        self.lines.get(self.index)
+        let rest = self.lines.get(self.index..)?;
+        rest.iter().find(|line| !line.vanished)
     }
 
     fn next(&mut self) -> Option<&'a Line<'a>> {
-        let line = self.peek()?;
+        std::iter::from_fn(|| self.next_row()).find(|line| !line.vanished)
+    }
+
+    /// In the data of a table, a line with no text is still a row.
+    fn next_row(&mut self) -> Option<&'a Line<'a>> {
+        let line = self.lines.get(self.index)?;
         self.index += 1;
         Some(line)
     }
@@ -98,15 +106,18 @@ impl Parser {
             cursor.next();
             match mac {
                 "" if line.text == "." || line.text == "'" => {}
-                "" if rest.trim().is_empty() => flush(&mut blocks, &mut para),
+                "." => {}
+                "" if rest.is_empty() => flush(&mut blocks, &mut para),
                 "" if !rest.contains('\\') => append_words(&mut para, rest, true),
                 "" => append(&mut para, styled(rest, Font::Roman), true),
                 "TH" => {
                     flush(&mut blocks, &mut para);
-                    for (key, arg) in ["title", "section", "date", "footer", "header"]
+                    // Pandoc puts the last argument first.
+                    let fields: Vec<_> = ["title", "section", "date", "footer", "header"]
                         .into_iter()
                         .zip(args(rest))
-                    {
+                        .collect();
+                    for (key, arg) in fields.into_iter().rev() {
                         self.meta
                             .insert(key, MetaValue::MetaInlines(styled(arg.text, Font::Roman)));
                     }
@@ -138,6 +149,21 @@ impl Parser {
                 "br" => para.push(Inline::LineBreak),
                 "B" | "I" | "SM" | "SB" | "BI" | "BR" | "IB" | "IR" | "RB" | "RI" => {
                     append(&mut para, inline_request(cursor, line), true);
+                }
+                "MR" => {
+                    let mut items = args(rest).into_iter();
+                    if let Some(title) = items.next() {
+                        let mut content = Font::Italic.apply(styled(title.text, Font::Roman));
+                        if let Some(section) = items.next() {
+                            let mut tail =
+                                weavon_data::concat3("(", &decode(section.text, true), ")");
+                            if let Some(punct) = items.next() {
+                                tail.push_str(&decode(punct.text, true));
+                            }
+                            content.push(Inline::Str(tail.into()));
+                        }
+                        append(&mut para, content, true);
+                    }
                 }
                 "TP" | "TQ" | "IP" | "HP" => {
                     flush(&mut blocks, &mut para);
@@ -184,6 +210,9 @@ impl Parser {
                         append(&mut label, inline_request(cursor, line), false);
                     }
                     let url = decode(rest, true);
+                    if label.is_empty() {
+                        label.push(Inline::Str(weavon_core::shared::text_from(&url)));
+                    }
                     append(
                         &mut para,
                         vec![Inline::link(
@@ -204,20 +233,20 @@ impl Parser {
                 }
                 "SY" => append(&mut para, styled(rest, Font::Bold), true),
                 "OP" => {
-                    let mut content = vec![Inline::Str(weavon_core::shared::text_from("["))];
-                    for (i, arg) in args(rest).into_iter().enumerate() {
+                    let mut items = args(rest).into_iter();
+                    if let Some(flag) = items.next() {
+                        let mut content = vec![Inline::Str(weavon_core::shared::text_from("["))];
+                        append(&mut content, styled(flag.text, Font::Bold), false);
+                        for arg in items {
+                            append(&mut content, styled(arg.text, Font::Italic), true);
+                        }
                         append(
                             &mut content,
-                            styled(arg.text, if i == 0 { Font::Bold } else { Font::Roman }),
-                            true,
+                            vec![Inline::Str(weavon_core::shared::text_from("]"))],
+                            false,
                         );
+                        append(&mut para, content, true);
                     }
-                    append(
-                        &mut content,
-                        vec![Inline::Str(weavon_core::shared::text_from("]"))],
-                        true,
-                    );
-                    append(&mut para, content, true);
                 }
                 "YS" => {}
                 "TS" => {
@@ -577,7 +606,7 @@ fn code_block(cursor: &mut Cursor<'_>, until: &str) -> Block {
         if mac == until {
             break;
         }
-        if line.text == "." {
+        if line.text == "." || mac == "br" {
             continue;
         }
         let start = text.len();

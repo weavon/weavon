@@ -5,7 +5,7 @@ use weavon_ast::{Inline, MetaValue, Pandoc, Text};
 use weavon_core::shared::xml_scan::{Kind, Scanner, Token, split_name};
 use weavon_core::{Context, Error, ReaderOptions, Sources};
 
-use crate::{Fields, document, joined, names, string};
+use crate::{Fields, document, joined, names, sorted, string};
 
 pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
     // Check the root after parsing all top-level nodes. This also detects text
@@ -66,7 +66,7 @@ pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
             }
         }
     }
-    Ok(document(references, context))
+    Ok(document(references, false, context))
 }
 
 fn records(input: &str) -> Vec<Range<usize>> {
@@ -227,7 +227,7 @@ fn reference(record: &XmlElement) -> MetaValue {
     ] {
         inline_fields(&mut fields, record, tag, key);
     }
-    MetaValue::MetaMap(fields)
+    sorted(fields)
 }
 
 fn inline_fields(fields: &mut Fields, parent: &XmlElement, tag: &str, key: &str) {

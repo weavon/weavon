@@ -89,14 +89,16 @@ class CompatMode(enum.IntEnum):
     NATIVE = 0
     """The Weavon behaviour, with the native extensions and steps."""
     PANDOC_3_14 = 1
-    """Output that is byte-identical to Pandoc 3.14."""
+    """Output that is byte-identical to Pandoc 3.15. ``PANDOC`` is the same mode."""
     PANDOC = 1
-    """Alias for the default Pandoc compatibility mode (Pandoc 3.14)."""
+    """The Pandoc compatibility mode, without a version in the name."""
+    PANDOC_3_15 = 1
+    """Alias for ``PANDOC``."""
     PANDOC_3_13 = 1
-    """Backward-compatible alias for ``PANDOC_3_14``."""
+    """Backward-compatible alias for ``PANDOC``."""
 
 
-_OLD_PANDOC_ALIAS = "pandoc-3.13"
+_OLD_PANDOC_ALIASES = ("pandoc-3.14", "pandoc-3.13")
 
 
 def resolve_mode(mode: CompatMode, compat: Optional[Union[str, int]]) -> CompatMode:
@@ -105,16 +107,16 @@ def resolve_mode(mode: CompatMode, compat: Optional[Union[str, int]]) -> CompatM
     if isinstance(compat, int) and not isinstance(compat, bool):
         if compat in (0, 1):
             return CompatMode(compat)
-        raise WeavonInvalidArgError(f"unknown mode {compat}. The modes are 0 (native) and 1 (Pandoc 3.14).", 1)
+        raise WeavonInvalidArgError(f"unknown mode {compat}. The modes are 0 (native) and 1 (Pandoc 3.15).", 1)
     if compat == "native":
         return CompatMode.NATIVE
-    if compat in ("pandoc", "pandoc-3.14", _OLD_PANDOC_ALIAS):
-        return CompatMode.PANDOC_3_14
-    raise WeavonInvalidArgError('compat must be "native", "pandoc", or "pandoc-3.14".', 1)
+    if compat in ("pandoc", "pandoc-3.15", *_OLD_PANDOC_ALIASES):
+        return CompatMode.PANDOC
+    raise WeavonInvalidArgError('compat must be "native", "pandoc", or "pandoc-3.15".', 1)
 
 
 def mode_name(mode: CompatMode) -> str:
-    return "native" if mode == CompatMode.NATIVE else "pandoc-3.14"
+    return "native" if mode == CompatMode.NATIVE else "pandoc-3.15"
 
 
 class _ConvertOptions(ctypes.Structure):
@@ -639,7 +641,7 @@ class WeavonClient:
         in ``progress`` stops the conversion and raises ``WeavonConvertError``.
         ``KeyboardInterrupt`` and ``SystemExit`` reach the caller unchanged.
         """
-        self._require("weavon_convert_with_diagnostics", "progress and diagnostics", "0.4.0")
+        self._require("weavon_convert_with_diagnostics", "progress and diagnostics", "0.3.3")
         data = _source_bytes(source)
         to_c = _c_string(to_format, "to_format")
         if to_c is None:

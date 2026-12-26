@@ -17,8 +17,9 @@ const SCAN_LIMIT: usize = 16;
 
 /// A map from text to a value that keeps the order of insertion.
 ///
-/// A method with a name from `BTreeMap` works as in `BTreeMap`, but the order of
-/// the entries is the order of insertion.
+/// The keys are [`Text`], or another type `K` that holds text. A method with a name
+/// from `BTreeMap` works as in `BTreeMap`, but the order of the entries is the
+/// order of insertion.
 ///
 /// - A new key goes to the end.
 /// - A new value for a key that is present keeps the position of the key.
@@ -36,34 +37,37 @@ const SCAN_LIMIT: usize = 16;
 /// let entries: Vec<_> = map.iter().map(|(key, value)| (key.as_str(), *value)).collect();
 /// assert_eq!(entries, [("title", 4), ("author", 2), ("date", 3)]);
 /// ```
-pub struct OrderedMap<V> {
-    entries: Vec<(Text, V)>,
+pub struct OrderedMap<V, K = Text> {
+    entries: Vec<(K, V)>,
     positions: Option<Box<Positions>>,
 }
 
 impl<V> OrderedMap<V> {
-    /// Makes an empty map.
+    /// Makes an empty map with [`Text`] keys. `OrderedMap::default` makes a map
+    /// with keys of another type.
     pub const fn new() -> Self {
         Self {
             entries: Vec::new(),
             positions: None,
         }
     }
+}
 
+impl<V, K: AsRef<str>> OrderedMap<V, K> {
     fn find(&self, key: &str) -> Result<usize, Option<u32>> {
         match &self.positions {
             Some(positions) => positions
-                .find(key, &|at| self.entries[at].0.as_str())
+                .find(key, &|at| self.entries[at].0.as_ref())
                 .map_err(Some),
             None => self
                 .entries
                 .iter()
-                .position(|(k, _)| k.as_str() == key)
+                .position(|(k, _)| k.as_ref() == key)
                 .ok_or(None),
         }
     }
 
-    fn push(&mut self, hash: Option<u32>, key: Text, value: V) -> &mut V {
+    fn push(&mut self, hash: Option<u32>, key: K, value: V) -> &mut V {
         let at = self.entries.len();
         self.entries.push((key, value));
         match (&mut self.positions, hash) {
@@ -77,14 +81,14 @@ impl<V> OrderedMap<V> {
     fn index(&mut self) {
         self.positions = (self.entries.len() > SCAN_LIMIT).then(|| {
             Box::new(Positions::new(
-                &mut self.entries.iter().map(|(k, _)| k.as_str()),
+                &mut self.entries.iter().map(|(k, _)| k.as_ref()),
             ))
         });
     }
 
-    fn take(&mut self, at: usize) -> (Text, V) {
+    fn take(&mut self, at: usize) -> (K, V) {
         if let Some(positions) = &mut self.positions {
-            positions.remove(&self.entries[at].0, at, self.entries.len());
+            positions.remove(self.entries[at].0.as_ref(), at, self.entries.len());
         }
         self.entries.remove(at)
     }
@@ -116,7 +120,7 @@ impl<V> OrderedMap<V> {
     }
 
     /// Returns the entry of `key`.
-    pub fn get_key_value(&self, key: &str) -> Option<(&Text, &V)> {
+    pub fn get_key_value(&self, key: &str) -> Option<(&K, &V)> {
         let (key, value) = &self.entries[self.find(key).ok()?];
         Some((key, value))
     }
@@ -130,8 +134,8 @@ impl<V> OrderedMap<V> {
     /// Sets the value of `key` and returns the value that it replaces.
     ///
     /// A new key goes to the end. A key that is present keeps its position.
-    pub fn insert(&mut self, key: Text, value: V) -> Option<V> {
-        match self.find(&key) {
+    pub fn insert(&mut self, key: K, value: V) -> Option<V> {
+        match self.find(key.as_ref()) {
             Ok(at) => Some(mem::replace(&mut self.entries[at].1, value)),
             Err(hash) => {
                 self.push(hash, key, value);
@@ -141,8 +145,8 @@ impl<V> OrderedMap<V> {
     }
 
     /// Returns the place of `key`, with or without a value.
-    pub fn entry(&mut self, key: Text) -> Entry<'_, V> {
-        match self.find(&key) {
+    pub fn entry(&mut self, key: K) -> Entry<'_, V, K> {
+        match self.find(key.as_ref()) {
             Ok(at) => Entry::Occupied(OccupiedEntry { map: self, at }),
             Err(hash) => Entry::Vacant(VacantEntry {
                 map: self,
@@ -158,35 +162,35 @@ impl<V> OrderedMap<V> {
     }
 
     /// Removes `key` and returns its entry. The other entries keep their order.
-    pub fn remove_entry(&mut self, key: &str) -> Option<(Text, V)> {
+    pub fn remove_entry(&mut self, key: &str) -> Option<(K, V)> {
         let at = self.find(key).ok()?;
         Some(self.take(at))
     }
 
     /// Returns the first entry.
-    pub fn first_key_value(&self) -> Option<(&Text, &V)> {
+    pub fn first_key_value(&self) -> Option<(&K, &V)> {
         self.iter().next()
     }
 
     /// Returns the last entry.
-    pub fn last_key_value(&self) -> Option<(&Text, &V)> {
+    pub fn last_key_value(&self) -> Option<(&K, &V)> {
         self.iter().next_back()
     }
 
     /// Removes the first entry and returns it.
-    pub fn pop_first(&mut self) -> Option<(Text, V)> {
+    pub fn pop_first(&mut self) -> Option<(K, V)> {
         (!self.is_empty()).then(|| self.take(0))
     }
 
     /// Removes the last entry and returns it.
-    pub fn pop_last(&mut self) -> Option<(Text, V)> {
+    pub fn pop_last(&mut self) -> Option<(K, V)> {
         let last = self.len().checked_sub(1)?;
         Some(self.take(last))
     }
 
     /// Removes each entry for which `keep` returns `false`. The other entries
     /// keep their order.
-    pub fn retain(&mut self, mut keep: impl FnMut(&Text, &mut V) -> bool) {
+    pub fn retain(&mut self, mut keep: impl FnMut(&K, &mut V) -> bool) {
         self.positions = None;
         self.entries.retain_mut(|(key, value)| keep(key, value));
         self.index();
@@ -200,22 +204,23 @@ impl<V> OrderedMap<V> {
     /// Sorts the entries by key, in the order of a `BTreeMap`.
     pub fn sort_keys(&mut self) {
         self.positions = None;
-        self.entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+        self.entries
+            .sort_by(|(a, _), (b, _)| a.as_ref().cmp(b.as_ref()));
         self.index();
     }
 
     /// Returns the entries in order.
-    pub fn iter(&self) -> Iter<'_, V> {
+    pub fn iter(&self) -> Iter<'_, V, K> {
         Iter(self.entries.iter())
     }
 
     /// Returns the entries in order, with values that the caller can change.
-    pub fn iter_mut(&mut self) -> IterMut<'_, V> {
+    pub fn iter_mut(&mut self) -> IterMut<'_, V, K> {
         IterMut(self.entries.iter_mut())
     }
 
     /// Returns the keys in order.
-    pub fn keys(&self) -> impl DoubleEndedIterator<Item = &Text> + ExactSizeIterator + Clone {
+    pub fn keys(&self) -> impl DoubleEndedIterator<Item = &K> + ExactSizeIterator + Clone {
         self.entries.iter().map(|(key, _)| key)
     }
 
@@ -230,7 +235,7 @@ impl<V> OrderedMap<V> {
     }
 
     /// Returns the keys in order, without the values.
-    pub fn into_keys(self) -> impl DoubleEndedIterator<Item = Text> + ExactSizeIterator {
+    pub fn into_keys(self) -> impl DoubleEndedIterator<Item = K> + ExactSizeIterator {
         self.entries.into_iter().map(|(key, _)| key)
     }
 
@@ -241,29 +246,29 @@ impl<V> OrderedMap<V> {
 }
 
 /// The place of a key in an [`OrderedMap`].
-pub enum Entry<'a, V> {
+pub enum Entry<'a, V, K = Text> {
     /// The map has the key.
-    Occupied(OccupiedEntry<'a, V>),
+    Occupied(OccupiedEntry<'a, V, K>),
     /// The map does not have the key.
-    Vacant(VacantEntry<'a, V>),
+    Vacant(VacantEntry<'a, V, K>),
 }
 
 /// The place of a key that an [`OrderedMap`] has.
-pub struct OccupiedEntry<'a, V> {
-    map: &'a mut OrderedMap<V>,
+pub struct OccupiedEntry<'a, V, K = Text> {
+    map: &'a mut OrderedMap<V, K>,
     at: usize,
 }
 
 /// The place of a key that an [`OrderedMap`] does not have.
-pub struct VacantEntry<'a, V> {
-    map: &'a mut OrderedMap<V>,
+pub struct VacantEntry<'a, V, K = Text> {
+    map: &'a mut OrderedMap<V, K>,
     hash: Option<u32>,
-    key: Text,
+    key: K,
 }
 
-impl<'a, V> Entry<'a, V> {
+impl<'a, V, K: AsRef<str>> Entry<'a, V, K> {
     /// Returns the key.
-    pub fn key(&self) -> &Text {
+    pub fn key(&self) -> &K {
         match self {
             Self::Occupied(entry) => entry.key(),
             Self::Vacant(entry) => entry.key(),
@@ -300,9 +305,9 @@ impl<'a, V> Entry<'a, V> {
     }
 }
 
-impl<'a, V> OccupiedEntry<'a, V> {
+impl<'a, V, K: AsRef<str>> OccupiedEntry<'a, V, K> {
     /// Returns the key.
-    pub fn key(&self) -> &Text {
+    pub fn key(&self) -> &K {
         &self.map.entries[self.at].0
     }
 
@@ -333,19 +338,19 @@ impl<'a, V> OccupiedEntry<'a, V> {
     }
 
     /// Removes the entry and returns it.
-    pub fn remove_entry(self) -> (Text, V) {
+    pub fn remove_entry(self) -> (K, V) {
         self.map.take(self.at)
     }
 }
 
-impl<'a, V> VacantEntry<'a, V> {
+impl<'a, V, K: AsRef<str>> VacantEntry<'a, V, K> {
     /// Returns the key.
-    pub fn key(&self) -> &Text {
+    pub fn key(&self) -> &K {
         &self.key
     }
 
     /// Returns the key and gives up the place.
-    pub fn into_key(self) -> Text {
+    pub fn into_key(self) -> K {
         self.key
     }
 
@@ -356,12 +361,12 @@ impl<'a, V> VacantEntry<'a, V> {
 }
 
 /// The entries of an [`OrderedMap`] in order.
-pub struct Iter<'a, V>(slice::Iter<'a, (Text, V)>);
+pub struct Iter<'a, V, K = Text>(slice::Iter<'a, (K, V)>);
 
 /// The entries of an [`OrderedMap`] in order, with values that the caller can change.
-pub struct IterMut<'a, V>(slice::IterMut<'a, (Text, V)>);
+pub struct IterMut<'a, V, K = Text>(slice::IterMut<'a, (K, V)>);
 
-impl<V> Clone for Iter<'_, V> {
+impl<V, K> Clone for Iter<'_, V, K> {
     fn clone(&self) -> Self {
         Self(self.0.clone())
     }
@@ -369,8 +374,8 @@ impl<V> Clone for Iter<'_, V> {
 
 macro_rules! iterator {
     ($name:ident, $value:ty) => {
-        impl<'a, V> Iterator for $name<'a, V> {
-            type Item = (&'a Text, $value);
+        impl<'a, V, K> Iterator for $name<'a, V, K> {
+            type Item = (&'a K, $value);
 
             fn next(&mut self) -> Option<Self::Item> {
                 self.0.next().map(|(key, value)| (&*key, value))
@@ -381,27 +386,30 @@ macro_rules! iterator {
             }
         }
 
-        impl<V> DoubleEndedIterator for $name<'_, V> {
+        impl<V, K> DoubleEndedIterator for $name<'_, V, K> {
             fn next_back(&mut self) -> Option<Self::Item> {
                 self.0.next_back().map(|(key, value)| (&*key, value))
             }
         }
 
-        impl<V> ExactSizeIterator for $name<'_, V> {}
-        impl<V> FusedIterator for $name<'_, V> {}
+        impl<V, K> ExactSizeIterator for $name<'_, V, K> {}
+        impl<V, K> FusedIterator for $name<'_, V, K> {}
     };
 }
 
 iterator!(Iter, &'a V);
 iterator!(IterMut, &'a mut V);
 
-impl<V> Default for OrderedMap<V> {
+impl<V, K> Default for OrderedMap<V, K> {
     fn default() -> Self {
-        Self::new()
+        Self {
+            entries: Vec::new(),
+            positions: None,
+        }
     }
 }
 
-impl<V: Clone> Clone for OrderedMap<V> {
+impl<V: Clone, K: Clone> Clone for OrderedMap<V, K> {
     fn clone(&self) -> Self {
         Self {
             entries: self.entries.clone(),
@@ -410,15 +418,15 @@ impl<V: Clone> Clone for OrderedMap<V> {
     }
 }
 
-impl<V: PartialEq> PartialEq for OrderedMap<V> {
+impl<V: PartialEq, K: PartialEq> PartialEq for OrderedMap<V, K> {
     fn eq(&self, other: &Self) -> bool {
         self.entries == other.entries
     }
 }
 
-impl<V: Eq> Eq for OrderedMap<V> {}
+impl<V: Eq, K: Eq> Eq for OrderedMap<V, K> {}
 
-impl<V: fmt::Debug> fmt::Debug for OrderedMap<V> {
+impl<V: fmt::Debug, K: AsRef<str> + fmt::Debug> fmt::Debug for OrderedMap<V, K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_map().entries(self).finish()
     }
@@ -426,7 +434,7 @@ impl<V: fmt::Debug> fmt::Debug for OrderedMap<V> {
 
 /// Returns the value of a key. Panics when the map does not have the key, as
 /// `BTreeMap` does. Use [`OrderedMap::get`] for a key from a document.
-impl<Q: AsRef<str> + ?Sized, V> Index<&Q> for OrderedMap<V> {
+impl<Q: AsRef<str> + ?Sized, V, K: AsRef<str>> Index<&Q> for OrderedMap<V, K> {
     type Output = V;
 
     #[expect(
@@ -438,17 +446,17 @@ impl<Q: AsRef<str> + ?Sized, V> Index<&Q> for OrderedMap<V> {
     }
 }
 
-impl<V> Extend<(Text, V)> for OrderedMap<V> {
-    fn extend<I: IntoIterator<Item = (Text, V)>>(&mut self, entries: I) {
+impl<V, K: AsRef<str>> Extend<(K, V)> for OrderedMap<V, K> {
+    fn extend<I: IntoIterator<Item = (K, V)>>(&mut self, entries: I) {
         for (key, value) in entries {
             self.insert(key, value);
         }
     }
 }
 
-impl<V> FromIterator<(Text, V)> for OrderedMap<V> {
-    fn from_iter<I: IntoIterator<Item = (Text, V)>>(entries: I) -> Self {
-        let mut map = Self::new();
+impl<V, K: AsRef<str>> FromIterator<(K, V)> for OrderedMap<V, K> {
+    fn from_iter<I: IntoIterator<Item = (K, V)>>(entries: I) -> Self {
+        let mut map = Self::default();
         map.extend(entries);
         map
     }
@@ -460,33 +468,33 @@ impl<V, const N: usize> From<[(Text, V); N]> for OrderedMap<V> {
     }
 }
 
-impl<V> From<BTreeMap<Text, V>> for OrderedMap<V> {
-    fn from(map: BTreeMap<Text, V>) -> Self {
+impl<V, K: AsRef<str>> From<BTreeMap<K, V>> for OrderedMap<V, K> {
+    fn from(map: BTreeMap<K, V>) -> Self {
         map.into_iter().collect()
     }
 }
 
-impl<V> IntoIterator for OrderedMap<V> {
-    type Item = (Text, V);
-    type IntoIter = vec::IntoIter<(Text, V)>;
+impl<V, K> IntoIterator for OrderedMap<V, K> {
+    type Item = (K, V);
+    type IntoIter = vec::IntoIter<(K, V)>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.entries.into_iter()
     }
 }
 
-impl<'a, V> IntoIterator for &'a OrderedMap<V> {
-    type Item = (&'a Text, &'a V);
-    type IntoIter = Iter<'a, V>;
+impl<'a, V, K: AsRef<str>> IntoIterator for &'a OrderedMap<V, K> {
+    type Item = (&'a K, &'a V);
+    type IntoIter = Iter<'a, V, K>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
 }
 
-impl<'a, V> IntoIterator for &'a mut OrderedMap<V> {
-    type Item = (&'a Text, &'a mut V);
-    type IntoIter = IterMut<'a, V>;
+impl<'a, V, K: AsRef<str>> IntoIterator for &'a mut OrderedMap<V, K> {
+    type Item = (&'a K, &'a mut V);
+    type IntoIter = IterMut<'a, V, K>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter_mut()

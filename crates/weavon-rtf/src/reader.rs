@@ -22,6 +22,7 @@ struct State {
     hidden: bool,
     uppercase: bool,
     html_rtf: bool,
+    cell_note: bool,
     font: i64,
     code_page: CodePage,
     fallback: usize,
@@ -35,6 +36,7 @@ impl Default for State {
             hidden: false,
             uppercase: false,
             html_rtf: false,
+            cell_note: false,
             font: 0,
             code_page: CodePage::default(),
             fallback: 1,
@@ -263,9 +265,6 @@ fn code_text(items: &[Inline]) -> Option<weavon_ast::Text> {
 }
 
 fn trim(items: &mut Vec<Inline>) {
-    if items.first() == Some(&Inline::Space) {
-        items.remove(0);
-    }
     items.dedup_by(|current, prior| match (&mut *current, &mut *prior) {
         (Inline::Space, Inline::Space | Inline::LineBreak) => true,
         (Inline::LineBreak, Inline::Space) => {
@@ -278,6 +277,9 @@ fn trim(items: &mut Vec<Inline>) {
         }
         _ => false,
     });
+    if items.first() == Some(&Inline::Space) {
+        items.remove(0);
+    }
     if matches!(items.last(), Some(Inline::Space | Inline::LineBreak)) {
         items.pop();
     }
@@ -349,6 +351,8 @@ struct Style {
     outline: Option<i64>,
     table: Option<i64>,
     font: Option<i64>,
+    list: Option<i64>,
+    list_level: Option<i64>,
     uppercase: Option<bool>,
     hidden: Option<bool>,
     mask: u8,
@@ -382,7 +386,8 @@ struct Definitions {
     resolved: Table<Style>,
     lists: Table<Vec<Level>>,
     overrides: Table<(i64, Option<i64>)>,
-    legacy: Table<Level>,
+    /// The levels of the numbering groups that come before a paragraph.
+    legacy: HashMap<i64, HashMap<usize, Level>>,
 }
 
 struct Table<V> {
@@ -433,6 +438,8 @@ impl Definitions {
             result.outline = style.outline.or(result.outline);
             result.table = style.table.or(result.table);
             result.font = style.font.or(result.font);
+            result.list = style.list.or(result.list);
+            result.list_level = style.list_level.or(result.list_level);
             result.uppercase = style.uppercase.or(result.uppercase);
             result.hidden = style.hidden.or(result.hidden);
             result.prefix = style.prefix.or(result.prefix);
@@ -441,15 +448,22 @@ impl Definitions {
         result
     }
 
-    fn list(&self, id: i64, level: usize) -> Option<Level> {
-        if let Some(&(list, start)) = self.overrides.get(id) {
+    /// Returns the properties of a list level. Pandoc uses the last definition,
+    /// which can be a numbering group. Word prefers the list table.
+    fn list(&self, id: i64, level: usize, native: bool) -> Option<Level> {
+        let legacy = self.legacy.get(&id);
+        let group = |level| legacy.and_then(|levels| levels.get(&level)).copied();
+        let table = self.overrides.get(id).map(|&(list, start)| {
             let mut properties = *self.lists.get(list)?.get(level)?;
-            if level == 0 {
+            if native && level == 0 {
                 properties.start = start.unwrap_or(properties.start);
             }
             Some(properties)
+        });
+        if native {
+            table.unwrap_or_else(|| group(0))
         } else {
-            self.legacy.get(id).copied()
+            group(level).or(table.flatten())
         }
     }
 }
@@ -513,6 +527,7 @@ impl Parser<'_> {
         root: bool,
     ) -> Result<(Vec<Block>, usize)> {
         let mut output = Box::<Output>::default();
+        output.flow.native_note = !root && self.context.compat_mode().is_native();
         self.walk(tokens, start, end, state, &mut output, None, root)?;
         self.paragraph(&mut output, None)?;
         output.flow.finish(&mut self.budget)
@@ -550,12 +565,12 @@ impl Parser<'_> {
         let marker = output.marker.take();
         traced.item = marker.map_or(traced.span, |marker| marker.cover(traced.span));
         let list = output.para.list.and_then(|id| {
-            let props = self.definitions.list(id, level);
+            let props = self.definitions.list(id, level, !compat);
             (compat || props.is_some()).then(|| ListItem {
                 id,
                 level,
                 separate: compat,
-                marker: marker.is_some() || self.definitions.legacy.get(id).is_some(),
+                marker: marker.is_some() || self.definitions.legacy.contains_key(&id),
                 ordered: props.and_then(Level::attributes),
             })
         });
@@ -579,6 +594,11 @@ impl Parser<'_> {
     }
 
     fn text(&self, output: &mut Output, state: State, text: &str, link: Option<&str>) {
+        self.add_text(output, state, text, link);
+        self.end_text(output, None, link);
+    }
+
+    fn add_text(&self, output: &mut Output, state: State, text: &str, link: Option<&str>) {
         if !text.is_empty() {
             output.high_surrogate = None;
         }
@@ -605,9 +625,14 @@ impl Parser<'_> {
             } else {
                 output.runs.text.push_str(text);
             }
-            if self.context.compat_mode().is_compat() {
-                output.runs.flush(link);
-            }
+        }
+    }
+
+    /// Ends the run of a text token. A line break in the source divides a text
+    /// into two tokens, but it does not end the run.
+    fn end_text(&self, output: &mut Output, next: Option<&Token<'_>>, link: Option<&str>) {
+        if self.context.compat_mode().is_compat() && !matches!(next, Some(Token::Text(_))) {
+            output.runs.flush(link);
         }
     }
 
@@ -662,12 +687,21 @@ impl Parser<'_> {
                             }
                             skip -= 1;
                         }
-                        self.text(output, state, rest.as_str(), link);
+                        self.add_text(output, state, rest.as_str(), link);
+                        self.end_text(output, tokens.get(index), link);
                         continue;
                     }
                     Token::Hex(_) => {
                         skip -= 1;
                         self.text(output, state, "", link);
+                        // Pandoc makes a run of the skipped character.
+                        if self.style(state) & MONO != 0
+                            && !state.hidden
+                            && self.context.compat_mode().is_compat()
+                        {
+                            let empty = Inline::code(Attr::default(), "".into());
+                            output.runs.inline(empty, self.style(state), link);
+                        }
                         continue;
                     }
                     _ => skip = 0,
@@ -687,6 +721,8 @@ impl Parser<'_> {
                         index = close + 1;
                     } else {
                         stack.push(state);
+                        state.cell_note =
+                            state.cell_note && !destinations::has_cells(tokens, index, close);
                     }
                 }
                 Token::Close => {
@@ -697,7 +733,10 @@ impl Parser<'_> {
                         state = saved;
                     }
                 }
-                Token::Text(text) => self.text(output, state, text, link),
+                Token::Text(text) => {
+                    self.add_text(output, state, text, link);
+                    self.end_text(output, tokens.get(index), link);
+                }
                 Token::Hex(byte) => {
                     let page = self
                         .definitions
@@ -781,7 +820,13 @@ impl Parser<'_> {
     ) -> Result<()> {
         let style = self.definitions.style(id);
         state.para.level = style.outline;
-        if let Some(depth) = style.table {
+        state.para.list = style.list.or(state.para.list);
+        if let Some(level) = style.list_level {
+            state.para.list_level = self.depth(level)?;
+        }
+        if let Some(depth) = style.table
+            && !state.cell_note
+        {
             self.paragraph(output, link)?;
             state.para.table = self.depth(depth)?;
             output
@@ -859,6 +904,12 @@ impl Parser<'_> {
             Word::Ltrpar => state.para.rtl = false,
             Word::Ls => state.para.list = Some(value),
             Word::Ilvl => state.para.list_level = self.depth(value)?,
+            Word::Trowd if output.flow.native_note => {
+                self.paragraph(output, link)?;
+                output.flow.start_row(&mut self.budget)?;
+                state.cell_note = false;
+            }
+            Word::Intbl | Word::Itap if state.cell_note => {}
             Word::Intbl | Word::Itap => {
                 self.paragraph(output, link)?;
                 state.para.table = if name == Word::Intbl {

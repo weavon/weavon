@@ -5,7 +5,9 @@ use weavon_ast::slicing::SliceExt as _;
 use crate::CrateResult as Result;
 use crate::gather::Gather as _;
 use weavon_archive::opc::{self, Relationship};
-use weavon_archive::xml::{self, XmlBudget, XmlDoc, XmlElement, XmlOptions, XmlParseError};
+use weavon_archive::xml::{
+    self, XmlBudget, XmlDoc, XmlElement, XmlError, XmlOptions, XmlParseError,
+};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveOpenError};
 use weavon_ast::{Block, ColSpec, Row, Table, TableBody, TableHead, Text};
 use weavon_core::{Context, Error, Limits, PathKind, SourcePackage};
@@ -133,6 +135,22 @@ impl<'a> Package<'a> {
         .map_err(Into::into)
     }
 
+    /// Reads the part `name`, or returns `None` when it is missing or is not
+    /// well-formed XML. A limit of the reader stays an error.
+    pub(crate) fn optional_xml(&mut self, name: &str) -> Result<Option<PartXml>> {
+        if !self.contains(name) {
+            return Ok(None);
+        }
+        let bytes = self.read(name)?;
+        match PartXml::from_bytes(&bytes, &self.xml_budget) {
+            Err(XmlParseError::Xml(
+                XmlError::Syntax { .. } | XmlError::UnknownEntity { .. } | XmlError::NotUtf8 { .. },
+            )) => Ok(None),
+            Err(_) => self.parse(&bytes).map(Some),
+            Ok(part) => Ok(Some(part)),
+        }
+    }
+
     pub(crate) fn relationships(&mut self, part: &str) -> Result<Vec<Relationship>> {
         let path = opc::rels_part_for(part);
         if !self.contains(&path) {
@@ -144,7 +162,7 @@ impl<'a> Package<'a> {
 }
 
 /// Well-known OOXML extension namespace prefixes that producers such as
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> occasionally emit without a root `xmlns:*` declaration
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> occasionally emit without a root `xmlns:*` declaration
 /// (for example `<a14:m>` math wrappers inside PPTX table cells).
 const OOXML_DEFAULT_NAMESPACES: &[(&str, &str)] = &[
     (
@@ -184,7 +202,8 @@ impl PartXml {
         bytes: &[u8],
         budget: &XmlBudget,
     ) -> std::result::Result<Self, XmlParseError> {
-        Self::parse(xml::decode_utf8(bytes)?, budget)
+        let text = decode_xml_bytes(bytes)?;
+        Self::parse(&text, budget)
     }
 
     pub(crate) fn parse(
@@ -195,6 +214,169 @@ impl PartXml {
             .parse_with_namespaces(text, XmlOptions::default(), OOXML_DEFAULT_NAMESPACES)
             .map(Self)
     }
+}
+
+pub(crate) fn xml_needs_transcoding(bytes: &[u8]) -> bool {
+    use weavon_core::shared::xml_scan::{Attributes, Kind, Scanner};
+
+    if bytes.starts_with(b"\xEF\xBB\xBF") {
+        return false;
+    }
+    if bytes.starts_with(b"\xFF\xFE")
+        || bytes.starts_with(b"\xFE\xFF")
+        || (bytes.len() >= 4 && (bytes[0] == 0 || bytes[1] == 0))
+    {
+        return true;
+    }
+    if bytes.starts_with(b"<?xml")
+        && let Ok(tok) = Scanner::new(bytes).read()
+        && tok.kind == Kind::Declaration
+        && let Ok(body) = std::str::from_utf8(&bytes[tok.body])
+    {
+        let mut attrs = Attributes::new(body, 3);
+        while let Ok(Some(attr)) = attrs.read() {
+            if attr.name == "encoding" {
+                return !attr.value.eq_ignore_ascii_case("utf-8")
+                    && !attr.value.eq_ignore_ascii_case("utf8");
+            }
+        }
+    }
+    false
+}
+
+pub(crate) fn decode_xml_bytes(
+    bytes: &[u8],
+) -> std::result::Result<std::borrow::Cow<'_, str>, xml::XmlError> {
+    use std::borrow::Cow;
+    use weavon_core::shared::xml_scan::{Attributes, Kind, Scanner};
+    use weavon_core::{DecodeTextError, TextEncoding, decode_text};
+
+    if bytes.starts_with(b"\xEF\xBB\xBF") {
+        return xml::decode_utf8(bytes).map(Cow::Borrowed);
+    }
+    if bytes.starts_with(b"\xFF\xFE")
+        || bytes.starts_with(b"\xFE\xFF")
+        || (bytes.len() >= 4 && (bytes[0] == 0 || bytes[1] == 0))
+    {
+        let bom_prefix = if bytes.starts_with(b"\xFF\xFE")
+            || bytes.starts_with(b"\xFE\xFF")
+            || bytes.starts_with(b"\x00\x00")
+            || (bytes.len() >= 4 && bytes[2] == 0 && bytes[3] == 0)
+        {
+            None
+        } else {
+            let mut le = 0;
+            while le + 1 < bytes.len()
+                && matches!(bytes[le], b' ' | b'\t' | b'\r' | b'\n')
+                && bytes[le + 1] == 0
+            {
+                le += 2;
+            }
+            let mut be = 0;
+            while be + 1 < bytes.len()
+                && bytes[be] == 0
+                && matches!(bytes[be + 1], b' ' | b'\t' | b'\r' | b'\n')
+            {
+                be += 2;
+            }
+            if le + 1 < bytes.len() && bytes[le] == b'<' && bytes[le + 1] == 0 {
+                Some([0xFF, 0xFE])
+            } else if be + 1 < bytes.len() && bytes[be] == 0 && bytes[be + 1] == b'<' {
+                Some([0xFE, 0xFF])
+            } else {
+                None
+            }
+        };
+        let (input, shift) = match bom_prefix {
+            Some(bom) => {
+                let mut prefixed = Vec::with_capacity(bytes.len().saturating_add(2));
+                prefixed.extend_from_slice(&bom);
+                prefixed.extend_from_slice(bytes);
+                (prefixed, 2)
+            }
+            None => (bytes.to_vec(), 0),
+        };
+        return match decode_text(input) {
+            Ok(decoded)
+                if matches!(
+                    decoded.encoding,
+                    TextEncoding::Utf16Le | TextEncoding::Utf16Be
+                ) =>
+            {
+                Ok(Cow::Owned(decoded.text))
+            }
+            Err(
+                DecodeTextError::Truncated { offset, .. } | DecodeTextError::Invalid { offset, .. },
+            ) => {
+                let offset = offset.saturating_sub(shift);
+                Err(xml::XmlError::NotUtf8 {
+                    byte: bytes.get(offset).copied().unwrap_or(0),
+                    offset,
+                })
+            }
+            _ => Err(xml::XmlError::NotUtf8 {
+                byte: bytes.first().copied().unwrap_or(0),
+                offset: 0,
+            }),
+        };
+    }
+    if bytes.starts_with(b"<?xml")
+        && let Ok(tok) = Scanner::new(bytes).read()
+        && tok.kind == Kind::Declaration
+        && let Ok(body) = std::str::from_utf8(&bytes[tok.body])
+    {
+        let mut attrs = Attributes::new(body, 3);
+        while let Ok(Some(attr)) = attrs.read() {
+            if attr.name == "encoding" {
+                let enc = attr.value.to_ascii_lowercase();
+                if matches!(
+                    enc.as_str(),
+                    "iso-8859-1"
+                        | "iso_8859-1"
+                        | "iso8859-1"
+                        | "iso88591"
+                        | "iso_8859-1:1987"
+                        | "iso-ir-100"
+                        | "latin1"
+                        | "latin-1"
+                        | "l1"
+                        | "ibm819"
+                        | "cp819"
+                        | "csisolatin1"
+                ) {
+                    if bytes.is_ascii() {
+                        return xml::decode_utf8(bytes).map(Cow::Borrowed);
+                    }
+                    let mut out = String::with_capacity(bytes.len() + bytes.len() / 8);
+                    for &b in bytes {
+                        out.push(char::from(b));
+                    }
+                    return Ok(Cow::Owned(out));
+                }
+                if matches!(
+                    enc.as_str(),
+                    "us-ascii"
+                        | "ascii"
+                        | "ansi_x3.4-1968"
+                        | "iso-ir-6"
+                        | "us"
+                        | "ibm367"
+                        | "cp367"
+                        | "csascii"
+                ) {
+                    if let Some(offset) = bytes.iter().position(|&b| b >= 0x80) {
+                        return Err(xml::XmlError::NotUtf8 {
+                            byte: bytes[offset],
+                            offset,
+                        });
+                    }
+                    return xml::decode_utf8(bytes).map(Cow::Borrowed);
+                }
+                break;
+            }
+        }
+    }
+    xml::decode_utf8(bytes).map(Cow::Borrowed)
 }
 
 impl Deref for PartXml {

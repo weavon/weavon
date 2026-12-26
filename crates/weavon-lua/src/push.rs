@@ -364,6 +364,33 @@ pub(crate) fn sdefinition_item(lua: &Lua, item: &(Vec<SInline>, Vec<Vec<SBlock>>
     pair(lua, sinlines(lua, &item.0)?, definitions)
 }
 
+/// The registry name of the key positions of each metadata table.
+pub(crate) const KEY_POSITIONS: &str = "weavon.key_positions";
+
+/// Puts the entries of a metadata map in `table` and keeps their order.
+///
+/// A Lua table has no key order. A registry table with weak keys holds the
+/// positions of the keys, and [`crate::peek::Cx::ordered_pairs`] reads them.
+#[inline(never)]
+pub(crate) fn set_ordered<K: AsRef<str>, V>(
+    lua: &Lua,
+    table: &Table,
+    entries: impl ExactSizeIterator<Item = (K, V)>,
+    mut value: impl FnMut(V) -> Peek<Value>,
+) -> Peek<()> {
+    if entries.len() == 0 {
+        return Ok(());
+    }
+    let positions = lua.create_table_with_capacity(0, entries.len())?;
+    for (position, (key, item)) in entries.enumerate() {
+        let key = lua.create_string(key.as_ref())?;
+        table.raw_set(&key, value(item)?)?;
+        positions.raw_set(key, position)?;
+    }
+    registry_table(lua, KEY_POSITIONS)?.raw_set(table, positions)?;
+    Ok(())
+}
+
 /// Makes the Lua value of a shared metadata value.
 pub(crate) fn smeta_value(lua: &Lua, value: &SMetaValue) -> Peek<Value> {
     match value {
@@ -373,9 +400,7 @@ pub(crate) fn smeta_value(lua: &Lua, value: &SMetaValue) -> Peek<Value> {
         SMetaValue::MetaList(items) => list(lua, items, smeta_value),
         SMetaValue::MetaMap(map) => {
             let table = lua.create_table_with_capacity(0, map.len())?;
-            for (key, item) in map {
-                table.raw_set(key.as_str(), smeta_value(lua, item)?)?;
-            }
+            set_ordered(lua, &table, map.iter(), |item| smeta_value(lua, item))?;
             Ok(Value::Table(table))
         }
         SMetaValue::MetaString(string) => text(lua, string),
@@ -385,9 +410,7 @@ pub(crate) fn smeta_value(lua: &Lua, value: &SMetaValue) -> Peek<Value> {
 /// Makes the table of shared document metadata, with the metatable `Meta`.
 pub(crate) fn smeta(lua: &Lua, meta: &SMeta) -> Peek<Value> {
     let table = lua.create_table_with_capacity(0, meta.0.len())?;
-    for (key, item) in &meta.0 {
-        table.raw_set(key.as_str(), smeta_value(lua, item)?)?;
-    }
+    set_ordered(lua, &table, meta.0.iter(), |item| smeta_value(lua, item))?;
     table.set_metatable(Some(metatable(lua, "Meta")?))?;
     Ok(Value::Table(table))
 }

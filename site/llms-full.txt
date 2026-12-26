@@ -1,28 +1,28 @@
 # Weavon complete reference
 
-> Weavon is an independent document converter in Rust compatible with Pandoc 3.14. This file describes version 0.3.2. Weavon is free software under the MIT licence or the Apache License 2.0. The source is at https://github.com/weavon/weavon and the website is at https://weavon.org/. Weavon owes its design to John MacFarlane and the Pandoc contributors, and is not affiliated with or endorsed by John MacFarlane or the Pandoc project.
+> Weavon is an independent document converter in Rust compatible with Pandoc 3.15. This file describes version 0.3.2. Weavon is free software under the MIT licence or the Apache License 2.0. The source is at https://github.com/weavon/weavon and the website is at https://weavon.org/. Weavon owes its design to John MacFarlane and the Pandoc contributors, and is not affiliated with or endorsed by John MacFarlane or the Pandoc project.
 
 ## What Weavon is
 
-Weavon reads and writes the formats of Pandoc 3.14, and it accepts the same command-line options. For most documents, its output is equal to the output of Pandoc 3.14, byte for byte. Weavon was built with heavy use of AI coding tools against the Pandoc manual, documented interfaces, and the Pandoc program run as a black-box test oracle. The repository contains no Pandoc Haskell source code and no Pandoc test files, and project rules forbid reading Pandoc's Haskell source. Permissively licensed companion libraries are tracked in `THIRD_PARTY_NOTICES.md`, and GPL Pandoc assets are excluded.
+Weavon reads and writes the formats of Pandoc 3.15, and it accepts the same command-line options. For most documents, its output is equal to the output of Pandoc 3.15, byte for byte. Weavon was built with heavy use of AI coding tools against the Pandoc manual, documented interfaces, and the Pandoc program run as a black-box test oracle. The repository contains no Pandoc Haskell source code and no Pandoc test files, and project rules forbid reading Pandoc's Haskell source. Permissively licensed companion libraries are tracked in `THIRD_PARTY_NOTICES.md`, and GPL Pandoc assets are excluded.
 
 ## Measured compatibility
 
-These results were measured for Weavon v0.3.2 against Pandoc 3.14 on 2026-12-21, except where a line names an earlier release. Equal means the same output, the same warnings, and the same exit code.
+These results were measured for Weavon v0.3.2 against Pandoc 3.15 on 2026-12-21, except where a line names an earlier release. Equal means the same output, the same warnings, and the same exit code.
 
-- In the conformance harness, 67,143 of 67,143 units are equal (100.00%). 67,010 units are byte-identical, 0 units are skipped, 0 units differ on purpose, and 0 units regress. Each deliberate unit is an oracle crash or a Haskell stack trace.
+- In the conformance harness, 67,395 of 67,395 units are equal (100.00%). 67,262 units are byte-identical, 0 units are skipped, 0 units differ on purpose, and 0 units regress. Each deliberate unit is an oracle crash or a Haskell stack trace.
 - 52 of 52 input formats pass. The partial ones are none.
 - 76 of 77 output formats pass. The partial ones are none, and pdf has no oracle comparison, because PDF needs an external engine.
 - 90 of 90 extensions pass.
 - 108 of 109 options pass. The partial ones are none, and the ones that do not apply are bash-completion.
-- 2,228 of 2,231 Pandoc 3.14 test suite tests pass. Of the 3 failures, 0 are regressions against the test suite baseline, and `docs/PANDOC_TESTSUITE.md` gives the cause of each failure. The Pandoc test tree has 4,170 tests. 1,939 of them are Haskell unit tests inside Pandoc, which are not applicable to a black-box run, so these numbers do not count them.
-- 690 of 690 real-document conversions are equal, over 230 open-licence documents and the 3 output formats html, json, and markdown.
-- These server results were recorded for v0.3.2 against Pandoc 3.14. 17 of 18 server contract cases pass, and 93 of 97 parity groups pass over HTTP and CGI (188 of 195 checks). Each unit of the other groups, checks, and contract cases that differs is deliberate. The full server matrix has 67,885 of 67,900 equal units, and the 15 other units are deliberate.
-  - I-JSON-01 covers 6 units. The oracle crashes in the Haskell library scientific on extreme JSON integer exponents.
+- 2,387 of 2,419 Pandoc 3.15 test suite tests pass. Of the 32 failures, 0 are regressions against the test suite baseline, and `docs/PANDOC_TESTSUITE.md` gives the cause of each failure. The Pandoc test tree has 4,417 tests. 1,998 of them are Haskell unit tests inside Pandoc, which are not applicable to a black-box run, so these numbers do not count them.
+- 678 of 690 real-document conversions are equal, over 230 open-licence documents and the 3 output formats html, json, and markdown.
+- These server results were recorded for v0.3.2 against Pandoc 3.15. 17 of 18 server contract cases pass, and 94 of 98 parity groups pass over HTTP and CGI (190 of 197 checks). Each unit of the other groups, checks, and contract cases that differs is deliberate. The full server matrix has 68,137 of 68,150 equal units, and the 13 other units are deliberate.
+  - I-JSON-01 covers 4 units. The oracle crashes in the Haskell library scientific on extreme JSON integer exponents.
   - I-SERVER-04 covers 8 units. The server nesting limit of Weavon stops input that Pandoc reads without a limit.
   - I-CLI-09 covers 1 units. The version text names Weavon.
 - 468 of 468 Pandoc Lua API names match.
-- Syntax highlighting covers all 194 of 194 Pandoc built-in languages using 62 KDE language definitions (plus the shared Alerts helper) and 132 Rust definitions written for Weavon, with 0 differences across 13,986 replay cases.
+- Syntax highlighting covers all 195 of 195 Pandoc built-in languages using 62 KDE language definitions (plus the shared Alerts helper) and 132 Rust definitions written for Weavon, with 0 differences across 13,986 replay cases.
 
 The input formats are asciidoc, biblatex, bibtex, bits, commonmark, commonmark_x, creole, csljson, csv, djot, docbook, docx, dokuwiki, endnotexml, epub, fb2, fodt, gfm, haddock, html, ipynb, jats, jira, json, latex, man, markdown, markdown_github, markdown_mmd, markdown_phpextra, markdown_strict, mdoc, mediawiki, muse, native, odt, opml, org, pod, pptx, ris, rst, rtf, t2t, textile, tikiwiki, tsv, twiki, typst, vimwiki, xlsx, xml.
 
@@ -44,7 +44,7 @@ The output formats are ansi, asciidoc, asciidoc_legacy, asciidoctor, bbcode, bbc
 
 ## Compat mode and native mode
 
-- Compat mode starts when you run the program as pandoc through a link, or when you give --compat=pandoc. Weavon then behaves as Pandoc 3.14 and the native features are off. Versioned --compat aliases remain accepted for older scripts. Compat mode reads no configuration file and makes no network request that Pandoc would not make.
+- Compat mode starts when you run the program as pandoc through a link, or when you give --compat=pandoc. Weavon then behaves as Pandoc 3.15 and the native features are off. Versioned --compat aliases remain accepted for older scripts. Compat mode reads no configuration file and makes no network request that Pandoc would not make.
 - Native mode starts when you run the program as weavon. Weavon accepts the same command line and adds native workflows. Each native extension has the prefix x_.
 
 ## Native subcommands and features

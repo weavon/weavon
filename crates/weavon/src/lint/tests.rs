@@ -44,6 +44,27 @@ fn a_clean_document_has_no_diagnostics() {
 }
 
 #[test]
+fn w006_checks_external_images_and_skips_embedded_images() {
+    let mut context = native(&[]);
+    let text = "![Chart](media/plot%201.png#view) ![Photo](media/missing.png)";
+    let doc = read(text, &mut context);
+    context.media.insert(
+        "media/plot 1.png",
+        weavon_core::MediaItem {
+            mime_type: "image/png".into(),
+            contents: vec![1],
+        },
+    );
+    let options = LintOptions {
+        check_local_files: true,
+        ..LintOptions::default()
+    };
+    let diagnostics = lint_document(&doc, Some(text), &options, &mut context);
+    assert_eq!(codes(&diagnostics), ["W006"]);
+    assert!(diagnostics[0].message.contains("media/missing.png"));
+}
+
+#[test]
 fn w001_skipped_heading_level() {
     let text = "# One\n\n### Three\n\n## Two\n\n#### Four\n";
     let (diagnostics, _) = lint(text, &LintOptions::default());

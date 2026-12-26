@@ -51,7 +51,8 @@ pub(super) fn read(
         blocks.extend(parser.blocks(&mut lines)?);
     }
     Ok(Pandoc {
-        meta: parser.meta,
+        // Pandoc puts the last directive first.
+        meta: Meta(parser.meta.0.into_iter().rev().collect()),
         blocks,
     })
 }
@@ -344,10 +345,12 @@ impl Parser {
             .and_then(|s| s.split_once(char::is_whitespace))
             && matches!(key, "title" | "date")
         {
-            if self.meta.get(key).is_none() {
-                let items = self.inlines(value, depth, false)?;
-                self.meta.insert(key, MetaValue::MetaInlines(items));
-            }
+            // The first value of a key wins, and its last line gives the place.
+            let value = match self.meta.0.remove(key) {
+                Some(value) => value,
+                None => MetaValue::MetaInlines(self.inlines(value, depth, false)?),
+            };
+            self.meta.insert(key, value);
             return Ok(true);
         }
         Ok(line == "%nohtml" || line.starts_with("%template "))

@@ -29,24 +29,50 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
         },
         "lower" => {
             let s = input("s")?;
-            text(&s.chars().flat_map(char::to_lowercase).collect::<String>())
+            let out_len: usize = s
+                .chars()
+                .flat_map(char::to_lowercase)
+                .map(char::len_utf8)
+                .sum();
+            crate::tree::check_can_alloc_lua(lua, out_len.saturating_mul(2))?;
+            let mut out = String::with_capacity(out_len);
+            for c in s.chars() {
+                out.extend(c.to_lowercase());
+            }
+            text(&out)
         },
         "upper" => {
             let s = input("s")?;
-            text(&s.chars().flat_map(char::to_uppercase).collect::<String>())
+            let out_len: usize = s
+                .chars()
+                .flat_map(char::to_uppercase)
+                .map(char::len_utf8)
+                .sum();
+            crate::tree::check_can_alloc_lua(lua, out_len.saturating_mul(2))?;
+            let mut out = String::with_capacity(out_len);
+            for c in s.chars() {
+                out.extend(c.to_uppercase());
+            }
+            text(&out)
         },
         "reverse" => {
             let s = input("s")?;
-            text(&s.chars().rev().collect::<String>())
+            crate::tree::check_can_alloc_lua(lua, s.len().saturating_mul(2))?;
+            let mut out = String::with_capacity(s.len());
+            out.extend(s.chars().rev());
+            text(&out)
         },
         "sub" => {
             let s = input("s")?;
             let start = call.integral(1, "i")?;
             let end = call.opt_integral(2, "j")?;
-            text(&substring(&s, start, end.unwrap_or(-1)))
+            let slice = substring(&s, start, end.unwrap_or(-1));
+            crate::tree::check_can_alloc_lua(lua, slice.len())?;
+            text(slice)
         },
         "subscript" | "superscript" => {
             let s = input("input")?;
+            crate::tree::check_can_alloc_lua(lua, s.len().saturating_mul(3))?;
             let table = if name == "subscript" {
                 &SUBSCRIPTS
             } else {
@@ -63,6 +89,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
             let bytes = bytes.as_bytes();
             crate::runtime::charge_host_work(lua, (bytes.len() as u64).max(1))?;
             let encoding = call.opt_text(1, "encoding")?;
+            crate::tree::check_can_alloc_lua(lua, bytes.len().saturating_mul(3))?;
             let decoded = match encoding {
                 None => decode_lenient(&bytes),
                 Some(name) => Encoding::parse(&name)?.decode(&bytes)?,
@@ -72,6 +99,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
         "toencoding" => {
             let s = input("s")?;
             let encoding = call.opt_text(1, "enc")?;
+            crate::tree::check_can_alloc_lua(lua, s.len().saturating_mul(4))?;
             let bytes = match encoding {
                 None => s.into_string().into_bytes(),
                 Some(name) => Encoding::parse(&name)?.encode(&s)?,
@@ -86,9 +114,9 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
 }
 
 /// A substring with the index rules of `string.sub` of Lua, on characters.
-fn substring(s: &str, start: i64, end: i64) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    let length = chars.len() as i64;
+fn substring(s: &str, start: i64, end: i64) -> &str {
+    let total = s.chars().count();
+    let length = total as i64;
     let from_start = if start >= 0 {
         start.wrapping_sub(1)
     } else {
@@ -101,9 +129,17 @@ fn substring(s: &str, start: i64, end: i64) -> String {
     };
     let first = usize::try_from(from_start.max(0)).unwrap_or(usize::MAX);
     let dropped_end = usize::try_from(from_end.max(0)).unwrap_or(usize::MAX);
-    let rest = chars.get(first..).unwrap_or_default();
-    let keep = rest.len().saturating_sub(dropped_end);
-    rest.iter().take(keep).collect()
+    let last = total.saturating_sub(dropped_end);
+    if first >= last {
+        return "";
+    }
+    let start_byte = s.char_indices().nth(first).map_or(s.len(), |(idx, _)| idx);
+    let end_byte = if last >= total {
+        s.len()
+    } else {
+        s.char_indices().nth(last).map_or(s.len(), |(idx, _)| idx)
+    };
+    s.get(start_byte..end_byte).unwrap_or("")
 }
 
 const SUBSCRIPTS: [(char, char); 16] = [

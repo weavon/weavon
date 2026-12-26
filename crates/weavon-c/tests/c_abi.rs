@@ -13,7 +13,8 @@ use std::ptr;
 
 use weavon_c::{
     WEAVON_ERR_CANCELLED, WEAVON_ERR_CONVERT, WEAVON_ERR_INVALID_ARG, WEAVON_ERR_TIMEOUT,
-    WEAVON_ERR_UTF8, WEAVON_MODE_COMPAT_PANDOC_3_13, WEAVON_MODE_NATIVE, WEAVON_OK, WeavonResult,
+    WEAVON_ERR_UTF8, WEAVON_MODE_COMPAT_PANDOC_3_13, WEAVON_MODE_COMPAT_PANDOC_3_14,
+    WEAVON_MODE_COMPAT_PANDOC_3_15, WEAVON_MODE_NATIVE, WEAVON_OK, WeavonResult,
     weavon_cancel_token_cancel, weavon_cancel_token_free, weavon_cancel_token_is_cancelled,
     weavon_cancel_token_new, weavon_chunk, weavon_convert, weavon_convert_ex,
     weavon_convert_options_default, weavon_convert_with_options, weavon_convert_with_reference_doc,
@@ -107,15 +108,15 @@ fn callouts_are_asides_in_native_mode_and_divs_in_compat_mode() {
     let input = b"::: {.callout kind=warning}\nCareful.\n:::\n";
     let native = convert(input, Some("markdown"), "html", WEAVON_MODE_NATIVE).text();
     assert!(native.contains("<aside"), "{native}");
-    let compat = convert(
-        input,
-        Some("markdown"),
-        "html",
+    for mode in [
+        WEAVON_MODE_COMPAT_PANDOC_3_15,
+        WEAVON_MODE_COMPAT_PANDOC_3_14,
         WEAVON_MODE_COMPAT_PANDOC_3_13,
-    )
-    .text();
-    assert!(compat.contains("<div class=\"callout\""), "{compat}");
-    assert!(!compat.contains("<aside"), "{compat}");
+    ] {
+        let compat = convert(input, Some("markdown"), "html", mode).text();
+        assert!(compat.contains("<div class=\"callout\""), "{compat}");
+        assert!(!compat.contains("<aside"), "{compat}");
+    }
 }
 
 #[test]
@@ -622,7 +623,7 @@ fn list_output_formats_matches_registry_per_mode() {
     let compat_text = take(weavon_list_output_formats(WEAVON_MODE_COMPAT_PANDOC_3_13)).text();
     assert!(compat_text.ends_with('\n'));
     let compat: Vec<&str> = compat_text.lines().collect();
-    // 77 <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> CLI output formats minus "pdf" (C ABI sandbox has no external PDF engine).
+    // 77 <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> CLI output formats minus "pdf" (C ABI sandbox has no external PDF engine).
     assert_eq!(compat.len(), 76, "{compat:?}");
     assert!(compat.windows(2).all(|pair| pair[0] < pair[1]));
     assert!(compat.contains(&"html"));
@@ -1026,6 +1027,14 @@ int main(void) {
                                "markdown", "html", &opts);
     if (result.status != WEAVON_ERR_INVALID_ARG || result.data != NULL || result.error == NULL) {
         return 13;
+    }
+    weavon_result_free(&result);
+    result = weavon_convert((const uint8_t *)input, sizeof input - 1, "markdown", "html",
+                            WEAVON_MODE_COMPAT_PANDOC_3_15);
+    if (result.status != WEAVON_OK || result.error != NULL ||
+        strstr((const char *)result.data, "<h1") == NULL) {
+        weavon_result_free(&result);
+        return 14;
     }
     weavon_result_free(&result);
     result = weavon_convert((const uint8_t *)input, sizeof input - 1, "markdown", "html",

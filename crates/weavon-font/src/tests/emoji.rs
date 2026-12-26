@@ -180,3 +180,115 @@ fn a_variation_selector_selects_the_font_with_pictures() {
     assert_eq!(face_of("\u{2764}"), 0);
     assert_eq!(face_of("\u{2764}\u{FE0F}"), 1);
 }
+
+#[test]
+fn a_color_font_first_shows_its_letters_but_not_text_symbols() {
+    let chars = [
+        ('A', 5),
+        ('\u{1F600}', 1),
+        ('\u{2708}', 2),
+        ('\u{2764}', 3),
+        ('\u{FE0E}', 4),
+        ('\u{FE0F}', 5),
+    ];
+    let mut map = chars.map(|(c, g)| (u32::from(c), g));
+    map.sort_unstable();
+    let cmap = build_cmap(&map).expect("cmap");
+    let make = |tables| {
+        let bytes = font(&vec![square(); 6], cmap.clone(), tables);
+        Arc::new(FaceData::new(bytes, &FontLimits::default()).expect("parse"))
+    };
+    let stack = FontStack {
+        faces: vec![make(vec![(*b"COLR", vec![0; 14])]), make(vec![])],
+    };
+    let face_of = |text: &str| shape(text, &stack, Direction::Ltr).glyphs[0].face;
+    assert_eq!(face_of("\u{1F600}"), 0);
+    assert_eq!(face_of("\u{2764}\u{FE0F}"), 0);
+    assert_eq!(face_of("\u{2708}"), 1);
+    assert_eq!(face_of("\u{2764}"), 1);
+    assert_eq!(face_of("\u{2764}\u{FE0E}"), 1);
+    assert_eq!(face_of("A"), 0);
+    assert_eq!(stack.resolve_cluster("A"), Some(0));
+}
+
+fn mark_to_base_gpos(
+    base_gid: u16,
+    mark_gid: u16,
+    base_xy: (i16, i16),
+    mark_xy: (i16, i16),
+) -> Vec<u8> {
+    let mut out = u16s(&[1, 0, 10, 12, 26]);
+    out.extend(u16s(&[0, 1]));
+    out.extend(b"mark");
+    out.extend(u16s(&[8, 0, 1, 0]));
+    out.extend(u16s(&[1, 4, 4, 0, 1, 8]));
+    let mark_cov_off = 12u16;
+    let base_cov_off = 18u16;
+    let mark_arr_off = 24u16;
+    let base_arr_off = 36u16;
+    out.extend(u16s(&[
+        1,
+        mark_cov_off,
+        base_cov_off,
+        1,
+        mark_arr_off,
+        base_arr_off,
+    ]));
+    out.extend(u16s(&[1, 1, mark_gid]));
+    out.extend(u16s(&[1, 1, base_gid]));
+    out.extend(u16s(&[1, 0, 6, 1]));
+    out.extend(mark_xy.0.to_be_bytes());
+    out.extend(mark_xy.1.to_be_bytes());
+    out.extend(u16s(&[1, 4, 1]));
+    out.extend(base_xy.0.to_be_bytes());
+    out.extend(base_xy.1.to_be_bytes());
+    out
+}
+
+#[test]
+fn couple_sequence_applies_gpos_mark_to_base_offset_and_zeroes_mark_advance() {
+    let mut lookup = longs(&[4]);
+    lookup.extend(u16s(&[6, 4, 2, 1, 0, 0, 1, 5, 3, 6]));
+    let context = machine(
+        1,
+        &[4, 5, 6],
+        &[
+            &[0, 0, 0, 0, 1, 0, 0],
+            &[0, 0, 0, 0, 1, 2, 0],
+            &[0, 0, 0, 0, 1, 0, 3],
+            &[0, 0, 0, 0, 1, 0, 0],
+        ],
+        &[
+            &[0, 0, 0xFFFF, 0xFFFF],
+            &[1, 0x8000, 0xFFFF, 0xFFFF],
+            &[2, 0x0000, 0xFFFF, 0xFFFF],
+            &[0, 0x0000, 0, 0],
+        ],
+        &[lookup],
+    );
+    let gpos = mark_to_base_gpos(5, 6, (0, 0), (0, 0));
+    let bytes = emoji_font(vec![(*b"morx", morx(&[context])), (*b"GPOS", gpos)]);
+    let face = Arc::new(FaceData::new(bytes, &FontLimits::default()).expect("parse"));
+    let adv = face.face().advance(GlyphId(5));
+    let stack = FontStack { faces: vec![face] };
+    let text: String = [WOMAN, JOINER, LAPTOP].iter().collect();
+    for dir in [Direction::Ltr, Direction::Rtl] {
+        let run = shape_placed(&text, &stack, dir);
+        assert_eq!(run.glyphs.len(), 2, "dir={dir:?}");
+        assert_eq!(run.glyphs[0].glyph.glyph, GlyphId(5));
+        assert_eq!(run.glyphs[1].glyph.glyph, GlyphId(6));
+        assert_eq!(run.glyphs[0].x_offset, 0, "dir={dir:?}");
+        assert_eq!(run.glyphs[1].x_offset, -(adv as i16), "dir={dir:?}");
+        assert_eq!(run.glyphs[1].y_offset, 0, "dir={dir:?}");
+        let total: i32 = run
+            .glyphs
+            .iter()
+            .map(|g| i32::from(g.glyph.advance) + i32::from(g.glyph.kern))
+            .sum();
+        assert_eq!(total, i32::from(adv), "dir={dir:?}");
+        let legacy = shape(&text, &stack, dir);
+        assert_eq!(legacy.glyphs.len(), 2, "dir={dir:?}");
+        assert_eq!(legacy.glyphs[0], run.glyphs[0].glyph);
+        assert_eq!(legacy.glyphs[1], run.glyphs[1].glyph);
+    }
+}

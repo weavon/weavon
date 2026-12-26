@@ -1,5 +1,5 @@
 //! The expected compat values are the output of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use weavon_ast::{Block, Format, Inline, Meta, Pandoc};
 use weavon_core::{CompatMode, Context, Output, WriterOptions};

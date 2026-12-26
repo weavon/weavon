@@ -1,4 +1,4 @@
-//! Compares JATS display formulas with stored results of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! Compares JATS display formulas with stored results of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use std::process::{Command, Stdio};
 

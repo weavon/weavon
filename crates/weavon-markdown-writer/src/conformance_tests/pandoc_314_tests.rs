@@ -441,17 +441,17 @@ fn html_links_tag_wrapping_and_yaml_metadata_match_pandoc_314() {
         yaml_out,
         concat!(
             "---\n",
-            "bare_num: \"1.0\"\n",
             "empty_map: {}\n",
-            "lead_dash: \" -\"\n",
-            "lead_dash_sp:  -\n",
             "list:\n",
             "- \n",
             "- \n",
             "- \n",
             "- x\n",
+            "lead_dash: \" -\"\n",
+            "lead_dash_sp:  -\n",
             "split_true: true\n",
             "trail_num: 1.0\n",
+            "bare_num: \"1.0\"\n",
             "---\n\nb\n"
         )
     );
@@ -1295,7 +1295,7 @@ fn round3_tables_escaping_plain_markua_and_refs_match_pandoc_314() {
                 vec![Inline::LineBreak],
             )]
         ),
-        "###### \\\n {style=\"color:red\"}"
+        "######   {style=\"color:red\"}"
     );
 
     // Reference links: empty URL + attr, long label + title/attr wrapping, multiline label.

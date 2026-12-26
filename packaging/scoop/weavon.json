@@ -1,6 +1,6 @@
 {
     "version": "0.3.2",
-    "description": "Convert documents between formats, compatible with Pandoc 3.14",
+    "description": "Convert documents between formats, compatible with Pandoc 3.15",
     "homepage": "https://weavon.org/",
     "license": "MIT|Apache-2.0",
     "architecture": {

@@ -3,7 +3,7 @@ use crate::json::decode::Decode;
 use crate::json::{from_json, parse, to_json, value_from_json, value_to_json};
 use crate::{Inline, MetaValue, OrderedMap, Pandoc, Text};
 
-const H: &str = r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":"#;
+const H: &str = r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":"#;
 
 /// The document from the tape path, which the one-pass decoder must match.
 fn tape<T: Decode>(text: &str) -> Option<T> {
@@ -13,7 +13,7 @@ fn tape<T: Decode>(text: &str) -> Option<T> {
 
 #[test]
 fn reads_the_oracle_outputs_in_one_pass() {
-    // The outputs of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for the JSON cases of the conformance suite.
+    // The outputs of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the JSON cases of the conformance suite.
     let files = [
         include_str!("../../../../conformance/expected/json/nodes.json"),
         include_str!("../../../../conformance/expected/json/roundtrip.json"),
@@ -51,7 +51,7 @@ fn white_space_and_escapes_take_the_general_paths() {
     assert_eq!(to_json(&doc), to_json(&tape::<Pandoc>(text).unwrap()));
     assert_eq!(
         to_json(&doc),
-        r#"{"pandoc-api-version":[1,23,1,2],"meta":{"k":{"t":"MetaBool","c":true}},"blocks":[{"t":"Para","c":[{"t":"Str","c":"aé\n"},{"t":"Space"},{"t":"Cite","c":[[{"citationId":"b","citationPrefix":[],"citationSuffix":[],"citationMode":{"t":"NormalCitation"},"citationNoteNum":1,"citationHash":0}],[]]}]}]}"#
+        r#"{"pandoc-api-version":[1,24],"meta":{"k":{"t":"MetaBool","c":true}},"blocks":[{"t":"Para","c":[{"t":"Str","c":"aé\n"},{"t":"Space"},{"t":"Cite","c":[[{"citationId":"b","citationPrefix":[],"citationSuffix":[],"citationMode":{"t":"NormalCitation"},"citationNoteNum":1,"citationHash":0}],[]]}]}]}"#
     );
 }
 
@@ -72,7 +72,9 @@ fn other_forms_go_to_the_tape_path() {
         ),
         format!(r#"{H}[]}}"#).replacen('{', r#"{"x":1,"#, 1),
         format!(r#"{H}[],"meta":{{}}}}"#),
-        r#"{"pandoc-api-version":[1,23],"meta":{"a":{"t":"MetaBool","c":true},"a":5},"blocks":[]}"#
+        r#"{"pandoc-api-version":[1,22],"pandoc-api-version":[1,23],"meta":{},"blocks":[]}"#
+            .to_owned(),
+        r#"{"pandoc-api-version":[1,24],"meta":[["a",{"t":"MetaBool","c":true}]],"blocks":[]}"#
             .to_owned(),
         format!(
             r#"{H}[{{"t":"Para","c":[{{"t":"Cite","c":[[{{"citationId":"k","citationId":"j","citationPrefix":[],"citationSuffix":[],"citationMode":{{"t":"NormalCitation"}},"citationNoteNum":1,"citationHash":0}}],[]]}}]}}]}}"#
@@ -116,7 +118,12 @@ fn invalid_text_goes_to_the_tape_path() {
         r#"{"pandoc-api-version":null,"meta":{},"blocks":[]}"#.to_owned(),
         r#"{"pandoc-api-version":[1,23],"blocks":[]}"#.to_owned(),
         r#"{"meta":{},"blocks":[]}"#.to_owned(),
-        r#"{"pandoc-api-version":[1,23],"meta":[],"blocks":[]}"#.to_owned(),
+        r#"{"pandoc-api-version":[1,23],"meta":[5],"blocks":[]}"#.to_owned(),
+        r#"{"pandoc-api-version":[1,23],"meta":{"a":5,"a":{"t":"MetaBool","c":true}},"blocks":[]}"#
+            .to_owned(),
+        format!(
+            r#"{H}[{{"t":"Table","c":[["",[],[]],[null,[]],[[{{"t":"AlignDefault"}},{{"t":"ColWidth","c":0e9223372036854775808}}]],[["",[],[]],[]],[],[["",[],[]],[]]]}}]}}"#
+        ),
         "[]".to_owned(),
         String::new(),
     ];
@@ -272,7 +279,7 @@ fn an_ordered_map_refuses_other_forms() {
     for (text, expected) in cases {
         assert_eq!(map_error(text), format!("Error in {expected}"), "{text}");
     }
-    assert_eq!(map_error("{} x"), "Trailing garbage");
+    assert_eq!(map_error("{} x"), "Unexpected data after the JSON document");
 }
 
 #[track_caller]

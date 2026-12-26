@@ -34,7 +34,7 @@ impl Parser<'_> {
                     if let Some(id) = number(tokens, start, end, Word::Listid) {
                         let levels = named(tokens, start, end, Word::Listlevel)
                             .map(|(start, end)| Level {
-                                kind: number(tokens, start, end, Word::Levelnfc).unwrap_or(0),
+                                kind: number(tokens, start, end, Word::Levelnfc).unwrap_or(23),
                                 start: number(tokens, start, end, Word::Levelstartat).unwrap_or(1),
                             })
                             .collect();
@@ -43,15 +43,19 @@ impl Parser<'_> {
                 }
             }
             Word::Listoverridetable => {
+                let native = self.context.compat_mode().is_native();
                 for (start, end) in named(tokens, start, end, Word::Listoverride) {
                     if let (Some(id), Some(list)) = (
                         number(tokens, start, end, Word::Ls),
-                        number(tokens, start, end, Word::Listid),
+                        number(tokens, start, end, Word::Listid)
+                            // Pandoc finds the list when it reads the override.
+                            .filter(|list| native || self.definitions.lists.get(*list).is_some()),
                     ) {
                         let start = named(tokens, start, end, Word::Lfolevel).next().and_then(
                             |(start, end)| number(tokens, start, end, Word::Levelstartat),
                         );
                         self.definitions.overrides.set(id, (list, start));
+                        self.definitions.legacy.remove(&id);
                     }
                 }
             }
@@ -68,8 +72,13 @@ impl Parser<'_> {
                             _ => kind,
                         };
                     }
-                    let start = number(tokens, start, end, Word::Pnstart).unwrap_or(1);
-                    self.definitions.legacy.set(id, Level { kind, start });
+                    let first = number(tokens, start, end, Word::Pnstart).unwrap_or(1);
+                    // Word does not give this group a level of its own.
+                    let native = self.context.compat_mode().is_native();
+                    let level = number(tokens, start, end, Word::Ilvl).filter(|_| !native);
+                    let level = self.depth(level.unwrap_or_default())?;
+                    let levels = self.definitions.legacy.entry(id).or_default();
+                    levels.insert(level, Level { kind, start: first });
                 }
             }
             Word::Listtext => {
@@ -104,6 +113,9 @@ impl Parser<'_> {
                 }
                 let state_in_note = State {
                     para: Paragraph::default(),
+                    cell_note: (state.para.table > 0 || state.cell_note)
+                        && self.context.compat_mode().is_native()
+                        && !has_cells(tokens, start, end),
                     ..state
                 };
                 let mut start = start;
@@ -191,6 +203,8 @@ impl Parser<'_> {
                         Word::Caps => style.uppercase = Some(value != 0),
                         Word::V => style.hidden = Some(value != 0),
                         Word::F => style.font = number,
+                        Word::Ls => style.list = number,
+                        Word::Ilvl => style.list_level = number,
                         _ => {}
                     }
                 }
@@ -522,6 +536,11 @@ fn named(
 ) -> impl Iterator<Item = (usize, usize)> {
     let groups = groups(tokens, start, end).into_iter();
     groups.filter_map(move |(name, start, end)| (name == wanted).then_some((start, end)))
+}
+
+pub(super) fn has_cells(tokens: &[Token<'_>], start: usize, end: usize) -> bool {
+    direct(tokens, start, end)
+        .any(|token| matches!(token, Token::Word(Word::Cell | Word::Nestcell, _)))
 }
 
 fn direct<'a>(

@@ -630,31 +630,51 @@ impl<'a> Evaluator<'a, '_> {
             _ => (0., ""),
         };
         let em = weavon_ast::match_name! { unit,
-            "em" | "fr" => n,
-            "pt" => n / 10.,
-            _ => 0.,
+            "em" => n,
+            "fr" => 1.,
+            "pt" => n / 12.,
+            "" => 0.,
+            // Pandoc gives one width to each other unit.
+            _ => if n == 0. && unit != "%" { 0. } else { 1. / 3. },
         };
-        Ok(if em == 0. {
-            Value::None
-        } else {
-            let text = match em {
-                n if n < 0.25 => "\u{200a}".to_owned(),
-                n if n < 0.6 => "\u{2000}".to_owned(),
-                n if n < 1. => "\u{2000}\u{a0}".to_owned(),
-                n => {
-                    let count = n as usize;
-                    self.spend(count.saturating_mul(3), pos)?;
-                    weavon_data::concat2("\u{200a}", &"\u{2001}".repeat(count))
-                }
-            };
-            Value::Text(text.into())
-        })
+        self.spend((em as usize).saturating_mul(3), pos)?;
+        Ok(Value::Text(space_characters(em).into()))
     }
 
     fn builtin_read(&mut self, first: Value<'a>, pos: usize) -> EvalResult<'a, Value<'a>> {
         let path = self.text(&first, pos)?;
         Ok(Value::Text(self.read_text(&path, pos)?.into()))
     }
+}
+
+/// The space characters for a width in em.
+fn space_characters(em: f64) -> String {
+    if em <= 0. {
+        return "\u{200b}".into();
+    }
+    let mut text = String::new();
+    let mut part = em.fract() * 18.;
+    if part > 9. {
+        text.push('\u{2000}');
+        part -= 9.;
+    }
+    // The largest width of each character, in eighteenths of an em.
+    for (width, space) in [
+        (0., ""),
+        (2., "\u{200a}"),
+        (3., "\u{2006}"),
+        (4., "\u{a0}"),
+        (5., "\u{2005}"),
+        (7., "\u{2004}"),
+        (9., "\u{2000}"),
+    ] {
+        if part <= width + 1e-9 {
+            text.push_str(space);
+            break;
+        }
+    }
+    text.push_str(&"\u{2001}".repeat(em as usize));
+    text
 }
 
 /// The index that `at`, `first` or `last` gives. A negative index starts from the end.

@@ -63,7 +63,7 @@ class LuaSuiteTests(unittest.TestCase):
         self.assertEqual(lua.compare_mode(oracle, candidate, "pandoc.cli.repl"), "fail")
         self.assertEqual(lua.compare_mode(oracle, candidate, "pandoc.Str"), "pass")
 
-    @unittest.skipUnless(os.environ.get("WEAVON_ORACLE_PANDOC"), "Pandoc 3.14 is required")
+    @unittest.skipUnless(os.environ.get("WEAVON_ORACLE_PANDOC"), "Pandoc 3.15 is required")
     def test_a_no_op_bold_function_fails_the_styling_probe(self):
         probe = source.with_name("lua_probe.lua").read_bytes()
         setup = (b'local names = {"pandoc.layout.bold", "pandoc.layout.literal"}\n'

@@ -464,6 +464,31 @@ mod tests {
     }
 
     #[test]
+    fn code_keeps_the_base_word_separate_from_its_reading() -> Result<()> {
+        let styles = r#"<style:style style:name="Preformatted_20_Text" style:family="paragraph"/><style:style style:name="Source_20_Text" style:family="text"/>"#;
+        let ruby = "<text:ruby><text:ruby-base>7 </text:ruby-base>\
+                    <text:ruby-text>R</text:ruby-text></text:ruby>";
+        let body = format!(
+            r#"<text:p text:style-name="Preformatted_20_Text">{ruby}x</text:p><text:p><text:span text:style-name="Source_20_Text">{ruby}x</text:span></text:p>"#
+        );
+        let mut context = Context::pure();
+        for (mode, expected) in [
+            (weavon_core::CompatMode::Pandoc3_14, "7 x"),
+            (weavon_core::CompatMode::Native, "7 (R)x"),
+        ] {
+            context.set_compat_mode(mode);
+            assert_eq!(
+                flat(styles, &body, &mut context)?.blocks,
+                vec![
+                    Block::code_block(Default::default(), expected.into()),
+                    Block::Para(vec![Inline::code(Default::default(), expected.into())]),
+                ]
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn native_text_spans_keep_their_declared_language() -> Result<()> {
         let styles = r#"<style:style style:name="FrenchCanada" style:family="text">
              <style:text-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
@@ -944,14 +969,18 @@ mod tests {
     #[test]
     fn code_keeps_the_plain_text_of_its_inlines() -> Result<()> {
         let styles = r#"<style:style style:name="Preformatted_20_Text" style:family="paragraph"/><style:style style:name="Source_20_Text" style:family="text"/>"#;
-        let body = r#"<text:p text:style-name="Preformatted_20_Text">a<text:tab/>b<text:line-break/>c  <text:s text:c="2"/>d</text:p><text:p>e <text:span text:style-name="Source_20_Text">f<text:line-break/>g</text:span></text:p>"#;
+        let body = r#"<text:p text:style-name="Preformatted_20_Text">a<text:tab/>b<text:line-break/>c  <text:s text:c="2"/>d</text:p><text:p>e <text:span text:style-name="Source_20_Text">f<text:s text:c="3"/>g  <text:tab/>h<text:line-break/>i</text:span></text:p>"#;
         let doc = flat(styles, body, &mut Context::pure())?;
         let code = |text: &str| Inline::code(Default::default(), text.into());
         assert_eq!(
             doc.blocks,
             vec![
-                Block::code_block(Default::default(), "a b c  d".into()),
-                Block::Para(vec![Inline::Str("e".into()), Inline::Space, code("f g")]),
+                Block::code_block(Default::default(), "a\tb c   d".into()),
+                Block::Para(vec![
+                    Inline::Str("e".into()),
+                    Inline::Space,
+                    code("f   g \th i"),
+                ]),
             ]
         );
         Ok(())

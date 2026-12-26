@@ -3,14 +3,12 @@
 //! The writer turns the tree into a [`Value`] and prints it. The reader parses
 //! text into a [`Value`] and decodes it (see `decode.rs`).
 
-use std::collections::BTreeMap;
-
 use weavon_ast::json::{show_double, show_string};
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{
     Alignment, Attr, Block, Caption, Cell, Citation, CitationMode, ColSpec, ColWidth, Format,
-    Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Meta, MetaValue, Pandoc,
-    QuoteType, Row, Table, TableBody, TableFoot, TableHead, Target, Text,
+    Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Meta, MetaValue,
+    OrderedMap, Pandoc, QuoteType, Row, Table, TableBody, TableFoot, TableHead, Target, Text,
 };
 use weavon_core::shared::text_from;
 
@@ -230,7 +228,7 @@ impl Builder {
         self.record("Meta", 1);
     }
 
-    fn meta_map(&mut self, map: &BTreeMap<Text, MetaValue>) {
+    fn meta_map(&mut self, map: &OrderedMap<MetaValue>) {
         let from = self.stack.len();
         for (key, value) in map {
             if self.too_deep {

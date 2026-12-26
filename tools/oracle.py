@@ -24,12 +24,12 @@ def declared() -> dict:
 
 
 def declared_version() -> str:
-    """Returns the declared version line, for example `pandoc 3.14`."""
+    """Returns the declared version line, for example `pandoc 3.15`."""
     return declared()["version"]
 
 
 def declared_number() -> str:
-    """Returns the declared version number, for example `3.14`."""
+    """Returns the declared version number, for example `3.15`."""
     return declared_version().removeprefix("pandoc ")
 
 

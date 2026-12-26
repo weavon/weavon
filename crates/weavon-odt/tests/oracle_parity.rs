@@ -1,4 +1,4 @@
-//! Compares ODT output with the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> executable when both use the
+//! Compares ODT output with the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> executable when both use the
 //! same project-owned reference document.
 
 #![allow(

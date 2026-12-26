@@ -1,6 +1,6 @@
 //! The application of a Lua filter to a document or to a part of it.
 //!
-//! Sources: the traversal rules of `doc/lua-filters.md` of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, the
+//! Sources: the traversal rules of `doc/lua-filters.md` of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, the
 //! files `Marshal/Filter.hs` and `Marshal/Shared.hs` of `pandoc-lua-marshal`
 //! 0.3.2.1 (MIT), and the oracle matrix `tests/replay/walk.txt`, which
 //! also gives the order of the nodes. No file of `pandoc-types` is a source
@@ -18,7 +18,7 @@
 
 use mlua::{Function, Lua, MultiValue, ObjectLike, Value};
 use weavon_ast::slicing::SliceExt as _;
-use weavon_ast::{Block, Caption, Inline, Meta, MetaValue, Pandoc, Row};
+use weavon_ast::{Block, Caption, Inline, Meta, MetaValue, OrderedMap, Pandoc, Row};
 
 use crate::object::Node;
 use crate::peek::{Cx, Peek, PeekError, depth_message, lua_type_name};
@@ -591,7 +591,7 @@ fn walk_meta_value(
     enter_level(cx, level)?;
     match value {
         SMetaValue::MetaMap(map) => {
-            let mut out: Option<std::collections::BTreeMap<weavon_ast::Text, SMetaValue>> = None;
+            let mut out: Option<OrderedMap<SMetaValue>> = None;
             for (k, v) in map {
                 if let Some(changed) = walk_meta_value(cx, v, level + 1, walk_inlines, walk_blocks)?
                 {
@@ -622,7 +622,7 @@ fn walk_smeta(
     if meta.0.is_empty() {
         return Ok(None);
     }
-    let mut out: Option<std::collections::BTreeMap<weavon_ast::Text, SMetaValue>> = None;
+    let mut out: Option<OrderedMap<SMetaValue>> = None;
     for (k, v) in &meta.0 {
         if let Some(changed) = walk_meta_value(cx, v, 1, walk_inlines, walk_blocks)? {
             let new_map = out.get_or_insert_with(|| meta.0.clone());

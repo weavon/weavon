@@ -3,13 +3,13 @@
 
 use crate::Result;
 use crate::lists::{CollectVec as _, PushAll as _};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::fmt::Display;
 
 use weavon::ast::align::{Budget, Edit, SearchLimits, myers};
 use weavon::ast::diff::{DELETION_CLASS, INSERTION_CLASS};
 use weavon::ast::walk::{VisitorMut, query_blocks, walk_mut};
-use weavon::ast::{Attr, Block, Inline, ListAttributes, MetaValue, Pandoc, Row, Text};
+use weavon::ast::{Attr, Block, Inline, ListAttributes, MetaValue, OrderedMap, Pandoc, Row, Text};
 use weavon::shared::{archive_timestamp, stringify_blocks, stringify_meta};
 use weavon::{
     CompatMode, Error, Extension, Extensions, MediaBag, OfficeShadow, WriterOptions,
@@ -246,7 +246,7 @@ fn conflict_text(conflicts: &[Conflict]) -> String {
 
 /// A Word file cannot show both sides of a value that is not text, so the
 /// value of ours stays. Returns `true` when there is such a value.
-fn keep_ours(fields: &mut BTreeMap<Text, MetaValue>) -> bool {
+fn keep_ours(fields: &mut OrderedMap<MetaValue>) -> bool {
     let mut kept = false;
     fields.retain(|_, value| {
         let MetaValue::MetaMap(map) = value else {

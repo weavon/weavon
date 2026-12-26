@@ -1,9 +1,9 @@
 {
- "program": "pandoc 3.14",
- "oracle": "pandoc 3.14",
- "program_path": "target/debug/weavon",
- "program_sha256": "9693b5f8507b7602843b6d8db4c5765e51639dc0f0f6c3250d90d5808105053d",
- "oracle_sha256": "42ee145b4b12d449c6aa13cb3d7f8be31d6f3cc1637ef45d06fc68fa86b7fd98",
+ "program": "pandoc 3.15",
+ "oracle": "pandoc 3.15",
+ "program_path": "target/release/weavon",
+ "program_sha256": "716c6e702437464e2d49d861f5be03a1c365cc75c52c88ee2edc8c26fc3c38fd",
+ "oracle_sha256": "f48e0a4eff608fd644858765e49a397d9c581190075b5c249e8bf1a600247a94",
  "targets": [
   "json",
   "html",
@@ -13,24 +13,24 @@
  "documents": 230,
  "totals": {
   "units": 690,
-  "pass": 690,
-  "fail": 0
+  "pass": 678,
+  "fail": 12
  },
  "by_target": {
   "html": {
    "units": 230,
-   "pass": 230,
-   "fail": 0
+   "pass": 226,
+   "fail": 4
   },
   "json": {
    "units": 230,
-   "pass": 230,
-   "fail": 0
+   "pass": 226,
+   "fail": 4
   },
   "markdown": {
    "units": 230,
-   "pass": 230,
-   "fail": 0
+   "pass": 226,
+   "fail": 4
   }
  },
  "by_format": {
@@ -111,8 +111,8 @@
   },
   "latex": {
    "units": 24,
-   "pass": 24,
-   "fail": 0
+   "pass": 12,
+   "fail": 12
   },
   "man": {
    "units": 12,
@@ -420,18 +420,18 @@
   "latex2e-cyrguide:html": "pass",
   "latex2e-cyrguide:json": "pass",
   "latex2e-cyrguide:markdown": "pass",
-  "latex2e-encguide:html": "pass",
-  "latex2e-encguide:json": "pass",
-  "latex2e-encguide:markdown": "pass",
-  "latex2e-fntguide:html": "pass",
-  "latex2e-fntguide:json": "pass",
-  "latex2e-fntguide:markdown": "pass",
-  "latex2e-ltnews:html": "pass",
-  "latex2e-ltnews:json": "pass",
-  "latex2e-ltnews:markdown": "pass",
-  "latex2e-ltnews23:html": "pass",
-  "latex2e-ltnews23:json": "pass",
-  "latex2e-ltnews23:markdown": "pass",
+  "latex2e-encguide:html": "oracle timeout",
+  "latex2e-encguide:json": "oracle timeout",
+  "latex2e-encguide:markdown": "oracle timeout",
+  "latex2e-fntguide:html": "fail stderr",
+  "latex2e-fntguide:json": "fail stderr",
+  "latex2e-fntguide:markdown": "fail stderr",
+  "latex2e-ltnews:html": "fail stderr",
+  "latex2e-ltnews:json": "fail stderr",
+  "latex2e-ltnews:markdown": "fail stderr",
+  "latex2e-ltnews23:html": "fail output",
+  "latex2e-ltnews23:json": "fail output",
+  "latex2e-ltnews23:markdown": "fail output",
   "man-jq:html": "pass",
   "man-jq:json": "pass",
   "man-jq:markdown": "pass",

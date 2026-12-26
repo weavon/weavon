@@ -12,7 +12,7 @@ use crate::{Error, Text};
 /// Returns `true` when raw non-UTF-8 input bytes start with a binary document
 /// magic header that a text reader must reject with [`Error::InputNotText`].
 ///
-/// The checked headers match <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->:
+/// The checked headers match <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->:
 /// - ZIP local file header (`PK\x03\x04`, covering DOCX, ODT, EPUB, PPTX, XLSX)
 /// - PDF header (`%PDF-`)
 /// - OLE2 Compound File Binary Format (`\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1`, covering DOC, XLS, PPT)

@@ -1,7 +1,7 @@
 //! The native subcommands (ADR 34 items 5 to 9).
 //!
 //! Only native mode dispatches them. In compat mode, a word such as `lint`
-//! is an input file name, as in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! is an input file name, as in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 mod args;
 mod assets;
@@ -13,6 +13,7 @@ mod completions;
 mod diff;
 mod doctor;
 pub(crate) mod document;
+mod docx_parts;
 #[cfg(feature = "office-edit")]
 mod edit;
 #[cfg(not(feature = "office-edit"))]
@@ -91,7 +92,7 @@ pub enum Subcommand {
     GitSetup,
     /// `weavon merge`: data-driven batch document generation and mail merge.
     Merge,
-    /// `weavon audit`: the conversion loss and fidelity report.
+    /// `weavon audit`: the report of content lost during conversion.
     Audit,
     /// `weavon check`: the lint, audit, font, PDF and injection checks.
     Check,
@@ -339,7 +340,7 @@ pub(crate) fn run_with_mode(
         Subcommand::Lsp => lsp::run(arguments),
         Subcommand::Preview => preview::run(arguments),
         Subcommand::Extract => extract::run(arguments, json),
-        Subcommand::Redact => redact::run(arguments),
+        Subcommand::Redact => redact::run(arguments, json),
         Subcommand::GitSetup => git_setup::run(arguments),
         Subcommand::Merge => merge::run(arguments, json),
         Subcommand::Audit => audit::run(arguments),

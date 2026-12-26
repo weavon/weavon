@@ -8,8 +8,8 @@ use std::mem::ManuallyDrop;
 
 use weavon_ast::json::{ToJson, to_json, write_escaped_str, write_json};
 use weavon_ast::{
-    self as ast, API_VERSION, Attr, Block, Caption, ColSpec, Inline, Meta, MetaValue, Pandoc, Row,
-    Table, TableBody, TableHead,
+    self as ast, Attr, Block, Caption, ColSpec, Inline, Meta, MetaValue, PANDOC_API_VERSION,
+    Pandoc, Row, Table, TableBody, TableHead,
 };
 use weavon_plugin_sdk::Failure;
 
@@ -222,6 +222,14 @@ pub struct DocumentWriter<'a> {
     needs_comma: bool,
 }
 
+/// The metadata with its keys in alphabetical order, so that the output does
+/// not depend on the order in which a reader finds the fields.
+pub fn sorted_meta(meta: &Meta) -> Meta {
+    let mut meta = meta.clone();
+    meta.0.sort_keys();
+    meta
+}
+
 impl<'a> DocumentWriter<'a> {
     /// Writes the start of the document with its metadata.
     ///
@@ -231,7 +239,7 @@ impl<'a> DocumentWriter<'a> {
     pub fn start(out: &'a mut dyn Write, meta: &Meta) -> Result<Self, Failure> {
         units::check_meta(meta)?;
         Self::start_with(out, |doc| {
-            encode(meta, &mut doc.json);
+            encode(&sorted_meta(meta), &mut doc.json);
             Ok(())
         })
     }
@@ -257,11 +265,12 @@ impl<'a> DocumentWriter<'a> {
         out: &'a mut dyn Write,
         meta: impl FnOnce(&mut Self) -> Result<(), Failure>,
     ) -> Result<Self, Failure> {
-        let [major, minor, patch, build] = API_VERSION;
-        let start = format!("{{\"pandoc-api-version\":[{major},{minor},{patch},{build}],\"meta\":");
+        let mut json = b"{\"pandoc-api-version\":".to_vec();
+        encode(PANDOC_API_VERSION, &mut json);
+        json.extend_from_slice(b",\"meta\":");
         let mut doc = DocumentWriter {
             out,
-            json: start.into_bytes(),
+            json,
             needs_comma: false,
         };
         meta(&mut doc)?;

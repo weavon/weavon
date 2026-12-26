@@ -561,7 +561,7 @@ fn dropped_text_adds_a_folder_only_after_block_commands_as_in_the_oracle() {
         ("\\title{q}{b} ", false),
         ("\\item{b} ", false),
         ("\\rule{1}{2} ", true),
-        ("\\rule{1}{2}{b} ", false),
+        ("\\rule{1}{2}{b} ", true),
         ("\\section{q} \\foo{b} ", false),
         ("\\section{q} \\foo{b}", true),
         ("\\section{q} \\label{b} ", true),

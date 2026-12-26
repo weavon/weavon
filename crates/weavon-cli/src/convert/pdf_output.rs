@@ -312,7 +312,7 @@ pub(super) fn run_standalone_pdf_check(
         // The report is the output of this check, so write it before failing:
         // a caller that reads stdout must see the failed checks, and the exit
         // status still tells it that the check failed.
-        write_output(None, report_text.as_bytes())?;
+        write_output(settings.native.mode, None, report_text.as_bytes())?;
         return Err(emit_pdf_check_failure(&report, context));
     }
     Ok(Converted::Bytes(report_text.into_bytes()))

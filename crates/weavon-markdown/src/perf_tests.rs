@@ -1297,3 +1297,59 @@ fn a_cancelled_token_stops_the_markdown_read() {
         "{result:?}"
     );
 }
+
+#[test]
+fn nested_inline_html_blocks_on_one_line_grow_linearly() {
+    let worker = std::thread::Builder::new().stack_size(1 << 28).spawn(|| {
+        let mut options = ReaderOptions::default();
+        options.extensions = default_extensions("markdown");
+        let run = |open: &str, close: &str, n: usize, is_div: bool| -> u64 {
+            let text = format!("{}x{}\n", open.repeat(n), close.repeat(n));
+            let mut context = Context::pure();
+            context.limits.max_nesting_depth = 4096;
+            crate::STEPS.with(|s| s.set(0));
+            let doc = crate::read_markdown(&text, "", &options, &mut context)
+                .expect("nested HTML must parse cleanly");
+            let steps = crate::STEPS.with(|s| s.get());
+            let mut blocks = doc.blocks.as_slice();
+            if is_div {
+                for _ in 0..n {
+                    let [weavon_ast::Block::Div(div)] = blocks else {
+                        panic!("expected nested Div at depth {n}");
+                    };
+                    blocks = &div.1;
+                }
+            } else {
+                assert_eq!(blocks.len(), 4 * n + 1);
+                let raw_count = blocks
+                    .iter()
+                    .filter(|b| matches!(b, weavon_ast::Block::RawBlock(_)))
+                    .count();
+                assert_eq!(raw_count, 4 * n);
+                blocks = &blocks[2 * n..2 * n + 1];
+            }
+            assert!(
+                matches!(
+                    blocks,
+                    [weavon_ast::Block::Plain(inlines)]
+                        if matches!(inlines.as_slice(), [weavon_ast::Inline::Str(s)] if s == "x")
+                ),
+                "lost inner text for {open}..{close} at depth {n}"
+            );
+            steps
+        };
+        for (open, close, is_div) in [("<div>", "</div>", true), ("<ul><li>", "</li></ul>", false)]
+        {
+            let a = run(open, close, 200, is_div);
+            let b = run(open, close, 800, is_div);
+            assert!(
+                b <= a * 4 * 2,
+                "{open}...{close} grew faster than linear: {a} then {b} steps"
+            );
+        }
+    });
+    assert!(
+        matches!(worker.map(|handle| handle.join()), Ok(Ok(()))),
+        "the nested inline HTML block step test failed"
+    );
+}

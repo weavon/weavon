@@ -9,11 +9,20 @@
 use std::path::Path;
 
 use serde_json::Value;
-use weavon_ast::json;
+use weavon_ast::{PANDOC_API_VERSION, Pandoc, json};
 use weavon_core::{
     Context, FormatSpec, Output, Reader, ReaderOptions, Sources, Verbosity, WriterOptions,
 };
 use weavon_roff::{reader, writer};
+
+fn decode_expected_ast(text: &str) -> Pandoc {
+    if let Ok(doc) = json::from_json(text) {
+        return doc;
+    }
+    let mut value: Value = serde_json::from_str(text).unwrap();
+    value["pandoc-api-version"] = serde_json::json!(PANDOC_API_VERSION);
+    json::from_json(&value.to_string()).unwrap()
+}
 
 fn expected(category: &str, suite: &str) -> Value {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/expected");
@@ -44,7 +53,7 @@ fn check_reader(format: &str, case: &str, input: &str) {
     let expected_doc = expected("reader-baseline", format);
     let recorded = &expected_doc["units"][format!("{case}#read")];
     let expected_output = recorded["stdout"].as_str().unwrap();
-    assert_eq!(doc, json::from_json(expected_output).unwrap());
+    assert_eq!(doc, decode_expected_ast(expected_output));
     assert_eq!(recorded["exit"], 0);
     assert_eq!(recorded["stderr"], warnings(&context));
 }
@@ -63,7 +72,7 @@ fn check_writer(category: &str, suite: &str, format: &str) {
             continue;
         }
         let ast = units[&format!("{case}#read")]["stdout"].as_str().unwrap();
-        let doc = json::from_json(ast).unwrap();
+        let doc = decode_expected_ast(ast);
         let mut options = WriterOptions::default();
         options.extensions = spec.extensions().unwrap();
         let mut context = Context::pure();

@@ -221,9 +221,15 @@ fn report(
         (&report.integrity, options.trust)
     {
         let time = time.unwrap_or(trust.time);
+        let purpose = match report.kind {
+            SignatureKind::Timestamp => crate::x509::Purpose::Timestamp,
+            SignatureKind::Approval | SignatureKind::Certification(_) => {
+                crate::x509::Purpose::Document
+            }
+        };
         let path = trust
             .anchors
-            .path(signer, &certificates, time, options.verifier);
+            .path_for(signer, &certificates, time, options.verifier, purpose);
         report.trust = Some(path.map(|_| ()));
     }
     let mut budget = Budget::new(options.limits.max_values);

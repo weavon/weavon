@@ -226,14 +226,24 @@ impl<'a> Read<'a, '_> {
         if let Some(role) = el.attr_local("role") {
             add_class(&mut result, role);
         }
-        for key in &["role", "significance", "startref", "scope", "class"] {
-            if let Some(value) = el.attr_local(key) {
-                set(&mut result, key, value);
-            }
+        if let Some(role) = el.attr_local("role") {
+            set(&mut result, "role", role);
         }
         if self.context.compat_mode().is_native() {
             for child in el.elements() {
                 set(&mut result, name(child), &child.all_text());
+            }
+        } else {
+            // Pandoc finds the terms only in the DocBook 5 namespace.
+            for key in ["primary", "secondary", "tertiary", "see", "seealso"] {
+                if let Some(term) = el.child("http://docbook.org/ns/docbook", key) {
+                    set(&mut result, key, &term.all_text());
+                }
+            }
+        }
+        for key in ["significance", "startref", "scope", "class"] {
+            if let Some(value) = el.attr_local(key) {
+                set(&mut result, key, value);
             }
         }
         result

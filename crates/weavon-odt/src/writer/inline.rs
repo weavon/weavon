@@ -5,7 +5,7 @@ use weavon_citeproc::parse_lang;
 use weavon_core::{Extension, FormatId, LogMessage, WrapOption};
 use weavon_layout::{Doc, cr, space, text};
 
-use super::{Format, Renderer, attribute, bookmark, code_text, escaped, span, tag};
+use super::{Format, Renderer, attribute, bookmark, code_text, escaped, span, style_name, tag};
 
 const EMPH: u8 = 1;
 const STRONG: u8 = 2;
@@ -158,7 +158,7 @@ impl Renderer<'_> {
                     if let Some(lang) = lang {
                         properties.push_str(&attribute("fo:language", &lang.language));
                     }
-                } else if styles & flag != 0 {
+                } else if styles & flag != 0 && !(flag == SUB && styles & SUPER != 0) {
                     properties.push_str(attrs);
                 }
             }
@@ -214,10 +214,10 @@ impl Renderer<'_> {
                     renderer.inline_run(inlines, styles, depth + 1)
                 })?;
                 if let Some(style) = attr.get("custom-style") {
-                    content = span(style, content);
+                    content = span(&style_name(style), content);
                 }
                 if content.is_empty() && !attr.id.is_empty() {
-                    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes one point bookmark for a span without content.
+                    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes one point bookmark for a span without content.
                     text(weavon_data::concat3(
                         "<text:bookmark text:name=\"",
                         &escaped(&attr.id),

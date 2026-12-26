@@ -64,15 +64,13 @@ pub(super) fn command_needs_space(previous: &str, next: &str) -> bool {
 
 pub(super) fn mathvariant_cmd(variant: Option<&str>) -> Option<&'static str> {
     weavon_ast::match_name! { variant?,
-        "bold" => Some("\\mathbf"),
-        "bold-italic" => Some("\\mathbf"),
+        "bold" | "bold-italic" | "bold-sans-serif" | "sans-serif-bold-italic" => Some("\\mathbf"),
         "italic" => Some("\\mathit"),
         "double-struck" => Some("\\mathbb"),
-        "fraktur" => Some("\\mathfrak"),
-        "script" => Some("\\mathcal"),
-        "sans-serif" => Some("\\mathsf"),
+        "fraktur" | "bold-fraktur" => Some("\\mathfrak"),
+        "script" | "bold-script" => Some("\\mathcal"),
+        "sans-serif" | "sans-serif-italic" => Some("\\mathsf"),
         "monospace" => Some("\\mathtt"),
-        "normal" => None,
         _ => None,
     }
 }
@@ -165,94 +163,134 @@ pub fn is_known_func(s: &str) -> bool {
     )
 }
 
+/// The TeX of each character. A letter of a mathematical alphabet gets the
+/// command of its style.
 pub(super) fn math_chars(s: &str) -> String {
+    styled_math_chars(s, None)
+}
+
+/// [`math_chars`] for the argument of `outer`, which needs no second command
+/// for the letters of its own style.
+pub(super) fn styled_math_chars(s: &str, outer: Option<&str>) -> String {
     let mut out = String::with_capacity(s.len());
-    let mut previous = "";
-    for (index, ch) in s.char_indices() {
-        let ch = s.at(index..index + ch.len_utf8());
-        let tex = tex_symbol(ch).unwrap_or(ch);
-        if command_needs_space(previous, tex) {
+    let mut previous = String::new();
+    for ch in s.chars() {
+        let mut buffer = [0; 4];
+        let tex = match styled_letter(ch) {
+            Some((None, letter)) => String::from(letter),
+            Some((Some(style), letter)) if outer == Some(style.trim_start_matches('{')) => {
+                String::from(letter)
+            }
+            Some((Some(style), letter)) => {
+                let close = if style.starts_with('{') { "}}" } else { "}" };
+                [style, "{", letter.encode_utf8(&mut buffer), close].concat()
+            }
+            None => {
+                let text: &str = ch.encode_utf8(&mut buffer);
+                tex_symbol(text).unwrap_or(text).to_owned()
+            }
+        };
+        if command_needs_space(&previous, &tex) {
             out.push(' ');
         }
-        out.push_str(tex);
+        out.push_str(&tex);
         previous = tex;
     }
     out
 }
 
-pub(super) fn plain_math_letter(ch: char) -> char {
-    // The mathematical alphabets assign consecutive code points to Latin letters.
-    const UPPER: &str = "𝐀𝐴𝑨𝒜𝓐𝔄𝔸𝕬𝖠𝗔𝘈𝘼𝙰";
-    const LOWER: &str = "𝐚𝑎𝒂𝒶𝓪𝔞𝕒𝖆𝖺𝗮𝘢𝙖𝚊";
-    const DIGITS: &str = "𝟎𝟘𝟢𝟬𝟶";
-    for (starts, base, length) in [(UPPER, 'A', 26), (LOWER, 'a', 26), (DIGITS, '0', 10)] {
-        for start in starts.chars() {
-            if let Some(offset) = u32::from(ch)
-                .checked_sub(u32::from(start))
-                .filter(|offset| *offset < length)
-                && let Some(letter) = char::from_u32(u32::from(base) + offset)
-            {
-                return letter;
-            }
-        }
-    }
-    match ch {
-        'ℬ' => 'B',
-        'ℂ' | 'ℭ' => 'C',
-        'ℰ' => 'E',
-        'ℱ' => 'F',
-        'ℋ' | 'ℌ' | 'ℍ' => 'H',
-        'ℐ' | 'ℑ' => 'I',
-        'ℒ' => 'L',
-        'ℳ' => 'M',
-        'ℕ' => 'N',
-        'ℙ' => 'P',
-        'ℚ' => 'Q',
-        'ℛ' | 'ℜ' | 'ℝ' => 'R',
-        'ℤ' | 'ℨ' => 'Z',
-        'ℯ' => 'e',
-        'ℊ' => 'g',
-        'ℎ' => 'h',
-        'ℴ' => 'o',
-        _ => ch,
-    }
-}
-
-pub(super) fn styled_unicode_ident(s: &str) -> Option<String> {
-    let mut chars = s.chars();
-    let ch = chars.next()?;
-    if chars.next().is_some() {
-        return None;
-    }
-    // Some capital script letters have code points outside the main alphabet.
-    const SCRIPT_CAPITALS: &str = "𝒜ℬ𝒞𝒟ℰℱ𝒢ℋℐ𝒥𝒦ℒℳ𝒩𝒪𝒫𝒬ℛ𝒮𝒯𝒰𝒱𝒲𝒳𝒴𝒵";
-    if let Some(index) = SCRIPT_CAPITALS.chars().position(|letter| letter == ch) {
-        let letter = char::from(u8::try_from(index).ok()? + b'A');
-        return Some(format!("\\mathcal{{{letter}}}"));
-    }
+/// Returns the style command and the plain letter of a letter or digit in a
+/// mathematical alphabet. An italic letter has no command. A command that
+/// starts with a brace makes a group, as in Pandoc.
+fn styled_letter(ch: char) -> Option<(Option<&'static str>, char)> {
+    // Each alphabet has the letters A to Z and then a to z.
+    const LETTERS: [(char, Option<&str>); 13] = [
+        ('𝐀', Some("\\mathbf")),
+        ('𝐴', None),
+        ('𝑨', Some("{\\mathbf")),
+        ('𝒜', Some("\\mathcal")),
+        ('𝓐', Some("{\\mathcal")),
+        ('𝔄', Some("{\\mathfrak")),
+        ('𝔸', Some("{\\mathbb")),
+        ('𝕬', Some("{\\mathfrak")),
+        ('𝖠', Some("\\mathsf")),
+        ('𝗔', Some("{\\mathbf")),
+        ('𝘈', Some("{\\mathsf")),
+        ('𝘼', Some("{\\mathbf")),
+        ('𝙰', Some("\\mathtt")),
+    ];
+    const DIGITS: [(char, Option<&str>); 5] = [
+        ('𝟎', Some("\\mathbf")),
+        ('𝟘', Some("{\\mathbb")),
+        ('𝟢', Some("\\mathsf")),
+        ('𝟬', Some("{\\mathbf")),
+        ('𝟶', Some("\\mathtt")),
+    ];
+    // Some letters have code points outside the main alphabet.
     let (style, letter) = match ch {
-        '𝔞'..='𝔷' => (
-            "mathfrak",
-            char::from_u32(u32::from(ch) - u32::from('𝔞') + u32::from('a'))?,
-        ),
-        'ⅅ' => ("mathbb", 'D'),
-        'ⅆ' => ("mathbb", 'd'),
-        'ⅇ' => ("mathbb", 'e'),
-        'ⅈ' => ("mathbb", 'i'),
-        'ⅉ' => ("mathbb", 'j'),
-        _ => return None,
+        'ℬ' => ("\\mathcal", 'B'),
+        'ℰ' => ("\\mathcal", 'E'),
+        'ℱ' => ("\\mathcal", 'F'),
+        'ℋ' => ("\\mathcal", 'H'),
+        'ℐ' => ("\\mathcal", 'I'),
+        'ℒ' => ("\\mathcal", 'L'),
+        'ℳ' => ("\\mathcal", 'M'),
+        'ℛ' => ("\\mathcal", 'R'),
+        'ℯ' => ("{\\mathcal", 'e'),
+        'ℊ' => ("{\\mathcal", 'g'),
+        'ℴ' => ("{\\mathcal", 'o'),
+        'ℭ' => ("{\\mathfrak", 'C'),
+        'ℌ' => ("{\\mathfrak", 'H'),
+        'ℨ' => ("{\\mathfrak", 'Z'),
+        'ℂ' => ("{\\mathbb", 'C'),
+        'ℍ' => ("{\\mathbb", 'H'),
+        'ℕ' => ("{\\mathbb", 'N'),
+        'ℙ' => ("{\\mathbb", 'P'),
+        'ℚ' => ("{\\mathbb", 'Q'),
+        'ℝ' => ("{\\mathbb", 'R'),
+        'ℤ' => ("{\\mathbb", 'Z'),
+        'ⅅ' => ("{\\mathbb", 'D'),
+        'ⅆ' => ("{\\mathbb", 'd'),
+        'ⅇ' => ("{\\mathbb", 'e'),
+        'ⅈ' => ("{\\mathbb", 'i'),
+        'ⅉ' => ("{\\mathbb", 'j'),
+        'ℎ' => return Some((None, 'h')),
+        _ => {
+            for (starts, length) in [(LETTERS.as_slice(), 52), (DIGITS.as_slice(), 10)] {
+                for &(start, style) in starts {
+                    let Some(offset) = u32::from(ch)
+                        .checked_sub(u32::from(start))
+                        .filter(|offset| *offset < length)
+                    else {
+                        continue;
+                    };
+                    let (base, offset, small) = match (length, offset) {
+                        (10, offset) => ('0', offset, false),
+                        (_, 26..) => ('a', offset - 26, true),
+                        (_, offset) => ('A', offset, false),
+                    };
+                    // Pandoc has no script small letters in its main alphabet.
+                    let style = if start == '𝒜' && small {
+                        Some("{\\mathcal")
+                    } else {
+                        style
+                    };
+                    return Some((style, char::from_u32(u32::from(base) + offset)?));
+                }
+            }
+            return None;
+        }
     };
-    Some(format!("{{\\{style}{{{letter}}}}}"))
+    Some((Some(style), letter))
 }
 
 pub(super) fn escape_tex_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
+    for c in s.chars() {
         let command = match c {
-            '\\' => "\\textbackslash",
-            '^' => "\\textasciicircum",
-            '~' => "\\textasciitilde",
+            '\\' => "\\textbackslash{}",
+            '^' => "\\textasciicircum{}",
+            '~' => "\\textasciitilde{}",
             '\u{2003}' => "\\quad ",
             '\u{a0}' => "~",
             '{' | '}' | '#' | '$' | '%' | '&' | '_' => {
@@ -266,9 +304,6 @@ pub(super) fn escape_tex_text(s: &str) -> String {
             }
         };
         out.push_str(command);
-        if command.starts_with("\\text") && chars.peek().is_some_and(|c| c.is_alphanumeric()) {
-            out.push(' ');
-        }
     }
     out
 }

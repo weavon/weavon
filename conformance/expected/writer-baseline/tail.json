@@ -1,5 +1,5 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "bullet-list#e2e:ansi": {
       "key": "b46fe57296662029",
@@ -34,35 +34,35 @@
     "bullet-list#read": {
       "key": "6959ba319a9180e0",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"blade.\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Log\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"12.\"}]}]]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"guard.\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"blade.\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Log\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"12.\"}]}]]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"guard.\"}]}]]}]}\n",
       "stderr": ""
     },
     "bullet-list#write:ansi": {
-      "key": "87dd6f70d6d76a56",
+      "key": "f484acfdb867c856",
       "exit": 0,
       "stdout": "• Check blade.\n\n  • Log 12.\n\n• Check guard.\u001b[0m\u001b]8;;\u001b\\\n",
       "stderr": ""
     },
     "bullet-list#write:context": {
-      "key": "9a38730b692542c7",
+      "key": "1f87667d5989fae7",
       "exit": 0,
       "stdout": "\\startitemize[packed]\n\\item\n  Check blade.\n  \\startitemize[packed]\n  \\item\n    Log 12.\n  \\stopitemize\n\\item\n  Check guard.\n\\stopitemize\n",
       "stderr": ""
     },
     "bullet-list#write:icml": {
-      "key": "aeb5449e1094384c",
+      "key": "bd3314b33287caec",
       "exit": 0,
       "stdout": "<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/BulList &gt; first\" NumberingContinue=\"false\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>Check blade.</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n<Br />\n<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/BulList &gt; BulList &gt; first\" NumberingContinue=\"false\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>Log 12.</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n<Br />\n<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/BulList\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>Check guard.</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n",
       "stderr": ""
     },
     "bullet-list#write:texinfo": {
-      "key": "65a01f5d5150ba39",
+      "key": "52482fc711231769",
       "exit": 0,
       "stdout": "@node Top\n@top Top\n\n@itemize\n@item\nCheck blade.\n@itemize\n@item\nLog 12.\n@end itemize\n\n@item\nCheck guard.\n@end itemize\n",
       "stderr": ""
     },
     "bullet-list#write:xml": {
-      "key": "79bb29ee118dd601",
+      "key": "817175ced042a681",
       "exit": 0,
       "stdout": "<BulletList>\n  <item>\n    <Plain>Check blade.</Plain>\n    <BulletList>\n      <item>\n        <Plain>Log 12.</Plain>\n      </item>\n    </BulletList>\n  </item>\n  <item>\n    <Plain>Check guard.</Plain>\n  </item>\n</BulletList>\n",
       "stderr": ""
@@ -100,35 +100,35 @@
     "captioned-table#read": {
       "key": "5a0217255d45a0a8",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"check-table\",[],[]],[null,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Fan\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"values\"}]}]],[[{\"t\":\"AlignLeft\"},{\"t\":\"ColWidthDefault\"}],[{\"t\":\"AlignRight\"},{\"t\":\"ColWidthDefault\"}]],[[\"\",[],[]],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Item\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Value\"}]}]]]]]],[[[\"\",[],[]],0,[],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"blade\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"12\"}]}]]]]]]],[[\"\",[],[]],[]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"check-table\",[],[]],[null,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Fan\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"values\"}]}]],[[{\"t\":\"AlignLeft\"},{\"t\":\"ColWidthDefault\"}],[{\"t\":\"AlignRight\"},{\"t\":\"ColWidthDefault\"}]],[[\"\",[],[]],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Item\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Value\"}]}]]]]]],[[[\"\",[],[]],0,[],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"blade\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"12\"}]}]]]]]]],[[\"\",[],[]],[]]]}]}\n",
       "stderr": ""
     },
     "captioned-table#write:ansi": {
-      "key": "8b0fae129810b6d3",
+      "key": "d6f8bff142466233",
       "exit": 0,
       "stdout": "Item                                Value\n─────────────────────────────────── ───────────────────────────────────\nblade                               12\n─────────────────────────────────── ───────────────────────────────────\n\n  Fan check values\u001b[0m\u001b]8;;\u001b\\\n",
       "stderr": ""
     },
     "captioned-table#write:context": {
-      "key": "cf0023818ec19ac2",
+      "key": "101ece2146e4caea",
       "exit": 0,
       "stdout": "\\startplacetable[title={Fan check values},reference={check-table}]\n\\startxtable\n\\startxtablehead[head]\n\\startxrowgroup[lastrow]\n\\startxrow\n\\startxcell[align=right] Item \\stopxcell\n\\startxcell[align=left] Value \\stopxcell\n\\stopxrow\n\\stopxrowgroup\n\\stopxtablehead\n\\startxtablebody[body]\n\\startxrowgroup[lastrow]\n\\startxrow\n\\startxcell[align=right] blade \\stopxcell\n\\startxcell[align=left] 12 \\stopxcell\n\\stopxrow\n\\stopxrowgroup\n\\stopxtablebody\n\\startxtablefoot[foot]\n\\stopxtablefoot\n\\stopxtable\n\\stopplacetable\n",
       "stderr": ""
     },
     "captioned-table#write:icml": {
-      "key": "aa4b297fc1384679",
+      "key": "971c43c001060281",
       "exit": 0,
       "stdout": "<Table AppliedTableStyle=\"TableStyle/Table\" HeaderRowCount=\"1\" BodyRowCount=\"1\" ColumnCount=\"2\">\n  <Column Name=\"0\" />\n  <Column Name=\"1\" />\n  <Cell Name=\"0:0\" AppliedCellStyle=\"CellStyle/Cell\">\n    <ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/TablePar &gt; TableHeader &gt; LeftAlign\">\n      <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n        <Content>Item</Content>\n      </CharacterStyleRange>\n    </ParagraphStyleRange>\n  </Cell>\n  <Cell Name=\"1:0\" AppliedCellStyle=\"CellStyle/Cell\">\n    <ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/TablePar &gt; TableHeader &gt; RightAlign\">\n      <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n        <Content>Value</Content>\n      </CharacterStyleRange>\n    </ParagraphStyleRange>\n  </Cell>\n  <Cell Name=\"0:1\" AppliedCellStyle=\"CellStyle/Cell\">\n    <ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/TablePar &gt; LeftAlign\">\n      <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n        <Content>blade</Content>\n      </CharacterStyleRange>\n    </ParagraphStyleRange>\n  </Cell>\n  <Cell Name=\"1:1\" AppliedCellStyle=\"CellStyle/Cell\">\n    <ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/TablePar &gt; RightAlign\">\n      <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n        <Content>12</Content>\n      </CharacterStyleRange>\n    </ParagraphStyleRange>\n  </Cell>\n</Table>\n<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/TableCaption\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>Fan check values</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n",
       "stderr": ""
     },
     "captioned-table#write:texinfo": {
-      "key": "7039bd182c2238ec",
+      "key": "b87ac13163ed04bc",
       "exit": 0,
       "stdout": "@node Top\n@top Top\n\n@float Table\n@multitable {blade} {Value} \n@headitem \nItem\n @tab Value\n@item \nblade\n @tab 12\n@end multitable\n@caption{Fan check values}\n@end float\n",
       "stderr": ""
     },
     "captioned-table#write:xml": {
-      "key": "5248fc731e79a744",
+      "key": "5f873c7ae83638a4",
       "exit": 0,
       "stdout": "<Table id=\"check-table\">\n  <Caption>\n    <Plain>Fan check values</Plain>\n  </Caption>\n  <colspecs>\n    <ColSpec alignment=\"AlignLeft\" col-width=\"0\" />\n    <ColSpec alignment=\"AlignRight\" col-width=\"0\" />\n  </colspecs>\n  <TableHead>\n    <Row>\n      <Cell alignment=\"AlignDefault\">\n        <Plain>Item</Plain>\n      </Cell>\n      <Cell alignment=\"AlignDefault\">\n        <Plain>Value</Plain>\n      </Cell>\n    </Row>\n  </TableHead>\n  <TableBody row-head-columns=\"0\">\n    <header />\n    <body>\n      <Row>\n        <Cell alignment=\"AlignDefault\">\n          <Plain>blade</Plain>\n        </Cell>\n        <Cell alignment=\"AlignDefault\">\n          <Plain>12</Plain>\n        </Cell>\n      </Row>\n    </body>\n  </TableBody>\n  <TableFoot />\n</Table>\n",
       "stderr": ""
@@ -166,35 +166,35 @@
     "code-block#read": {
       "key": "7825e89da5af4cee",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"CodeBlock\",\"c\":[[\"sample-code\",[\"python\"],[]],\"value = 12\\nprint(value < 25)\"]},{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"blade\\n  guard\\n\"]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"CodeBlock\",\"c\":[[\"sample-code\",[\"python\"],[]],\"value = 12\\nprint(value < 25)\"]},{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"blade\\n  guard\\n\"]}]}\n",
       "stderr": ""
     },
     "code-block#write:ansi": {
-      "key": "69ebd011385b7d46",
+      "key": "16242cb657232d3e",
       "exit": 0,
       "stdout": "    \u001b[0m\u001b[0m\u001b[22;23;24m\u001b[0m\u001b[22;23;24mvalue \u001b[0m\u001b[22;23;24m\u001b[90;22;23;24m=\u001b[0m\u001b[22;23;24m\u001b[0m\u001b[22;23;24m \u001b[0m\u001b[22;23;24m\u001b[36;22;23;24m12\u001b[0m\u001b[22;23;24m\n    \u001b[32;22;23;24mprint\u001b[0m\u001b[22;23;24m\u001b[0m\u001b[22;23;24m(value \u001b[0m\u001b[22;23;24m\u001b[90;22;23;24m<\u001b[0m\u001b[22;23;24m\u001b[0m\u001b[22;23;24m \u001b[0m\u001b[22;23;24m\u001b[36;22;23;24m25\u001b[0m\u001b[22;23;24m\u001b[0m\u001b[22;23;24m)\u001b[0m\u001b[22;23;24m\u001b[0m\n\n    \u001b[22m\u001b[23m\u001b[31m\u001b[49m\u001b[24m\u001b[29mblade\u001b[0m\n    \u001b[22m\u001b[23m\u001b[31m\u001b[49m\u001b[24m\u001b[29m  guard\u001b[0m\n\u001b[0m\u001b]8;;\u001b\\\n",
       "stderr": ""
     },
     "code-block#write:context": {
-      "key": "3c19428043d01cc3",
+      "key": "a5b45724e8bbb10b",
       "exit": 0,
       "stdout": "\\starthighlighting\n/BTEX\\NormalTok{value }\\OperatorTok{=} \\DecValTok{12}/ETEX\n/BTEX\\BuiltInTok{print}\\NormalTok{(value }\\OperatorTok{<} \\DecValTok{25}\\NormalTok{)}/ETEX\n\\stophighlighting\n\n\\starttyping\nblade\n  guard\n\\stoptyping\n",
       "stderr": ""
     },
     "code-block#write:icml": {
-      "key": "8ba5931aceea62f0",
+      "key": "183d8a1a1b2ae010",
       "exit": 0,
       "stdout": "<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/CodeBlock\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>value = 12\nprint(value &lt; 25)</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n<Br />\n<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/CodeBlock\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>blade\n  guard\n    </Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n",
       "stderr": ""
     },
     "code-block#write:texinfo": {
-      "key": "545fe3de0c2c6699",
+      "key": "fd8dd9fd4ca08629",
       "exit": 0,
       "stdout": "@node Top\n@top Top\n\n@verbatim\nvalue = 12\nprint(value < 25)\n@end verbatim\n\n@verbatim\nblade\n  guard\n@end verbatim\n",
       "stderr": ""
     },
     "code-block#write:xml": {
-      "key": "cc1cd5c064865cf1",
+      "key": "4a413926156a14d1",
       "exit": 0,
       "stdout": "<CodeBlock id=\"sample-code\" class=\"python\">value = 12\nprint(value &lt; 25)</CodeBlock><CodeBlock>blade\n  guard\n</CodeBlock>\n",
       "stderr": ""
@@ -232,35 +232,35 @@
     "definition-list#read": {
       "key": "c11923b20da74533",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"Limit\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Highest\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"permitted\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"12.\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"See\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log.\"}]}]]],[[{\"t\":\"Str\",\"c\":\"Zero\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Start\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"value.\"}]}]]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"Limit\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Highest\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"permitted\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"12.\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"See\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log.\"}]}]]],[[{\"t\":\"Str\",\"c\":\"Zero\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Start\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"value.\"}]}]]]]}]}\n",
       "stderr": ""
     },
     "definition-list#write:ansi": {
-      "key": "00a69103a189789d",
+      "key": "bbe7cda70730f435",
       "exit": 0,
       "stdout": "\u001b[1m\u001b[23m\u001b[39m\u001b[49m\u001b[24m\u001b[29mLimit\u001b[0m Highest permitted 12.\n\n      See the log.\n\n \u001b[1m\u001b[23m\u001b[39m\u001b[49m\u001b[24m\u001b[29mZero\u001b[0m Start value.\n\u001b[0m\u001b]8;;\u001b\\\n",
       "stderr": ""
     },
     "definition-list#write:context": {
-      "key": "20b5419c24f963d0",
+      "key": "9e71c6705c70d038",
       "exit": 0,
       "stdout": "\\startdescription{Limit}\n  Highest permitted 12.\n\n  See the log.\n\\stopdescription\n\n\\startdescription{Zero}\n  Start value.\n\\stopdescription\n",
       "stderr": ""
     },
     "definition-list#write:icml": {
-      "key": "be8cd0cc2e10dcb7",
+      "key": "1b12a4bc3ec581bf",
       "exit": 0,
       "stdout": "<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/DefListTerm\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>Limit</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n<Br />\n<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/DefListDef\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>Highest permitted 12.</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n<Br />\n<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/DefListDef\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>See the log.</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n<Br />\n<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/DefListTerm\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>Zero</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n<Br />\n<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/DefListDef\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>Start value.</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n",
       "stderr": ""
     },
     "definition-list#write:texinfo": {
-      "key": "61b0baa74204d8a6",
+      "key": "201ac6b62697ea3e",
       "exit": 0,
       "stdout": "@node Top\n@top Top\n\n@table @asis\n@item Limit\n\nHighest permitted 12.\nSee the log.\n@item Zero\n\nStart value.\n@end table\n",
       "stderr": ""
     },
     "definition-list#write:xml": {
-      "key": "3b7d4ff02a84d83e",
+      "key": "d1e9333d0b8c20f6",
       "exit": 0,
       "stdout": "<DefinitionList>\n  <item>\n    <term>Limit</term>\n    <def>\n      <Plain>Highest permitted 12.</Plain>\n    </def>\n    <def>\n      <Plain>See the log.</Plain>\n    </def>\n  </item>\n  <item>\n    <term>Zero</term>\n    <def>\n      <Plain>Start value.</Plain>\n    </def>\n  </item>\n</DefinitionList>\n",
       "stderr": ""
@@ -298,35 +298,35 @@
     "div-and-span#read": {
       "key": "f3091325cb2a7d0a",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"check-panel\",[\"inspection\"],[[\"lang\",\"en\"]]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Span\",\"c\":[[\"check-step\",[\"label\"],[[\"title\",\"Check location\"]]],[{\"t\":\"Str\",\"c\":\"Fan\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"}]]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"blade\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"check-panel\",[\"inspection\"],[[\"lang\",\"en\"]]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Span\",\"c\":[[\"check-step\",[\"label\"],[[\"title\",\"Check location\"]]],[{\"t\":\"Str\",\"c\":\"Fan\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"}]]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"blade\"}]}]]}]}\n",
       "stderr": ""
     },
     "div-and-span#write:ansi": {
-      "key": "74c081d5363768ab",
+      "key": "0a5436d3ed86d28b",
       "exit": 0,
       "stdout": "Fan check blade\u001b[0m\u001b]8;;\u001b\\\n",
       "stderr": ""
     },
     "div-and-span#write:context": {
-      "key": "822690cddec27e94",
+      "key": "3a142103bd324e94",
       "exit": 0,
       "stdout": "\\start\\language[en]\n\\reference[check-panel]{}%\n\\reference[check-step]{}Fan check blade\n\n\\stop\n",
       "stderr": ""
     },
     "div-and-span#write:icml": {
-      "key": "b29b33a20bf80d49",
+      "key": "28d5babc5ba26089",
       "exit": 0,
       "stdout": "<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Paragraph\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <HyperlinkTextDestination Self=\"HyperlinkTextDestination/#check-step\" Name=\"Destination\" DestinationUniqueKey=\"1\" />\n    <Content>Fan check</Content>\n  </CharacterStyleRange>\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content> blade</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n",
       "stderr": ""
     },
     "div-and-span#write:texinfo": {
-      "key": "e43c466cf70b6d56",
+      "key": "32cf780063ef1246",
       "exit": 0,
       "stdout": "@node Top\n@top Top\n\nFan check blade\n",
       "stderr": ""
     },
     "div-and-span#write:xml": {
-      "key": "0807ac47b075e0be",
+      "key": "7ee09e12da7ac65e",
       "exit": 0,
       "stdout": "<Div id=\"check-panel\" class=\"inspection\" lang=\"en\">\n  <Para><Span id=\"check-step\" class=\"label\" title=\"Check location\">Fan check</Span> blade</Para>\n</Div>\n",
       "stderr": ""
@@ -364,35 +364,35 @@
     "headings#read": {
       "key": "f5d1a4aa21e314d0",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"blade\",[],[]],[{\"t\":\"Str\",\"c\":\"Fan\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Start\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"here.\"}]},{\"t\":\"Header\",\"c\":[2,[\"details\",[\"unnumbered\"],[]],[{\"t\":\"Str\",\"c\":\"Readings\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"guard.\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"blade\",[],[]],[{\"t\":\"Str\",\"c\":\"Fan\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Start\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"here.\"}]},{\"t\":\"Header\",\"c\":[2,[\"details\",[\"unnumbered\"],[]],[{\"t\":\"Str\",\"c\":\"Readings\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"guard.\"}]}]}\n",
       "stderr": ""
     },
     "headings#write:ansi": {
-      "key": "2ff286ceb553f134",
+      "key": "37a835b90498dcb4",
       "exit": 0,
       "stdout": "\u001b[1m\u001b[23m\u001b[39m\u001b[49m\u001b[24m\u001b[29mFAN CHECK\u001b[0m\n\nStart here.\n\n\u001b[1m\u001b[23m\u001b[39m\u001b[49m\u001b[24m\u001b[29mReadings\u001b[0m\n\nCheck guard.\u001b[0m\u001b]8;;\u001b\\\n",
       "stderr": ""
     },
     "headings#write:context": {
-      "key": "a3823f85b861313d",
+      "key": "44c877457d12cf9d",
       "exit": 0,
       "stdout": "\\startsectionlevel[title={Fan check},reference={blade}]\n\nStart here.\n\n\\startsectionlevel[title={Readings},reference={details},number=no,incrementnumber=no]\n\nCheck guard.\n\n\\stopsectionlevel\n\n\\stopsectionlevel\n",
       "stderr": ""
     },
     "headings#write:icml": {
-      "key": "f189ce8b6e327c06",
+      "key": "901094eeae5153e6",
       "exit": 0,
       "stdout": "<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Header1\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <HyperlinkTextDestination Self=\"HyperlinkTextDestination/#blade\" Name=\"Destination\" DestinationUniqueKey=\"1\" />\n    <Content>Fan check</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n<Br />\n<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Paragraph\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>Start here.</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n<Br />\n<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Header2 (unnumbered)\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <HyperlinkTextDestination Self=\"HyperlinkTextDestination/#details\" Name=\"Destination\" DestinationUniqueKey=\"1\" />\n    <Content>Readings</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n<Br />\n<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Paragraph\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>Check guard.</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n",
       "stderr": ""
     },
     "headings#write:texinfo": {
-      "key": "b984e35abf906453",
+      "key": "a2de7d643d2613e3",
       "exit": 0,
       "stdout": "@node Top\n@top Top\n\n@menu\n* Fan check::\n@end menu\n\n@node Fan check\n@chapter Fan check\nStart here.\n\n@menu\n* Readings::\n@end menu\n\n@node Readings\n@section Readings\nCheck guard.\n",
       "stderr": ""
     },
     "headings#write:xml": {
-      "key": "dab17b6b749adf5b",
+      "key": "9f05b26b56b185db",
       "exit": 0,
       "stdout": "<Header id=\"blade\" level=\"1\">Fan check</Header><Para>Start here.</Para><Header id=\"details\" class=\"unnumbered\" level=\"2\">Readings</Header><Para>Check guard.</Para>\n",
       "stderr": ""
@@ -430,35 +430,35 @@
     "horizontal-rule#read": {
       "key": "5ade91e56a615c7a",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"blade\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check.\"}]},{\"t\":\"HorizontalRule\"},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"After\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"guard\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check.\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"blade\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check.\"}]},{\"t\":\"HorizontalRule\"},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"After\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"guard\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check.\"}]}]}\n",
       "stderr": ""
     },
     "horizontal-rule#write:ansi": {
-      "key": "132554830e4e84df",
+      "key": "a129f9fb1e782987",
       "exit": 0,
       "stdout": "Before the blade check.\n\n────────────────────\n\nAfter the guard check.\u001b[0m\u001b]8;;\u001b\\\n",
       "stderr": ""
     },
     "horizontal-rule#write:context": {
-      "key": "b81831ec64166e66",
+      "key": "2cb91faf8a64d81e",
       "exit": 0,
       "stdout": "Before the blade check.\n\n\\thinrule\n\nAfter the guard check.\n",
       "stderr": ""
     },
     "horizontal-rule#write:icml": {
-      "key": "996941617b7f84f9",
+      "key": "c84daca2431c3271",
       "exit": 0,
       "stdout": "<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Paragraph\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>Before the blade check.</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n<Br />\n<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Paragraph\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>After the guard check.</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n",
       "stderr": ""
     },
     "horizontal-rule#write:texinfo": {
-      "key": "76ecb85be70f9aa4",
+      "key": "29c9052e85df430c",
       "exit": 0,
       "stdout": "@node Top\n@top Top\n\nBefore the blade check.\n\n@iftex\n@bigskip@hrule@bigskip\n@end iftex\n@ifnottex\n------------------------------------------------------------------------\n@end ifnottex\n\nAfter the guard check.\n",
       "stderr": ""
     },
     "horizontal-rule#write:xml": {
-      "key": "5155cd4ae7e417ec",
+      "key": "cf053e56a6a0d5f4",
       "exit": 0,
       "stdout": "<Para>Before the blade check.</Para><HorizontalRule /><Para>After the guard check.</Para>\n",
       "stderr": ""
@@ -496,35 +496,35 @@
     "image#read": {
       "key": "82cbab3e591f9df5",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"sample\",[],[[\"width\",\"24px\"]]],[{\"t\":\"Str\",\"c\":\"Fan\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sample\"}],[\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC\",\"Blue pixel\"]]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"sample\",[],[[\"width\",\"24px\"]]],[{\"t\":\"Str\",\"c\":\"Fan\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sample\"}],[\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC\",\"Blue pixel\"]]}]}]}\n",
       "stderr": ""
     },
     "image#write:ansi": {
-      "key": "d49bd766b1e94746",
+      "key": "a12dc06933b56b06",
       "exit": 0,
       "stdout": "[image: Fan check sample]\u001b[0m\u001b]8;;\u001b\\\n",
       "stderr": ""
     },
     "image#write:context": {
-      "key": "be32b26e08c30025",
+      "key": "41da771e19d90ec5",
       "exit": 0,
       "stdout": "{\\externalfigure[data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC][width=0.25in]}\n",
       "stderr": ""
     },
     "image#write:icml": {
-      "key": "d4957244981b2a58",
+      "key": "d25e5570a0b5ea38",
       "exit": 0,
       "stdout": "<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Paragraph\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Rectangle Self=\"uec\" StrokeWeight=\"0\" ItemTransform=\"18 0 0 18 0.5 -0.5\">\n      <Properties>\n        <PathGeometry>\n          <GeometryPathType PathOpen=\"false\">\n            <PathPointArray>\n              <PathPointType Anchor=\"-0.5 -0.5\" LeftDirection=\"-0.5 -0.5\" RightDirection=\"-0.5 -0.5\" />\n              <PathPointType Anchor=\"-0.5 0.5\" LeftDirection=\"-0.5 0.5\" RightDirection=\"-0.5 0.5\" />\n              <PathPointType Anchor=\"0.5 0.5\" LeftDirection=\"0.5 0.5\" RightDirection=\"0.5 0.5\" />\n              <PathPointType Anchor=\"0.5 -0.5\" LeftDirection=\"0.5 -0.5\" RightDirection=\"0.5 -0.5\" />\n            </PathPointArray>\n          </GeometryPathType>\n        </PathGeometry>\n      </Properties>\n      <Image Self=\"ue6\" ItemTransform=\"18 0 0 18 -0.5 -0.5\">\n        <Properties>\n          <Profile type=\"string\">\n            $ID/Embedded\n          </Profile>\n          <GraphicBounds Left=\"0\" Top=\"0\" Right=\"0.05556\" Bottom=\"0.05556\" />\n          <Contents>\n            <![CDATA[iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC]]>\n          </Contents>\n        </Properties>\n      </Image>\n    </Rectangle>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n",
       "stderr": ""
     },
     "image#write:texinfo": {
-      "key": "ae0ad43daec65c8b",
+      "key": "c8179c137506979b",
       "exit": 0,
       "stdout": "@node Top\n@top Top\n\n@image{data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC,0.25in,,Fan\ncheck sample,}\n",
       "stderr": ""
     },
     "image#write:xml": {
-      "key": "fb5f57255fbbb013",
+      "key": "c0e89a8a2b313e93",
       "exit": 0,
       "stdout": "<Para><Image id=\"sample\" width=\"24px\" src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC\" title=\"Blue pixel\">Fan check sample</Image></Para>\n",
       "stderr": ""
@@ -562,35 +562,35 @@
     "inline-styles#read": {
       "key": "fe2f93b9f6115c93",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"blade\"}]},{\"t\":\"Space\"},{\"t\":\"Strong\",\"c\":[{\"t\":\"Str\",\"c\":\"guard\"}]},{\"t\":\"Space\"},{\"t\":\"Code\",\"c\":[[\"\",[],[]],\"a_b + 2\"]},{\"t\":\"Space\"},{\"t\":\"Strikeout\",\"c\":[{\"t\":\"Str\",\"c\":\"retired\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"H\"},{\"t\":\"Subscript\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]},{\"t\":\"Str\",\"c\":\"O\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"m\"},{\"t\":\"Superscript\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"blade\"}]},{\"t\":\"Space\"},{\"t\":\"Strong\",\"c\":[{\"t\":\"Str\",\"c\":\"guard\"}]},{\"t\":\"Space\"},{\"t\":\"Code\",\"c\":[[\"\",[],[]],\"a_b + 2\"]},{\"t\":\"Space\"},{\"t\":\"Strikeout\",\"c\":[{\"t\":\"Str\",\"c\":\"retired\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"H\"},{\"t\":\"Subscript\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]},{\"t\":\"Str\",\"c\":\"O\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"m\"},{\"t\":\"Superscript\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]}]}]}\n",
       "stderr": ""
     },
     "inline-styles#write:ansi": {
-      "key": "0894f17c31a43c2b",
+      "key": "92e4a742ac9ad62b",
       "exit": 0,
       "stdout": "\u001b[22m\u001b[3m\u001b[39m\u001b[49m\u001b[24m\u001b[29mblade\u001b[0m \u001b[1m\u001b[23m\u001b[39m\u001b[49m\u001b[24m\u001b[29mguard\u001b[0m \u001b[22m\u001b[23m\u001b[31m\u001b[47m\u001b[24m\u001b[29m a_b + 2 \u001b[0m \u001b[22m\u001b[23m\u001b[39m\u001b[49m\u001b[24m\u001b[9mretired\u001b[0m H₂O m²\u001b[0m\u001b]8;;\u001b\\\n",
       "stderr": ""
     },
     "inline-styles#write:context": {
-      "key": "33980c8f50f2ffac",
+      "key": "d3de1d322cdff74c",
       "exit": 0,
       "stdout": "{\\em blade} {\\bf guard} \\type{a_b + 2} \\overstrikes{retired} H\\low{2}O\nm\\high{2}\n",
       "stderr": ""
     },
     "inline-styles#write:icml": {
-      "key": "48f86cc787d589e1",
+      "key": "1de9548392baa101",
       "exit": 0,
       "stdout": "<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Paragraph\">\n  <CharacterStyleRange AppliedCharacterStyle=\"CharacterStyle/Italic\">\n    <Content>blade</Content>\n  </CharacterStyleRange>\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content> </Content>\n  </CharacterStyleRange>\n  <CharacterStyleRange AppliedCharacterStyle=\"CharacterStyle/Bold\">\n    <Content>guard</Content>\n  </CharacterStyleRange>\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content> </Content>\n  </CharacterStyleRange>\n  <CharacterStyleRange AppliedCharacterStyle=\"CharacterStyle/Code\">\n    <Content>a_b + 2</Content>\n  </CharacterStyleRange>\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content> </Content>\n  </CharacterStyleRange>\n  <CharacterStyleRange AppliedCharacterStyle=\"CharacterStyle/Strikeout\">\n    <Content>retired</Content>\n  </CharacterStyleRange>\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content> H</Content>\n  </CharacterStyleRange>\n  <CharacterStyleRange AppliedCharacterStyle=\"CharacterStyle/Subscript\">\n    <Content>2</Content>\n  </CharacterStyleRange>\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>O m</Content>\n  </CharacterStyleRange>\n  <CharacterStyleRange AppliedCharacterStyle=\"CharacterStyle/Superscript\">\n    <Content>2</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n",
       "stderr": ""
     },
     "inline-styles#write:texinfo": {
-      "key": "393632b610df30c6",
+      "key": "a332e755c3edc356",
       "exit": 0,
       "stdout": "@node Top\n@top Top\n\n@emph{blade} @strong{guard} @code{a_b + 2} @textstrikeout{retired}\nH@sub{2}O m@sup{2}\n",
       "stderr": ""
     },
     "inline-styles#write:xml": {
-      "key": "6b80e447e045966e",
+      "key": "35190766526b13ee",
       "exit": 0,
       "stdout": "<Para><Emph>blade</Emph> <Strong>guard</Strong> <Code>a_b + 2</Code> <Strikeout>retired</Strikeout> H<Subscript>2</Subscript>O m<Superscript>2</Superscript></Para>\n",
       "stderr": ""
@@ -628,35 +628,35 @@
     "links#read": {
       "key": "9610da284f92525f",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"Read\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"blade\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log\"}],[\"https://example.invalid/log?mode=day&view=full\",\"Open log\"]]},{\"t\":\"Space\"},{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"section\"}],[\"#guard\",\"\"]]}]},{\"t\":\"Header\",\"c\":[2,[\"guard\",[],[]],[{\"t\":\"Str\",\"c\":\"Log\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"entry\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"Read\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"blade\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log\"}],[\"https://example.invalid/log?mode=day&view=full\",\"Open log\"]]},{\"t\":\"Space\"},{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"section\"}],[\"#guard\",\"\"]]}]},{\"t\":\"Header\",\"c\":[2,[\"guard\",[],[]],[{\"t\":\"Str\",\"c\":\"Log\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"entry\"}]]}]}\n",
       "stderr": ""
     },
     "links#write:ansi": {
-      "key": "265f228a82d6f325",
+      "key": "a103decc9abd99e5",
       "exit": 0,
       "stdout": "\u001b[22m\u001b[23m\u001b[36m\u001b[49m\u001b[4m\u001b[29m\u001b]8;;https://example.invalid/log?mode=day&view=full\u001b\\Read the blade log\u001b[0m\u001b]8;;\u001b\\ \u001b[22m\u001b[23m\u001b[36m\u001b[49m\u001b[4m\u001b[29m\u001b]8;;#guard\u001b\\section\u001b[0m\u001b]8;;\u001b\\\n\n\u001b[1m\u001b[23m\u001b[39m\u001b[49m\u001b[24m\u001b[29mLog entry\u001b[0m\n\u001b[0m\u001b]8;;\u001b\\\n",
       "stderr": ""
     },
     "links#write:context": {
-      "key": "224ccb15b6526192",
+      "key": "0b1b899bf3444972",
       "exit": 0,
       "stdout": "\\goto{Read the blade\nlog}[url(https://example.invalid/log?mode=day&view=full)]\n\\goto{section}[guard]\n\n\\startsectionlevel[title={Log entry},reference={guard}]\n\n\\stopsectionlevel\n",
       "stderr": ""
     },
     "links#write:icml": {
-      "key": "a1d87eace544f07b",
+      "key": "75922c20cb63d81b",
       "exit": 0,
       "stdout": "<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Paragraph\">\n  <HyperlinkTextSource Self=\"htss-1\" Name=\"Open log\" Hidden=\"false\">\n    <CharacterStyleRange AppliedCharacterStyle=\"CharacterStyle/Link\">\n      <Content>Read the blade log</Content>\n    </CharacterStyleRange>\n  </HyperlinkTextSource>\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content> </Content>\n  </CharacterStyleRange>\n  <HyperlinkTextSource Self=\"htss-2\" Name=\"\" Hidden=\"false\">\n    <CharacterStyleRange AppliedCharacterStyle=\"CharacterStyle/Link\">\n      <Content>section</Content>\n    </CharacterStyleRange>\n  </HyperlinkTextSource>\n</ParagraphStyleRange>\n<Br />\n<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Header2\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <HyperlinkTextDestination Self=\"HyperlinkTextDestination/#guard\" Name=\"Destination\" DestinationUniqueKey=\"1\" />\n    <Content>Log entry</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n",
       "stderr": ""
     },
     "links#write:texinfo": {
-      "key": "5155e0ea7ce0569c",
+      "key": "4dac2c2e14cf4e2c",
       "exit": 0,
       "stdout": "@node Top\n@top Top\n\n@uref{https://example.invalid/log?mode=day&view=full,Read the blade log}\n@ref{Log entry,,section}\n\n@node Log entry\n@section Log entry\n",
       "stderr": ""
     },
     "links#write:xml": {
-      "key": "b3c07fabd204ba04",
+      "key": "68f4a522ff0b8084",
       "exit": 0,
       "stdout": "<Para><Link href=\"https://example.invalid/log?mode=day&amp;view=full\" title=\"Open log\">Read the blade log</Link> <Link href=\"#guard\">section</Link></Para><Header id=\"guard\" level=\"2\">Log entry</Header>\n",
       "stderr": ""
@@ -694,35 +694,35 @@
     "notes#read": {
       "key": "60a625867230db9b",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"blade\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Use\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lower\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"mark.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"scale.\"}]}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"guard\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Use\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"upper\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"mark.\"}]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"blade\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Use\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lower\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"mark.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"scale.\"}]}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"guard\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Use\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"upper\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"mark.\"}]}]}]}]}\n",
       "stderr": ""
     },
     "notes#write:ansi": {
-      "key": "61d11d173858f95c",
+      "key": "799e0a04ffd684f4",
       "exit": 0,
       "stdout": "blade¹ guard²\n\n                          ────────────────────\n\n  1. Use the lower mark.\n\n     \u001b[22m\u001b[3m\u001b[39m\u001b[49m\u001b[24m\u001b[29mCheck the scale.\u001b[0m\n\n  2. Use the upper mark.\u001b[0m\u001b]8;;\u001b\\\n",
       "stderr": ""
     },
     "notes#write:context": {
-      "key": "34a521693e3c7999",
+      "key": "af92951b31b0bef9",
       "exit": 0,
       "stdout": "blade\\footnote{Use the lower mark.\n\n  {\\em Check the scale.}} guard\\footnote{Use the upper mark.}\n",
       "stderr": ""
     },
     "notes#write:icml": {
-      "key": "87288a8a43057e0a",
+      "key": "8e840000421034ea",
       "exit": 0,
       "stdout": "<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Paragraph\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>blade</Content>\n  </CharacterStyleRange>\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\" Position=\"Superscript\">\n    <Footnote>\n      <ParagraphStyleRange>\n        <CharacterStyleRange>\n          <Content><?ACE 4?></Content>\n        </CharacterStyleRange>\n      </ParagraphStyleRange>\n      <ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Footnote &gt; Paragraph\">\n        <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n          <Content>\tUse the lower mark.</Content>\n        </CharacterStyleRange>\n      </ParagraphStyleRange>\n      <Br />\n      <ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Footnote &gt; Paragraph\">\n        <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n          <Content>\t</Content>\n        </CharacterStyleRange>\n        <CharacterStyleRange AppliedCharacterStyle=\"CharacterStyle/Italic\">\n          <Content>Check the scale.</Content>\n        </CharacterStyleRange>\n      </ParagraphStyleRange>\n    </Footnote>\n  </CharacterStyleRange>\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content> guard</Content>\n  </CharacterStyleRange>\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\" Position=\"Superscript\">\n    <Footnote>\n      <ParagraphStyleRange>\n        <CharacterStyleRange>\n          <Content><?ACE 4?></Content>\n        </CharacterStyleRange>\n      </ParagraphStyleRange>\n      <ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Footnote &gt; Paragraph\">\n        <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n          <Content>\tUse the upper mark.</Content>\n        </CharacterStyleRange>\n      </ParagraphStyleRange>\n    </Footnote>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n",
       "stderr": ""
     },
     "notes#write:texinfo": {
-      "key": "31f18ea50ed5764b",
+      "key": "cd01acf6a7ff31b3",
       "exit": 0,
       "stdout": "@node Top\n@top Top\n\nblade@footnote{Use the lower mark.\n\n@emph{Check the scale.}} guard@footnote{Use the upper mark.}\n",
       "stderr": ""
     },
     "notes#write:xml": {
-      "key": "5baa3d72f2adee93",
+      "key": "b72b573ff59937cb",
       "exit": 0,
       "stdout": "<Para>blade<Note>\n  <Para>Use the lower mark.</Para>\n  <Para><Emph>Check the scale.</Emph></Para>\n</Note> guard<Note>\n  <Para>Use the upper mark.</Para>\n</Note></Para>\n",
       "stderr": ""
@@ -760,35 +760,35 @@
     "ordered-list#read": {
       "key": "fd2dc0d48c8ea459",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[4,{\"t\":\"UpperRoman\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Open\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"blade.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Wait\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"for\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"signal.\"}]}],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Close\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"guard.\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[4,{\"t\":\"UpperRoman\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Open\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"blade.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Wait\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"for\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"signal.\"}]}],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Close\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"guard.\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-list#write:ansi": {
-      "key": "5950fed66de88614",
+      "key": "c82883a5a4d9947c",
       "exit": 0,
       "stdout": "IV) Open blade.\n\n    Wait for the signal.\n\n V) Close guard.\n\u001b[0m\u001b]8;;\u001b\\\n",
       "stderr": ""
     },
     "ordered-list#write:context": {
-      "key": "9ef1fdb40cb6ebbf",
+      "key": "19ece41d15c58377",
       "exit": 0,
       "stdout": "\\startenumerate[R][start=4,stopper=)]\n\\item\n  Open blade.\n\n  Wait for the signal.\n\\item\n  Close guard.\n\\stopenumerate\n",
       "stderr": ""
     },
     "ordered-list#write:icml": {
-      "key": "9ba76d2d0da333e6",
+      "key": "fd9ed739f06e39fe",
       "exit": 0,
       "stdout": "<ParagraphStyleRange NumberingStartAt=\"4\" AppliedParagraphStyle=\"ParagraphStyle/NumList &gt; first &gt; beginsWith-4 &gt; upperRoman &gt; Paragraph\" NumberingContinue=\"false\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>Open blade.</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n<Br />\n<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/NumList &gt; subParagraph &gt; Paragraph\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>\tWait for the signal.</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n<Br />\n<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/NumList &gt; beginsWith-4 &gt; upperRoman &gt; Paragraph\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>Close guard.</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n",
       "stderr": ""
     },
     "ordered-list#write:texinfo": {
-      "key": "746de964e15f5065",
+      "key": "cbf3729a98e5154d",
       "exit": 0,
       "stdout": "@node Top\n@top Top\n\n@enumerate 4\n@item\nOpen blade.\n\nWait for the signal.\n\n@item\nClose guard.\n\n@end enumerate\n",
       "stderr": ""
     },
     "ordered-list#write:xml": {
-      "key": "36fce91b47f44a4d",
+      "key": "7957c4c22bb430f5",
       "exit": 0,
       "stdout": "<OrderedList start=\"4\" number-style=\"UpperRoman\" number-delim=\"OneParen\">\n  <item>\n    <Para>Open blade.</Para>\n    <Para>Wait for the signal.</Para>\n  </item>\n  <item>\n    <Para>Close guard.</Para>\n  </item>\n</OrderedList>\n",
       "stderr": ""
@@ -826,35 +826,35 @@
     "paragraphs#read": {
       "key": "29249f25c1a90286",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Fan\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Read\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"slowly.\"},{\"t\":\"SoftBreak\"},{\"t\":\"Str\",\"c\":\"Stop.\"},{\"t\":\"LineBreak\"},{\"t\":\"Str\",\"c\":\"Café & <check>\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Fan\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Read\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"slowly.\"},{\"t\":\"SoftBreak\"},{\"t\":\"Str\",\"c\":\"Stop.\"},{\"t\":\"LineBreak\"},{\"t\":\"Str\",\"c\":\"Café & <check>\"}]}]}\n",
       "stderr": ""
     },
     "paragraphs#write:ansi": {
-      "key": "28f4ac819bda0f96",
+      "key": "e584c3662689ea76",
       "exit": 0,
       "stdout": "Fan check log.\n\nRead slowly. Stop.\nCafé & <check>\u001b[0m\u001b]8;;\u001b\\\n",
       "stderr": ""
     },
     "paragraphs#write:context": {
-      "key": "9ed825d086302f67",
+      "key": "0a6f82e8dcddfca7",
       "exit": 0,
       "stdout": "Fan check log.\n\nRead slowly. Stop.\\crlf\nCafé & <check>\n",
       "stderr": ""
     },
     "paragraphs#write:icml": {
-      "key": "dd85f8477512b0bc",
+      "key": "fe5a36ba40fe4e3c",
       "exit": 0,
       "stdout": "<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Paragraph\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>Fan check log.</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n<Br />\n<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Paragraph\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>Read slowly. Stop.</Content>\n  </CharacterStyleRange>\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>&#x2028;</Content>\n  </CharacterStyleRange>\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>Café &amp; &lt;check&gt;</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n",
       "stderr": ""
     },
     "paragraphs#write:texinfo": {
-      "key": "3308d9b688e643f1",
+      "key": "500e030e81d67261",
       "exit": 0,
       "stdout": "@node Top\n@top Top\n\nFan check log.\n\nRead slowly. Stop.@*\nCafé & <check>\n",
       "stderr": ""
     },
     "paragraphs#write:xml": {
-      "key": "d7f38425d4935629",
+      "key": "d05eff897cdde549",
       "exit": 0,
       "stdout": "<Para>Fan check log.</Para><Para>Read slowly.\nStop.<LineBreak /><Str content=\"Café &amp; &lt;check&gt;\" /></Para>\n",
       "stderr": ""
@@ -892,35 +892,35 @@
     "quote#read": {
       "key": "72b6786162d35a94",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Quoted\",\"c\":[{\"t\":\"DoubleQuote\"},[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"blade.\"}]]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Record\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"result.\"}]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Continue\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"test.\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Quoted\",\"c\":[{\"t\":\"DoubleQuote\"},[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"blade.\"}]]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Record\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"result.\"}]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Continue\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"test.\"}]}]}\n",
       "stderr": ""
     },
     "quote#write:ansi": {
-      "key": "b0db157a3b12314b",
+      "key": "4fb37ba37e6ba3d3",
       "exit": 0,
       "stdout": "│ “Check blade.”\n│\n│ Record the result.\n\nContinue the test.\u001b[0m\u001b]8;;\u001b\\\n",
       "stderr": ""
     },
     "quote#write:context": {
-      "key": "57d48f8a54c7a67a",
+      "key": "c0ba84a03be9b7b2",
       "exit": 0,
       "stdout": "\\startblockquote\n\\quotation{Check blade.}\n\nRecord the result.\n\\stopblockquote\n\nContinue the test.\n",
       "stderr": ""
     },
     "quote#write:icml": {
-      "key": "eb255f005affcf8d",
+      "key": "2a55adb560622f45",
       "exit": 0,
       "stdout": "<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Blockquote &gt; Paragraph\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>“Check blade.”</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n<Br />\n<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Blockquote &gt; Paragraph\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>Record the result.</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n<Br />\n<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Paragraph\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Content>Continue the test.</Content>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n",
       "stderr": ""
     },
     "quote#write:texinfo": {
-      "key": "3e440070386cee38",
+      "key": "f2cf926375484360",
       "exit": 0,
       "stdout": "@node Top\n@top Top\n\n@quotation\n``Check blade.''\n\nRecord the result.\n@end quotation\nContinue the test.\n",
       "stderr": ""
     },
     "quote#write:xml": {
-      "key": "4d0b3f82f7a40c60",
+      "key": "a6120b95ec18c008",
       "exit": 0,
       "stdout": "<BlockQuote>\n  <Para><Quoted quote-type=\"DoubleQuote\">Check blade.</Quoted></Para>\n  <Para>Record the result.</Para>\n</BlockQuote><Para>Continue the test.</Para>\n",
       "stderr": ""

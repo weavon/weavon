@@ -1,5 +1,5 @@
 //! Checks the commas in the text of a Texinfo link and image. The expected text
-//! is the output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! is the output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use weavon_ast::{Attr, Block, Inline, Pandoc, Target};
 use weavon_core::{Context, Output, WriterOptions};

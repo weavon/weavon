@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use weavon_ast::{MetaValue, Text};
+use weavon_ast::{MetaValue, OrderedMap, Text};
 use weavon_core::{
     CaptionPosition, CiteMethod, CompatMode, HighlightMethod, HtmlMathMethod, ObfuscationMethod,
     ReaderOptions, ReferenceLocation, TopLevelDivision, TrackChanges, WrapOption, WriterOptions,
@@ -286,7 +286,7 @@ fn json_to_meta(value: &serde_json::Value, depth: usize) -> Result<MetaValue, Fa
             MetaValue::MetaList(out)
         }
         serde_json::Value::Object(map) => {
-            let mut out = BTreeMap::new();
+            let mut out = OrderedMap::new();
             for (k, v) in map {
                 out.insert(Text::from(k.as_str()), json_to_meta(v, depth + 1)?);
             }
@@ -322,7 +322,7 @@ fn json_to_val(value: &serde_json::Value, depth: usize) -> Result<Val, Failure> 
             Val::List(out)
         }
         serde_json::Value::Object(map) => {
-            let mut out = BTreeMap::new();
+            let mut out = OrderedMap::default();
             for (k, v) in map {
                 out.insert(k.clone(), json_to_val(v, depth + 1)?);
             }
@@ -342,7 +342,9 @@ pub(super) fn compat_mode(value: Option<&str>) -> Result<CompatMode, Failure> {
     match value {
         None => Ok(CompatMode::Native),
         Some(value) => CompatMode::parse(value).ok_or_else(|| {
-            invalid("compat must be \"native\", \"pandoc-3.14\" or \"pandoc-3.13\".")
+            invalid(
+                "compat must be \"native\", \"pandoc\", \"pandoc-3.15\", \"pandoc-3.14\" or \"pandoc-3.13\".",
+            )
         }),
     }
 }
@@ -496,5 +498,22 @@ fn highlight_options(
                 )))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Failure, compat_mode};
+
+    #[test]
+    fn compat_mode_error_names_pandoc_alias() {
+        assert!(compat_mode(Some("pandoc")).unwrap().is_compat());
+        let Failure::InvalidArg(message) = compat_mode(Some("bogus")).unwrap_err() else {
+            panic!("expected InvalidArg");
+        };
+        assert!(
+            message.contains("\"pandoc\""),
+            "expected \"pandoc\" in error: {message}"
+        );
     }
 }

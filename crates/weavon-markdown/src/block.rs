@@ -31,7 +31,7 @@ use crate::tokens::{TokenIndex, TokenRules, View};
 pub(crate) struct ColdState {
     pub(crate) yaml_resolve: weavon_yaml::ResolveOptions,
     pub(crate) div_close: FastHashMap<(usize, usize), (Option<usize>, usize)>,
-    pub(crate) html_close: FastHashMap<HtmlOpener, (Option<HtmlCloser>, usize)>,
+    pub(crate) html_close: FastHashMap<HtmlOpener, (Option<HtmlCloser>, usize, usize)>,
     pub(crate) raw_ends: RawEnds,
     pub(crate) kept_sources: Vec<Arc<str>>,
     pub(crate) no_raw_end: FastHashMap<(usize, usize, bool), (usize, usize)>,

@@ -360,3 +360,98 @@ fn a_validity_has_whole_seconds() {
     ]);
     assert_eq!(found, ["UTCTime", "2050", "2030"]);
 }
+
+#[test]
+fn extended_key_usage_restricts_document_signers() {
+    let root = draft(1, 1, &[is_issuer()]);
+    let check_doc = |ext: Vec<Vec<u8>>| path(&root, &draft(1, 2, &ext));
+
+    for ext in [
+        vec![],
+        vec![purposes(None, &[oid::DOCUMENT_SIGNING])],
+        vec![purposes(Some(TRUE), &[oid::DOCUMENT_SIGNING])],
+        vec![purposes(None, &[oid::EMAIL_PROTECTION])],
+        vec![purposes(Some(TRUE), &[oid::EMAIL_PROTECTION])],
+        vec![purposes(None, &[oid::ANY_EXTENDED_KEY_USAGE])],
+        vec![purposes(None, &[SERVER_AUTH, oid::DOCUMENT_SIGNING])],
+    ] {
+        assert_eq!(check_doc(ext), Ok(2));
+    }
+
+    for ext in [
+        vec![purposes(None, &[SERVER_AUTH])],
+        vec![purposes(Some(TRUE), &[SERVER_AUTH])],
+        vec![purposes(None, &[oid::TIME_STAMPING])],
+        vec![purposes(Some(TRUE), &[oid::TIME_STAMPING])],
+        vec![purposes(None, &[])],
+    ] {
+        assert_eq!(check_doc(ext), Err(PathError::WrongPurpose));
+    }
+
+    let anchors = TrustAnchors::new([root.read().unwrap()]);
+    let server_ca = draft(1, 2, &[is_issuer(), purposes(None, &[SERVER_AUTH])])
+        .read()
+        .unwrap();
+    let doc_ca = draft(
+        1,
+        2,
+        &[is_issuer(), purposes(None, &[oid::DOCUMENT_SIGNING])],
+    )
+    .read()
+    .unwrap();
+    let plain_leaf = draft(2, 3, &[]).read().unwrap();
+    assert_eq!(
+        anchors.path(
+            &plain_leaf,
+            std::slice::from_ref(&server_ca),
+            IN_2026,
+            &BuiltinVerifier,
+        ),
+        Err(PathError::WrongPurpose)
+    );
+    assert_eq!(
+        anchors
+            .path(&plain_leaf, &[doc_ca], IN_2026, &BuiltinVerifier)
+            .map(|p| p.len()),
+        Ok(3)
+    );
+
+    let tsa_leaf = draft(2, 3, &[purposes(Some(TRUE), &[oid::TIME_STAMPING])])
+        .read()
+        .unwrap();
+    let tsa_ca = draft(1, 2, &[is_issuer(), purposes(None, &[oid::TIME_STAMPING])])
+        .read()
+        .unwrap();
+    assert_eq!(
+        anchors.path_for(
+            &tsa_leaf,
+            &[server_ca],
+            IN_2026,
+            &BuiltinVerifier,
+            Purpose::Timestamp
+        ),
+        Err(PathError::WrongPurpose)
+    );
+    assert_eq!(
+        anchors
+            .path_for(
+                &tsa_leaf,
+                &[tsa_ca],
+                IN_2026,
+                &BuiltinVerifier,
+                Purpose::Timestamp
+            )
+            .map(|p| p.len()),
+        Ok(3)
+    );
+    assert_eq!(
+        anchors.path_for(
+            &plain_leaf,
+            &[],
+            IN_2026,
+            &BuiltinVerifier,
+            Purpose::Timestamp
+        ),
+        Err(PathError::WrongPurpose)
+    );
+}

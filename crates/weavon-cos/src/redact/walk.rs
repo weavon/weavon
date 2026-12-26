@@ -13,6 +13,7 @@ use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::Overlay;
 use crate::sort::sorted_by;
 use crate::syntax::is_one_of;
+use crate::text;
 
 pub(crate) struct Glyph {
     pub(crate) item: usize,
@@ -23,6 +24,7 @@ pub(crate) struct Glyph {
     pub(crate) origin: (f64, f64),
     pub(crate) height: f64,
     pub(crate) tj_advance: f64,
+    pub(crate) is_soft_hyphen: bool,
 }
 
 pub(crate) enum Mark {
@@ -32,6 +34,13 @@ pub(crate) enum Mark {
         first: usize,
         bounds: Bounds,
         clip: bool,
+        fill_pattern: Option<Name>,
+        stroke_pattern: Option<Name>,
+    },
+    PatternPaint {
+        name: Name,
+        bounds: Bounds,
+        glyphs: Range<usize>,
     },
     /// An image XObject or an inline image, with the box of its unit
     /// square on the page.
@@ -48,6 +57,7 @@ pub(crate) enum Mark {
     Marked {
         glyphs: Range<usize>,
         items: Range<usize>,
+        actual_text: Option<String>,
     },
 }
 
@@ -77,6 +87,9 @@ struct State {
     line_width: f64,
     stroke: Stroke,
     clip: Clip,
+    fill_pattern: Option<Name>,
+    stroke_pattern: Option<Name>,
+    text_render: i64,
 }
 
 #[derive(Clone, Copy)]
@@ -139,6 +152,9 @@ pub(crate) fn walk(
                 miter_limit: 10.0,
             },
             clip: Clip::Page,
+            fill_pattern: None,
+            stroke_pattern: None,
+            text_render: 0,
         },
         saved: Vec::new(),
         text: Text {
@@ -195,6 +211,7 @@ struct OpenPath {
 struct OpenMarked {
     item: usize,
     first_glyph: usize,
+    actual_text: Option<String>,
 }
 
 fn numbers<const N: usize>(operands: &[Object]) -> Option<[f64; N]> {
@@ -229,6 +246,21 @@ impl Walker<'_, '_, '_, '_> {
             b"M" => {
                 state.stroke.miter_limit = numbers::<1>(operands).map_or(10.0, |[limit]| limit);
             }
+            b"cs" | b"g" | b"rg" | b"k" | b"sc" => state.fill_pattern = None,
+            b"CS" | b"G" | b"RG" | b"K" | b"SC" => state.stroke_pattern = None,
+            b"scn" => {
+                state.fill_pattern = match operands.last() {
+                    Some(Object::Name(name)) => Some(name.clone()),
+                    _ => None,
+                };
+            }
+            b"SCN" => {
+                state.stroke_pattern = match operands.last() {
+                    Some(Object::Name(name)) => Some(name.clone()),
+                    _ => None,
+                };
+            }
+            b"Tr" => state.text_render = numbers::<1>(operands).map_or(0, |[mode]| mode as i64),
             b"BT" => {
                 self.text.matrix = Matrix::IDENTITY;
                 self.text.line = Matrix::IDENTITY;
@@ -261,12 +293,19 @@ impl Walker<'_, '_, '_, '_> {
                 }
             }
             b"T*" => self.next_line(0.0, -self.state.leading),
-            b"Tj" => self.show_operand(index, operands, 0),
+            b"Tj" => {
+                let first = self.out.glyphs.len();
+                self.show_operand(index, operands, 0);
+                self.record_text_patterns(index, first);
+            }
             b"'" => {
+                let first = self.out.glyphs.len();
                 self.next_line(0.0, -self.state.leading);
                 self.show_operand(index, operands, 0);
+                self.record_text_patterns(index, first);
             }
             b"\"" => {
+                let first = self.out.glyphs.len();
                 if let Some([word, char_spacing]) = numbers::<2>(&operands[..operands.len().min(2)])
                 {
                     self.state.word_spacing = word;
@@ -274,11 +313,13 @@ impl Walker<'_, '_, '_, '_> {
                 }
                 self.next_line(0.0, -self.state.leading);
                 self.show_operand(index, operands, 2);
+                self.record_text_patterns(index, first);
             }
             b"TJ" => {
                 let Some(Object::Array(parts)) = operands.first() else {
                     return Ok(());
                 };
+                let first = self.out.glyphs.len();
                 for (part, value) in parts.iter().enumerate() {
                     match value {
                         Object::String(string) => self.show(index, part, &string.bytes),
@@ -293,6 +334,7 @@ impl Walker<'_, '_, '_, '_> {
                         }
                     }
                 }
+                self.record_text_patterns(index, first);
             }
             b"m" => self.extend_path(index, operands, 2, false),
             b"l" => self.extend_path(index, operands, 2, true),
@@ -319,47 +361,7 @@ impl Walker<'_, '_, '_, '_> {
                 }
             }
             b"S" | b"s" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" | b"n" => {
-                if is_one_of(operator, "s b b*") {
-                    self.close_subpath(false);
-                }
-                if let Some(OpenPath {
-                    first,
-                    bounds,
-                    clip,
-                    joins,
-                    ..
-                }) = self.path.take()
-                {
-                    if clip {
-                        self.state.clip = match self.state.clip {
-                            Clip::Page => Clip::Inside(bounds),
-                            Clip::Inside(old) => {
-                                old.intersection(bounds).map_or(Clip::Nowhere, Clip::Inside)
-                            }
-                            Clip::Nowhere => Clip::Nowhere,
-                        };
-                    }
-                    let [a, b, c, d, _, _] = self.state.ctm.0;
-                    let mut half = self.state.line_width / 2.0;
-                    if is_one_of(operator, "S s B B* b b*") {
-                        half *= self.state.stroke.reach(joins);
-                    }
-                    let (pad_x, pad_y) = (half * a.hypot(c), half * b.hypot(d));
-                    let bounds = Bounds::new(
-                        bounds.x0 - pad_x,
-                        bounds.y0 - pad_y,
-                        bounds.x1 + pad_x,
-                        bounds.y1 + pad_y,
-                    );
-                    self.out.marks.push((
-                        index,
-                        Mark::Path {
-                            first,
-                            bounds,
-                            clip,
-                        },
-                    ));
-                }
+                self.finish_path(index, operator);
             }
             b"sh" => {
                 let clip = match self.state.clip {
@@ -382,10 +384,14 @@ impl Walker<'_, '_, '_, '_> {
                 }
             }
             b"BMC" => self.marked.push(None),
-            b"BDC" => self.marked.push(Some(OpenMarked {
-                item: index,
-                first_glyph: self.out.glyphs.len(),
-            })),
+            b"BDC" => {
+                let actual_text = self.actual_text_operand(operands)?;
+                self.marked.push(Some(OpenMarked {
+                    item: index,
+                    first_glyph: self.out.glyphs.len(),
+                    actual_text,
+                }));
+            }
             b"EMC" => {
                 if let Some(Some(open)) = self.marked.pop() {
                     self.close_marked(&open, index);
@@ -396,12 +402,83 @@ impl Walker<'_, '_, '_, '_> {
         Ok(())
     }
 
+    fn finish_path(&mut self, index: usize, operator: &[u8]) {
+        if is_one_of(operator, "s b b*") {
+            self.close_subpath(false);
+        }
+        let Some(OpenPath {
+            first,
+            bounds,
+            clip,
+            joins,
+            ..
+        }) = self.path.take()
+        else {
+            return;
+        };
+        if clip {
+            self.state.clip = match self.state.clip {
+                Clip::Page => Clip::Inside(bounds),
+                Clip::Inside(old) => old.intersection(bounds).map_or(Clip::Nowhere, Clip::Inside),
+                Clip::Nowhere => Clip::Nowhere,
+            };
+        }
+        let [a, b, c, d, _, _] = self.state.ctm.0;
+        let mut half = self.state.line_width / 2.0;
+        if is_one_of(operator, "S s B B* b b*") {
+            half *= self.state.stroke.reach(joins);
+        }
+        let (pad_x, pad_y) = (half * a.hypot(c), half * b.hypot(d));
+        let bounds = Bounds::new(
+            bounds.x0 - pad_x,
+            bounds.y0 - pad_y,
+            bounds.x1 + pad_x,
+            bounds.y1 + pad_y,
+        );
+        let fills = is_one_of(operator, "f F f* B B* b b*");
+        let strokes = is_one_of(operator, "S s B B* b b*");
+        let fill_pattern = fills.then(|| self.state.fill_pattern.clone()).flatten();
+        let stroke_pattern = strokes.then(|| self.state.stroke_pattern.clone()).flatten();
+        self.out.marks.push((
+            index,
+            Mark::Path {
+                first,
+                bounds,
+                clip,
+                fill_pattern,
+                stroke_pattern,
+            },
+        ));
+    }
+
     fn close_marked(&mut self, open: &OpenMarked, end: usize) {
         let mark = Mark::Marked {
             glyphs: open.first_glyph..self.out.glyphs.len(),
             items: open.item + 1..end,
+            actual_text: open.actual_text.clone(),
         };
         self.out.marks.push((open.item, mark));
+    }
+
+    fn actual_text_operand(&self, operands: &[Object]) -> Result<Option<String>> {
+        let properties = match operands.get(1) {
+            Some(Object::Dict(dict)) => Some(dict.clone()),
+            Some(Object::Name(name)) => {
+                let named = self
+                    .overlay
+                    .dict(self.resources.get(b"Properties"))?
+                    .unwrap_or_default();
+                self.overlay.dict(named.get(name.as_bytes()))?
+            }
+            _ => None,
+        };
+        let Some(dict) = properties else {
+            return Ok(None);
+        };
+        let Some(Object::String(value)) = self.overlay.object(dict.get(b"ActualText"))? else {
+            return Ok(None);
+        };
+        Ok(Some(text::decode(&value.bytes)))
     }
 
     fn next_line(&mut self, x: f64, y: f64) {
@@ -478,6 +555,37 @@ impl Walker<'_, '_, '_, '_> {
         }
     }
 
+    fn record_text_patterns(&mut self, index: usize, first_glyph: usize) {
+        let end_glyph = self.out.glyphs.len();
+        if first_glyph == end_glyph {
+            return;
+        }
+        let fills = matches!(self.state.text_render, 0 | 2 | 4 | 6);
+        let strokes = matches!(self.state.text_render, 1 | 2 | 5 | 6);
+        let fill = fills.then(|| self.state.fill_pattern.clone()).flatten();
+        let stroke = strokes.then(|| self.state.stroke_pattern.clone()).flatten();
+        if fill.is_none() && stroke.is_none() {
+            return;
+        }
+        let Some(bounds) = self.out.glyphs[first_glyph..end_glyph]
+            .iter()
+            .map(|glyph| glyph.bounds)
+            .reduce(Bounds::union)
+        else {
+            return;
+        };
+        for name in [fill, stroke].into_iter().flatten() {
+            self.out.marks.push((
+                index,
+                Mark::PatternPaint {
+                    name,
+                    bounds,
+                    glyphs: first_glyph..end_glyph,
+                },
+            ));
+        }
+    }
+
     fn show(&mut self, index: usize, part: usize, bytes: &[u8]) {
         let state = &self.state;
         let font = state
@@ -500,6 +608,11 @@ impl Walker<'_, '_, '_, '_> {
             };
             let (x, y) = render.apply(0.0, 0.0);
             let (top_x, top_y) = render.apply(0.0, 1.0);
+            let is_soft_hyphen = self
+                .marked
+                .iter()
+                .flatten()
+                .any(|open| open.actual_text.as_deref() == Some("\u{00AD}"));
             self.out.glyphs.push(Glyph {
                 item: index,
                 part,
@@ -509,6 +622,7 @@ impl Walker<'_, '_, '_, '_> {
                 origin: (x, y),
                 height: (top_x - x).hypot(top_y - y),
                 tj_advance,
+                is_soft_hyphen,
             });
             let advance = (width * size + spacing) * state.scale;
             self.text.matrix = Matrix::translate(advance, 0.0).then(self.text.matrix);
@@ -594,4 +708,236 @@ pub(crate) fn reading_order(glyphs: &[Glyph]) -> Vec<usize> {
             .total_cmp(&line(b))
             .then(a.origin.0.total_cmp(&b.origin.0))
     })
+}
+
+fn is_same_line(a: &Glyph, b: &Glyph) -> bool {
+    let height = a.height.max(b.height).max(1.0);
+    (a.origin.1 - b.origin.1).abs() <= 0.35 * height
+}
+
+fn is_word_gap(left: &Glyph, right: &Glyph) -> bool {
+    let height = left.height.max(right.height).max(1.0);
+    let gap = right.origin.0 - left.bounds.x1;
+    gap > 0.18 * height || gap.abs() > height
+}
+
+pub(crate) fn line_end_hyphens(glyphs: &[Glyph], order: &[usize]) -> Vec<bool> {
+    let mut skip = vec![false; order.len()];
+    for (pos, &at) in order.iter().enumerate() {
+        let glyph = &glyphs[at];
+        if glyph.is_soft_hyphen || glyph.text == "\u{00AD}" {
+            skip[pos] = true;
+            continue;
+        }
+        if !matches!(glyph.text.as_str(), "-" | "\u{2010}") {
+            continue;
+        }
+        let Some(prev_pos) = order[..pos]
+            .iter()
+            .rposition(|&i| !glyphs[i].text.trim().is_empty())
+        else {
+            continue;
+        };
+        let prev = &glyphs[order[prev_pos]];
+        if !is_same_line(prev, glyph) || is_word_gap(prev, glyph) {
+            continue;
+        }
+        let Some(rel_next) = order[pos + 1..]
+            .iter()
+            .position(|&i| !glyphs[i].text.trim().is_empty())
+        else {
+            continue;
+        };
+        let next_pos = pos + 1 + rel_next;
+        let next = &glyphs[order[next_pos]];
+        if is_same_line(glyph, next) {
+            continue;
+        }
+        let mut stem_parts = Vec::new();
+        let mut cur_pos = prev_pos;
+        let mut right = glyph;
+        loop {
+            let cur = &glyphs[order[cur_pos]];
+            if cur.text.trim().is_empty() || !is_same_line(cur, right) || is_word_gap(cur, right) {
+                break;
+            }
+            stem_parts.push(cur.text.as_str());
+            if stem_parts.len() >= 64 || cur_pos == 0 {
+                break;
+            }
+            right = cur;
+            cur_pos -= 1;
+        }
+        stem_parts.reverse();
+        let stem: String = stem_parts.concat();
+
+        let mut after = String::new();
+        let mut left = next;
+        after.push_str(&next.text);
+        for &idx in order[next_pos + 1..].iter().take(63) {
+            let cur = &glyphs[idx];
+            if cur.text.trim().is_empty() || !is_same_line(left, cur) || is_word_gap(left, cur) {
+                break;
+            }
+            after.push_str(&cur.text);
+            left = cur;
+        }
+        if crate::hyphen::should_dehyphenate_line_break(&stem, &after) {
+            skip[pos] = true;
+        }
+    }
+    skip
+}
+
+pub(crate) fn extracted_text(
+    glyphs: &[Glyph],
+    actual_spans: &[(Range<usize>, String)],
+    order: &[usize],
+) -> String {
+    let mut span_for: Vec<Option<usize>> = vec![None; glyphs.len()];
+    for (span_idx, (range, _)) in actual_spans.iter().enumerate() {
+        if range.is_empty() {
+            continue;
+        }
+        let end = range.end.min(glyphs.len());
+        for slot in &mut span_for[range.start.min(end)..end] {
+            if slot.is_none() {
+                *slot = Some(span_idx);
+            }
+        }
+    }
+    let mut emitted_span = vec![false; actual_spans.len()];
+    let mut out = String::new();
+    let mut before: Option<&Glyph> = None;
+    for &at in order {
+        let glyph = &glyphs[at];
+        let text = match span_for[at] {
+            Some(span_idx) => {
+                if emitted_span[span_idx] {
+                    continue;
+                }
+                emitted_span[span_idx] = true;
+                actual_spans[span_idx].1.as_str()
+            }
+            None => glyph.text.as_str(),
+        };
+        if let Some(prev) = before {
+            let height = prev.height.max(glyph.height).max(1.0);
+            let gap = glyph.origin.0 - prev.bounds.x1;
+            let is_new_line = (glyph.origin.1 - prev.origin.1).abs() > 0.35 * height;
+            if is_new_line || gap.abs() > height {
+                out.push('\n');
+            } else if gap > 0.18 * height {
+                out.push(' ');
+            }
+        }
+        out.push_str(text);
+        before = Some(glyph);
+    }
+    out
+}
+
+pub(crate) const MAX_PATTERN_TILES: usize = 256;
+
+pub(crate) struct TilingPattern {
+    pub(crate) bbox: Bounds,
+    pub(crate) x_step: f64,
+    pub(crate) y_step: f64,
+    pub(crate) matrix: Matrix,
+}
+
+pub(crate) enum TileSpan {
+    Tiles(Vec<Matrix>),
+    TooMany,
+}
+
+impl TilingPattern {
+    pub(crate) fn from_dict(overlay: &Overlay<'_, '_>, dict: &Dict) -> Result<Option<Self>> {
+        if dict.get_int(b"PatternType") != Some(1) {
+            return Ok(None);
+        }
+        let Some(bbox) = overlay
+            .array(dict.get(b"BBox"))?
+            .and_then(|values| Bounds::from_objects(&values))
+        else {
+            return Ok(None);
+        };
+        let x_step = overlay
+            .object(dict.get(b"XStep"))?
+            .and_then(|v| v.as_number())
+            .filter(|v| v.is_finite() && *v != 0.0);
+        let y_step = overlay
+            .object(dict.get(b"YStep"))?
+            .and_then(|v| v.as_number())
+            .filter(|v| v.is_finite() && *v != 0.0);
+        let (Some(x_step), Some(y_step)) = (x_step, y_step) else {
+            return Ok(None);
+        };
+        let matrix = overlay
+            .array(dict.get(b"Matrix"))?
+            .and_then(|values| Matrix::from_objects(&values))
+            .unwrap_or(Matrix::IDENTITY);
+        Ok(Some(TilingPattern {
+            bbox,
+            x_step,
+            y_step,
+            matrix,
+        }))
+    }
+
+    pub(crate) fn tile_matrices(&self, paint_bounds: Bounds, base_ctm: Matrix) -> TileSpan {
+        if !paint_bounds.is_finite() {
+            return TileSpan::TooMany;
+        }
+        let pattern_to_page = self.matrix.then(base_ctm);
+        let Some(page_to_pattern) = pattern_to_page.invert() else {
+            return TileSpan::TooMany;
+        };
+        let p_bounds = page_to_pattern.bounds(paint_bounds);
+        if !p_bounds.is_finite() {
+            return TileSpan::TooMany;
+        }
+        let sx = self.x_step.abs();
+        let sy = self.y_step.abs();
+        let kx_min = ((p_bounds.x0 - self.bbox.x1) / sx).ceil();
+        let kx_max = ((p_bounds.x1 - self.bbox.x0) / sx).floor();
+        let ky_min = ((p_bounds.y0 - self.bbox.y1) / sy).ceil();
+        let ky_max = ((p_bounds.y1 - self.bbox.y0) / sy).floor();
+        if !kx_min.is_finite() || !kx_max.is_finite() || !ky_min.is_finite() || !ky_max.is_finite()
+        {
+            return TileSpan::TooMany;
+        }
+        if kx_min > kx_max || ky_min > ky_max {
+            return TileSpan::Tiles(Vec::new());
+        }
+        let nx = (kx_max - kx_min) + 1.0;
+        let ny = (ky_max - ky_min) + 1.0;
+        if nx * ny > MAX_PATTERN_TILES as f64 {
+            return TileSpan::TooMany;
+        }
+        let (kx_min, kx_max) = (kx_min as i64, kx_max as i64);
+        let (ky_min, ky_max) = (ky_min as i64, ky_max as i64);
+        let mut out = Vec::with_capacity((nx * ny) as usize);
+        for kx in kx_min..=kx_max {
+            for ky in ky_min..=ky_max {
+                let tile = Matrix::translate(kx as f64 * sx, ky as f64 * sy).then(pattern_to_page);
+                out.push(tile);
+            }
+        }
+        TileSpan::Tiles(out)
+    }
+
+    pub(crate) fn cell_regions(&self, bounds: Bounds, base_ctm: Matrix) -> Option<Vec<Bounds>> {
+        let TileSpan::Tiles(matrices) = self.tile_matrices(bounds, base_ctm) else {
+            return None;
+        };
+        let mut cells = Vec::with_capacity(matrices.len());
+        for tile_ctm in matrices {
+            let inv = tile_ctm.invert()?;
+            if let Some(clipped) = inv.bounds(bounds).intersection(self.bbox) {
+                cells.push(clipped);
+            }
+        }
+        Some(cells)
+    }
 }

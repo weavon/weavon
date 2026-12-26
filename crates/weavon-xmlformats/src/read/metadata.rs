@@ -1,61 +1,50 @@
-use std::collections::BTreeMap;
-
 use crate::CrateResult as Result;
 use weavon_ast::source::NodeKind;
-use weavon_ast::{Attr, Block, Inline, MetaValue, Text};
+use weavon_ast::{Attr, Block, Inline, MetaValue, OrderedMap};
 
 use super::{Element, Read, attr, name, words};
 
 impl<'a> Read<'a, '_> {
-    pub(super) fn meta_inlines(&mut self, key: &str, el: &'a Element, depth: usize) -> Result<()> {
-        let value = self.inlines(&el.children, depth)?;
-        self.meta.insert(key, MetaValue::MetaInlines(value));
-        Ok(())
-    }
-
+    /// Reads the fields of `el` and then of each `info` in it, but not of an
+    /// `info` in an `info`. The fields keep the order of the document, and a
+    /// later value replaces an earlier one (oracle).
     pub(super) fn docbook_meta(&mut self, el: &'a Element, depth: usize) -> Result<()> {
-        let mut pending = vec![(el, depth)];
-        let (mut el, mut depth) = (el, depth);
-        while let Some(info) = el
-            .elements()
-            .find(|child| weavon_ast::is_name!(name(child), "info" | "articleinfo" | "bookinfo"))
-        {
-            self.check(depth)?;
-            depth += 1;
-            el = info;
-            pending.push((el, depth));
-        }
+        let is_info =
+            |el: &Element| weavon_ast::is_name!(name(el), "info" | "articleinfo" | "bookinfo");
         let trace = self.trace.take();
-        for (el, depth) in pending.into_iter().rev() {
-            self.docbook_meta_fields(el, depth)?;
+        self.docbook_meta_fields(el, depth)?;
+        if !is_info(el) {
+            for info in el.elements().filter(|child| is_info(child)) {
+                self.docbook_meta_fields(info, depth + 1)?;
+            }
         }
         self.trace = trace;
         Ok(())
     }
 
     fn docbook_meta_fields(&mut self, el: &'a Element, depth: usize) -> Result<()> {
-        for &key in &["title", "subtitle", "date", "releaseinfo"] {
-            if let Some(child) = el.child_local(key) {
-                self.meta_inlines(key, child, depth)?;
-            }
-        }
+        self.check(depth)?;
         for child in el.elements() {
-            let value = match name(child) {
-                "author" => self.docbook_author(child, depth)?,
+            let (key, value) = match name(child) {
+                key @ ("title" | "subtitle" | "date" | "releaseinfo" | "copyright") => (
+                    key,
+                    MetaValue::MetaInlines(self.inlines(&child.children, depth)?),
+                ),
+                "author" => ("author", self.docbook_author(child, depth)?),
                 "authorgroup" => {
                     let mut authors = Vec::new();
                     for author in child.children_local("author") {
                         authors.push(self.docbook_author(author, depth)?);
                     }
-                    MetaValue::MetaList(authors)
+                    ("author", MetaValue::MetaList(authors))
                 }
+                "abstract" => (
+                    "abstract",
+                    MetaValue::MetaBlocks(self.blocks(&child.children, 1, depth)?),
+                ),
                 _ => continue,
             };
-            self.meta.insert("author", value);
-        }
-        if let Some(abstract_) = el.child_local("abstract") {
-            let blocks = self.blocks(&abstract_.children, 1, depth)?;
-            self.meta.insert("abstract", MetaValue::MetaBlocks(blocks));
+            self.meta.insert(key, value);
         }
         Ok(())
     }
@@ -167,6 +156,10 @@ impl<'a> Read<'a, '_> {
             self.meta
                 .insert("institute", MetaValue::MetaList(institutes));
         }
+        if let Some(abstract_) = el.child_local("abstract") {
+            let blocks = self.blocks_skipping(&abstract_.children, 1, depth, &["title"])?;
+            self.meta.insert("abstract", MetaValue::MetaBlocks(blocks));
+        }
         if let Some(date) = el.child_local("pub-date") {
             let mut normalized = String::new();
             for part in date_parts(date) {
@@ -182,12 +175,8 @@ impl<'a> Read<'a, '_> {
                     .insert("date", MetaValue::MetaInlines(words(&normalized)));
             }
         }
-        if let Some(abstract_) = el.child_local("abstract") {
-            let blocks = self.blocks_skipping(&abstract_.children, 1, depth, &["title"])?;
-            self.meta.insert("abstract", MetaValue::MetaBlocks(blocks));
-        }
         if let Some(permissions) = el.child_local("permissions") {
-            let mut copyright = BTreeMap::new();
+            let mut copyright = OrderedMap::new();
             child_texts(
                 permissions,
                 &[
@@ -198,10 +187,11 @@ impl<'a> Read<'a, '_> {
                 &mut copyright,
             );
             if !copyright.is_empty() {
+                copyright.sort_keys();
                 self.meta.insert("copyright", MetaValue::MetaMap(copyright));
             }
             if let Some(license) = permissions.child_local("license") {
-                let mut fields = BTreeMap::new();
+                let mut fields = OrderedMap::new();
                 if let Some(kind) = license.attr_local("license-type") {
                     put(&mut fields, "type", kind);
                 }
@@ -214,6 +204,7 @@ impl<'a> Read<'a, '_> {
                     put(&mut fields, "text", &text.text());
                 }
                 if !fields.is_empty() {
+                    fields.sort_keys();
                     self.meta.insert("license", MetaValue::MetaMap(fields));
                 }
             }
@@ -239,7 +230,7 @@ impl<'a> Read<'a, '_> {
                 }
                 ids.push_str(id);
             }
-            let mut map = BTreeMap::new();
+            let mut map = OrderedMap::new();
             put(&mut map, "id", id);
             if let Some(citation) = reference
                 .elements()
@@ -279,7 +270,7 @@ impl<'a> Read<'a, '_> {
                         .into_iter()
                         .map(|part| MetaValue::MetaString(part.to_string().into()))
                         .collect();
-                    let mut issued = BTreeMap::new();
+                    let mut issued = OrderedMap::new();
                     issued.insert(
                         weavon_core::shared::text_from("date-parts"),
                         MetaValue::MetaList(vec![MetaValue::MetaList(parts)]),
@@ -299,7 +290,7 @@ impl<'a> Read<'a, '_> {
                             "collab-name" if self.context.compat_mode().is_native() => {
                                 let literal = person.all_text();
                                 if !literal.trim().is_empty() {
-                                    let mut fields = BTreeMap::new();
+                                    let mut fields = OrderedMap::new();
                                     put(&mut fields, "literal", &literal);
                                     authors.push(MetaValue::MetaMap(fields));
                                 }
@@ -308,7 +299,7 @@ impl<'a> Read<'a, '_> {
                             "name" => {}
                             _ => continue,
                         }
-                        let mut fields = BTreeMap::new();
+                        let mut fields = OrderedMap::new();
                         child_texts(
                             person,
                             &[
@@ -328,6 +319,7 @@ impl<'a> Read<'a, '_> {
                     );
                 }
             }
+            map.sort_keys();
             refs.push(MetaValue::MetaMap(map));
         }
         let mut placeholder = Attr::new("refs", Vec::new(), Vec::new());
@@ -372,14 +364,14 @@ pub(super) fn name_parts(el: &Element, fields: &[&str]) -> String {
     out
 }
 
-fn put(map: &mut BTreeMap<Text, MetaValue>, key: &str, value: &str) {
+fn put(map: &mut OrderedMap<MetaValue>, key: &str, value: &str) {
     map.insert(
         weavon_core::shared::text_from(key),
         MetaValue::MetaString(weavon_core::shared::text_from(value)),
     );
 }
 
-fn child_texts(el: &Element, names: &[(&str, &str)], map: &mut BTreeMap<Text, MetaValue>) {
+fn child_texts(el: &Element, names: &[(&str, &str)], map: &mut OrderedMap<MetaValue>) {
     for (tag, key) in names {
         if let Some(child) = el.child_local(tag) {
             put(map, key, &child.all_text());

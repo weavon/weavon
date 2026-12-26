@@ -1,5 +1,5 @@
 //! Checks how the XML writer keeps adjacent strings apart. The expected text
-//! is the output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! is the output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use weavon_ast::{Block, Inline, Pandoc};
 use weavon_core::{Context, Output, Reader, ReaderOptions, Sources, WriterOptions};

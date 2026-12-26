@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::OrderedMap;
 
 #[test]
 fn item1_ruby_overhangs_kana_up_to_half_ruby_size_and_not_kanji() {
@@ -12,7 +13,7 @@ fn item1_ruby_overhangs_kana_up_to_half_ruby_size_and_not_kanji() {
         build_synthetic_cjk_ttf(all_chars, false),
     );
     let doc = Pandoc {
-        meta: Meta(BTreeMap::from([
+        meta: Meta(OrderedMap::from([
             ("lang".into(), MetaValue::MetaString("ja-JP".into())),
             ("fontsize".into(), MetaValue::MetaString("11pt".into())),
             (
@@ -114,7 +115,7 @@ fn item3_cjk_justification_spreads_slack_evenly_without_punctuation_holes() {
     host.files
         .insert("/fonts/sc.ttf".into(), build_synthetic_cjk_ttf(text, false));
     let doc = Pandoc {
-        meta: Meta(BTreeMap::from([
+        meta: Meta(OrderedMap::from([
             ("lang".into(), MetaValue::MetaString("zh-CN".into())),
             ("fontsize".into(), MetaValue::MetaString("11pt".into())),
             ("columns".into(), MetaValue::MetaString("2".into())),
@@ -163,7 +164,7 @@ fn item3_cjk_justification_spreads_slack_evenly_without_punctuation_holes() {
 fn gap6_complex_cjk_documents_zh_cn_zh_tw_ja_jp_ko_kr_real_and_synthetic() {
     // 1. Simplified Chinese business report with dense merged-column financial table
     let sc_doc = Pandoc {
-        meta: Meta(BTreeMap::from([
+        meta: Meta(OrderedMap::from([
             ("title".into(), MetaValue::MetaString("2026年度云原生文档平台经营分析报告".into())),
             ("lang".into(), MetaValue::MetaString("zh-CN".into())),
             ("fontsize".into(), MetaValue::MetaString("10pt".into())),
@@ -257,7 +258,7 @@ fn gap6_complex_cjk_documents_zh_cn_zh_tw_ja_jp_ko_kr_real_and_synthetic() {
 
     // 2. Traditional Chinese academic paper with mixed English, citations, footnotes, math
     let tc_doc = Pandoc {
-        meta: Meta(BTreeMap::from([
+        meta: Meta(OrderedMap::from([
             ("title".into(), MetaValue::MetaString("多語系動態規劃斷行與微排版演算法研究".into())),
             ("lang".into(), MetaValue::MetaString("zh-TW".into())),
             ("fontsize".into(), MetaValue::MetaString("10pt".into())),
@@ -288,7 +289,7 @@ fn gap6_complex_cjk_documents_zh_cn_zh_tw_ja_jp_ko_kr_real_and_synthetic() {
 
     // 3. Japanese punctuation-pressure, ruby, emphasis marks, and nested brackets
     let ja_doc = Pandoc {
-        meta: Meta(BTreeMap::from([
+        meta: Meta(OrderedMap::from([
             ("title".into(), MetaValue::MetaString("日本語組版における約物詰処理と禁則検証".into())),
             ("lang".into(), MetaValue::MetaString("ja-JP".into())),
             ("fontsize".into(), MetaValue::MetaString("10pt".into())),
@@ -324,7 +325,7 @@ fn gap6_complex_cjk_documents_zh_cn_zh_tw_ja_jp_ko_kr_real_and_synthetic() {
 
     // 4. Korean technical brief (Hangul + attached particles + word-break: keep-all)
     let ko_doc = Pandoc {
-        meta: Meta(BTreeMap::from([
+        meta: Meta(OrderedMap::from([
             ("title".into(), MetaValue::MetaString("한글 조판 및 혼합 스크립트 기술 보고서".into())),
             ("lang".into(), MetaValue::MetaString("ko-KR".into())),
             ("fontsize".into(), MetaValue::MetaString("10pt".into())),
@@ -342,7 +343,7 @@ fn gap6_complex_cjk_documents_zh_cn_zh_tw_ja_jp_ko_kr_real_and_synthetic() {
 
     // 5. Ultra-wide 16-column merged portrait table (banner + four 4-column groups)
     let wide_doc = Pandoc {
-        meta: Meta(BTreeMap::from([
+        meta: Meta(OrderedMap::from([
             (
                 "title".into(),
                 MetaValue::MetaString("2026年度十六列竖版跨列财务明细表".into()),

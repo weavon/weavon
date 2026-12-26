@@ -69,7 +69,7 @@ pub enum AddressPolicy {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum NetworkGuard {
     /// Permit any address unless a caller requests a stricter [`AddressPolicy`]
-    /// (compatibility mode, matching <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->).
+    /// (compatibility mode, matching <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->).
     #[default]
     AllowAny,
     /// Native-mode SSRF guard: permit only public addresses on every hop,
@@ -295,7 +295,7 @@ impl LocalResource {
     ///
     /// For a plain local reference (`a%2epng`), extension inference reads the
     /// decoded name (`a.png`). For a `file:` URI in compat mode
-    /// (`file:///w/a%20b.png?q#f`), <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->
+    /// (`file:///w/a%20b.png?q#f`), <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->
     /// inspects the raw URI including any query or fragment, while native mode
     /// inspects the decoded path.
     pub fn mime_source<'a>(&'a self, raw: &'a str, mode: CompatMode) -> &'a str {
@@ -323,17 +323,17 @@ pub fn invalid_scheme_message(url: &str) -> String {
 }
 
 /// Classifies a non-web resource reference for local filesystem lookup, as
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> and RFC 8089 specify.
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> and RFC 8089 specify.
 ///
 /// A plain reference has each `%XX` escape decoded so `a%20b/1.png` names
 /// `a b/1.png` and `a%2epng` names `a.png`. Single-letter prefixes such as
 /// `C:/a%20b.png` and colons after a path separator (`sub/a:b.png`) stay plain
 /// local paths.
 ///
-/// A `file:` URI requires valid `%XX` escapes. Compat mode drops the authority
-/// and keeps percent escapes as Pandoc does. Native mode enforces RFC 8089
+/// A `file:` URI requires valid `%XX` escapes, and its path is decoded. Compat
+/// mode drops the authority as Pandoc does. Native mode enforces RFC 8089
 /// authority rules (only an empty authority or `localhost`, case-insensitive,
-/// refers to the local filesystem) and decodes `%XX` escapes.
+/// refers to the local filesystem).
 ///
 /// Any other syntactically valid URI scheme of two or more characters returns
 /// [`LocalResource::InvalidScheme`].
@@ -372,11 +372,7 @@ pub fn local_resource(source: &str, mode: CompatMode) -> LocalResource {
         (path_part, false)
     };
     let raw_path = without_root_before_drive(raw_path);
-    let path = if mode.is_native() {
-        crate::shared::percent_decode(raw_path)
-    } else {
-        raw_path.replace(' ', "%20")
-    };
+    let path = crate::shared::percent_decode(raw_path);
     let absolute =
         has_authority || path.starts_with('/') || std::path::Path::new(&path).is_absolute();
     LocalResource::FileUri { path, absolute }
@@ -1210,7 +1206,7 @@ mod tests {
             (
                 "file:///w/a%20b/1.png",
                 LocalResource::FileUri {
-                    path: "/w/a%20b/1.png".into(),
+                    path: "/w/a b/1.png".into(),
                     absolute: true,
                 },
                 LocalResource::FileUri {
@@ -1221,7 +1217,7 @@ mod tests {
             (
                 "FILE://LOCALHOST/w/a b.png?q#f",
                 LocalResource::FileUri {
-                    path: "/w/a%20b.png".into(),
+                    path: "/w/a b.png".into(),
                     absolute: true,
                 },
                 LocalResource::FileUri {
@@ -1232,7 +1228,7 @@ mod tests {
             (
                 "file://server.example/w/a%20b.png",
                 LocalResource::FileUri {
-                    path: "/w/a%20b.png".into(),
+                    path: "/w/a b.png".into(),
                     absolute: true,
                 },
                 LocalResource::InvalidFileUri,
@@ -1260,7 +1256,7 @@ mod tests {
             (
                 "file:a%20b.png",
                 LocalResource::FileUri {
-                    path: "a%20b.png".into(),
+                    path: "a b.png".into(),
                     absolute: false,
                 },
                 LocalResource::FileUri {
@@ -1282,11 +1278,7 @@ mod tests {
             assert_eq!(local_resource(source, compat), expected_compat, "{source}");
             assert_eq!(local_resource(source, native), expected_native, "{source}");
         }
-        let drive = if cfg!(windows) {
-            "C:/a%20b"
-        } else {
-            "/C:/a%20b"
-        };
+        let drive = if cfg!(windows) { "C:/a b" } else { "/C:/a b" };
         assert_eq!(
             local_resource("file:///C:/a%20b", compat),
             LocalResource::FileUri {

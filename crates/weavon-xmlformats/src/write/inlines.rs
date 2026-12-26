@@ -207,7 +207,7 @@ impl Write<'_> {
             let attrs = self.attr("rendition", &weavon_data::concat2("simple:", tag[3]));
             self.wrapped("hi", &attrs, content)
         } else if tag[2].is_empty() {
-            // FB2 has no small capitals: <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes the text in capitals.
+            // FB2 has no small capitals: <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes the text in capitals.
             let outer = std::mem::replace(&mut self.fb2_upper, true);
             self.inlines(content)?;
             self.fb2_upper = outer;
@@ -340,7 +340,7 @@ impl Write<'_> {
             if display {
                 self.open_container("figure", " type=\"math\"");
             }
-            // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes the TeX without escapes.
+            // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes the TeX without escapes.
             if self.compat {
                 self.open("formula", " notation=\"TeX\"");
                 self.out.text(value);
@@ -560,7 +560,7 @@ impl Write<'_> {
         }
         if self.dialect == Dialect::Tei {
             let mut attrs = self.attr("url", &target.url) + &self.id(&a.id);
-            // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes each valid length in CSS form, for example
+            // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes each valid length in CSS form, for example
             // `50.0%` or `7px`, and drops an invalid length. Weavon also
             // drops an infinite length, which Pandoc writes as `Infinity`.
             for &key in &["width", "height"] {

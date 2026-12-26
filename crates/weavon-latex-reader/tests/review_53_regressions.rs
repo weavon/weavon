@@ -98,8 +98,8 @@ mod tests {
                     "  Meta\n",
                     "    { unMeta =\n",
                     "        fromList\n",
-                    "          [ ( \"author\" , MetaList [ MetaInlines [ Str \"B\" ] ] )\n",
-                    "          , ( \"title\" , MetaInlines [ Str \"T\" ] )\n",
+                    "          [ ( \"title\" , MetaInlines [ Str \"T\" ] )\n",
+                    "          , ( \"author\" , MetaList [ MetaInlines [ Str \"B\" ] ] )\n",
                     "          ]\n",
                     "    }\n",
                     "  [ DefinitionList\n",
@@ -193,7 +193,7 @@ mod tests {
             assert_eq!(
                 logs,
                 format!(
-                    "Error at (line 2, column 2):\nunexpected end of input\nexpecting \\end{{{env}}}\n\n ^\n"
+                    "Error at (line 2, column 2):\nunexpected end of input\nexpecting \\end{{{env}}} or \\begin{{{env}}}\n\n ^\n"
                 ),
                 "{env}"
             );

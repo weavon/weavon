@@ -36,12 +36,12 @@ impl LatexWriter<'_> {
         let spec = column_spec(columns);
         let unnumbered = table.attr.has_class("unnumbered");
         let floating = table.attr.has_class("float");
-        let repeat_caption = table.attr.has_class("repeat-caption");
         // The caption comes first, for the numbers of the notes. A long caption
         // with no text gives no caption, also with a short caption, unless the
         // table has an identifier.
         let was_in_caption = self.in_caption;
         let long = self.record_caption_text(&table.caption)?;
+        let repeat_caption = !long.is_empty() && table.attr.has_class("repeat-caption");
         let empty = table.caption.long.is_empty() && table.caption.short.is_none();
         let has_caption = !long.is_empty() || (!table.attr.id.is_empty() && !(unnumbered && empty));
         let caption_above = self.options.table_caption_position == CaptionPosition::CaptionAbove;
@@ -157,6 +157,16 @@ impl LatexWriter<'_> {
             self.out.cr();
             self.out.ascii("\\end{longtable}");
         } else {
+            if repeat_caption && deferred_caption.is_some() {
+                self.out.cr();
+                self.out.ascii("\\bottomrule\\noalign{}");
+                self.out.cr();
+                self.out.ascii("\\tabularnewline");
+                self.out.cr();
+                self.write_repeated_caption(&table.caption)?;
+                self.out.cr();
+                self.out.ascii("\\endfoot");
+            }
             self.out.cr();
             self.write_table_foot(&table.foot.rows, columns)?;
             if let Some(caption) = deferred_caption {

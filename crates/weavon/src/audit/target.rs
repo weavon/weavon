@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use weavon_ast::source::{NodeKind, NodePath, NodeRef, for_each_node};
 use weavon_ast::{Attr, Block, Inline, Pandoc, Table};
-use weavon_core::{ByteSpan, Context, FileId, PathKind, SourceMap, SpanTable};
+use weavon_core::{ByteSpan, Context, FileId, FormatId, PathKind, SourceMap, SpanTable};
 
 use super::{
     AuditOptions, LossCategory, LossEvent, LossLocation, LossOrigin, LossSeverity, Rule,
@@ -39,6 +39,7 @@ pub fn analyze_document(
         sources: context.source_map(),
         events: Vec::new(),
         images: Vec::new(),
+        pptx_table: None,
         html,
     };
     if !profile.lossless {
@@ -142,6 +143,11 @@ static TABLE: Rule = Rule::new(
     LossCategory::Table,
     "table-degraded\0the \0 writer has only simple tables, so the table structure degrades: \0",
 );
+static NESTED_TABLE: Rule = Rule::new(
+    LossSeverity::Dropped,
+    LossCategory::Table,
+    "nested-table-dropped\0the \0 writer drops the nested table and its contents",
+);
 static MEDIA_DROPPED: Rule = Rule::new(
     LossSeverity::Dropped,
     LossCategory::Media,
@@ -216,6 +222,7 @@ struct Walker<'a> {
     sources: &'a SourceMap,
     events: Vec<LossEvent>,
     images: Vec<ImageRef>,
+    pptx_table: Option<NodePath>,
     html: HtmlEffects,
 }
 
@@ -322,10 +329,7 @@ impl Walker<'_> {
         self.emit(path, kind, rule, values, Some(format), Some(text));
     }
 
-    fn metadata(
-        &mut self,
-        meta: &std::collections::BTreeMap<weavon_ast::Text, weavon_ast::MetaValue>,
-    ) {
+    fn metadata(&mut self, meta: &weavon_ast::OrderedMap<weavon_ast::MetaValue>) {
         if self.profile.metadata == MetadataSupport::All || meta.is_empty() {
             return;
         }
@@ -347,6 +351,16 @@ impl Walker<'_> {
 
     fn visit(&mut self, path: &NodePath, node: NodeRef<'_>) -> bool {
         let kind = node.kind();
+        if kind == NodeKind::Table
+            && let Some(table) = &self.pptx_table
+            && let Some(relative) = path.indices().strip_prefix(table.indices())
+        {
+            let in_caption = relative.first() == Some(&0);
+            if !in_caption {
+                self.emit(path, kind, &NESTED_TABLE, ["", ""], None, None);
+            }
+            return in_caption;
+        }
         match node {
             NodeRef::Block(block) => match block {
                 Block::RawBlock(raw) => self.raw(path, kind, raw.0.as_str(), &raw.1, true),
@@ -378,6 +392,9 @@ impl Walker<'_> {
                 }
                 Block::Div(div) => self.attributes(path, kind, &div.0, "Div"),
                 Block::Table(table) => {
+                    if self.target == FormatId::Pptx {
+                        self.pptx_table = Some(path.clone());
+                    }
                     self.attributes(path, kind, &table.attr, "Table");
                     self.table(path, kind, table);
                 }

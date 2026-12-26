@@ -279,18 +279,8 @@ impl<'s> State<'_, 's> {
                 start += 1;
                 continue;
             }
-            if !block_start(first.text) {
-                let stop = lines
-                    .get(start..)
-                    .unwrap_or_default()
-                    .iter()
-                    .position(|line| line.text.trim().is_empty())
-                    .map_or(lines.len(), |offset| start + offset);
-                let stop = if self.one_line(first.text) {
-                    start + 1
-                } else {
-                    stop
-                };
+            if !block_start(first.text) && self.block_attrs(&lines, start).is_none() {
+                let stop = self.brace_para_end(&lines, start, false);
                 for line in lines.get_mut(start..stop).unwrap_or_default() {
                     *line = line.trim();
                 }

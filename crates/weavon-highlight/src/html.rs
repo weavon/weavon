@@ -53,7 +53,7 @@ impl Default for FormatOptions {
 }
 
 impl FormatOptions {
-    /// The options that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives to skylighting for a highlighted
+    /// The options that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives to skylighting for a highlighted
     /// `CodeBlock` or `Code` element, found by experiments with the oracle.
     ///
     /// - `id` is the identifier that the writer puts on the element. For a
@@ -516,7 +516,7 @@ pub fn style_css(style: &Style) -> String {
     // skylighting joins these parts with single spaces, also the empty ones.
     lines.push(
         [
-            "div.sourceCode\n  {".to_string(),
+            "div.sourceCode, :not(pre) > code.sourceCode\n  {".to_string(),
             color_decl("color", style.default_color),
             color_decl("background-color", style.background_color),
             "}".to_string(),
@@ -1063,14 +1063,14 @@ b</code>"##,
     fn css_sizes_match_the_oracle() {
         // Byte counts of the `highlighting-css` template variable.
         let sizes = [
-            ("pygments", 3064),
-            ("tango", 3085),
-            ("espresso", 2901),
-            ("zenburn", 2812),
-            ("kate", 3133),
-            ("monochrome", 1976),
-            ("breezedark", 3133),
-            ("haddock", 2483),
+            ("pygments", 3093),
+            ("tango", 3114),
+            ("espresso", 2930),
+            ("zenburn", 2841),
+            ("kate", 3162),
+            ("monochrome", 2005),
+            ("breezedark", 3162),
+            ("haddock", 2512),
         ];
         for (name, size) in sizes {
             let style = Style::builtin(name).unwrap();
@@ -1081,13 +1081,13 @@ b</code>"##,
     #[test]
     fn css_text_matches_the_oracle() {
         let css = style_css(&Style::builtin("pygments").unwrap());
-        assert!(css.contains("\n    padding: 0 4px; width: 4em;\n    color: #aaaaaa;\n  }\npre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }\ndiv.sourceCode\n  {   }\n@media screen {\n"));
+        assert!(css.contains("\n    padding: 0 4px; width: 4em;\n    color: #aaaaaa;\n  }\npre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }\ndiv.sourceCode, :not(pre) > code.sourceCode\n  {   }\n@media screen {\n"));
         assert!(css.contains("\ncode span.ex { } /* Extension */\n"));
         let kate = style_css(&Style::builtin("kate").unwrap());
         assert!(kate.contains("\n    padding: 0 4px; width: 4em;\n    background-color: #ffffff;\n    color: #a0a0a0;\n  }\n"));
-        assert!(
-            kate.contains("\ndiv.sourceCode\n  { color: #1f1c1b; background-color: #ffffff; }\n")
-        );
+        assert!(kate.contains(
+            "\ndiv.sourceCode, :not(pre) > code.sourceCode\n  { color: #1f1c1b; background-color: #ffffff; }\n"
+        ));
         assert!(kate.contains("\ncode span { color: #1f1c1b; } /* Normal */\n"));
         assert!(kate.contains("\ncode span.al { color: #bf0303; background-color: #f7e6e6; font-weight: bold; } /* Alert */\n"));
         let mono = style_css(&Style::builtin("monochrome").unwrap());

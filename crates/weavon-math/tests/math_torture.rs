@@ -2,9 +2,9 @@
 //!
 //! Malformed, deep, long and random formulas must give a result or an error
 //! within a time bound: no panic, no stack overflow, and an output size in
-//! proportion to the input. Deep groups convert as in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, which has
+//! proportion to the input. Deep groups convert as in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, which has
 //! no nesting limit. `crates/weavon-cli/tests/math_parity.rs` compares the
-//! output with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->; this file checks the failure modes.
+//! output with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->; this file checks the failure modes.
 
 #![allow(
     clippy::unwrap_used,
@@ -45,7 +45,7 @@ fn inlines(kind: MathType, tex: &str, depth: usize) -> Result<String, MathError>
     to_inlines(kind, tex, depth).map(|items| format!("{items:?}"))
 }
 
-/// The renderers that must match <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, with their names.
+/// The renderers that must match <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, with their names.
 const PARITY: [(&str, Render); 9] = [
     ("mathml", to_mathml),
     ("odt", odt),
@@ -236,7 +236,7 @@ fn malformed_formulas_give_a_result_or_an_error() {
 
 #[test]
 fn deep_braces_convert_as_in_pandoc() {
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> converts 200 nested groups. Each group counts two levels,
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> converts 200 nested groups. Each group counts two levels,
     // so the command line limit converts them on the thread of the caller.
     on_small_stack(|| {
         let tex = format!("{}x{}", "{".repeat(200), "}".repeat(200));
@@ -548,7 +548,7 @@ fn long_flat_formulas_take_linear_time() {
 #[test]
 fn currency_and_text_dollars_stay_text() {
     // The Markdown reader decides what is math. In math, a `\$` is a dollar
-    // sign and a bare `$` is an error, as in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+    // sign and a bare `$` is an error, as in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
     let output = to_mathml(InlineMath, r"\$5", LIBRARY_DEPTH).unwrap();
     assert!(
         output.contains("<mi>$</mi>") || output.contains("<mo>$</mo>"),

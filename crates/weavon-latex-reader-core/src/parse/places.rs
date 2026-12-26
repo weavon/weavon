@@ -12,16 +12,19 @@ use weavon_ast::slicing::SliceExt as _;
 /// The error message that sends a list that is not valid to the next rule.
 pub const NO_LIST: &str = "Expected list items";
 
-/// The state of the rule that reads a failed table or list again as an unknown
-/// environment.
+/// The state of the rules that read a construct again after it failed. A failed
+/// table or list is an unknown environment, and a box with a block is no inline.
 #[derive(Default)]
 pub struct DivRule {
-    /// The tables and the lists that failed, by their
+    /// The tables, the lists and the groups of boxes that failed, by their
     /// [`Parser::source_position`], so that nested ones do not read their
     /// content once for each rule.
     pub failed: ByIndex<()>,
     /// The environment that the parser reads next has this rule.
     pub is_next: bool,
+    /// The caller drops the text of a parse error, so an error does not copy
+    /// its source line.
+    pub drops_error_text: bool,
 }
 
 /// A jump over input tokens after a chosen branch.

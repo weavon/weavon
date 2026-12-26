@@ -1,4 +1,4 @@
-//! Spaces in superscript and subscript: plain in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> mode, U+00A0
+//! Spaces in superscript and subscript: plain in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> mode, U+00A0
 //! in native mode (Asciidoctor needs them to see the markup).
 
 #![allow(
@@ -11,7 +11,7 @@ use weavon_asciidoc::writer;
 use weavon_ast::json;
 use weavon_core::{Context, FormatSpec, Output, WriterOptions};
 
-/// The AST that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads from this HTML (`-f html+raw_html`):
+/// The AST that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads from this HTML (`-f html+raw_html`):
 ///
 /// ```html
 /// <p>x<sup>a b</sup> y</p>
@@ -22,7 +22,7 @@ use weavon_core::{Context, FormatSpec, Output, WriterOptions};
 /// ```
 const AST: &str = r##"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"x"},{"t":"Superscript","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"Str","c":"b"}]},{"t":"Space"},{"t":"Str","c":"y"}]},{"t":"Para","c":[{"t":"Str","c":"x"},{"t":"Subscript","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"Str","c":"b"}]},{"t":"Space"},{"t":"Str","c":"y"}]},{"t":"Para","c":[{"t":"Str","c":"x"},{"t":"Superscript","c":[{"t":"Strong","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"Str","c":"b"}]}]},{"t":"Space"},{"t":"Str","c":"y"}]},{"t":"Para","c":[{"t":"Str","c":"Text"},{"t":"Superscript","c":[{"t":"Span","c":[["ref1",[],[]],[{"t":"Str","c":"["}]]},{"t":"Space"},{"t":"Link","c":[["",[],[]],[{"t":"Str","c":"1"}],["#fn1",""]]},{"t":"Space"},{"t":"Str","c":"]"}]},{"t":"Space"},{"t":"Str","c":"more."}]},{"t":"Para","c":[{"t":"Str","c":"x"},{"t":"Superscript","c":[{"t":"Str","c":"ab"}]},{"t":"Space"},{"t":"Str","c":"y"}]}]}"##;
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> output with `--wrap=none`, the same for all three dialects.
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> output with `--wrap=none`, the same for all three dialects.
 const PANDOC: &str = "x^a b^ y
 
 x~a b~ y

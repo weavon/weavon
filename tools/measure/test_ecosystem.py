@@ -177,7 +177,7 @@ class ActionStructureTest(unittest.TestCase):
 
 FAKE_WEAVON = b"""#!/bin/sh
 case "$(basename "$0")" in
-  pandoc) echo 'pandoc 3.14' ;;
+  pandoc) echo 'pandoc 3.15' ;;
   *) echo 'weavon 0.3.2' ;;
 esac
 """
@@ -279,7 +279,7 @@ class ActionRunTest(unittest.TestCase):
         pandoc = self.runner_temp / "weavon-bin" / "pandoc"
         self.assertTrue(pandoc.is_symlink())
         self.assertEqual(os.readlink(pandoc), "weavon")
-        self.assertIn("pandoc 3.14", result.stdout)
+        self.assertIn("pandoc 3.15", result.stdout)
 
     def test_a_bad_version_stops_before_the_install(self):
         _, paths, result = self.run_action("v1; touch pwned", "false")
@@ -1262,10 +1262,10 @@ class CanonicalFormsTest(unittest.TestCase):
 
     def test_canonical_forms_checker_rejects_old_flags(self):
         samples = [
-            "weavon --compat=pandoc-3.14 doc.md",
-            "weavon --compat pandoc-3.14 doc.md",
+            "weavon --compat=pandoc-3.15 doc.md",
+            "weavon --compat pandoc-3.15 doc.md",
             'weavon --compat "pandoc-3.13" doc.md',
-            "WEAVON_COMPAT=pandoc-3.14 weavon doc.md",
+            "WEAVON_COMPAT=pandoc-3.15 weavon doc.md",
             "install.ps1 -AsPandoc",
             "install.ps1 -aspandoc",
             "install.ps1 -AsPandoc:$true",

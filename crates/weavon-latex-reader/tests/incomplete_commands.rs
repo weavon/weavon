@@ -159,7 +159,7 @@ mod tests {
         assert_err(
             "latex",
             "\\footnote{a {c\n",
-            "Error at (line 2, column 2):\nunexpected ()\n\n ^\n",
+            "Error at (line 2, column 2):\nunexpected ()\nexpecting \\end{document}\n\n ^\n",
         );
         assert_err(
             "latex",
@@ -288,13 +288,18 @@ mod tests {
                 "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n",
             );
         }
-        for input in ["$$a{b$$\n", "$$a{b$$ c\n", "$$a{b\n", "\\emph{$$a{b$$} c\n"] {
+        for input in ["$$a{b$$\n", "$$a{b$$ c\n", "$$a{b\n"] {
             assert_err(
                 "latex",
                 input,
-                "Error at (line 2, column 2):\nunexpected ()\n\n ^\n",
+                "Error at (line 2, column 2):\nunexpected ()\nexpecting \\end{document}\n\n ^\n",
             );
         }
+        assert_err(
+            "latex",
+            "\\emph{$$a{b$$} c\n",
+            "Error at (line 2, column 2):\nunexpected ()\n\n ^\n",
+        );
         for input in [
             "\\def\\x{}\n$$a{b\n",
             "\\def\\x{}\n$$a{b$$\n",
@@ -304,7 +309,7 @@ mod tests {
             assert_err(
                 "latex",
                 input,
-                "Error at (line 3, column 2):\nunexpected ()\n\n ^\n",
+                "Error at (line 3, column 2):\nunexpected ()\nexpecting \\end{document}\n\n ^\n",
             );
         }
         assert_ok(
@@ -608,7 +613,7 @@ mod tests {
         assert_err(
             "latex",
             "\\def\\x{}\n$$a{b\n",
-            "Error at (line 3, column 2):\nunexpected ()\n\n ^\n",
+            "Error at (line 3, column 2):\nunexpected ()\nexpecting \\end{document}\n\n ^\n",
         );
     }
 
@@ -863,7 +868,7 @@ mod tests {
         assert_err(
             "latex",
             "\\begin{figure}x $a}b$\n\nd\n",
-            "Error at (line 4, column 2):\nunexpected end of input\nexpecting \\end{figure}\n\n ^\n",
+            "Error at (line 4, column 2):\nunexpected end of input\nexpecting \\end{figure} or \\begin{figure}\n\n ^\n",
         );
     }
 

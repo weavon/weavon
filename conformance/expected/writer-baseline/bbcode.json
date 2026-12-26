@@ -1,5 +1,5 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "bullet-list#e2e:bbcode": {
       "key": "cf61fdfe4117df7b",
@@ -40,41 +40,41 @@
     "bullet-list#read": {
       "key": "256aebd83503a464",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lever.\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Log\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"13.\"}]}]]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"seal.\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lever.\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Log\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"13.\"}]}]]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"seal.\"}]}]]}]}\n",
       "stderr": ""
     },
     "bullet-list#write:bbcode": {
-      "key": "ae4584d449a22ae8",
+      "key": "b0127de0c59ac8e8",
       "exit": 0,
       "stdout": "[list]\n[*]Check lever.\n\n[list]\n[*]Log 13.\n[/list]\n[*]Check seal.\n[/list]\n",
       "stderr": ""
     },
     "bullet-list#write:bbcode_fluxbb": {
-      "key": "64227a255f8da6c3",
+      "key": "1b6b8d28a9561f63",
       "exit": 0,
       "stdout": "[list]\n[*]Check lever.\n\n[list]\n[*]Log 13.\n[/list]\n[*]Check seal.\n[/list]\n",
       "stderr": ""
     },
     "bullet-list#write:bbcode_hubzilla": {
-      "key": "0e7bc36a909c007b",
+      "key": "e6a8e97ab69f896b",
       "exit": 0,
       "stdout": "[ul]\n[*]Check lever.\n\n[ul]\n[*]Log 13.\n[/ul]\n[*]Check seal.\n[/ul]\n",
       "stderr": ""
     },
     "bullet-list#write:bbcode_phpbb": {
-      "key": "dbb0347ccff3823d",
+      "key": "22c9569360cab1cd",
       "exit": 0,
       "stdout": "[list]\n[*]Check lever.\n\n[list]\n[*]Log 13.\n[/list]\n[*]Check seal.\n[/list]\n",
       "stderr": ""
     },
     "bullet-list#write:bbcode_steam": {
-      "key": "f6fdb665caa511c9",
+      "key": "b5e1e62e9c4a1609",
       "exit": 0,
       "stdout": "[list]\n[*]Check lever.\n\n[list]\n[*]Log 13.\n[/list]\n[*]Check seal.\n[/list]\n",
       "stderr": ""
     },
     "bullet-list#write:bbcode_xenforo": {
-      "key": "d7d7e61ea8352e18",
+      "key": "8cd52858a6559cf8",
       "exit": 0,
       "stdout": "[list]\n[*]Check lever.\n\n[list]\n[*]Log 13.\n[/list]\n[*]Check seal.\n[/list]\n",
       "stderr": ""
@@ -118,41 +118,41 @@
     "captioned-table#read": {
       "key": "3f0bd2f7c9f1fa66",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"check-table\",[],[]],[null,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Valve\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"values\"}]}]],[[{\"t\":\"AlignLeft\"},{\"t\":\"ColWidthDefault\"}],[{\"t\":\"AlignRight\"},{\"t\":\"ColWidthDefault\"}]],[[\"\",[],[]],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Item\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Value\"}]}]]]]]],[[[\"\",[],[]],0,[],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"lever\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"13\"}]}]]]]]]],[[\"\",[],[]],[]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"check-table\",[],[]],[null,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Valve\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"values\"}]}]],[[{\"t\":\"AlignLeft\"},{\"t\":\"ColWidthDefault\"}],[{\"t\":\"AlignRight\"},{\"t\":\"ColWidthDefault\"}]],[[\"\",[],[]],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Item\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Value\"}]}]]]]]],[[[\"\",[],[]],0,[],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"lever\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"13\"}]}]]]]]]],[[\"\",[],[]],[]]]}]}\n",
       "stderr": ""
     },
     "captioned-table#write:bbcode": {
-      "key": "cd6d9f219e09437b",
+      "key": "69fff1491e19eeab",
       "exit": 0,
       "stdout": "Valve check values\n[table]\n[tr][th]Item[/th][th]Value[/th][/tr]\n[tr][td]lever[/td][td]13[/td][/tr]\n[/table]\n",
       "stderr": ""
     },
     "captioned-table#write:bbcode_fluxbb": {
-      "key": "d8e958cd219fab0e",
+      "key": "8075751697d051d6",
       "exit": 0,
       "stdout": "Valve check values\n(TABLE)\n",
       "stderr": ""
     },
     "captioned-table#write:bbcode_hubzilla": {
-      "key": "2cbf3ab09c4116b6",
+      "key": "e62f96afbd39655e",
       "exit": 0,
       "stdout": "Valve check values\n[table]\n[tr][th]Item[/th][th]Value[/th][/tr]\n[tr][td]lever[/td][td]13[/td][/tr]\n[/table]\n",
       "stderr": ""
     },
     "captioned-table#write:bbcode_phpbb": {
-      "key": "0fc95cc358280024",
+      "key": "57f848f88f0c4314",
       "exit": 0,
       "stdout": "Valve check values\n(TABLE)\n",
       "stderr": ""
     },
     "captioned-table#write:bbcode_steam": {
-      "key": "6558459ec5f66da8",
+      "key": "ed576c3fceb4a3b8",
       "exit": 0,
       "stdout": "Valve check values\n[table]\n[tr][th]Item[/th][th]Value[/th][/tr]\n[tr][td]lever[/td][td]13[/td][/tr]\n[/table]\n",
       "stderr": ""
     },
     "captioned-table#write:bbcode_xenforo": {
-      "key": "550cb9600bcb1c4b",
+      "key": "40d6770f6fc2f17b",
       "exit": 0,
       "stdout": "Valve check values\n[table]\n[tr][th]Item[/th][th]Value[/th][/tr]\n[tr][td]lever[/td][td]13[/td][/tr]\n[/table]\n",
       "stderr": ""
@@ -196,41 +196,41 @@
     "code-block#read": {
       "key": "0cc48b76d0bbc8c6",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"CodeBlock\",\"c\":[[\"sample-code\",[\"python\"],[]],\"value = 13\\nprint(value < 25)\"]},{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"lever\\n  seal\\n\"]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"CodeBlock\",\"c\":[[\"sample-code\",[\"python\"],[]],\"value = 13\\nprint(value < 25)\"]},{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"lever\\n  seal\\n\"]}]}\n",
       "stderr": ""
     },
     "code-block#write:bbcode": {
-      "key": "5b98b1b6815291c4",
+      "key": "328ba277ef7f0d14",
       "exit": 0,
       "stdout": "[code=python]value = 13\nprint(value < 25)\n[/code]\n\n[code]lever\n  seal\n[/code]\n",
       "stderr": ""
     },
     "code-block#write:bbcode_fluxbb": {
-      "key": "d720260e4fe19b87",
+      "key": "592734981f21f9a7",
       "exit": 0,
       "stdout": "[code]value = 13\nprint(value < 25)\n[/code]\n\n[code]lever\n  seal\n[/code]\n",
       "stderr": ""
     },
     "code-block#write:bbcode_hubzilla": {
-      "key": "8c3db0ffab3f2c8f",
+      "key": "3ee5b4ec4ed50e3f",
       "exit": 0,
       "stdout": "[code=python]value = 13\nprint(value < 25)\n[/code]\n\n[code]lever\n  seal\n[/code]\n",
       "stderr": ""
     },
     "code-block#write:bbcode_phpbb": {
-      "key": "4a845f643bede935",
+      "key": "e1a2226c42b5737d",
       "exit": 0,
       "stdout": "[code=python]value = 13\nprint(value < 25)\n[/code]\n\n[code]lever\n  seal\n[/code]\n",
       "stderr": ""
     },
     "code-block#write:bbcode_steam": {
-      "key": "c8a1a6f1c907a431",
+      "key": "639477cb6a31ca49",
       "exit": 0,
       "stdout": "[code=python]value = 13\nprint(value < 25)\n[/code]\n\n[code]lever\n  seal\n[/code]\n",
       "stderr": ""
     },
     "code-block#write:bbcode_xenforo": {
-      "key": "98391de3d9bc8314",
+      "key": "237efa2a98d73e04",
       "exit": 0,
       "stdout": "[code=python]value = 13\nprint(value < 25)\n[/code]\n\n[code]lever\n  seal\n[/code]\n",
       "stderr": ""
@@ -274,41 +274,41 @@
     "definition-list#read": {
       "key": "af1dc024c7b8c7a2",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"Limit\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Highest\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"permitted\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"13.\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"See\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log.\"}]}]]],[[{\"t\":\"Str\",\"c\":\"Zero\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Start\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"value.\"}]}]]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"Limit\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Highest\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"permitted\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"13.\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"See\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log.\"}]}]]],[[{\"t\":\"Str\",\"c\":\"Zero\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Start\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"value.\"}]}]]]]}]}\n",
       "stderr": ""
     },
     "definition-list#write:bbcode": {
-      "key": "e1e75933d7ceafba",
+      "key": "99bf4bc7e83db0f2",
       "exit": 0,
       "stdout": "Limit\n[list]\n[*]Highest permitted 13.\n[*]See the log.\n[/list]\nZero\n[list]\n[*]Start value.\n[/list]\n",
       "stderr": ""
     },
     "definition-list#write:bbcode_fluxbb": {
-      "key": "6851ced3b5cfcbdf",
+      "key": "73012836dfc1a0a7",
       "exit": 0,
       "stdout": "Limit\n[list]\n[*]Highest permitted 13.\n[*]See the log.\n[/list]\nZero\n[list]\n[*]Start value.\n[/list]\n",
       "stderr": ""
     },
     "definition-list#write:bbcode_hubzilla": {
-      "key": "ffd805519b28ec47",
+      "key": "c5a70ed6103cdf6f",
       "exit": 0,
       "stdout": "[dl terms=\"b\"]\n[*= Limit]\nHighest permitted 13.\nSee the log.\n[*= Zero]\nStart value.\n[/dl]\n",
       "stderr": ""
     },
     "definition-list#write:bbcode_phpbb": {
-      "key": "487a9fb6b4e11551",
+      "key": "f3122e2f42022a89",
       "exit": 0,
       "stdout": "Limit\n[list]\n[*]Highest permitted 13.\n[*]See the log.\n[/list]\nZero\n[list]\n[*]Start value.\n[/list]\n",
       "stderr": ""
     },
     "definition-list#write:bbcode_steam": {
-      "key": "e9d704f41c206a05",
+      "key": "cefea89e1341dbfd",
       "exit": 0,
       "stdout": "Limit\n[list]\n[*]Highest permitted 13.\n[*]See the log.\n[/list]\nZero\n[list]\n[*]Start value.\n[/list]\n",
       "stderr": ""
     },
     "definition-list#write:bbcode_xenforo": {
-      "key": "6164efa980ab136a",
+      "key": "f1e638930da55ce2",
       "exit": 0,
       "stdout": "Limit\n[list]\n[*]Highest permitted 13.\n[*]See the log.\n[/list]\nZero\n[list]\n[*]Start value.\n[/list]\n",
       "stderr": ""
@@ -352,41 +352,41 @@
     "div-and-span#read": {
       "key": "2467f0a61ad20c27",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"check-panel\",[\"inspection\"],[[\"lang\",\"en\"]]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Span\",\"c\":[[\"check-step\",[\"label\"],[[\"title\",\"Check location\"]]],[{\"t\":\"Str\",\"c\":\"Valve\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"}]]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lever\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"check-panel\",[\"inspection\"],[[\"lang\",\"en\"]]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Span\",\"c\":[[\"check-step\",[\"label\"],[[\"title\",\"Check location\"]]],[{\"t\":\"Str\",\"c\":\"Valve\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"}]]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lever\"}]}]]}]}\n",
       "stderr": ""
     },
     "div-and-span#write:bbcode": {
-      "key": "bbbc4c428bb5223a",
+      "key": "779b970086d69d32",
       "exit": 0,
       "stdout": "Valve check lever\n",
       "stderr": ""
     },
     "div-and-span#write:bbcode_fluxbb": {
-      "key": "bb5c921298418431",
+      "key": "768b909c226fae29",
       "exit": 0,
       "stdout": "Valve check lever\n",
       "stderr": ""
     },
     "div-and-span#write:bbcode_hubzilla": {
-      "key": "80fd7aba10f6e789",
+      "key": "b87f7164ec009221",
       "exit": 0,
       "stdout": "Valve check lever\n",
       "stderr": ""
     },
     "div-and-span#write:bbcode_phpbb": {
-      "key": "ac994f0f866ad3e7",
+      "key": "24f853b695dcb4df",
       "exit": 0,
       "stdout": "Valve check lever\n",
       "stderr": ""
     },
     "div-and-span#write:bbcode_steam": {
-      "key": "fbdf023907819d7b",
+      "key": "6d850a7a4692da83",
       "exit": 0,
       "stdout": "Valve check lever\n",
       "stderr": ""
     },
     "div-and-span#write:bbcode_xenforo": {
-      "key": "c21269aadff2462a",
+      "key": "72aef051a27dfb62",
       "exit": 0,
       "stdout": "Valve check lever\n",
       "stderr": ""
@@ -430,41 +430,41 @@
     "headings#read": {
       "key": "e0c65b5075682c02",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"lever\",[],[]],[{\"t\":\"Str\",\"c\":\"Valve\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Start\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"here.\"}]},{\"t\":\"Header\",\"c\":[2,[\"details\",[\"unnumbered\"],[]],[{\"t\":\"Str\",\"c\":\"Readings\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"seal.\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"lever\",[],[]],[{\"t\":\"Str\",\"c\":\"Valve\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Start\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"here.\"}]},{\"t\":\"Header\",\"c\":[2,[\"details\",[\"unnumbered\"],[]],[{\"t\":\"Str\",\"c\":\"Readings\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"seal.\"}]}]}\n",
       "stderr": ""
     },
     "headings#write:bbcode": {
-      "key": "1e546d9d55e58926",
+      "key": "1f31f79bf1a037a6",
       "exit": 0,
       "stdout": "[u][b]Valve check[/b][/u]\n\nStart here.\n\n[b]Readings[/b]\n\nCheck seal.\n",
       "stderr": ""
     },
     "headings#write:bbcode_fluxbb": {
-      "key": "229a9dabcb8e6c05",
+      "key": "1a6953ea884319e5",
       "exit": 0,
       "stdout": "[u][b]Valve check[/b][/u]\n\nStart here.\n\n[b]Readings[/b]\n\nCheck seal.\n",
       "stderr": ""
     },
     "headings#write:bbcode_hubzilla": {
-      "key": "ad7ef740a6c10bbd",
+      "key": "b8e9c0559a6293ad",
       "exit": 0,
       "stdout": "[h1]Valve check[/h1]\n\nStart here.\n\n[h2]Readings[/h2]\n\nCheck seal.\n",
       "stderr": ""
     },
     "headings#write:bbcode_phpbb": {
-      "key": "d917749505d29707",
+      "key": "d26dca79916684d7",
       "exit": 0,
       "stdout": "[u][b]Valve check[/b][/u]\n\nStart here.\n\n[b]Readings[/b]\n\nCheck seal.\n",
       "stderr": ""
     },
     "headings#write:bbcode_steam": {
-      "key": "9bdcc1ac24106183",
+      "key": "de4491444642da83",
       "exit": 0,
       "stdout": "[h1]Valve check[/h1]\n\nStart here.\n\n[h2]Readings[/h2]\n\nCheck seal.\n",
       "stderr": ""
     },
     "headings#write:bbcode_xenforo": {
-      "key": "b82c2b6303ed2c76",
+      "key": "5a7c7e737862afd6",
       "exit": 0,
       "stdout": "[heading=1]Valve check[/heading]\n\nStart here.\n\n[heading=2]Readings[/heading]\n\nCheck seal.\n",
       "stderr": ""
@@ -508,41 +508,41 @@
     "horizontal-rule#read": {
       "key": "da1623eb6fc24ba1",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lever\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check.\"}]},{\"t\":\"HorizontalRule\"},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"After\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"seal\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check.\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lever\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check.\"}]},{\"t\":\"HorizontalRule\"},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"After\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"seal\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check.\"}]}]}\n",
       "stderr": ""
     },
     "horizontal-rule#write:bbcode": {
-      "key": "2c3609349789e01e",
+      "key": "f2e1c472335d8906",
       "exit": 0,
       "stdout": "Before the lever check.\n\n* * *\n\nAfter the seal check.\n",
       "stderr": ""
     },
     "horizontal-rule#write:bbcode_fluxbb": {
-      "key": "483dbf206660bed5",
+      "key": "b5b98c81f9e2018d",
       "exit": 0,
       "stdout": "Before the lever check.\n\n* * *\n\nAfter the seal check.\n",
       "stderr": ""
     },
     "horizontal-rule#write:bbcode_hubzilla": {
-      "key": "dbb93fcb23faa9cd",
+      "key": "6f2149fdb3dda8e5",
       "exit": 0,
       "stdout": "Before the lever check.\n\n[hr]\n\nAfter the seal check.\n",
       "stderr": ""
     },
     "horizontal-rule#write:bbcode_phpbb": {
-      "key": "b49d69e182d986eb",
+      "key": "98f5205bf91b5573",
       "exit": 0,
       "stdout": "Before the lever check.\n\n* * *\n\nAfter the seal check.\n",
       "stderr": ""
     },
     "horizontal-rule#write:bbcode_steam": {
-      "key": "6d94cef8185bb1f7",
+      "key": "97c8f3ff3a1eb77f",
       "exit": 0,
       "stdout": "Before the lever check.\n\n[hr]\n\nAfter the seal check.\n",
       "stderr": ""
     },
     "horizontal-rule#write:bbcode_xenforo": {
-      "key": "af321a39bbc02f8e",
+      "key": "c98db67baf6c1b36",
       "exit": 0,
       "stdout": "Before the lever check.\n\n[hr]\n\nAfter the seal check.\n",
       "stderr": ""
@@ -586,41 +586,41 @@
     "image#read": {
       "key": "85d96642caab1cb0",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"sample\",[],[[\"width\",\"24px\"]]],[{\"t\":\"Str\",\"c\":\"Valve\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sample\"}],[\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC\",\"Blue pixel\"]]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"sample\",[],[[\"width\",\"24px\"]]],[{\"t\":\"Str\",\"c\":\"Valve\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sample\"}],[\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC\",\"Blue pixel\"]]}]}]}\n",
       "stderr": ""
     },
     "image#write:bbcode": {
-      "key": "31536e81435f16fd",
+      "key": "a6e554319bbf643d",
       "exit": 0,
       "stdout": "[img alt=\"Valve check sample\" title=\"Blue pixel\"]data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC[/img]\n",
       "stderr": ""
     },
     "image#write:bbcode_fluxbb": {
-      "key": "3a4cd8a50ab986f6",
+      "key": "7b74452d3e621876",
       "exit": 0,
       "stdout": "[img=Valve check sample]data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC[/img]\n",
       "stderr": ""
     },
     "image#write:bbcode_hubzilla": {
-      "key": "db8e146c4d8385ce",
+      "key": "95b8594bec540f5e",
       "exit": 0,
       "stdout": "[img alt=\"Valve check sample\" title=\"Blue pixel\"]data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC[/img]\n",
       "stderr": ""
     },
     "image#write:bbcode_phpbb": {
-      "key": "5714ab7e5a60c814",
+      "key": "620d8361dd682b84",
       "exit": 0,
       "stdout": "[img]data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC[/img]\n",
       "stderr": ""
     },
     "image#write:bbcode_steam": {
-      "key": "c45d92fb2d890890",
+      "key": "364064dea02a12f0",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "image#write:bbcode_xenforo": {
-      "key": "124a3d91776ce0ed",
+      "key": "c8af3da5d55938ed",
       "exit": 0,
       "stdout": "[img alt=\"Valve check sample\" title=\"Blue pixel\"]data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC[/img]\n",
       "stderr": ""
@@ -664,41 +664,41 @@
     "inline-styles#read": {
       "key": "7d88537b898f0e5c",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"lever\"}]},{\"t\":\"Space\"},{\"t\":\"Strong\",\"c\":[{\"t\":\"Str\",\"c\":\"seal\"}]},{\"t\":\"Space\"},{\"t\":\"Code\",\"c\":[[\"\",[],[]],\"a_b + 2\"]},{\"t\":\"Space\"},{\"t\":\"Strikeout\",\"c\":[{\"t\":\"Str\",\"c\":\"retired\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"H\"},{\"t\":\"Subscript\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]},{\"t\":\"Str\",\"c\":\"O\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"m\"},{\"t\":\"Superscript\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"lever\"}]},{\"t\":\"Space\"},{\"t\":\"Strong\",\"c\":[{\"t\":\"Str\",\"c\":\"seal\"}]},{\"t\":\"Space\"},{\"t\":\"Code\",\"c\":[[\"\",[],[]],\"a_b + 2\"]},{\"t\":\"Space\"},{\"t\":\"Strikeout\",\"c\":[{\"t\":\"Str\",\"c\":\"retired\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"H\"},{\"t\":\"Subscript\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]},{\"t\":\"Str\",\"c\":\"O\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"m\"},{\"t\":\"Superscript\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]}]}]}\n",
       "stderr": ""
     },
     "inline-styles#write:bbcode": {
-      "key": "c5f1e61d246c3196",
+      "key": "2c135a463d4f568e",
       "exit": 0,
       "stdout": "[i]lever[/i] [b]seal[/b] a_b + 2 [s]retired[/s] H2O m2\n",
       "stderr": ""
     },
     "inline-styles#write:bbcode_fluxbb": {
-      "key": "d573ff0cff02d87b",
+      "key": "931af90768488d83",
       "exit": 0,
       "stdout": "[i]lever[/i] [b]seal[/b] a_b + 2 [s]retired[/s] H2O m2\n",
       "stderr": ""
     },
     "inline-styles#write:bbcode_hubzilla": {
-      "key": "12346190a50686a3",
+      "key": "ba6c773c69af1bab",
       "exit": 0,
       "stdout": "[i]lever[/i] [b]seal[/b] [code]a_b + 2[/code] [s]retired[/s] H2O m2\n",
       "stderr": ""
     },
     "inline-styles#write:bbcode_phpbb": {
-      "key": "42fc754e86c07ab1",
+      "key": "f97f056d02fbcc69",
       "exit": 0,
       "stdout": "[i]lever[/i] [b]seal[/b] a_b + 2 [s]retired[/s] H2O m2\n",
       "stderr": ""
     },
     "inline-styles#write:bbcode_steam": {
-      "key": "6d1e9e5a1b553b5d",
+      "key": "88d00ed757db0895",
       "exit": 0,
       "stdout": "[i]lever[/i] [b]seal[/b] [noparse]a_b + 2[/noparse] [strike]retired[/strike] H2O m2\n",
       "stderr": ""
     },
     "inline-styles#write:bbcode_xenforo": {
-      "key": "4598fdcf88a9fea6",
+      "key": "d8948d462369011e",
       "exit": 0,
       "stdout": "[i]lever[/i] [b]seal[/b] [icode]a_b + 2[/icode] [s]retired[/s] H2O m2\n",
       "stderr": ""
@@ -742,41 +742,41 @@
     "links#read": {
       "key": "3b8b5f0de07d44ef",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"Read\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lever\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log\"}],[\"https://example.invalid/log?mode=day&view=full\",\"Open log\"]]},{\"t\":\"Space\"},{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"section\"}],[\"#seal\",\"\"]]}]},{\"t\":\"Header\",\"c\":[2,[\"seal\",[],[]],[{\"t\":\"Str\",\"c\":\"Log\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"entry\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"Read\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lever\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log\"}],[\"https://example.invalid/log?mode=day&view=full\",\"Open log\"]]},{\"t\":\"Space\"},{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"section\"}],[\"#seal\",\"\"]]}]},{\"t\":\"Header\",\"c\":[2,[\"seal\",[],[]],[{\"t\":\"Str\",\"c\":\"Log\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"entry\"}]]}]}\n",
       "stderr": ""
     },
     "links#write:bbcode": {
-      "key": "a510f0bf9c1a4907",
+      "key": "13d245369022109f",
       "exit": 0,
       "stdout": "[url=https://example.invalid/log?mode=day&view=full]Read the lever log[/url] [url=#seal]section[/url]\n\n[b]Log entry[/b]\n",
       "stderr": ""
     },
     "links#write:bbcode_fluxbb": {
-      "key": "93942ecac28b5d28",
+      "key": "f5b453b97f1533b0",
       "exit": 0,
       "stdout": "[url=https://example.invalid/log?mode=day&view=full]Read the lever log[/url] [url=#seal]section[/url]\n\n[b]Log entry[/b]\n",
       "stderr": ""
     },
     "links#write:bbcode_hubzilla": {
-      "key": "61020eb25dd9b470",
+      "key": "5cc3d8f33ba9c538",
       "exit": 0,
       "stdout": "[url=https://example.invalid/log?mode=day&view=full]Read the lever log[/url] [url=#seal]section[/url]\n\n[h2]Log entry[/h2]\n",
       "stderr": ""
     },
     "links#write:bbcode_phpbb": {
-      "key": "9df4aa60d5fdd8fe",
+      "key": "930b867194740fb6",
       "exit": 0,
       "stdout": "[url=https://example.invalid/log?mode=day&view=full]Read the lever log[/url] [url=#seal]section[/url]\n\n[b]Log entry[/b]\n",
       "stderr": ""
     },
     "links#write:bbcode_steam": {
-      "key": "e9b53e3d6cb4b65a",
+      "key": "6d36d27660ce8312",
       "exit": 0,
       "stdout": "[url=https://example.invalid/log?mode=day&view=full]Read the lever log[/url] [url=#seal]section[/url]\n\n[h2]Log entry[/h2]\n",
       "stderr": ""
     },
     "links#write:bbcode_xenforo": {
-      "key": "d0086231305a4ff7",
+      "key": "265667805c07d18f",
       "exit": 0,
       "stdout": "[url=https://example.invalid/log?mode=day&view=full]Read the lever log[/url] [url=#seal]section[/url]\n\n[heading=2]Log entry[/heading]\n",
       "stderr": ""
@@ -820,41 +820,41 @@
     "notes#read": {
       "key": "c22be0dfacbc079e",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"lever\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Use\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lower\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"mark.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"scale.\"}]}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"seal\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Use\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"upper\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"mark.\"}]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"lever\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Use\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lower\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"mark.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"scale.\"}]}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"seal\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Use\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"upper\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"mark.\"}]}]}]}]}\n",
       "stderr": ""
     },
     "notes#write:bbcode": {
-      "key": "3ca2718bd132ba29",
+      "key": "6a0824c9edd1e1c1",
       "exit": 0,
       "stdout": "lever(1) seal(2)\n\n* * *\n\n(1) Use the lower mark.\n\n[i]Check the scale.[/i]\n\n(2) Use the upper mark.\n",
       "stderr": ""
     },
     "notes#write:bbcode_fluxbb": {
-      "key": "1124afb1583682f2",
+      "key": "f6376463c3cec4d2",
       "exit": 0,
       "stdout": "lever(1) seal(2)\n\n* * *\n\n(1) Use the lower mark.\n\n[i]Check the scale.[/i]\n\n(2) Use the upper mark.\n",
       "stderr": ""
     },
     "notes#write:bbcode_hubzilla": {
-      "key": "ec7afdafdf4a3baa",
+      "key": "dadbf09df60d557a",
       "exit": 0,
       "stdout": "lever(1) seal(2)\n\n[hr]\n\n(1) Use the lower mark.\n\n[i]Check the scale.[/i]\n\n(2) Use the upper mark.\n",
       "stderr": ""
     },
     "notes#write:bbcode_phpbb": {
-      "key": "be9a68aa289d5ab4",
+      "key": "bdab79648418919c",
       "exit": 0,
       "stdout": "lever(1) seal(2)\n\n* * *\n\n(1) Use the lower mark.\n\n[i]Check the scale.[/i]\n\n(2) Use the upper mark.\n",
       "stderr": ""
     },
     "notes#write:bbcode_steam": {
-      "key": "a88aa35df5a5ed60",
+      "key": "b6a8cec15ce44bd8",
       "exit": 0,
       "stdout": "lever(1) seal(2)\n\n[hr]\n\n(1) Use the lower mark.\n\n[i]Check the scale.[/i]\n\n(2) Use the upper mark.\n",
       "stderr": ""
     },
     "notes#write:bbcode_xenforo": {
-      "key": "73193ec50de223d9",
+      "key": "0f6a4e0c5f23a9b1",
       "exit": 0,
       "stdout": "lever(1) seal(2)\n\n[hr]\n\n(1) Use the lower mark.\n\n[i]Check the scale.[/i]\n\n(2) Use the upper mark.\n",
       "stderr": ""
@@ -898,41 +898,41 @@
     "ordered-list#read": {
       "key": "fad61581832d7672",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[4,{\"t\":\"UpperRoman\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Open\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lever.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Wait\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"for\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"signal.\"}]}],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Close\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"seal.\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[4,{\"t\":\"UpperRoman\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Open\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lever.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Wait\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"for\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"signal.\"}]}],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Close\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"seal.\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-list#write:bbcode": {
-      "key": "0a5ff53d6b30f4fb",
+      "key": "efedc36fedcadbfb",
       "exit": 0,
       "stdout": "[list=I]\n[*]Open lever.\n\nWait for the signal.\n[*]Close seal.\n[/list]\n",
       "stderr": ""
     },
     "ordered-list#write:bbcode_fluxbb": {
-      "key": "bad0a47d82dbc36a",
+      "key": "d6ea3e9f94ae5d2a",
       "exit": 0,
       "stdout": "[list=1]\n[*]Open lever.\n\nWait for the signal.\n[*]Close seal.\n[/list]\n",
       "stderr": ""
     },
     "ordered-list#write:bbcode_hubzilla": {
-      "key": "9cfd8b511e79e002",
+      "key": "44a359b8535d1012",
       "exit": 0,
       "stdout": "[list=I]\n[*]Open lever.\n\nWait for the signal.\n[*]Close seal.\n[/list]\n",
       "stderr": ""
     },
     "ordered-list#write:bbcode_phpbb": {
-      "key": "323338b95195431c",
+      "key": "2bb8d56b9793664c",
       "exit": 0,
       "stdout": "[list=I]\n[*]Open lever.\n\nWait for the signal.\n[*]Close seal.\n[/list]\n",
       "stderr": ""
     },
     "ordered-list#write:bbcode_steam": {
-      "key": "b93e58dc91bbe2e0",
+      "key": "1bd6e11bbce39d00",
       "exit": 0,
       "stdout": "[olist]\n[*]Open lever.\n\nWait for the signal.\n[*]Close seal.\n[/olist]\n",
       "stderr": ""
     },
     "ordered-list#write:bbcode_xenforo": {
-      "key": "b1b847177a3ab08b",
+      "key": "5c3ee3e8a29bfecb",
       "exit": 0,
       "stdout": "[list=1]\n[*]Open lever.\n\nWait for the signal.\n[*]Close seal.\n[/list]\n",
       "stderr": ""
@@ -976,41 +976,41 @@
     "paragraphs#read": {
       "key": "dcfcfff38a1ebcef",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Valve\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Read\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"slowly.\"},{\"t\":\"SoftBreak\"},{\"t\":\"Str\",\"c\":\"Stop.\"},{\"t\":\"LineBreak\"},{\"t\":\"Str\",\"c\":\"Café & <check>\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Valve\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Read\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"slowly.\"},{\"t\":\"SoftBreak\"},{\"t\":\"Str\",\"c\":\"Stop.\"},{\"t\":\"LineBreak\"},{\"t\":\"Str\",\"c\":\"Café & <check>\"}]}]}\n",
       "stderr": ""
     },
     "paragraphs#write:bbcode": {
-      "key": "3db01317bb2e317f",
+      "key": "75f2eee287345a47",
       "exit": 0,
       "stdout": "Valve check log.\n\nRead slowly. Stop.\nCafé & <check>\n",
       "stderr": ""
     },
     "paragraphs#write:bbcode_fluxbb": {
-      "key": "d39f128f3a8b87de",
+      "key": "91903cdb045a77c6",
       "exit": 0,
       "stdout": "Valve check log.\n\nRead slowly. Stop.\nCafé & <check>\n",
       "stderr": ""
     },
     "paragraphs#write:bbcode_hubzilla": {
-      "key": "3d0aa12232ea80a6",
+      "key": "45c8bcb430edfe8e",
       "exit": 0,
       "stdout": "Valve check log.\n\nRead slowly. Stop.\nCafé & <check>\n",
       "stderr": ""
     },
     "paragraphs#write:bbcode_phpbb": {
-      "key": "1983184b4ab971e8",
+      "key": "6c122c8a7a590630",
       "exit": 0,
       "stdout": "Valve check log.\n\nRead slowly. Stop.\nCafé & <check>\n",
       "stderr": ""
     },
     "paragraphs#write:bbcode_steam": {
-      "key": "f8de566aff48f874",
+      "key": "46b8e45b5c8d5e6c",
       "exit": 0,
       "stdout": "Valve check log.\n\nRead slowly. Stop.\nCafé & <check>\n",
       "stderr": ""
     },
     "paragraphs#write:bbcode_xenforo": {
-      "key": "d811b5eadddd706f",
+      "key": "ade0c2b07c3c7177",
       "exit": 0,
       "stdout": "Valve check log.\n\nRead slowly. Stop.\nCafé & <check>\n",
       "stderr": ""
@@ -1054,41 +1054,41 @@
     "quote#read": {
       "key": "18ffe5ef0c181096",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Quoted\",\"c\":[{\"t\":\"DoubleQuote\"},[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lever.\"}]]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Record\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"result.\"}]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Continue\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"test.\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Quoted\",\"c\":[{\"t\":\"DoubleQuote\"},[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lever.\"}]]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Record\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"result.\"}]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Continue\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"test.\"}]}]}\n",
       "stderr": ""
     },
     "quote#write:bbcode": {
-      "key": "5dcef7e25864ddf5",
+      "key": "8adc4b1be22e9e6d",
       "exit": 0,
       "stdout": "[quote]\n\"Check lever.\"\n\nRecord the result.\n[/quote]\n\nContinue the test.\n",
       "stderr": ""
     },
     "quote#write:bbcode_fluxbb": {
-      "key": "7eddd9ab4e9df8c8",
+      "key": "60c616769544eb80",
       "exit": 0,
       "stdout": "[quote]\n\"Check lever.\"\n\nRecord the result.\n[/quote]\n\nContinue the test.\n",
       "stderr": ""
     },
     "quote#write:bbcode_hubzilla": {
-      "key": "b9731132ab78b720",
+      "key": "c69971d3d34e31d8",
       "exit": 0,
       "stdout": "[quote]\n\"Check lever.\"\n\nRecord the result.\n[/quote]\n\nContinue the test.\n",
       "stderr": ""
     },
     "quote#write:bbcode_phpbb": {
-      "key": "6f6bbf44bd30b186",
+      "key": "18c9e9ae5f546f1e",
       "exit": 0,
       "stdout": "[quote]\n\"Check lever.\"\n\nRecord the result.\n[/quote]\n\nContinue the test.\n",
       "stderr": ""
     },
     "quote#write:bbcode_steam": {
-      "key": "4b05c6f668d6721a",
+      "key": "3bfe0d26485da182",
       "exit": 0,
       "stdout": "[quote]\n\"Check lever.\"\n\nRecord the result.\n[/quote]\n\nContinue the test.\n",
       "stderr": ""
     },
     "quote#write:bbcode_xenforo": {
-      "key": "6506d337dfc747c5",
+      "key": "45ef46728171ed7d",
       "exit": 0,
       "stdout": "[quote]\n\"Check lever.\"\n\nRecord the result.\n[/quote]\n\nContinue the test.\n",
       "stderr": ""

@@ -10,12 +10,16 @@ use std::alloc::{GlobalAlloc, Layout};
 use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 use std::ptr::NonNull;
-use std::sync::mpsc;
+use std::sync::{Once, mpsc};
 
 use weavon_alloc::{CountingAllocator, arena};
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator::new();
+
+// The first call of `arena::open` can still reserve the region when a second
+// call returns, so the tests wait for the first.
+static OPENED: Once = Once::new();
 
 const KIB: usize = 1 << 10;
 
@@ -94,7 +98,7 @@ fn sizes() -> impl Iterator<Item = usize> {
 
 #[test]
 fn each_size_and_alignment_gets_its_own_bytes() {
-    arena::open();
+    OPENED.call_once(arena::open);
     for align in (0..=12).map(|shift| 1 << shift) {
         let blocks: Vec<_> = sizes()
             .enumerate()
@@ -109,7 +113,7 @@ fn each_size_and_alignment_gets_its_own_bytes() {
 
 #[test]
 fn zeroed_memory_is_zero_after_another_use() {
-    arena::open();
+    OPENED.call_once(arena::open);
     for size in sizes() {
         drop(Block::new(&ALLOCATOR, size, 8, 0xff));
         let layout = Layout::from_size_align(size, 8).unwrap();
@@ -128,7 +132,7 @@ fn zeroed_memory_is_zero_after_another_use() {
 
 #[test]
 fn a_block_keeps_its_content_when_its_size_changes() {
-    arena::open();
+    OPENED.call_once(arena::open);
     for align in [8, 64] {
         for (index, size) in sizes().enumerate() {
             let mut block = Block::new(&ALLOCATOR, size, align, index as u8);
@@ -144,7 +148,7 @@ fn a_block_keeps_its_content_when_its_size_changes() {
 
 #[test]
 fn a_smaller_request_releases_the_rest_of_its_block() {
-    arena::open();
+    OPENED.call_once(arena::open);
     let mut large = [1, 2].map(|fill| Block::new(&ALLOCATOR, 2 * KIB, 8, fill));
     let mut starts = large.each_ref().map(|block| block.start.addr().get());
     for block in large.iter_mut().rev() {
@@ -160,7 +164,7 @@ fn a_smaller_request_releases_the_rest_of_its_block() {
 
 #[test]
 fn threads_give_blocks_to_each_other_and_none_has_two_owners() {
-    arena::open();
+    OPENED.call_once(arena::open);
     let (senders, receivers): (Vec<_>, Vec<_>) = (0..8).map(|_| mpsc::channel()).unzip();
     std::thread::scope(|scope| {
         for (index, receiver) in receivers.into_iter().enumerate() {
@@ -195,7 +199,7 @@ fn threads_give_blocks_to_each_other_and_none_has_two_owners() {
 
 #[test]
 fn a_limit_counts_the_blocks_that_were_in_the_arena() {
-    arena::open();
+    OPENED.call_once(arena::open);
     let allocator = CountingAllocator::new();
     let early = Block::new(&allocator, KIB, 8, 1);
     let mut moved = Block::new(&allocator, KIB, 8, 2);
@@ -221,7 +225,7 @@ fn a_limit_counts_the_blocks_that_were_in_the_arena() {
 
 #[test]
 fn a_limited_shrink_keeps_the_block() {
-    arena::open();
+    OPENED.call_once(arena::open);
     let allocator = CountingAllocator::new();
     let mut early = Block::new(&allocator, KIB, 8, 5);
     allocator.limit(NonZeroUsize::new(1).unwrap());

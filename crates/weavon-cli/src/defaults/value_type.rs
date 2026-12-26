@@ -264,7 +264,7 @@ pub(super) fn meta_value(node: &Node) -> MetaValue {
     match &node.kind {
         Kind::Sequence(items) => MetaValue::MetaList(items.iter().map(meta_value).collect_vec()),
         Kind::Mapping(entries) => {
-            let mut map = std::collections::BTreeMap::new();
+            let mut map = weavon::ast::OrderedMap::new();
             for (k, v) in entries {
                 map.insert(key_text(k).into_text(), meta_value(v));
             }

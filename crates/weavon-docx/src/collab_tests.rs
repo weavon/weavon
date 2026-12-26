@@ -1,7 +1,7 @@
 //! Tests of the native collaboration features (ADR 34 items 7, 12 and 13):
 //! tracked changes, comment spans, callouts, table styles, reproducible
 //! archives and Google Docs comment marks. Each compat test checks the
-//! output that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives.
+//! output that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives.
 
 use std::collections::BTreeMap;
 
@@ -1010,7 +1010,7 @@ fn compat_mode_writes_change_spans_as_pandoc_does() {
         )),
         "{xml}"
     );
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does not track divs or paragraph marks, and adds no date.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does not track divs or paragraph marks, and adds no date.
     assert!(
         xml.contains(r#"<w:t xml:space="preserve">old</w:t>"#),
         "{xml}"
@@ -1135,7 +1135,7 @@ fn google_docs_comment_marks_outside_paragraphs_join_the_next_paragraph() {
         run("b"),
         end(1),
     );
-    // Compat mode drops the loose marks, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does, and keeps the
+    // Compat mode drops the loose marks, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does, and keeps the
     // end of comment 1 with no start.
     let compat = read_google(&body, CompatMode::Pandoc3_14, TrackChanges::AllChanges);
     assert!(span_texts(&compat, "comment-start").is_empty());
@@ -1187,5 +1187,204 @@ fn comments_in_tracked_changes_are_not_lost_when_nested() {
             "comment-start"
         ),
         ["first", "second"]
+    );
+}
+
+fn two_col_table(head: (&str, &str), body_rows: Vec<weavon_ast::Row>) -> Block {
+    use weavon_ast::{
+        Alignment, Caption, Cell, ColSpec, ColWidth, Row, TableBody, TableFoot, TableHead,
+    };
+
+    let cell = |text: &str| Cell {
+        attr: Attr::default(),
+        align: Alignment::AlignDefault,
+        row_span: 1,
+        col_span: 1,
+        content: if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![Block::Plain(words(text))]
+        },
+    };
+    Block::Table(Box::new(Table {
+        attr: Attr::default(),
+        caption: Caption::default(),
+        col_specs: vec![
+            ColSpec {
+                align: Alignment::AlignDefault,
+                width: ColWidth::ColWidthDefault,
+            },
+            ColSpec {
+                align: Alignment::AlignDefault,
+                width: ColWidth::ColWidthDefault,
+            },
+        ],
+        head: TableHead {
+            attr: Attr::default(),
+            rows: vec![Row {
+                attr: Attr::default(),
+                cells: vec![cell(head.0), cell(head.1)],
+            }],
+        },
+        bodies: vec![TableBody {
+            attr: Attr::default(),
+            row_head_columns: 0,
+            head: Vec::new(),
+            body: body_rows,
+        }],
+        foot: TableFoot::default(),
+    }))
+}
+
+fn two_col_row(class: Option<&str>, a: &str, b: &str) -> weavon_ast::Row {
+    use weavon_ast::{Alignment, Cell, Row};
+
+    let cell = |text: &str| Cell {
+        attr: Attr::default(),
+        align: Alignment::AlignDefault,
+        row_span: 1,
+        col_span: 1,
+        content: if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![Block::Plain(words(text))]
+        },
+    };
+    let classes = class.into_iter().map(Into::into).collect();
+    Row {
+        attr: Attr::new("", classes, Vec::new()),
+        cells: vec![cell(a), cell(b)],
+    }
+}
+
+fn read_native_blocks(bytes: &[u8], track_changes: TrackChanges) -> Vec<Block> {
+    let mut options = ReaderOptions::default();
+    options.track_changes = track_changes;
+    options.native_features = true;
+    crate::convert::read_docx(bytes, &options, &mut native())
+        .unwrap()
+        .blocks
+}
+
+fn native_body_row_count(bytes: &[u8], track_changes: TrackChanges) -> usize {
+    let blocks = read_native_blocks(bytes, track_changes);
+    let [Block::Table(tbl)] = blocks.as_slice() else {
+        panic!("expected one table, got {blocks:?}");
+    };
+    tbl.bodies[0].body.len()
+}
+
+#[test]
+fn marked_table_rows_emit_trpr_change_marks_and_native_accept_reject_drops_rows() {
+    for (a, b) in [("3", "4"), ("", "")] {
+        let added = doc(vec![two_col_table(
+            ("a", "b"),
+            vec![
+                two_col_row(None, "1", "2"),
+                two_col_row(Some("insertion"), a, b),
+            ],
+        )]);
+        let added_bytes = write_native(&added);
+        let added_xml = document_xml(&added_bytes);
+        assert!(
+            added_xml.contains("<w:trPr><w:ins "),
+            "expected <w:trPr><w:ins .../> on added row ({a},{b}):\n{added_xml}"
+        );
+        assert_eq!(
+            native_body_row_count(&added_bytes, TrackChanges::RejectChanges),
+            1
+        );
+        assert_eq!(
+            native_body_row_count(&added_bytes, TrackChanges::AcceptChanges),
+            2
+        );
+
+        let removed = doc(vec![two_col_table(
+            ("a", "b"),
+            vec![
+                two_col_row(None, "1", "2"),
+                two_col_row(Some("deletion"), a, b),
+            ],
+        )]);
+        let removed_bytes = write_native(&removed);
+        let removed_xml = document_xml(&removed_bytes);
+        assert!(
+            removed_xml.contains("<w:trPr><w:del "),
+            "expected <w:trPr><w:del .../> on deleted row ({a},{b}):\n{removed_xml}"
+        );
+        assert_eq!(
+            native_body_row_count(&removed_bytes, TrackChanges::AcceptChanges),
+            1
+        );
+        assert_eq!(
+            native_body_row_count(&removed_bytes, TrackChanges::RejectChanges),
+            2
+        );
+    }
+
+    let only_para = doc(vec![para("after")]);
+    let del_table_diff = diff_documents(
+        &doc(vec![
+            two_col_table(("a", "b"), vec![two_col_row(None, "1", "2")]),
+            para("after"),
+        ]),
+        &only_para,
+        &DiffOptions::default(),
+    )
+    .document;
+    let del_table_bytes = write_native(&del_table_diff);
+    let del_table_xml = document_xml(&del_table_bytes);
+    assert!(
+        del_table_xml.contains(r#"<w:trPr><w:tblHeader w:val="on" /><w:del "#),
+        "expected tblHeader before w:del on deleted header row:\n{del_table_xml}"
+    );
+    let accepted = read_native_blocks(&del_table_bytes, TrackChanges::AcceptChanges);
+    assert!(
+        !accepted.iter().any(|b| matches!(b, Block::Table(_))),
+        "accepting a deleted table must leave no empty table: {accepted:?}"
+    );
+}
+
+#[test]
+fn clearing_or_filling_every_cell_in_existing_row_keeps_row_on_accept_and_reject() {
+    let full = doc(vec![two_col_table(
+        ("H1", "H2"),
+        vec![two_col_row(None, "A", "B"), two_col_row(None, "C", "D")],
+    )]);
+    let blank = doc(vec![two_col_table(
+        ("H1", "H2"),
+        vec![two_col_row(None, "A", "B"), two_col_row(None, "", "")],
+    )]);
+
+    let cleared = diff_documents(&full, &blank, &DiffOptions::default()).document;
+    let cleared_bytes = write_native(&cleared);
+    let cleared_xml = document_xml(&cleared_bytes);
+    assert!(
+        !cleared_xml.contains("<w:trPr><w:del ") && !cleared_xml.contains("<w:trPr><w:ins "),
+        "clearing cells in an existing row must not emit row deletion mark:\n{cleared_xml}"
+    );
+    assert_eq!(
+        native_body_row_count(&cleared_bytes, TrackChanges::AcceptChanges),
+        2
+    );
+    assert_eq!(
+        native_body_row_count(&cleared_bytes, TrackChanges::RejectChanges),
+        2
+    );
+
+    let filled = diff_documents(&blank, &full, &DiffOptions::default()).document;
+    let filled_bytes = write_native(&filled);
+    let filled_xml = document_xml(&filled_bytes);
+    assert!(
+        !filled_xml.contains("<w:trPr><w:ins ") && !filled_xml.contains("<w:trPr><w:del "),
+        "filling cells in an existing row must not emit row insertion mark:\n{filled_xml}"
+    );
+    assert_eq!(
+        native_body_row_count(&filled_bytes, TrackChanges::AcceptChanges),
+        2
+    );
+    assert_eq!(
+        native_body_row_count(&filled_bytes, TrackChanges::RejectChanges),
+        2
     );
 }

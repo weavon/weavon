@@ -47,8 +47,9 @@ use std::sync::Arc;
 
 use weavon_ast::SortCold as _;
 
+use crate::emoji::is_sequence_part;
 use crate::facedata::FaceData;
-use crate::grapheme::{self, classes};
+use crate::grapheme::{self, classes, is_extended_pictographic};
 use crate::properties::{self, flags};
 pub use crate::script::ScriptId;
 
@@ -134,8 +135,9 @@ impl FallbackChain {
         self.entries.is_empty()
     }
 
-    /// Returns the index of the first entry in the chain whose face covers
-    /// every visible code point in `cluster`.
+    /// Returns the index of the preferred entry in the chain whose face covers
+    /// every visible code point in `cluster`, matching [`picture_form`] when
+    /// possible and falling back to the first covering face.
     ///
     /// Returns `None` if `cluster` has no visible code points or if no single
     /// face covers all of them.
@@ -184,13 +186,18 @@ pub(crate) fn resolve_cluster_in_faces<'a>(
     } else {
         &heap_buf
     };
+    let picture = picture_form(cluster);
+    let mut fallback = None;
     for (idx, face_data) in faces.enumerate() {
         let face = face_data.face();
         if needed.iter().all(|&c| face.glyph(c).is_some()) {
-            return Some(idx);
+            if picture.is_none_or(|picture| face.has_pictures() == picture) {
+                return Some(idx);
+            }
+            fallback.get_or_insert(idx);
         }
     }
-    None
+    fallback
 }
 
 impl ScriptId {
@@ -288,6 +295,16 @@ pub fn prefers_picture(cluster: &str) -> bool {
     cluster
         .chars()
         .any(|c| properties::flags(c) & flags::PICTURE != 0)
+}
+
+/// Returns [`prefers_picture`] for a cluster that can be a picture. The result
+/// is `None` for other text, for example a letter, because each font has only
+/// one form of it.
+pub fn picture_form(cluster: &str) -> Option<bool> {
+    let has_forms = cluster.contains(|c| {
+        matches!(c, '\u{FE0E}' | '\u{FE0F}') || is_extended_pictographic(c) || is_sequence_part(c)
+    });
+    has_forms.then(|| prefers_picture(cluster))
 }
 
 /// Returns `true` when UAX #29 keeps two Hangul characters in one cluster

@@ -5,6 +5,7 @@ mod font;
 mod form;
 mod geometry;
 mod ink;
+mod metadata;
 mod overlay;
 mod paint;
 mod path;
@@ -16,7 +17,7 @@ mod thin;
 use std::collections::{HashMap, HashSet};
 
 use weavon_core::SortCold as _;
-use weavon_cos::{CosDoc, Dict, ObjRef, Object, Page, Rect};
+use weavon_cos::{CosDoc, Dict, Indirect, ObjRef, Object, Page, Rect};
 
 use self::overlay::Overlay;
 use self::thin::PlacedLine;
@@ -181,7 +182,13 @@ impl Diff<'_> {
                     let kind = self.version_change(key, &before, &after)?;
                     self.change(kind, object, None);
                 }
-                b"Metadata" => self.change(ChangeKind::Metadata, object, None),
+                b"Metadata" => {
+                    if self.is_valid_metadata(after.get(b"Metadata"))? {
+                        self.change(ChangeKind::Metadata, object, None);
+                    } else {
+                        self.finding(FindingKind::CatalogEntry, object, None);
+                    }
+                }
                 b"Pages" => self.finding(FindingKind::PageTree, object, None),
                 b"OCProperties" => self.finding(FindingKind::Layers, object, None),
                 _ => self.finding(FindingKind::CatalogEntry, object, None),
@@ -235,7 +242,15 @@ impl Diff<'_> {
                 b"MediaBox" | b"CropBox" | b"BleedBox" | b"TrimBox" | b"ArtBox" | b"Rotate"
                 | b"UserUnit" => FindingKind::PageBox,
                 b"Resources" => FindingKind::PageResources,
-                b"LastModified" | b"Metadata" | b"PieceInfo" => {
+                b"Metadata" => {
+                    if self.is_valid_metadata(new.get(b"Metadata"))? {
+                        self.change(ChangeKind::Metadata, Some(after.r), Some(index));
+                    } else {
+                        self.finding(FindingKind::PageEntry, Some(after.r), Some(index));
+                    }
+                    continue;
+                }
+                b"LastModified" | b"PieceInfo" => {
                     self.change(ChangeKind::Metadata, Some(after.r), Some(index));
                     continue;
                 }
@@ -246,6 +261,25 @@ impl Diff<'_> {
             self.finding(kind, Some(after.r), Some(index));
         }
         Ok(())
+    }
+
+    fn is_valid_metadata(&mut self, value: Option<&Object>) -> Step<bool> {
+        let Some(value) = value else {
+            return Ok(false);
+        };
+        let Indirect::Stream(stream) = self.budget.resolve(self.after, value)? else {
+            return Ok(false);
+        };
+        if !stream.dict.has_name(b"Type", b"Metadata") || !stream.dict.has_name(b"Subtype", b"XML")
+        {
+            return Ok(false);
+        }
+        let decoded = self.budget.keep(self.after.decode_stream(&stream));
+        let Some(bytes) = self.budget.unless_damaged(decoded)? else {
+            return Ok(false);
+        };
+        self.budget.take(bytes.len())?;
+        Ok(metadata::is_valid_xmp(&bytes))
     }
 
     fn rect(&mut self, doc: &CosDoc<'_>, annotation: &Dict) -> Step<Option<Rect>> {

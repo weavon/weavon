@@ -1,7 +1,7 @@
 //! Checks that the DOCX reader shows the SVG part of a drawing. When the SVG
 //! part or its relationship is missing, native mode shows the raster
 //! fallback and compat mode shows no image, as
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does.
 
 use weavon_archive::zip::ArchiveWriter;
 use weavon_ast::{Block, Inline};

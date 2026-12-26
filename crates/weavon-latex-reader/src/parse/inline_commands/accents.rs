@@ -77,7 +77,7 @@ pub(crate) fn letter_symbol(name: &str) -> Option<&'static str> {
     })
 }
 
-pub(super) fn code_inlines_into(content: &mut Vec<Inline>, out: &mut Inlines) {
+pub(in super::super) fn code_inlines_into(content: &mut Vec<Inline>, out: &mut Inlines) {
     if content.len() == 1 && matches!(content.first(), Some(Inline::Str(_))) {
         if let Some(Inline::Str(text)) = content.pop()
             && !text.is_empty()
@@ -165,6 +165,9 @@ fn code_into(content: &mut Vec<Inline>, code: &mut Text, out: &mut Inlines) {
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(in super::super) fn accent(&mut self, accent: char, out: &mut Inlines) -> R<()> {
+        if accent == '|' {
+            return self.letter_accent("|", out);
+        }
         self.commit_body();
         let combining = match accent {
             '\'' => '\u{301}',
@@ -305,10 +308,38 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             "k" => '\u{328}',
             "d" => '\u{323}',
             "t" => '\u{361}',
+            "|" => '\u{30d}',
             _ => '\u{331}',
         };
+        let mut separator = None;
+        while let Some(tag) = self
+            .peek_raw()
+            .map(Tok::tag)
+            .filter(|tag| is_option_space(*tag))
+        {
+            if tag != KindTag::Space {
+                separator = Some(Inline::SoftBreak);
+            } else if name == "|" && separator.is_none() {
+                // Only a control word takes the spaces after it.
+                separator = Some(Inline::Space);
+            }
+            self.bump();
+        }
         if !self.accent_argument_ahead()? {
             out.push_char(mark);
+            if let Some(separator) = separator {
+                out.push(separator);
+            }
+            return Ok(());
+        }
+        // The text of these commands is in the token after the word. Pandoc
+        // puts no accent on code.
+        let is_code = |word| matches!(word, "verb" | "lstinline" | "mintinline");
+        if self
+            .peek_raw()
+            .and_then(|tok| self.tok_word(tok))
+            .is_some_and(is_code)
+        {
             return Ok(());
         }
         // A quote mark in this position is one character.
@@ -335,26 +366,25 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     fn accent_argument_ahead(&mut self) -> R<bool> {
-        self.skip_spaces();
         self.expand()?;
         if self
             .peek_raw()
             .is_some_and(|tok| tok.tag() == KindTag::Par && !self.tok_text(tok).starts_with('\\'))
         {
             let blank = |tok: &Tok| tok.tag() == KindTag::Par || is_option_space(tok.tag());
-            let next = self.ahead().find(|tok| !blank(tok));
-            if !next.is_some_and(|tok| self.is_accent_argument(tok)) {
+            if !self.starts_accent_argument(self.ahead().skip_while(|tok| blank(tok))) {
                 return Ok(false);
             }
             self.skip_blank();
             self.expand()?;
         }
-        Ok(self
-            .peek_raw()
-            .is_some_and(|tok| self.is_accent_argument(tok)))
+        Ok(self.starts_accent_argument(self.ahead()))
     }
 
-    fn is_accent_argument(&self, tok: &Tok) -> bool {
+    fn starts_accent_argument<'t>(&self, mut tokens: impl Iterator<Item = &'t Tok>) -> bool {
+        let Some(tok) = tokens.next() else {
+            return false;
+        };
         match tok.kind() {
             Kind::Letters
             | Kind::Open
@@ -362,8 +392,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             | Kind::Symbol(_)
             | Kind::Verb { .. }
             | Kind::InlineCode(_) => true,
-            Kind::Word => self.tok_word(tok).is_some_and(|word| {
-                !matches!(word, "begin" | "end" | "par") && !is_latex_block_only(word)
+            Kind::Word => self.tok_word(tok).is_some_and(|word| match word {
+                "begin" => name_in(tokens.take(64), self.input, &self.pool)
+                    .is_some_and(|name| is_inline_environment(&name)),
+                "end" | "par" => false,
+                _ => !is_latex_block_only(word),
             }),
             _ => false,
         }

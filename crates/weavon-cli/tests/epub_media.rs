@@ -1,5 +1,5 @@
 //! An EPUB file holds each local resource of the book. In compat mode the
-//! media files take <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> numbers, names and tags.
+//! media files take <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> numbers, names and tags.
 
 #![allow(
     clippy::expect_used,

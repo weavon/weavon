@@ -789,7 +789,7 @@ fn round4_tables_inlines_raw_refs_and_escapes_match_pandoc_314() {
             },
             stand_mmd.clone(),
         ),
-        "author: A\ndate: T\nDOI: D\n\n"
+        "DOI: D\nauthor: A\ndate: T\n\n"
     );
     let mut meta_mmd_div = Meta::default();
     meta_mmd_div.0.insert(

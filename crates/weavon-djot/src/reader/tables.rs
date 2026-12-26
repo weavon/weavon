@@ -151,7 +151,7 @@ impl<'s> State<'_, 's> {
                 ..TableBody::default()
             });
         }
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives each table a head row.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives each table a head row.
         if table.head.rows.is_empty() && self.context.compat_mode().is_compat() {
             table.head.rows.push(Row::default());
         }

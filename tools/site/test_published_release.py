@@ -27,7 +27,7 @@ PREVIOUS = "8.1.0"
 SOURCE = "8.2.0"
 DATES = {PREVIOUS: "2031-01-02", SOURCE: "2031-02-03"}
 RECORDS = ("benchmarks/results/a-macos-arm64.json", "benchmarks/results/a-linux-x86_64.json")
-TARGETS = ("aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl", *PR.REQUIRED_TARGETS)
+TARGETS = PR.REQUIRED_TARGETS
 
 
 def digest(text: str) -> str:
@@ -132,6 +132,12 @@ class PublishedReleaseTest(unittest.TestCase):
         failures = self.failures({r: record(SOURCE) for r in RECORDS})
         self.assertEqual({c.path for c in failures}, {PR.WINGET_VERSION})
 
+    def test_an_aur_pkgbuild_left_on_the_old_release_fails(self) -> None:
+        write_manifests(self.root, SOURCE)
+        self.edit(PR.AUR, f"pkgver={SOURCE}", f"pkgver={PREVIOUS}")
+        failures = self.failures({r: record(SOURCE) for r in RECORDS})
+        self.assertEqual({c.path for c in failures}, {PR.AUR})
+
     def test_a_wrong_url_or_checksum_fails(self) -> None:
         rec = record(SOURCE)
         good = {t["target"]: t for t in rec["targets"]}
@@ -143,6 +149,9 @@ class PublishedReleaseTest(unittest.TestCase):
             (PR.WINGET_INSTALLER, f"ReleaseDate: {DATES[SOURCE]}", f"ReleaseDate: {DATES[PREVIOUS]}"),
             (PR.HOMEBREW_CORE, digest(f"source v{SOURCE}"), "0" * 64),
             (PR.HOMEBREW_CORE, digest(f"source v{SOURCE}"), "not-a-digest"),
+            (PR.AUR, f"{update_manifests.RELEASES}/", "https://example.org/weavon/releases/download/"),
+            (PR.AUR, good["x86_64-unknown-linux-musl"]["archive_sha256"], digest("other")),
+            (PR.AUR, good["aarch64-unknown-linux-musl"]["archive_sha256"], digest("other")),
         )
         for rel, old, new in cases:
             with self.subTest(rel=rel, new=new):

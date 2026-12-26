@@ -52,10 +52,20 @@
   <!-- M04.09, M09.09, M13.09: use the publication as the name if applicable. -->
   <macro name="rd-publication-heading">
     <choose>
-      <if type="article-magazine article-newspaper paper-conference entry-encyclopedia entry-dictionary" match="any">
+      <if type="article-magazine article-newspaper entry-encyclopedia entry-dictionary" match="any">
         <text variable="container-title" font-style="italic" text-case="title"/>
       </if>
-      <else-if type="webpage"><text variable="container-title" text-case="title"/></else-if>
+      <else-if type="webpage">
+        <choose>
+          <if variable="container-title-short">
+            <choose>
+              <if variable="publisher" match="none"><text variable="container-title-short"/></if>
+              <else><text variable="container-title" text-case="title"/></else>
+            </choose>
+          </if>
+          <else><text variable="container-title" text-case="title"/></else>
+        </choose>
+      </else-if>
       <else-if type="software"><text variable="publisher"/></else-if>
     </choose>
   </macro>
@@ -86,18 +96,29 @@
       </else>
     </choose>
   </macro>
-  <!-- M01.01–M01.09, S05, S24, S55: invert the first name and label substitute roles. -->
+  <!-- M01.01–M01.09, M09.21, S05, S24, S55: invert the first name and label substitute roles. -->
   <macro name="rd-entry-heading">
-    <names variable="author">
-      <name and="text" name-as-sort-order="first" initialize="false" delimiter-precedes-last="always"/>
-      <substitute>
-        <names variable="editor"><name and="text" name-as-sort-order="first" initialize="false" delimiter-precedes-last="always"/><label form="short" prefix=", "/></names>
-        <names variable="translator"><name and="text" name-as-sort-order="first" initialize="false" delimiter-precedes-last="always"/><label form="short" prefix=", "/></names>
-        <names variable="director"><name and="text" name-as-sort-order="first" initialize="false" delimiter-precedes-last="always"/><label form="short" prefix=", "/></names>
-        <text macro="rd-publication-heading"/>
-        <text macro="rd-title"/>
-      </substitute>
-    </names>
+    <group delimiter=" ">
+      <names variable="author">
+        <name and="text" name-as-sort-order="first" initialize="false" initialize-with=". " delimiter-precedes-last="always"/>
+        <substitute>
+          <names variable="editor"><name and="text" name-as-sort-order="first" initialize="false" initialize-with=". " delimiter-precedes-last="always"/><label form="short" prefix=", "/></names>
+          <names variable="translator"><name and="text" name-as-sort-order="first" initialize="false" initialize-with=". " delimiter-precedes-last="always"/><label form="short" prefix=", "/></names>
+          <names variable="director"><name and="text" name-as-sort-order="first" initialize="false" initialize-with=". " delimiter-precedes-last="always"/><label form="short" prefix=", "/></names>
+          <text macro="rd-publication-heading"/>
+          <text macro="rd-title"/>
+        </substitute>
+      </names>
+      <choose>
+        <if type="webpage" variable="container-title container-title-short" match="all">
+          <choose>
+            <if variable="publisher" match="none">
+              <text variable="container-title" text-case="title" prefix="(" suffix=")"/>
+            </if>
+          </choose>
+        </if>
+      </choose>
+    </group>
   </macro>
   <!-- S24, S28, S36, S40: sort by creator, then date and title. -->
   <macro name="rd-sort-heading">
@@ -169,7 +190,7 @@
             <if variable="author">
               <names delimiter=". " variable="editor translator">
                 <label form="verb" text-case="capitalize-first" suffix=" "/>
-                <name and="text"/>
+                <name and="text" initialize="false" initialize-with=". "/>
               </names>
             </if>
           </choose>
@@ -177,14 +198,14 @@
         <else>
           <names variable="translator">
             <label form="verb" text-case="capitalize-first" suffix=" "/>
-            <name and="text"/>
+            <name and="text" initialize="false" initialize-with=". "/>
           </names>
         </else>
       </choose>
       <!-- Give direction a separate credit after editing and translation. -->
       <names variable="director">
         <label suffix=" " form="verb" text-case="capitalize-first"/>
-        <name and="text"/>
+        <name and="text" initialize="false" initialize-with=". "/>
       </names>
     </group>
   </macro>
@@ -192,7 +213,7 @@
   <macro name="rd-container-credits">
     <names delimiter=", " variable="editor translator">
       <label suffix=" " form="verb"/>
-      <name and="text"/>
+      <name and="text" initialize="false" initialize-with=". "/>
     </names>
   </macro>
   <!-- M01.16, S03: format numeric editions as ordinals. -->
@@ -202,6 +223,17 @@
         <group delimiter=" "><number variable="edition" form="ordinal"/><label variable="edition" form="short"/></group>
       </if>
       <else><text variable="edition"/></else>
+    </choose>
+  </macro>
+  <!-- M04.16, M05.01, M05.16: label non-numeric periodical editions. -->
+  <macro name="rd-periodical-edition">
+    <choose>
+      <if is-numeric="edition">
+        <group delimiter=" "><number variable="edition" form="ordinal"/><label variable="edition" form="short"/></group>
+      </if>
+      <else-if variable="edition">
+        <group delimiter=" "><text variable="edition" text-case="title"/><label variable="edition" form="long" text-case="capitalize-first"/></group>
+      </else-if>
     </choose>
   </macro>
   <!-- M01.17, S21, S45: distinguish a volume number and a volume count. -->
@@ -246,13 +278,19 @@
           <text macro="rd-edition"/>
           <choose>
             <if variable="volume-title">
-              <group delimiter=" ">
-                <text macro="rd-volume"/>
-                <text value="of"/>
-                <text variable="container-title" font-style="italic" text-case="title"/>
-              </group>
+              <choose>
+                <if variable="volume">
+                  <group delimiter=" ">
+                    <text macro="rd-volume"/>
+                    <text value="of"/>
+                    <text variable="container-title" font-style="italic" text-case="title"/>
+                  </group>
+                </if>
+                <else><text variable="container-title" font-style="italic" text-case="title"/></else>
+              </choose>
             </if>
-            <else><text macro="rd-volume"/></else>
+            <else-if variable="volume"><text macro="rd-volume"/></else-if>
+            <else-if variable="page" match="none"><text macro="rd-volume"/></else-if>
           </choose>
         </group>
       </if>
@@ -292,7 +330,7 @@
           <choose>
             <if variable="status">
               <choose>
-                <if type="webpage article-newspaper post-weblog" match="any"><text variable="status" text-case="capitalize-first"/></if>
+                <if type="article-magazine article-newspaper post-weblog" match="any"><text variable="status" text-case="capitalize-first"/></if>
                 <else><text variable="status"/></else>
               </choose>
             </if>
@@ -303,7 +341,7 @@
       </if>
     </choose>
   </macro>
-  <!-- M03, M04, S06, S25, S27: render the journal's volume, issue and pages. -->
+  <!-- M03, S06, S25, S27: render the journal's volume, issue and pages. -->
   <macro name="rd-journal">
     <choose>
       <if variable="volume issue" match="any">
@@ -315,22 +353,10 @@
               <text variable="collection-title"/>
               <choose>
                 <if variable="collection-title"><text macro="rd-volume"/></if>
-                <else-if variable="author editor translator" match="none">
-                  <choose>
-                    <if type="article-magazine"><text macro="rd-volume" text-case="capitalize-first"/></if>
-                  </choose>
-                </else-if>
               </choose>
             </group>
             <choose>
-              <if variable="collection-title" match="none">
-                <choose>
-                  <if type="article-magazine">
-                    <choose><if variable="author editor translator" match="any"><number variable="volume"/></if></choose>
-                  </if>
-                  <else><number variable="volume"/></else>
-                </choose>
-              </if>
+              <if variable="collection-title" match="none"><number variable="volume"/></if>
             </choose>
             <choose>
               <if variable="volume issue" match="all"><number variable="issue" prefix="(" suffix=")"/></if>
@@ -369,14 +395,9 @@
       </if>
       <else-if variable="container-title">
         <group delimiter=", ">
-          <group delimiter=". ">
-            <group delimiter=", ">
-              <text variable="container-title" font-style="italic" text-case="title"/>
-              <text variable="collection-title"/>
-              <text macro="rd-calendar-status"/>
-            </group>
-            <text macro="rd-edition"/>
-          </group>
+          <text variable="container-title" font-style="italic" text-case="title"/>
+          <text variable="collection-title"/>
+          <text macro="rd-calendar-status"/>
           <text variable="page"/>
         </group>
       </else-if>
@@ -397,18 +418,49 @@
       </else>
     </choose>
   </macro>
-  <!-- M05, M09, M10, S29, S42: format dated periodicals and web publications. -->
+  <!-- M04, M05, M09, M10, S29, S32, S42: format dated periodicals and web publications. -->
   <macro name="rd-news">
-    <group delimiter=", ">
-      <choose>
-        <if type="webpage"><text variable="container-title" text-case="title"/></if>
-        <else><text variable="container-title" font-style="italic" text-case="title"/></else>
-      </choose>
-      <choose>
-        <if type="article-newspaper post-weblog" match="any"><text variable="collection-title"/></if>
-      </choose>
-      <text macro="rd-calendar-status"/>
-    </group>
+    <choose>
+      <if type="article-magazine article-newspaper" match="any">
+        <choose>
+          <if variable="issued">
+            <group delimiter=". ">
+              <group delimiter=", ">
+                <text variable="container-title" font-style="italic" text-case="title"/>
+                <text variable="collection-title"/>
+                <text macro="rd-calendar-status"/>
+              </group>
+              <text macro="rd-periodical-edition"/>
+            </group>
+          </if>
+          <else>
+            <group delimiter=", ">
+              <text variable="container-title" font-style="italic" text-case="title"/>
+              <text variable="collection-title"/>
+              <text macro="rd-periodical-edition"/>
+            </group>
+          </else>
+        </choose>
+      </if>
+      <else>
+        <group delimiter=", ">
+          <choose>
+            <if type="webpage">
+              <choose>
+                <if variable="container-title-short" match="none"><text variable="container-title" text-case="title"/></if>
+                <else-if variable="publisher"><text variable="container-title" text-case="title"/></else-if>
+              </choose>
+              <text variable="publisher"/>
+            </if>
+            <else><text variable="container-title" font-style="italic" text-case="title"/></else>
+          </choose>
+          <choose>
+            <if type="post-weblog"><text variable="collection-title"/></if>
+          </choose>
+          <text macro="rd-calendar-status"/>
+        </group>
+      </else>
+    </choose>
   </macro>
   <!-- M15, M16: render a reporter citation or patent number. -->
   <macro name="rd-legal">
@@ -468,7 +520,25 @@
     <group delimiter=". ">
       <choose>
         <if type="motion_picture"><text variable="genre" text-case="capitalize-first"/></if>
-        <else><text variable="number"/></else>
+        <else-if type="report">
+          <group delimiter=" ">
+            <text variable="genre"/>
+            <choose>
+              <if is-numeric="number">
+                <group delimiter=" "><label variable="number" form="short" text-case="title"/><number variable="number"/></group>
+              </if>
+              <else><text variable="number"/></else>
+            </choose>
+          </group>
+        </else-if>
+        <else>
+          <choose>
+            <if is-numeric="number">
+              <group delimiter=" "><label variable="number" form="short" text-case="title"/><number variable="number"/></group>
+            </if>
+            <else><text variable="number"/></else>
+          </choose>
+        </else>
       </choose>
       <choose>
         <if type="software"><text variable="version" prefix="V. "/></if>
@@ -538,20 +608,19 @@
         </group>
       </if>
       <else-if type="article"><text macro="rd-working-paper"/></else-if>
-      <else-if type="article-journal article-magazine" match="any">
+      <else-if type="article-journal">
         <group delimiter=". ">
           <text macro="rd-secondary"/>
           <text macro="rd-journal"/>
         </group>
       </else-if>
-      <else-if type="article-newspaper webpage post-weblog" match="any">
+      <else-if type="article-magazine article-newspaper webpage post-weblog" match="any">
         <group delimiter=". ">
           <text variable="section"/>
           <text variable="genre"/>
           <text macro="rd-secondary"/>
-          <choose><if type="webpage"><group delimiter=". "><text macro="rd-edition"/><text macro="rd-volume"/></group></if></choose>
+          <choose><if type="webpage"><text macro="rd-edition"/></if></choose>
           <text macro="rd-news"/>
-          <choose><if type="post-weblog"><text macro="rd-edition"/></if></choose>
         </group>
       </else-if>
       <else-if type="paper-conference">
@@ -614,7 +683,7 @@
   </macro>
 
   <citation et-al-min="3" et-al-use-first="1" disambiguate-add-givenname="true"
-            givenname-disambiguation-rule="by-cite" disambiguate-add-year-suffix="true"
+            givenname-disambiguation-rule="primary-name" disambiguate-add-year-suffix="true"
             collapse="year">
     <layout delimiter="; " prefix="(" suffix=")">
       <group delimiter=", ">

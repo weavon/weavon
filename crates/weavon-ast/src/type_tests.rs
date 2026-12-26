@@ -19,7 +19,7 @@ fn compact_node_sizes_and_inline_text_storage() {
 
 #[test]
 fn format_names_are_equal_without_regard_to_letter_case() {
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes a raw block with the format `HTML` or `Html` in HTML
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes a raw block with the format `HTML` or `Html` in HTML
     // output, and it does not write a raw block with the format `latex`.
     assert_eq!(Format::new("HTML"), Format::new("html"));
     assert_eq!(Format::new("Html"), Format::new("hTML"));

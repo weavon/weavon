@@ -66,7 +66,7 @@ fn version_lists_the_versions_and_features() {
     assert!(output.is_ok());
     let value: Value = serde_json::from_slice(&output.data).unwrap();
     assert_eq!(value["version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(value["pandoc_version"], "3.14");
+    assert_eq!(value["pandoc_version"], "3.15");
     let features: Vec<&str> = value["features"]
         .as_array()
         .unwrap()

@@ -61,7 +61,7 @@ impl Parser<'_> {
         Start::Consumed
     }
 
-    /// No-op in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: EOF terminates blocks directly without adding a
+    /// No-op in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: EOF terminates blocks directly without adding a
     /// trailing empty paragraph.
     pub(super) fn add_empty_paragraph(&mut self) {}
 

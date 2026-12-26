@@ -602,7 +602,13 @@ impl Run<'_> {
         ends: Ends,
         each: &mut dyn FnMut(&mut Self, usize) -> Result<Next, Bail>,
     ) -> Result<(), Bail> {
-        let Node::Loop { body, tests, .. } = node else {
+        let Node::Loop {
+            body,
+            tests,
+            first_pass_only,
+            ..
+        } = node
+        else {
             return Ok(());
         };
         let (_, group) = body.without_capture();
@@ -639,13 +645,25 @@ impl Run<'_> {
                     *group = Some(slot(last, pos).ok_or(Bail::Stopped)?);
                 }
             } else if general {
-                let one = RefCell::new(None);
-                self.alone(body, pos, &Cont::Pass(&one))?;
-                match one.into_inner() {
-                    Some(next) if first || next != (pos, self.slots) => {
-                        (pos, self.slots) = next;
+                if *first_pass_only && !self.dropped {
+                    match self.alone(body, pos, &Cont::Done)? {
+                        Some(next_pos) if first || (next_pos, self.slots) != (pos, saved) => {
+                            pos = next_pos;
+                        }
+                        _ => {
+                            self.slots = saved;
+                            return Ok(());
+                        }
                     }
-                    _ => return Ok(()),
+                } else {
+                    let one = RefCell::new(None);
+                    self.alone(body, pos, &Cont::Pass(&one))?;
+                    match one.into_inner() {
+                        Some(next) if first || next != (pos, self.slots) => {
+                            (pos, self.slots) = next;
+                        }
+                        _ => return Ok(()),
+                    }
                 }
             } else {
                 return Ok(());

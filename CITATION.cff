@@ -11,7 +11,7 @@ authors:
   - given-names: Dev
     family-names: D.
     alias: dvgyl
-abstract: A single-binary Rust document converter and publishing tool compatible with Pandoc 3.14, with a built-in PDF engine, layout-aware PDF reader, Lua 5.4 filters, citeproc, and WebAssembly support.
+abstract: A single-binary Rust document converter and publishing tool compatible with Pandoc 3.15, with a built-in PDF engine, layout-aware PDF reader, Lua 5.4 filters, citeproc, and WebAssembly support.
 keywords:
   - document-conversion
   - pandoc

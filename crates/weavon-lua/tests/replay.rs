@@ -1,4 +1,4 @@
-//! Replays the recorded results of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for a set of Lua filters.
+//! Replays the recorded results of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for a set of Lua filters.
 //!
 //! `tests/replay/cases.txt` holds the documents and the filters.
 //! `tests/replay/expected.txt` holds the result of the oracle for each run;
@@ -1170,7 +1170,7 @@ fn each_script_case_gives_the_result_of_the_oracle() {
     );
 }
 
-/// Exact <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compatibility cases: `xpcall` with `debug.traceback` has
+/// Exact <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compatibility cases: `xpcall` with `debug.traceback` has
 /// no bottom `[C]: in ?` frame, `pandoc.template.compile` defaults the source
 /// name to `"templates/default"`, `pandoc.template.apply` raises plain Lua
 /// strings on argument and render errors, and `pandoc.system.command` spawn
@@ -1248,7 +1248,7 @@ end
         "false|string|table expected, got number\n\twhile retrieving Map\n\twhile retrieving function argument context\n\twhile retrieving arguments for function apply"
     );
 
-    // 7c: `pandoc.system.command` spawn failure matches <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> fatal stderr.
+    // 7c: `pandoc.system.command` spawn failure matches <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> fatal stderr.
     let (rc, err) = run(
         "s_cmd_missing",
         r#"print(pcall(pandoc.system.command, "no-such-cmd-zz", {}))"#,

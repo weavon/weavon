@@ -785,7 +785,7 @@ end
 local finish = pure_op('scaffolding', 'finish')
 
 -- `pandoc.write_classic`: a classic custom writer. The behaviour comes from
--- black-box probes of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> (`tools/classic-probe.py`).
+-- black-box probes of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> (`tools/classic-probe.py`).
 -- Each element calls the global function of its name (normal indexing, so
 -- a metatable of `_G` takes part) with the strings of its children, which
 -- come first. Each list of blocks calls
@@ -1021,7 +1021,7 @@ do
 end
 
 -- `pandoc.utils.documentation`: the text of `docs.lua` for each function
--- and module that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> documents. The format is that of
+-- and module that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> documents. The format is that of
 -- `pandoc.write` (default `ansi`), or `blocks` for a Blocks value. Another
 -- value gives the PandocError "Undocumented object", as in Pandoc. The
 -- lookup reads the current fields, because Rust installs some functions,
@@ -1110,7 +1110,7 @@ pandoc.template = {
 }
 
 -- `pandoc.scaffolding.Writer`. The behaviour comes from black-box probes of
--- <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. `scaffolding.rs` reads the arguments. The writer and the options of
+-- <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. `scaffolding.rs` reads the arguments. The writer and the options of
 -- the last call `Writer(doc, opts)` stay active after the call.
 do
   local concat, render_text = pandoc.layout.concat, pandoc.layout.render

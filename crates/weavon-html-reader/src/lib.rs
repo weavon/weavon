@@ -1,5 +1,5 @@
 //! The `html` reader: HTML text to the document tree, with the results of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 //!
 //! The reader has two layers. The module `tokens` splits the input into
 //! tags, text and comments. It is a port of `tagsoup`, the lenient tokenizer
@@ -722,7 +722,7 @@ mod tests {
         assert!(blocks(&ordinary).starts_with(r#"[{"t":"Table""#));
     }
 
-    // Each expected value below is the result of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for the same input.
+    // Each expected value below is the result of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the same input.
 
     #[test]
     fn row_head_sums_of_the_largest_spans_do_not_overflow() {
@@ -995,7 +995,7 @@ mod tests {
     }
 
     #[test]
-    fn native_zero_rowspan_stops_at_each_row_group() {
+    fn zero_rowspan_stops_at_each_row_group() {
         use weavon_core::CompatMode;
 
         let input = r#"<table>
@@ -1013,11 +1013,10 @@ mod tests {
             let mut context = Context::pure().with_compat(mode);
             read_html(input, SOURCE_NAME, &ReaderOptions::default(), &mut context).unwrap()
         };
-        let compat = read(input, CompatMode::Pandoc3_14);
-        let [Block::Table(table)] = compat.blocks.as_slice() else {
-            panic!("expected a table");
-        };
-        assert_eq!(table.bodies[0].body[0].cells[0].row_span, 1);
+        assert_eq!(
+            read(input, CompatMode::Pandoc3_14),
+            read(&explicit, CompatMode::Pandoc3_14)
+        );
         assert_eq!(
             read(input, CompatMode::Native),
             read(&explicit, CompatMode::Native)
@@ -1498,7 +1497,7 @@ mod gdocs_integration_tests {
         assert!(!native_json.contains("cmnt"), "{native_json}");
         assert!(!native_json.contains(r#""c0""#), "{native_json}");
 
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compat mode: 100% untouched Pandoc output even when native_features is set.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compat mode: 100% untouched Pandoc output even when native_features is set.
         let mut compat_ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
         let compat_doc = read_html(gdocs, "", &native_opts, &mut compat_ctx)
             .ok()

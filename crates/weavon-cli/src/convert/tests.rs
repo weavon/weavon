@@ -222,7 +222,7 @@ fn format_specifications_must_start_with_a_letter() {
     );
     assert_eq!(format_spec("-t").unwrap_err().exit_code(), 20);
     assert_eq!(format_spec("+x").unwrap_err().exit_code(), 20);
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads each other first character as part of a format name.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads each other first character as part of a format name.
     assert_eq!(format_spec("#x").map(|s| s.name).ok(), Some("#x".into()));
     assert_eq!(
         format_spec("\u{fffd}").map(|s| s.name).ok(),
@@ -369,7 +369,7 @@ fn assert_grows_linearly(run: impl Fn(usize) -> std::time::Duration, small: usiz
 
 #[test]
 fn extreme_shifts_wrap_around_as_in_haskell() {
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives a paragraph for both limits of a 64-bit integer.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives a paragraph for both limits of a 64-bit integer.
     for by in [i64::MAX, i64::MIN, i64::MIN + 1] {
         let mut doc = Pandoc {
             blocks: vec![Block::header(1, Default::default(), Vec::new())],
@@ -494,7 +494,7 @@ fn converts_json_with_metadata_and_heading_shifts() {
             ];
             s.bibliography = vec!["r.json".to_owned()];
             s.csl = Some("c.csl".to_owned());
-            s.citation_abbreviations_options = vec!["a.json".to_owned()];
+            s.citation_abbreviations = Some("a.json".to_owned());
             s.shift_heading_level_by = 1;
             s.eol = Eol::Crlf;
         },
@@ -534,41 +534,25 @@ fn command_line_files_follow_the_defaults_input_files() {
 }
 
 #[test]
-#[allow(
-    clippy::mutable_key_type,
-    reason = "the counter in the key does not change the order of the keys"
-)]
 fn many_metadata_values_take_linear_time() {
-    // A key that counts its comparisons, so that the test counts steps
-    // and does not depend on the load of the machine.
-    #[derive(Debug)]
-    struct Counted<'a>(usize, &'a std::cell::Cell<usize>);
-    impl PartialEq for Counted<'_> {
-        fn eq(&self, other: &Self) -> bool {
+    // A key that counts its reads, so that the test counts steps and does
+    // not depend on the load of the machine.
+    struct Counted<'a>(String, &'a std::cell::Cell<usize>);
+    impl AsRef<str> for Counted<'_> {
+        fn as_ref(&self) -> &str {
             self.1.set(self.1.get() + 1);
-            self.0 == other.0
-        }
-    }
-    impl Eq for Counted<'_> {}
-    impl PartialOrd for Counted<'_> {
-        fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-            Some(self.cmp(other))
-        }
-    }
-    impl Ord for Counted<'_> {
-        fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-            self.1.set(self.1.get() + 1);
-            self.0.cmp(&other.0)
+            &self.0
         }
     }
     let steps = |size: usize| {
         let counter = std::cell::Cell::new(0);
-        let grouped = group_by_key((0..size).map(|i| (Counted(i % (size / 2), &counter), i)));
+        let grouped =
+            group_by_key((0..size).map(|i| (Counted((i % (size / 2)).to_string(), &counter), i)));
         assert_eq!(grouped.len(), size / 2);
         counter.get()
     };
     let (small, large) = (steps(10_000), steps(40_000));
-    // n log n gives about 4.6 times the steps; a search of each group gives 16.
+    // One read for each value gives 4 times the steps; a search of each group gives 16.
     assert!(large < small * 6, "{small} {large}");
     let mut doc = Pandoc::default();
     let settings = Settings {
@@ -587,6 +571,32 @@ fn many_metadata_values_take_linear_time() {
             MetaValue::MetaBool(false)
         ]))
     );
+}
+
+#[test]
+fn metadata_keeps_the_order_of_the_files_the_document_and_the_options() {
+    let meta = |keys: &[&str], source: &str| {
+        let mut meta = Meta::default();
+        for key in keys {
+            meta.insert(*key, MetaValue::MetaString(source.into()));
+        }
+        meta
+    };
+    let mut doc = Pandoc {
+        meta: meta(&["z", "m", "f"], "document"),
+        blocks: Vec::new(),
+    };
+    let option = |key: &str| (key.to_owned(), MetaValue::MetaString("option".into()));
+    let settings = Settings {
+        metadata: vec![option("q"), option("m"), option("b"), option("q")],
+        ..Settings::default()
+    };
+    apply_metadata(&mut doc, meta(&["y", "f", "c"], "file"), &settings);
+    let keys: Vec<&str> = doc.meta.0.keys().map(|key| key.as_str()).collect();
+    assert_eq!(keys, ["y", "f", "c", "z", "m", "q", "b"]);
+    let value = |source: &str| Some(MetaValue::MetaString(source.into()));
+    assert_eq!(doc.meta.get("f").cloned(), value("document"));
+    assert_eq!(doc.meta.get("m").cloned(), value("option"));
 }
 
 #[test]
@@ -715,7 +725,7 @@ fn a_csl_value_gets_the_csl_extension_only_when_it_has_no_dot() {
     }
 }
 
-// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, template `$header-includes$|$include-before$|$include-after$`
+// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, template `$header-includes$|$include-before$|$include-after$`
 // with each include file: `EF BB BF x` gives `x`, `a CR b` gives `ab`,
 // `a CR LF b` gives `a LF b`, `x EF BB BF y` keeps the inner mark.
 #[test]
@@ -779,7 +789,7 @@ fn run_is_safe_on_a_small_stack_for_deep_documents() {
             let output = out_path(&format!("deep-{depth}-out.json"));
             let open = r#"{"t":"BlockQuote","c":["#;
             let text = format!(
-                r#"{{"pandoc-api-version":[1,23,1,2],"meta":{{}},"blocks":[{}{}{}]}}"#,
+                r#"{{"pandoc-api-version":[1,24],"meta":{{}},"blocks":[{}{}{}]}}"#,
                 open.repeat(depth),
                 r#"{"t":"Para","c":[{"t":"Str","c":"x"}]}"#,
                 "]}".repeat(depth)
@@ -866,7 +876,7 @@ fn the_log_has_the_form_of_pandoc() {
 
 #[test]
 fn utf8_errors_name_the_byte_that_pandoc_names() {
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: `ab\xe2\x82(` offset 4, `ab\xc3(` offset 3, `ab\xe2` offset 2, `a\x80b` offset 1.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: `ab\xe2\x82(` offset 4, `ab\xc3(` offset 3, `ab\xe2` offset 2, `a\x80b` offset 1.
     let offset = |bytes: &[u8]| {
         let valid = std::str::from_utf8(bytes)
             .err()
@@ -963,6 +973,28 @@ fn guessed_formats_warn_for_unknown_extensions() {
 }
 
 #[test]
+fn the_format_of_a_file_uri_comes_from_its_path() {
+    let mut context = Context::pure();
+    let mut guess = |input: &str| guess_format(&[input.to_owned()], "markdown", &mut context);
+    for (input, format) in [
+        ("file:a%20b.html", "html"),
+        ("FILE:a.html?x=b.rst#c.rst", "html"),
+        ("file:a%2ehtml", "markdown"),
+        ("file:a?b.html", "markdown"),
+        ("file://host", "html"),
+        ("file:///", "html"),
+        ("", "markdown"),
+        ("a b.html", "html"),
+    ] {
+        assert_eq!(guess(input), format, "{input}");
+    }
+    assert_eq!(
+        context.log()[1],
+        LogMessage::CouldNotDeduceFormat(vec![".html".into()], "markdown".into())
+    );
+}
+
+#[test]
 fn log_text_serializes_typed_fields_for_pandoc_variants() {
     let pos = weavon::SourcePos::new("a.md", 3, 5);
     let text = log_text(&[
@@ -1032,7 +1064,7 @@ fn not_rendered_contents_are_pandoc_json_with_sorted_keys() {
         LogMessage::InlineNotRendered(weavon_native::show_inline(&raw_inline, 64)),
         LogMessage::CouldNotConvertTexMath("\\foo".into(), "bad".into()),
     ]);
-    // The text of `--log` of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for the same messages.
+    // The text of `--log` of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the same messages.
     assert_eq!(
         text,
         r#"[
@@ -1122,7 +1154,7 @@ fn log_fields_have_the_names_and_the_key_order_of_pandoc() {
         LogMessage::MissingCharacter("x".into()),
         LogMessage::AtxHeadingInLhs(2, "H".into()),
     ]);
-    // `encodeLogMessages` of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> puts type, verbosity, contents,
+    // `encodeLogMessages` of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> puts type, verbosity, contents,
     // message, path, source, line and column first, then the other keys in
     // code point order.
     let expected: [&[&str]; 10] = [
@@ -1397,7 +1429,14 @@ fn json_output_probe() {
         crate::memory::OnStop::Report(b"stopped by the watcher\n".to_vec().into()),
     )
     .unwrap();
-    super::stream_json_output(&Pandoc::default(), path.to_str(), false, Eol::Lf).unwrap();
+    super::stream_json_output(
+        weavon::CompatMode::Native,
+        &Pandoc::default(),
+        path.to_str(),
+        false,
+        Eol::Lf,
+    )
+    .unwrap();
     let grown = vec![1_u8; 6 << 20];
     std::thread::sleep(std::time::Duration::from_millis(100));
     std::hint::black_box(&grown);

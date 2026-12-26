@@ -1,7 +1,7 @@
 //! Moves each local resource of the book into the package before the HTML
 //! step, so that the HTML writer sees the package paths.
 //!
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does this in two passes over the whole book, metadata first.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does this in two passes over the whole book, metadata first.
 //! The first pass rewrites each image, each webtex formula and each raw HTML
 //! inline. The second pass rewrites each raw HTML block. The media files take
 //! their numbers in that order.
@@ -131,7 +131,7 @@ fn embed_inline(
     Ok(())
 }
 
-/// Tests a raw format name with exact case, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does for raw HTML
+/// Tests a raw format name with exact case, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does for raw HTML
 /// in an EPUB.
 fn is_html(format: &Format, version: EpubVersion) -> bool {
     let own = match version {

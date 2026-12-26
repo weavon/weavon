@@ -24,10 +24,22 @@ fn join(
     lead: Option<Atom>,
     ctx: Ctx,
 ) -> LayoutBox {
+    let atoms = items
+        .iter()
+        .zip(classes)
+        .zip(boxes)
+        .map(|((exp, class), b)| (atom(exp, *class), b));
+    join_atoms(atoms, lead, ctx)
+}
+
+fn join_atoms(
+    atoms: impl IntoIterator<Item = (Option<Atom>, LayoutBox)>,
+    lead: Option<Atom>,
+    ctx: Ctx,
+) -> LayoutBox {
     let mut out = LayoutBox::default();
     let mut prev = lead;
-    for ((exp, class), b) in items.iter().zip(classes).zip(boxes) {
-        let atom = atom(exp, *class);
+    for (atom, b) in atoms {
         if let (Some(left), Some(right)) = (prev, atom) {
             out.width += gap(left, right, ctx);
         }
@@ -35,6 +47,52 @@ fn join(
         append(&mut out, b);
     }
     out
+}
+
+pub(super) fn is_rtl_char(c: char) -> bool {
+    matches!(
+        u32::from(c),
+        0x0590..=0x08FF
+            | 0xFB1D..=0xFDFF
+            | 0xFE70..=0xFEFF
+            | 0x10800..=0x10FFF
+            | 0x1E800..=0x1EFFF
+    )
+}
+
+pub(super) fn first_strong_is_rtl(text: &str) -> bool {
+    for c in text.chars() {
+        if is_rtl_char(c) {
+            return true;
+        }
+        if c.is_alphabetic() {
+            return false;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static BIDI_INSPECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn take_bidi_inspections() -> usize {
+    BIDI_INSPECTIONS.with(|count| count.replace(0))
+}
+
+fn bidi_run_text(exp: &Exp, styled: bool) -> Option<(&str, bool)> {
+    #[cfg(test)]
+    BIDI_INSPECTIONS.with(|count| count.set(count.get() + 1));
+    match exp {
+        Exp::Sym(Class::Ident | Class::Ord | Class::IdentUpright, text) => {
+            let rtl = !text.is_ascii() && text.chars().any(is_rtl_char);
+            (rtl || styled || !single_letter(text)).then_some((text.as_str(), rtl))
+        }
+        Exp::Num(text) => Some((text.as_str(), false)),
+        _ => None,
+    }
 }
 
 /// Appends `b` at the end of `out` with no space.
@@ -195,11 +253,37 @@ impl<'a> Layout<'a> {
         ctx: Ctx,
     ) -> Result<LayoutBox, Unsupported> {
         let classes = render::classes(items);
-        let mut boxes = Vec::with_capacity(items.len());
-        for (exp, class) in items.iter().zip(&classes) {
-            boxes.push(self.exp(exp, *class, ctx)?);
+        let mut parts = Vec::with_capacity(items.len());
+        let styled = ctx.alphabet.is_some();
+        let mut i = 0;
+        while i < items.len() {
+            let mut end = i;
+            let mut any_rtl = false;
+            while let Some((_, rtl)) = items.get(end).and_then(|e| bidi_run_text(e, styled)) {
+                any_rtl |= rtl;
+                end += 1;
+            }
+            if any_rtl && end - i >= 2 {
+                let mut merged = String::new();
+                for item in &items[i..end] {
+                    if let Some((text, _)) = bidi_run_text(item, styled) {
+                        merged.push_str(text);
+                    }
+                }
+                let other = ctx.alphabet.map(|a| a.other);
+                let b = self.glyph(&merged, other, false, ctx.s())?;
+                parts.push((Some(Atom::Ord), b));
+                i = end;
+                continue;
+            }
+            let stop = end.max(i + 1);
+            for k in i..stop {
+                let b = self.exp(&items[k], classes[k], ctx)?;
+                parts.push((atom(&items[k], classes[k]), b));
+            }
+            i = stop;
         }
-        Ok(join(items, &classes, boxes, lead, ctx))
+        Ok(join_atoms(parts, lead, ctx))
     }
 
     /// Lays out one item. `class` is its class in the list around it.
@@ -235,13 +319,18 @@ impl<'a> Layout<'a> {
             }
             Exp::Space(space) => Ok(LayoutBox::space(space_width(&space.width) * ctx.s())),
             Exp::Text(style, text) => self.text(*style, text, ctx),
-            Exp::Styled(alphabet, items) => self.list(
-                items,
-                Ctx {
-                    alphabet: Some(alphabet),
-                    ..ctx
-                },
-            ),
+            Exp::Styled(alphabet, items) => {
+                let effective = ctx.alphabet.map_or(*alphabet, |outer| {
+                    crate::render::compose_style(outer, alphabet)
+                });
+                self.list(
+                    items,
+                    Ctx {
+                        alphabet: Some(effective),
+                        ..ctx
+                    },
+                )
+            }
             Exp::Limits(base) => self.exp(base, class, ctx),
             Exp::Sized(percent, delimiter) => self.sized(percent, delimiter, ctx),
             Exp::Display(on, body) => {

@@ -1,4 +1,4 @@
-//! Emphasis around strong nested more than one level deep. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->
+//! Emphasis around strong nested more than one level deep. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->
 //! writes emphasis around strong as strong around emphasis, and then writes
 //! that new emphasis the same way, so the swap repeats at every level.
 //!

@@ -5,10 +5,12 @@ use weavon_ast::Format;
 
 macro_rules! format_ids {
     ($($variant:ident => $name:literal,)*) => {
-        /// The name of one input format or output format of the `weavon` command line.
+        /// The stable enum identifier for a built-in input or output format.
         ///
         /// Each variant matches one name of `--list-input-formats` or
-        /// `--list-output-formats`. A name that both lists have is one variant.
+        /// `--list-output-formats`. Native-only formats added in a minor
+        /// release without a new variant resolve by name through
+        /// `weavon::formats` instead of [`FormatId::from_name`].
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
         pub enum FormatId {
             $(

@@ -82,8 +82,9 @@ impl Parser<'_> {
         };
         resolver.blocks(&mut blocks, 0)?;
         let has_field_div = resolver.parser.has_field_div;
+        let native = self.context.compat_mode().is_native();
         let meta = if self.options.standalone {
-            promote(&mut blocks)
+            promote(&mut blocks, native)
         } else {
             Meta::default()
         };
@@ -479,7 +480,7 @@ impl Resolver<'_, '_> {
     }
 }
 
-fn promote(blocks: &mut Vec<Block>) -> Meta {
+fn promote(blocks: &mut Vec<Block>, native: bool) -> Meta {
     let mut meta = Meta::default();
     let mut promoted = 0;
     for name in ["title", "subtitle"] {
@@ -501,12 +502,18 @@ fn promote(blocks: &mut Vec<Block>) -> Meta {
             break;
         }
     }
+    if promoted == 2
+        && let Some(title) = meta.0.remove("title")
+    {
+        meta.insert("title", title);
+    }
     if matches!(blocks.first(), Some(Block::Div(b)) if b.0.has_class("\0rst-fields"))
         && let Block::Div(mut b) = blocks.remove_at(0)
         && let Some(Block::DefinitionList(items)) = b.1.pop()
     {
-        let mut authors = Vec::new();
-        for (name, mut defs) in items {
+        // The last field goes in first, so the first field of a name gives the
+        // value and the last one gives the place.
+        for (name, mut defs) in items.into_iter().rev() {
             let name = key(&stringify(&name));
             let mut body = defs.pop().unwrap_or_default();
             let value = if body.len() == 1 && matches!(body[0], Block::Plain(_) | Block::Para(_)) {
@@ -517,40 +524,22 @@ fn promote(blocks: &mut Vec<Block>) -> Meta {
             } else {
                 MetaValue::MetaBlocks(body)
             };
-            if name == "author" {
-                authors.push(value);
-            } else if name == "authors" {
-                if let MetaValue::MetaInlines(inlines) = value {
-                    let mut current = Vec::new();
-                    for inline in inlines {
-                        if let Inline::Str(text) = &inline
-                            && text.contains(';')
-                        {
-                            for (i, part) in text.split(';').enumerate() {
-                                if i > 0 {
-                                    authors.push(author(std::mem::take(&mut current)));
-                                }
-                                if !part.is_empty() {
-                                    current.push(str_inline(part));
-                                }
-                            }
-                        } else {
-                            current.push(inline);
-                        }
-                    }
-                    if !current.is_empty() {
-                        authors.push(author(current));
-                    }
-                }
-            } else {
+            if name != "author" && name != "authors" {
                 meta.0.insert(weavon_core::shared::text_owned(name), value);
+                continue;
             }
-        }
-        if !authors.is_empty() {
-            meta.0.insert(
-                weavon_core::shared::text_from("author"),
-                MetaValue::MetaList(authors),
-            );
+            let mut value = match value {
+                MetaValue::MetaInlines(inlines) => MetaValue::MetaList(authors(inlines, native)),
+                value => value,
+            };
+            if native
+                && let MetaValue::MetaList(list) = &mut value
+                && let Some(MetaValue::MetaList(later)) = meta.0.get_mut("author")
+            {
+                list.append(later);
+            }
+            meta.0
+                .insert(weavon_core::shared::text_from("author"), value);
         }
     }
     for block in blocks {
@@ -560,6 +549,34 @@ fn promote(blocks: &mut Vec<Block>) -> Meta {
         }
     }
     meta
+}
+
+/// Reads the authors that `;` separates.
+fn authors(inlines: Vec<Inline>, native: bool) -> Vec<MetaValue> {
+    let mut authors = Vec::new();
+    let mut current = Vec::new();
+    for inline in inlines {
+        if let Inline::Str(text) = &inline
+            && text.contains(';')
+        {
+            let mut parts = text.split(';').peekable();
+            while let Some(part) = parts.next() {
+                let last = parts.peek().is_none();
+                if !part.is_empty() || (!last && !native) {
+                    current.push(str_inline(part));
+                }
+                if !last {
+                    authors.push(author(std::mem::take(&mut current)));
+                }
+            }
+        } else {
+            current.push(inline);
+        }
+    }
+    if !current.is_empty() {
+        authors.push(author(current));
+    }
+    authors
 }
 
 fn author(mut inlines: Vec<Inline>) -> MetaValue {

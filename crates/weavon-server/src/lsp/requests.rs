@@ -2,8 +2,9 @@ use std::path::PathBuf;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon::CancelToken;
+use weavon::ast::json::JsonValue;
 
-use crate::rpc::{self, Call, METHOD_NOT_FOUND, quote as json_str};
+use crate::rpc::{self, Call, INVALID_REQUEST, METHOD_NOT_FOUND, quote as json_str};
 
 use super::document::{Lines, key_char, line_start, token, uri_path};
 use super::features::{folding, semantic_tokens, token_types};
@@ -11,7 +12,9 @@ use super::format::format;
 use super::references::{Heading, section_end};
 use super::scan::Kind;
 use super::workspace::Named;
-use super::{CROSSREF_PREFIXES, Fail, Lsp, Roots, diagnostic, num_at, str_at, value_at, x_options};
+use super::{
+    CROSSREF_PREFIXES, Fail, Lifecycle, Lsp, Roots, diagnostic, str_at, value_at, x_options,
+};
 
 const DIV_CLASSES: &[&str] = &[
     ".callout-note",
@@ -36,6 +39,67 @@ fn roots(call: Call<'_>) -> Roots {
         return Roots::PerDocument;
     }
     Roots::Workspace(paths.into_iter().flatten().map(Named::new).collect())
+}
+
+#[derive(Clone, Copy)]
+enum DocumentMethod {
+    DocumentSymbol,
+    Completion,
+    Definition,
+    References,
+    PrepareRename,
+    Rename,
+    FoldingRange,
+    SemanticTokensFull,
+    InlayHint,
+    Hover,
+    Formatting,
+    CodeAction,
+}
+
+impl DocumentMethod {
+    fn parse(method: &str) -> Option<Self> {
+        weavon_ast::match_name! { method,
+            "textDocument/documentSymbol" => Some(Self::DocumentSymbol),
+            "textDocument/completion" => Some(Self::Completion),
+            "textDocument/definition" => Some(Self::Definition),
+            "textDocument/references" => Some(Self::References),
+            "textDocument/prepareRename" => Some(Self::PrepareRename),
+            "textDocument/rename" => Some(Self::Rename),
+            "textDocument/foldingRange" => Some(Self::FoldingRange),
+            "textDocument/semanticTokens/full" => Some(Self::SemanticTokensFull),
+            "textDocument/inlayHint" => Some(Self::InlayHint),
+            "textDocument/hover" => Some(Self::Hover),
+            "textDocument/formatting" => Some(Self::Formatting),
+            "textDocument/codeAction" => Some(Self::CodeAction),
+            _ => None,
+        }
+    }
+}
+
+fn parse_uint(value: Option<JsonValue<'_>>, path: &[&str], field: &str) -> Result<usize, Fail> {
+    value_at(value, path)
+        .and_then(|v| v.as_u64())
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| (rpc::INVALID_PARAMS, weavon_data::concat2("invalid ", field)))
+}
+
+fn parse_position(
+    value: Option<JsonValue<'_>>,
+    key: &str,
+    lines: &Lines<'_>,
+) -> Result<usize, Fail> {
+    let line = parse_uint(value, &[key, "line"], key)?;
+    let character = parse_uint(value, &[key, "character"], key)?;
+    Ok(lines.offset(line, character))
+}
+
+fn parse_range(params: Option<JsonValue<'_>>, lines: &Lines<'_>) -> Result<(usize, usize), Fail> {
+    let range = value_at(params, &["range"]);
+    Ok((
+        parse_position(range, "start", lines)?,
+        parse_position(range, "end", lines)?,
+    ))
 }
 
 impl Lsp<'_> {
@@ -65,10 +129,17 @@ impl Lsp<'_> {
     #[inline(never)]
     pub(super) fn request(&mut self, call: Call<'_>, cancel: &CancelToken) -> Result<String, Fail> {
         if call.method == "initialize" {
+            if self.lifecycle != Lifecycle::Uninitialized {
+                return Err((
+                    INVALID_REQUEST,
+                    "the server is already initialized".to_owned(),
+                ));
+            }
+            self.lifecycle = Lifecycle::Initialized;
             return Ok(self.handle_initialize(call));
         }
         if call.method == "shutdown" {
-            self.shutdown = true;
+            self.lifecycle = Lifecycle::Shutdown;
             return Ok("null".to_owned());
         }
         let uri = str_at(call.params, &["textDocument", "uri"]).unwrap_or_default();
@@ -78,114 +149,112 @@ impl Lsp<'_> {
             let symbols = self.workspace_symbols(query).join(",");
             return Ok(weavon_data::concat3("[", &symbols, "]"));
         }
+        let method = DocumentMethod::parse(call.method).ok_or_else(|| {
+            (
+                METHOD_NOT_FOUND,
+                weavon_data::concat2("unknown method ", call.method),
+            )
+        })?;
         let doc = self.doc(uri).ok_or((
             rpc::INVALID_PARAMS,
             weavon_data::concat2("unknown document ", uri),
         ))?;
         let lines = doc.lines(self.utf8);
         let text = lines.text;
-        let at = lines.offset(
-            num_at(call.params, &["position", "line"]),
-            num_at(call.params, &["position", "character"]),
-        );
-        let range = call.param("range");
-        let point = |key| {
-            lines.offset(
-                num_at(range, &[key, "line"]),
-                num_at(range, &[key, "character"]),
-            )
-        };
-        let items: Vec<String> = weavon_ast::match_name! { call.method,
-                    "textDocument/documentSymbol" => {
-        return Ok(symbols(&doc.parsed.outline, &lines, text.len()));
-                    },
-                    "textDocument/completion" => return Ok(self.completion(uri, &lines, at, cancel)),
-                    "textDocument/definition" => {
+        let items: Vec<String> = match method {
+            DocumentMethod::DocumentSymbol => {
+                return Ok(symbols(&doc.parsed.outline, &lines, text.len()));
+            }
+            DocumentMethod::Completion => {
+                let at = parse_position(call.params, "position", &lines)?;
+                return Ok(self.completion(uri, &lines, at, cancel));
+            }
+            DocumentMethod::Definition => {
+                let at = parse_position(call.params, "position", &lines)?;
+                self.refresh(uri, cancel);
+                self.definition(uri, at)
+            }
+            DocumentMethod::References => {
+                let at = parse_position(call.params, "position", &lines)?;
+                let declaration = value_at(call.params, &["context", "includeDeclaration"]);
+                let declaration = declaration.and_then(|value| value.as_bool());
+                self.refresh(uri, cancel);
+                self.references(uri, at, declaration == Some(true))
+            }
+            DocumentMethod::PrepareRename => {
+                let at = parse_position(call.params, "position", &lines)?;
+                self.refresh(uri, cancel);
+                return self.rename(uri, at, None).or(Ok("null".to_owned()));
+            }
+            DocumentMethod::Rename => {
+                let at = parse_position(call.params, "position", &lines)?;
+                let name = str_at(call.params, &["newName"]).unwrap_or_default();
+                self.refresh(uri, cancel);
+                return self.rename(uri, at, Some(name));
+            }
+            DocumentMethod::FoldingRange => folding(doc, &lines),
+            DocumentMethod::SemanticTokensFull => return Ok(semantic_tokens(doc, &lines)),
+            DocumentMethod::InlayHint => {
+                let (start, end) = parse_range(call.params, &lines)?;
+                let range = start..end.saturating_add(1);
+                self.refresh(uri, cancel);
+                self.inlay_hints(uri, range, cancel)
+            }
+            DocumentMethod::Hover => {
+                let at = parse_position(call.params, "position", &lines)?;
+                let (start, end) = token(text, at);
+                let range = lines.range(start, end);
+                let word = text.at(start..end).trim_start_matches(['+', '-']);
+                let value = match x_options().find(|(name, _)| word == *name) {
+                    Some((name, summary)) => {
+                        Some(weavon_data::concat4("**", name, "**: ", summary))
+                    }
+                    None => {
                         self.refresh(uri, cancel);
-                        self.definition(uri, at)
-                    },
-                    "textDocument/references" => {
-                        let declaration = value_at(call.params, &["context", "includeDeclaration"]);
-                        let declaration = declaration.and_then(|value| value.as_bool());
-                        self.refresh(uri, cancel);
-                        self.references(uri, at, declaration == Some(true))
-                    },
-                    "textDocument/prepareRename" => {
-                        self.refresh(uri, cancel);
-                        return self.rename(uri, at, None).or(Ok("null".to_owned()));
-                    },
-                    "textDocument/rename" => {
-                        let name = str_at(call.params, &["newName"]).unwrap_or_default();
-                        self.refresh(uri, cancel);
-                        return self.rename(uri, at, Some(name));
-                    },
-                    "textDocument/foldingRange" => folding(doc, &lines),
-                    "textDocument/semanticTokens/full" => return Ok(semantic_tokens(doc, &lines)),
-                    "textDocument/inlayHint" => {
-                        let range = point("start")..point("end").saturating_add(1);
-                        self.refresh(uri, cancel);
-                        self.inlay_hints(uri, range, cancel)
-                    },
-                    "textDocument/hover" => {
-                        let (start, end) = token(text, at);
-                        let range = lines.range(start, end);
-                        let word = text.at(start..end).trim_start_matches(['+', '-']);
-                        let value = match x_options().find(|(name, _)| word == *name) {
-                            Some((name, summary)) => {
-                                Some(weavon_data::concat4("**", name, "**: ", summary))
-                            }
-                            None => {
-                                self.refresh(uri, cancel);
-                                self.hover(uri, at)
-                            }
-                        };
-                        return Ok(value.map_or_else(
-                            || "null".to_owned(),
-                            |value| {
-                                weavon_data::concat5(
-                                    "{\"contents\":{\"kind\":\"markdown\",\"value\":",
-                                    &json_str(&value),
-                                    "},\"range\":",
-                                    &range,
-                                    "}",
-                                )
-                            },
-                        ));
-                    },
-                    "textDocument/formatting" => {
-        let mut cx = self.context(Some(cancel), uri);
-                        format(doc, &mut cx)
-                            .map(|formatted| lines.edit(0, text.len(), &formatted))
-                            .into_iter()
-                            .collect()
-                    },
-                    "textDocument/codeAction" => {
-                        let (from, to) = (point("start"), point("end"));
-                        let mut out = Vec::new();
-                        for d in &doc.diagnostics {
-                            let (Some(span), Some(fix)) = (d.primary, d.suggestion.as_deref()) else {
-                                continue;
-                            };
-                            let (start, end) = (span.start as usize, span.end as usize);
-                            if start <= to && end >= from {
-                                out.push(say!(
-                                    r#"{"title":{},"kind":"quickfix","isPreferred":true,"diagnostics":[{}],"edit":{"changes":{{}:[{}]}}}"#,
-                                    &json_str(&weavon_data::concat2("Replace with ", fix)),
-                                    &diagnostic(d, &lines),
-                                    &json_str(uri),
-                                    &lines.edit(start, end, fix)
-                                ));
-                            }
-                        }
-                        out
-                    },
-                    method => {
-                        return Err((
-                            METHOD_NOT_FOUND,
-                            weavon_data::concat2("unknown method ", method),
-                        ));
+                        self.hover(uri, at)
                     }
                 };
+                return Ok(value.map_or_else(
+                    || "null".to_owned(),
+                    |value| {
+                        weavon_data::concat5(
+                            "{\"contents\":{\"kind\":\"markdown\",\"value\":",
+                            &json_str(&value),
+                            "},\"range\":",
+                            &range,
+                            "}",
+                        )
+                    },
+                ));
+            }
+            DocumentMethod::Formatting => {
+                let mut cx = self.context(Some(cancel), uri);
+                format(doc, &mut cx)
+                    .map(|formatted| lines.edit(0, text.len(), &formatted))
+                    .into_iter()
+                    .collect()
+            }
+            DocumentMethod::CodeAction => {
+                let (from, to) = parse_range(call.params, &lines)?;
+                let mut out = Vec::new();
+                for d in &doc.diagnostics {
+                    let (Some(span), Some(fix)) = (d.primary, d.suggestion.as_deref()) else {
+                        continue;
+                    };
+                    let (start, end) = (span.start as usize, span.end as usize);
+                    if start <= to && end >= from {
+                        out.push(say!(
+                            r#"{"title":{},"kind":"quickfix","isPreferred":true,"diagnostics":[{}],"edit":{"changes":{{}:[{}]}}}"#,
+                            &json_str(&weavon_data::concat2("Replace with ", fix)),
+                            &diagnostic(d, &lines),
+                            &json_str(uri),
+                            &lines.edit(start, end, fix)
+                        ));
+                    }
+                }
+                out
+            }
+        };
         Ok(weavon_data::concat3("[", &(items.join(",")), "]"))
     }
 

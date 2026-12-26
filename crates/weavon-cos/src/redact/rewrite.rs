@@ -1,3 +1,5 @@
+mod patterns;
+
 use std::rc::Rc;
 
 use weavon_core::SortCold as _;
@@ -14,11 +16,13 @@ use crate::overlay::{Node, Overlay, Stream};
 use crate::redact::names::Names;
 use crate::redact::pattern::{self, Pattern};
 use crate::redact::structure::{Span, TEXT_KEYS};
-use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
+use crate::redact::walk::{Fonts, Glyph, Mark, line_end_hyphens, reading_order, walk};
 use crate::redact::{RedactStats, image, inline_image};
 use crate::serialize::{write_dict, write_object};
 use crate::syntax::is_one_of;
 use crate::text;
+
+use patterns::PatternPaints;
 
 pub(crate) struct Outcome {
     pub(crate) items: Vec<Item>,
@@ -26,10 +30,11 @@ pub(crate) struct Outcome {
     pub(crate) changed: bool,
     pub(crate) boxes: Vec<Bounds>,
     invoked: Invoked,
+    pruned_patterns: CosSet<Name>,
 }
 
 #[derive(Clone)]
-enum Invoked {
+pub(super) enum Invoked {
     Names(CosSet<(&'static [u8], Name)>),
     Any,
 }
@@ -68,6 +73,7 @@ enum FormResult {
         copy: ObjRef,
         boxes: Vec<Bounds>,
         inherits: Invoked,
+        pruned_patterns: CosSet<Name>,
     },
     Cycle,
 }
@@ -152,10 +158,22 @@ impl<'p> Redactor<'p> {
     pub(crate) fn redact(
         &mut self,
         overlay: &mut Overlay<'_, '_>,
+        items: Vec<Item>,
+        resources: Dict,
+        ctm: Matrix,
+        regions: &[Bounds],
+    ) -> Result<Outcome> {
+        self.redact_with_preserve(overlay, items, resources, ctm, regions, &[])
+    }
+
+    pub(super) fn redact_with_preserve(
+        &mut self,
+        overlay: &mut Overlay<'_, '_>,
         mut items: Vec<Item>,
         mut resources: Dict,
         ctm: Matrix,
         regions: &[Bounds],
+        preserve: &[Bounds],
     ) -> Result<Outcome> {
         if !self.stack.is_empty() {
             overlay
@@ -169,15 +187,18 @@ impl<'p> Redactor<'p> {
                 .limits()
                 .run_forms(&mut self.work, 0, found.glyphs.len() as u64)?;
         }
-        let removed = self.removed_glyphs(&found.glyphs, regions);
+        let removed = self.removed_glyphs(&found.glyphs, regions, preserve);
         let in_region = |bounds: &Bounds| {
-            !bounds.is_finite() || regions.iter().any(|region| region.overlaps(*bounds))
+            (!bounds.is_finite() || regions.iter().any(|region| region.overlaps(*bounds)))
+                && !preserve
+                    .iter()
+                    .any(|keep| bounds.is_finite() && keep.overlaps(*bounds))
         };
         let mut drop = CosSet::new();
         let mut replace: CosMap<usize, Vec<Item>> = CosMap::new();
         let mut boxes = Vec::new();
         let mut invoked = Invoked::none();
-        let mut properties_changed = false;
+        let mut pattern_paints = PatternPaints::default();
         for index in held {
             self.stats.images += 1;
             drop.insert(index);
@@ -193,13 +214,50 @@ impl<'p> Redactor<'p> {
                     first,
                     bounds,
                     clip,
+                    fill_pattern,
+                    stroke_pattern,
                 } if !regions.is_empty() && in_region(bounds) => {
                     self.stats.paths += 1;
+                    for name in [fill_pattern, stroke_pattern].into_iter().flatten() {
+                        pattern_paints.dropped.push((name.clone(), *bounds));
+                    }
                     if *clip {
                         replace.insert(index, vec![Item::op(b"n", Vec::new())]);
                     } else {
                         let path = (*first..=index).filter(|&at| is_path_op(&items[at]));
                         drop.extend(path);
+                    }
+                }
+                Mark::Path {
+                    bounds,
+                    fill_pattern,
+                    stroke_pattern,
+                    ..
+                } => {
+                    for name in [fill_pattern, stroke_pattern].into_iter().flatten() {
+                        pattern_paints.kept.push((name.clone(), *bounds));
+                        pattern_paints.kept_names.insert(name.clone());
+                    }
+                }
+                Mark::PatternPaint { name, glyphs, .. } => {
+                    let removed_bounds = glyphs
+                        .clone()
+                        .filter(|&g| removed[g])
+                        .map(|g| found.glyphs[g].bounds)
+                        .reduce(Bounds::union);
+                    let kept_bounds = glyphs
+                        .clone()
+                        .filter(|&g| !removed[g])
+                        .map(|g| found.glyphs[g].bounds)
+                        .reduce(Bounds::union);
+                    if !regions.is_empty()
+                        && let Some(bounds) = removed_bounds
+                    {
+                        pattern_paints.dropped.push((name.clone(), bounds));
+                    }
+                    if let Some(bounds) = kept_bounds {
+                        pattern_paints.kept.push((name.clone(), bounds));
+                        pattern_paints.kept_names.insert(name.clone());
                     }
                 }
                 Mark::Image(bounds) if !regions.is_empty() && in_region(bounds) => {
@@ -211,7 +269,7 @@ impl<'p> Redactor<'p> {
                     drop.insert(index);
                 }
                 Mark::Form { name, r, ctm } => {
-                    match self.redacted_form(overlay, *r, *ctm, &resources, regions)? {
+                    match self.redacted_form(overlay, *r, *ctm, &resources, regions, preserve)? {
                         FormResult::Same { inherits } => invoked.extend(&inherits),
                         FormResult::Cycle => {
                             drop.insert(index);
@@ -220,6 +278,7 @@ impl<'p> Redactor<'p> {
                             copy,
                             boxes: form_boxes,
                             inherits,
+                            pruned_patterns,
                         } => {
                             let fresh = fresh_name(overlay, &resources, name)?;
                             let mut xobjects =
@@ -229,66 +288,23 @@ impl<'p> Redactor<'p> {
                             replace.insert(index, vec![Item::op(b"Do", vec![Object::Name(fresh)])]);
                             boxes.extend(form_boxes);
                             invoked.extend(&inherits);
+                            pattern_paints
+                                .dropped_from_forms
+                                .extend(pruned_patterns.iter().cloned());
                         }
                     }
                 }
                 _ => {}
             }
         }
-        let mut gone: Vec<usize> = drop.iter().chain(replace.keys()).copied().collect();
-        gone.sort_cold();
-        gone.dedup();
-        for &(index, ref mark) in &found.marks {
-            let Mark::Marked {
-                glyphs,
-                items: held,
-            } = mark
-            else {
-                continue;
-            };
-            let pos = gone.partition_point(|&i| i < held.start);
-            let lost = removed[glyphs.clone()].contains(&true)
-                || gone.get(pos).is_some_and(|&i| i < held.end);
-            match self.marked_content(overlay, &items[index], lost, &resources)? {
-                Some(Stripped::Inline(item)) => {
-                    replace.insert(index, vec![item]);
-                }
-                Some(Stripped::Named(name, kept)) => {
-                    let mut named = overlay
-                        .dict(resources.get(b"Properties"))?
-                        .unwrap_or_default();
-                    named.insert(name, Object::Dict(kept));
-                    resources.insert("Properties", Object::Dict(named));
-                    properties_changed = true;
-                }
-                None => {}
-            }
-        }
-        let mut start = 0;
-        while start < found.glyphs.len() {
-            let item = found.glyphs[start].item;
-            let end = start
-                + found.glyphs[start..]
-                    .iter()
-                    .take_while(|glyph| glyph.item == item)
-                    .count();
-            let gone = &removed[start..end];
-            if gone.iter().any(|&gone| gone) {
-                self.stats.glyphs += gone.iter().filter(|&&gone| gone).count() as u64;
-                let glyphs = &found.glyphs[start..end];
-                let cover = glyphs
-                    .iter()
-                    .zip(gone)
-                    .filter(|(_, gone)| **gone)
-                    .map(|(glyph, _)| glyph.bounds)
-                    .filter(|bounds| bounds.is_finite())
-                    .reduce(Bounds::union);
-                boxes.extend(cover);
-                replace.insert(item, text_items(&items[item], glyphs, gone));
-            }
-            start = end;
-        }
-        let changed = is_stripped || !drop.is_empty() || !replace.is_empty() || properties_changed;
+        let properties_changed = self.strip_marked_content(
+            overlay,
+            (&items, &found.marks, &removed),
+            (&drop, &mut replace, &mut resources),
+        )?;
+        self.replace_removed_glyphs(&items, &found.glyphs, &removed, &mut replace, &mut boxes);
+        let mut changed =
+            is_stripped || !drop.is_empty() || !replace.is_empty() || properties_changed;
         let mut out = Vec::with_capacity(items.len());
         for (index, item) in items.into_iter().enumerate() {
             if drop.contains(&index) {
@@ -299,6 +315,15 @@ impl<'p> Redactor<'p> {
                 None => out.push(item),
             }
         }
+        let (pattern_changed, pruned_patterns) = self.settle_patterns(
+            overlay,
+            &mut out,
+            &mut resources,
+            &mut invoked,
+            pattern_paints,
+            (ctm, regions),
+        )?;
+        changed |= pattern_changed;
         if let Invoked::Names(names) = &mut invoked {
             for item in &out {
                 if let Item::Op { operator, operands } = item
@@ -319,7 +344,82 @@ impl<'p> Redactor<'p> {
             changed,
             boxes,
             invoked,
+            pruned_patterns,
         })
+    }
+
+    fn strip_marked_content(
+        &mut self,
+        overlay: &Overlay<'_, '_>,
+        (items, marks, removed): (&[Item], &[(usize, Mark)], &[bool]),
+        (drop, replace, resources): (&CosSet<usize>, &mut CosMap<usize, Vec<Item>>, &mut Dict),
+    ) -> Result<bool> {
+        let mut gone: Vec<usize> = drop.iter().chain(replace.keys()).copied().collect();
+        gone.sort_cold();
+        gone.dedup();
+        let mut properties_changed = false;
+        for &(index, ref mark) in marks {
+            let Mark::Marked {
+                glyphs,
+                items: held,
+                ..
+            } = mark
+            else {
+                continue;
+            };
+            let pos = gone.partition_point(|&i| i < held.start);
+            let lost = removed[glyphs.clone()].contains(&true)
+                || gone.get(pos).is_some_and(|&i| i < held.end);
+            match self.marked_content(overlay, &items[index], lost, resources)? {
+                Some(Stripped::Inline(item)) => {
+                    replace.insert(index, vec![item]);
+                }
+                Some(Stripped::Named(name, kept)) => {
+                    let mut named = overlay
+                        .dict(resources.get(b"Properties"))?
+                        .unwrap_or_default();
+                    named.insert(name, Object::Dict(kept));
+                    resources.insert("Properties", Object::Dict(named));
+                    properties_changed = true;
+                }
+                None => {}
+            }
+        }
+        Ok(properties_changed)
+    }
+
+    fn replace_removed_glyphs(
+        &mut self,
+        items: &[Item],
+        glyphs: &[Glyph],
+        removed: &[bool],
+        replace: &mut CosMap<usize, Vec<Item>>,
+        boxes: &mut Vec<Bounds>,
+    ) {
+        let mut start = 0;
+        while start < glyphs.len() {
+            let item = glyphs[start].item;
+            let end = start
+                + glyphs[start..]
+                    .iter()
+                    .take_while(|glyph| glyph.item == item)
+                    .count();
+            let gone = &removed[start..end];
+            if gone.iter().any(|&gone| gone) {
+                self.stats.glyphs += gone.iter().filter(|&&gone| gone).count() as u64;
+                let slice = &glyphs[start..end];
+                let cover = slice
+                    .iter()
+                    .zip(gone)
+                    .filter(|(_, gone)| **gone)
+                    .map(|(glyph, _)| glyph.bounds)
+                    .filter(|bounds| bounds.is_finite())
+                    .reduce(Bounds::union);
+                boxes.extend(cover);
+                replace.insert(item, text_items(&items[item], slice, gone));
+            }
+            start = end;
+        }
     }
 
     /// Removes the metadata of the inline images. Returns the images that
@@ -379,27 +479,50 @@ impl<'p> Redactor<'p> {
         Ok((held, is_stripped))
     }
 
-    fn removed_glyphs(&self, glyphs: &[Glyph], regions: &[Bounds]) -> Vec<bool> {
+    fn removed_glyphs(
+        &self,
+        glyphs: &[Glyph],
+        regions: &[Bounds],
+        preserve: &[Bounds],
+    ) -> Vec<bool> {
         let mut removed: Vec<bool> = glyphs
             .iter()
             .map(|glyph| {
                 !regions.is_empty()
                     && (!glyph.bounds.is_finite()
                         || regions.iter().any(|region| region.overlaps(glyph.bounds)))
+                    && !preserve
+                        .iter()
+                        .any(|keep| glyph.bounds.is_finite() && keep.overlaps(glyph.bounds))
             })
             .collect();
         if self.patterns.is_empty() {
             return removed;
         }
+        let stream_order: Vec<usize> = (0..glyphs.len()).collect();
         let glyph_texts: Vec<&str> = glyphs.iter().map(|glyph| glyph.text.as_str()).collect();
         for range in pattern::find(self.patterns, &glyph_texts) {
             removed[range].fill(true);
+        }
+        let stream_skip = line_end_hyphens(glyphs, &stream_order);
+        if stream_skip.iter().any(|&skip| skip) {
+            for range in pattern::find_skipping(self.patterns, &glyph_texts, &stream_skip) {
+                removed[range].fill(true);
+            }
         }
         let order = reading_order(glyphs);
         let texts: Vec<&str> = order.iter().map(|&at| glyphs[at].text.as_str()).collect();
         for range in pattern::find(self.patterns, &texts) {
             for &at in &order[range] {
                 removed[at] = true;
+            }
+        }
+        let read_skip = line_end_hyphens(glyphs, &order);
+        if read_skip.iter().any(|&skip| skip) {
+            for range in pattern::find_skipping(self.patterns, &texts, &read_skip) {
+                for &at in &order[range] {
+                    removed[at] = true;
+                }
             }
         }
         removed
@@ -464,6 +587,7 @@ impl<'p> Redactor<'p> {
         ctm: Matrix,
         parent_resources: &Dict,
         regions: &[Bounds],
+        preserve: &[Bounds],
     ) -> Result<FormResult> {
         if self.stack.contains(&r) {
             return Ok(FormResult::Cycle);
@@ -486,7 +610,9 @@ impl<'p> Redactor<'p> {
             ctm.0.map(|value| (value * 1000.0).round() as i64),
             inherited,
         );
-        if let Some((found, work)) = self.forms.get(&key) {
+        if preserve.is_empty()
+            && let Some((found, work)) = self.forms.get(&key)
+        {
             overlay
                 .limits()
                 .run_forms(&mut self.work, work.ops, work.glyphs)?;
@@ -506,7 +632,7 @@ impl<'p> Redactor<'p> {
         let resources = own.clone().unwrap_or_else(|| parent_resources.clone());
         let before = self.work;
         self.stack.push(r);
-        let outcome = self.redact(overlay, items, resources, ctm, regions);
+        let outcome = self.redact_with_preserve(overlay, items, resources, ctm, regions, preserve);
         self.stack.pop();
         let mut outcome = outcome?;
         let work = FormWork {
@@ -529,6 +655,11 @@ impl<'p> Redactor<'p> {
                 copy,
                 boxes: outcome.boxes,
                 inherits,
+                pruned_patterns: if own.is_some() {
+                    CosSet::new()
+                } else {
+                    outcome.pruned_patterns
+                },
             }
         } else {
             let inherits = match own {
@@ -537,7 +668,9 @@ impl<'p> Redactor<'p> {
             };
             FormResult::Same { inherits }
         };
-        self.forms.insert(key, (result.clone(), work));
+        if preserve.is_empty() {
+            self.forms.insert(key, (result.clone(), work));
+        }
         Ok(result)
     }
 
@@ -569,7 +702,7 @@ impl<'p> Redactor<'p> {
         self.work = FormWork::default();
         self.sources.clear();
         if let FormResult::Changed { copy, .. } =
-            self.redacted_form(overlay, r, Matrix::IDENTITY, resources, &[])?
+            self.redacted_form(overlay, r, Matrix::IDENTITY, resources, &[], &[])?
         {
             let node = overlay.get(copy)?;
             overlay.set(r, node);

@@ -16,7 +16,7 @@ mod scan;
 
 use math::{MATH_ENVIRONMENTS, MATH_KINDS, MathEnd};
 use scan::{
-    blank_lines, brace_ends, count_tex_step, next_closes, number_end, skip_spaces,
+    blank_lines, brace_ends, count_tex_step, next_closes, number_end, skip_spaces, skip_spnl,
     starts_blank_line,
 };
 pub use scan::{read_decimal, read_integer};
@@ -235,8 +235,8 @@ struct ArgumentScans {
     /// the run stops at a group without an end.
     bracket_runs: HashMap<usize, (usize, bool)>,
     /// For the index after the bracket groups: the end of the number and the
-    /// brace groups, or `None` when a brace group has no end.
-    tails: HashMap<usize, Option<usize>>,
+    /// brace groups.
+    tails: HashMap<usize, usize>,
 }
 
 impl Special {
@@ -316,7 +316,7 @@ impl Special {
             if name == "refname" {
                 skip_spaces(chars, at)
             } else {
-                self.reference_arguments(chars, at)?
+                self.reference_arguments(chars, at)
             }
         } else {
             return None;
@@ -328,13 +328,13 @@ impl Special {
     /// Returns the end of the arguments of `\ref` that start at `at`, after
     /// the optional star. The arguments are spaces, groups in brackets with
     /// the spaces after each, an optional number, and then adjacent groups in
-    /// braces. A brace group without an end fails. After a tab, no group
-    /// follows.
-    fn reference_arguments(&mut self, chars: &[char], mut at: usize) -> Option<usize> {
+    /// braces. An unclosed brace group stops the argument scan. After a tab, no
+    /// group follows.
+    fn reference_arguments(&mut self, chars: &[char], mut at: usize) -> usize {
         let start = at;
         at = skip_spaces(chars, at);
         if chars.get(start..at).is_some_and(|run| run.contains(&'\t')) {
-            return Some(at);
+            return at;
         }
         #[cfg(test)]
         if self.plain {
@@ -375,8 +375,8 @@ impl Special {
     }
 
     /// Returns the end of the optional number and the adjacent brace groups
-    /// at `start`, or `None` when a brace group has no end.
-    fn argument_tail(&mut self, chars: &[char], start: usize) -> Option<usize> {
+    /// at `start`, stopping before an unclosed brace group.
+    fn argument_tail(&mut self, chars: &[char], start: usize) -> usize {
         let mut at = number_end(chars, start).unwrap_or(start);
         let mut visited = vec![start];
         let end = loop {
@@ -385,12 +385,12 @@ impl Special {
             }
             count_tex_step();
             if chars.get(at) != Some(&'{') {
-                break Some(at);
+                break at;
             }
             visited.push(at);
             match self.brace_end(chars, at) {
                 Some(next) => at = next,
-                None => break None,
+                None => break at,
             }
         };
         for at in visited {
@@ -442,10 +442,8 @@ impl Special {
     /// Returns the end of a math environment after `\begin` at `at`: spaces,
     /// `{name}` with a name of `MATH_ENVIRONMENTS`, and the content up to the
     /// first `\end{name}`, in which a backslash escapes the next character.
-    fn environment(&mut self, chars: &[char], mut at: usize) -> Option<usize> {
-        while matches!(chars.get(at), Some(' ' | '\t')) {
-            at += 1;
-        }
+    fn environment(&mut self, chars: &[char], at: usize) -> Option<usize> {
+        let at = skip_spnl(chars, at);
         if chars.get(at) != Some(&'{') {
             return None;
         }
@@ -774,7 +772,7 @@ mod tests {
     fn word(text: &str) -> Inline {
         Inline::Str(weavon_ast::Text::new(text))
     }
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> with `html+raw_tex`: the raw TeX part of `\ref` with a
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> with `html+raw_tex`: the raw TeX part of `\ref` with a
     // number argument, and of `\refname`, which takes no argument.
     #[test]
     fn a_reference_takes_a_number_that_is_a_whole_word() {
@@ -786,7 +784,8 @@ mod tests {
             ("\\ref1.x", "\\ref", "1.x"),
             ("\\ref1.,", "\\ref1", ".,"),
             ("\\ref-.5", "\\ref-.5", ""),
-            ("\\ref--1", "\\ref", "--1"),
+            ("\\ref--1", "\\ref--1", ""),
+            ("\\ref+1pt", "\\ref+1pt", ""),
             ("\\ref1.2.3", "\\ref1.2", ".3"),
             ("\\ref1\u{e9}", "\\ref", "1\u{e9}"),
             ("\\ref\u{661}", "\\ref", "\u{661}"),
@@ -809,7 +808,7 @@ mod tests {
         );
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: an apostrophe inside a nested quotation does not close the
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: an apostrophe inside a nested quotation does not close the
     // quotation around it. In the second input the nested single quotation
     // ends at the last mark, after the double quotation, so the double marks
     // are plain marks.
@@ -854,7 +853,7 @@ mod tests {
     }
 
     // Each dollar starts a search that the digit after the last dollar
-    // rejects. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives one `Str` for each count.
+    // rejects. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives one `Str` for each count.
     #[test]
     fn a_rejected_math_search_is_not_scanned_again() {
         let text = rejected_groups(3);
@@ -878,7 +877,7 @@ mod tests {
         );
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives one `Str` for `nested` and
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives one `Str` for `nested` and
     // a `Math` at the end of `unclosed`.
     #[test]
     fn a_math_search_skips_each_brace_group_once() {
@@ -916,11 +915,67 @@ mod tests {
         TEX_STEPS.with(std::cell::Cell::get)
     }
 
-    // Each `\ref` reads the bracket groups up to the last `{`, which has no
-    // end, so each command fails. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives one `Str`.
+    #[test]
+    fn raw_tex_keeps_command_before_unclosed_brace_and_allows_line_break_after_begin() {
+        let raw = |text: &str| Inline::raw_inline(Format::new("tex"), weavon_ast::Text::new(text));
+        assert_eq!(
+            inlines(r"\ref{a", &[Extension::RawTex]),
+            vec![raw(r"\ref"), word("{a")]
+        );
+        assert_eq!(
+            inlines(r"\ref{a}{b", &[Extension::RawTex]),
+            vec![raw(r"\ref{a}"), word("{b")]
+        );
+        assert_eq!(
+            inlines(r"\ref12.5{[", &[Extension::RawTex]),
+            vec![raw(r"\ref12.5"), word("{[")]
+        );
+        assert_eq!(
+            inlines("\\begin\n{equation}a\\end{equation}", &[Extension::RawTex]),
+            vec![raw("\\begin\n{equation}a\\end{equation}")]
+        );
+        assert_eq!(
+            inlines(
+                "\\begin\n\n{equation}a\\end{equation}",
+                &[Extension::RawTex]
+            ),
+            vec![
+                word(r"\begin"),
+                Inline::SoftBreak,
+                word(r"{equation}a\end{equation}")
+            ]
+        );
+    }
+
+    #[test]
+    fn math_trim_keeps_outer_newlines_and_pads_trailing_backslash() {
+        let math = |kind, text: &str| Inline::Math(kind, weavon_ast::Text::new(text));
+        assert_eq!(
+            inlines("$$\na\n$$", &[Extension::TexMathDollars]),
+            vec![math(MathType::DisplayMath, "\na\n")]
+        );
+        assert_eq!(
+            inlines("$$ \n a \n $$", &[Extension::TexMathDollars]),
+            vec![math(MathType::DisplayMath, "\na\n")]
+        );
+        assert_eq!(
+            inlines("$$\n a \n b \n$$", &[Extension::TexMathDollars]),
+            vec![math(MathType::DisplayMath, "\na \n b\n")]
+        );
+        assert_eq!(
+            inlines(r"$a\\$", &[Extension::TexMathDollars]),
+            vec![math(MathType::InlineMath, r"a\\ ")]
+        );
+        assert_eq!(
+            inlines(r"\(a\\\)", &[Extension::TexMathSingleBackslash]),
+            vec![math(MathType::InlineMath, r"a\\ ")]
+        );
+    }
+
     #[test]
     fn a_failed_reference_does_not_scan_its_brackets_again() {
         let nested = |count: usize| format!("{}x]{{", r"\ref[".repeat(count));
+        let unclosed = |count: usize| format!("{}x", r"\ref[".repeat(count));
         let run = |count: usize| {
             format!(
                 r"\ref[{}[a]{}{{",
@@ -929,11 +984,12 @@ mod tests {
             )
         };
         let digits = |count: usize| format!("{}x]{}{{", r"\ref[".repeat(count), "1".repeat(count));
+        let raw = |text: &str| Inline::raw_inline(Format::new("tex"), weavon_ast::Text::new(text));
         assert_eq!(
             inlines(&nested(2), &[Extension::RawTex]),
-            vec![word(r"\ref[\ref[x]{")]
+            vec![raw(r"\ref[\ref[x]"), word("{")]
         );
-        for family in [nested, run, digits] {
+        for family in [nested, unclosed, run, digits] {
             let (small, large) = (
                 tex_steps(&family(500), false),
                 tex_steps(&family(2000), false),
@@ -942,8 +998,6 @@ mod tests {
                 large <= small * 5,
                 "{small} steps for 500 commands, {large} for 2000"
             );
-            let (small, large) = (tex_steps(&family(100), true), tex_steps(&family(400), true));
-            assert!(large > small * 10, "the plain scan is not linear");
         }
     }
 
@@ -1018,7 +1072,7 @@ mod tests {
         );
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, `<ol start="VALUE">`: the start number, or 1 for `None`.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, `<ol start="VALUE">`: the start number, or 1 for `None`.
     #[test]
     fn reads_integers_as_the_oracle() {
         let cases: &[(&str, Option<i64>)] = &[

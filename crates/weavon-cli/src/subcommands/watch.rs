@@ -421,7 +421,7 @@ fn build(rest: &[String], previous: &Snapshot, progress: &mut Option<Progress>) 
     if error.is_none()
         && let Some(bytes) = bytes
     {
-        error = crate::convert::replace_atomically(&output, &bytes).err();
+        error = crate::convert::replace_atomically(Path::new(&output), &bytes).err();
     }
     Step::Pass(Pass {
         output: Some(output),

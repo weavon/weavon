@@ -230,6 +230,8 @@ pub(super) fn parse_abstract_num_body(
                     }
                 }
             }
+            // The full parser finds the definition that has the levels.
+            Ok((b"w:numStyleLink", _)) => return None,
             Ok((tag_name, after_name)) => {
                 pos = skip_element_after_name(bytes, after_name, tag_name, max_depth)?;
             }

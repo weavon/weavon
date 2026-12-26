@@ -2,8 +2,9 @@
 //!
 //! Supports:
 //! - Variable interpolation: `{{field}}`, `{{customer.name}}`, `{{this}}`,
-//!   with escapes for the template format (see [`Escape`]), and raw
-//!   interpolation with no escapes: `{{{field}}}`. Interpolation forms:
+//!   with escapes for the document format (see [`Escape`]). Triple braces
+//!   (`{{{field}}}`) skip these escapes. Filename templates reject path
+//!   separators in both forms. Other field expressions include
 //!   `{{../field}}`, `{{@index}}`, `{{@row}}`, `{{@first}}`, `{{@last}}`,
 //!   `{{@count}}`, `{{@key}}`, and built-in `{{slug}}` fallback.
 //! - Filters / helpers: `{{name | slug}}`, `{{name | upper}}`, `{{name | lower}}`,
@@ -93,13 +94,11 @@ impl Expr {
     }
 }
 
-/// How `{{field}}` escapes a value, so that the data cannot add markup to
-/// the document. `{{{field}}}` never escapes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Escape {
-    /// No escapes, for example for `--filename`.
     #[default]
     None,
+    Filename,
     /// A backslash before each Markdown syntax character, for example
     /// `\*x\*` for `*x*`.
     Markdown,
@@ -196,8 +195,8 @@ impl CompiledTemplate {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Parse`] on unclosed tags, mismatched closing blocks,
-    /// invalid expressions/filters, or excessive nesting depth.
+    /// Returns a parse error for unclosed tags, mismatched blocks, invalid
+    /// expressions or filters, or too many nested blocks.
     pub(super) fn compile(source: &str, name: &str) -> Result<Self> {
         let tokens = tokenize(source, name)?;
         let mut cursor = 0usize;
@@ -581,7 +580,15 @@ fn render_nodes<'a>(
                     for &filter in &expr.filters {
                         text = filter.apply(&text);
                     }
-                    if !*raw && state.escape != Escape::None {
+                    if state.escape == Escape::Filename {
+                        if text.contains(['/', '\\']) {
+                            return Err(opt_err!(
+                                "weavon merge: row {}: a disallowed path separator in field '{}' conflicts with --filename.",
+                                display: row_ctx.index + 1,
+                                expr.display_name()
+                            ));
+                        }
+                    } else if !*raw && state.escape != Escape::None {
                         let mut escaped = String::with_capacity(text.len());
                         state.escape.apply(&text, &mut escaped);
                         text = escaped;

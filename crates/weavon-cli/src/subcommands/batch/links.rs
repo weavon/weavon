@@ -290,7 +290,7 @@ pub(super) fn copy_referenced_local_assets(
                 let guard = AssetCopyGuard::new(tracker);
                 match std::fs::read(&real_src) {
                     Ok(bytes) => {
-                        if let Err(err) = write_bytes_atomic(&dest, &bytes) {
+                        if let Err(err) = write_output(&dest, &bytes) {
                             let msg = err.to_string();
                             guard.finish(Err(msg));
                             first_error = Some(err.into());

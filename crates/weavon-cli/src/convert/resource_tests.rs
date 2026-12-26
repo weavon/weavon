@@ -288,17 +288,34 @@ fn the_sandbox_read_skips_a_folder() {
     };
     let mut context = Context::new(Box::new(weavon::NativeHost));
     assert!(read_sandbox_named_files(&settings, &mut context).is_ok());
-    let message = format!("{folder}: openBinaryFile: inappropriate type (is a directory)");
-    let error = read_syntax_definitions(&settings, &mut context).unwrap_err();
-    assert_eq!(error.exit_code(), 1);
-    assert!(
-        error
-            .to_string()
-            .starts_with(&format!("pandoc: {message}\nHasCallStack backtrace:\n"))
-    );
-    context.set_compat_mode(CompatMode::Native);
-    let error = read_syntax_definitions(&settings, &mut context).unwrap_err();
-    assert_eq!(error.to_string(), message);
+    let message = format!("{folder}: withBinaryFile: inappropriate type (is a directory)");
+    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+        context.set_compat_mode(mode);
+        let error = read_syntax_definitions(&settings, &mut context).unwrap_err();
+        assert_eq!(error.exit_code(), 1);
+        assert_eq!(error.to_string(), message);
+    }
+}
+
+#[test]
+fn the_sandbox_reads_the_cover_after_the_reference_document() {
+    let mut settings = Settings {
+        sandbox: true,
+        reference_doc: Some("ref".into()),
+        epub_cover_image: Some("cover".into()),
+        csl: Some("style".into()),
+        ..Settings::default()
+    };
+    let error = |settings: &Settings| {
+        let mut context = Context::new(Box::new(PureHost::default()));
+        let error = read_sandbox_named_files(settings, &mut context).unwrap_err();
+        error.to_string().split(':').next().map(str::to_owned)
+    };
+    assert_eq!(error(&settings).as_deref(), Some("ref"));
+    settings.reference_doc = None;
+    assert_eq!(error(&settings).as_deref(), Some("cover"));
+    settings.epub_cover_image = None;
+    assert_eq!(error(&settings).as_deref(), Some("style"));
 }
 
 #[test]
@@ -484,8 +501,8 @@ fn the_sandbox_confines_font_packs_to_the_font_pack_folder() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> with `--sandbox`: `SOURCE_DATE_EPOCH` gives no
-/// `pdf-trailer-id`, and `\today` of the LaTeX reader is 1970-01-01.
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> with `--sandbox`: `SOURCE_DATE_EPOCH` gives no
+/// `pdf-trailer-id`.
 /// The filter search keeps `PATH`.
 #[test]
 fn the_sandbox_hides_the_environment_but_not_from_the_filters() {
@@ -497,12 +514,11 @@ fn the_sandbox_hides_the_environment_but_not_from_the_filters() {
         host.environment_variable("PATH"),
         weavon::NativeHost.environment_variable("PATH")
     );
-    assert_eq!(host.current_time().unix_seconds, 0);
 }
 
 /// Each `--syntax-definition` file is read one time, so `/dev/stdin`
-/// works; the writers get the bytes. A byte that is not UTF-8 stops
-/// the run with the message of Pandoc and exit code 1.
+/// works; the writers get the bytes. A byte that is not UTF-8 stops the run
+/// with its position.
 #[test]
 fn syntax_definitions_are_read_one_time() {
     struct Counting(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
@@ -533,16 +549,12 @@ fn syntax_definitions_are_read_one_time() {
         syntax_definitions: VecDeque::from(["bad.xml".to_owned()]),
         ..Settings::default()
     };
-    let message = "Cannot decode byte '\\xff': Data.Text.Internal.Encoding: Invalid UTF-8 stream";
-    let error = read_syntax_definitions(&bad, &mut context).unwrap_err();
-    assert_eq!(error.exit_code(), 1);
-    let text = error.to_string();
-    assert!(text.starts_with(&format!("pandoc: {message}\nHasCallStack backtrace:\n")));
-    assert!(text.ends_with(" in text-2.1.3-inplace:Data.Text.Encoding.Error\n\n"));
-    context.set_compat_mode(CompatMode::Native);
-    let error = read_syntax_definitions(&bad, &mut context).unwrap_err();
-    assert_eq!(error.exit_code(), 1);
-    assert_eq!(error.to_string(), message);
+    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+        context.set_compat_mode(mode);
+        let error = read_syntax_definitions(&bad, &mut context).unwrap_err();
+        assert_eq!(error.exit_code(), 67);
+        assert_eq!(error.to_string(), "1:6: invalid UTF-8 byte sequence");
+    }
 }
 
 #[test]
@@ -652,7 +664,7 @@ fn highlight_styles_and_theme_files_are_checked() {
             .to_string(),
         "Unknown highlight-style x"
     );
-    // Each result is the answer of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for `--syntax-highlighting=a.theme`.
+    // Each result is the answer of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for `--syntax-highlighting=a.theme`.
     let theme =
         |text: &str| check_highlight_style("a.theme", |_| Ok(text.as_bytes().to_vec())).is_ok();
     assert!(theme(r#"{"text-styles":{}}"#));
@@ -671,7 +683,7 @@ fn highlight_styles_and_theme_files_are_checked() {
     assert!(!theme(
         r##"{"text-styles":{"Keyword":{"text-color":"#fff"}}}"##
     ));
-    // The check and the writers read a theme in one way: <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->
+    // The check and the writers read a theme in one way: <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->
     // refuses `editor-colors: 1` also for `-t plain`, and it ignores
     // the alpha digits of `#zz123456`.
     assert!(!theme(r#"{"text-styles":{},"editor-colors":1}"#));
@@ -726,7 +738,7 @@ fn highlight_styles_and_theme_files_are_checked() {
     );
 }
 
-// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> with `-f markdown+east_asian_line_breaks`: `中\n中`, `*中*\n中`
+// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> with `-f markdown+east_asian_line_breaks`: `中\n中`, `*中*\n中`
 // and `中\n`中`` lose the soft break; `中\na`, `ｱ\n中` and `$x$\n中` keep it.
 #[test]
 fn extract_media_writes_files_rewrites_urls_and_sanitizes_traversal() {
@@ -742,7 +754,7 @@ fn extract_media_writes_files_rewrites_urls_and_sanitizes_traversal() {
     };
 
     let settings = Settings::default();
-    // 1. Standard dir, `./dir`, trailing slash, and `.` match <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> AST & log rules.
+    // 1. Standard dir, `./dir`, trailing slash, and `.` match <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> AST & log rules.
     for (dir, expected_ast, expected_log) in [
         ("out", "out/media/image1.png", "out/media/image1.png"),
         ("./out2", "./out2/media/image1.png", "out2/media/image1.png"),

@@ -3,7 +3,7 @@
 //! paragraphs of a comment and of a note do not join into lists, definition
 //! lists, captions or figures.
 //! Each expected value is the output of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for the same document.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the same document.
 
 #![allow(
     clippy::expect_used,

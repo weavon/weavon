@@ -23,22 +23,26 @@ impl Client {
         Self::start_with(json!({"capabilities": capabilities, "workspaceFolders": folders}))
     }
 
-    /// Starts a server and sends `initialize` with some parameters.
-    pub(crate) fn start_with(params: Value) -> Self {
+    pub(crate) fn start_uninitialized() -> Self {
         let (server_input, input) = std::io::pipe().unwrap();
         let (output, mut server_output) = std::io::pipe().unwrap();
         let thread = std::thread::Builder::new().stack_size(2 << 20);
         let server = thread.spawn(move || {
             weavon_server::serve_lsp(Box::new(server_input), &mut server_output, None).unwrap()
         });
-        let mut client = Client {
+        Client {
             input: Some(input),
             output: BufReader::new(output),
             server: Some(server.unwrap()),
             next_id: 0,
             capabilities: Value::Null,
             diagnostics: Value::Null,
-        };
+        }
+    }
+
+    /// Starts a server and sends `initialize` with some parameters.
+    pub(crate) fn start_with(params: Value) -> Self {
+        let mut client = Self::start_uninitialized();
         let result = client.request("initialize", params);
         client.capabilities = result["capabilities"].clone();
         client.notify("initialized", json!({}));

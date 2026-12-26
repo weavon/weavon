@@ -1,5 +1,5 @@
 //! Checks the space around blocks and items that write nothing. The expected
-//! texts are the output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! texts are the output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use weavon_ast::{Attr, Block, Format, Inline, ListAttributes, Meta, Pandoc, Target};
 use weavon_core::{Context, WriterOptions};

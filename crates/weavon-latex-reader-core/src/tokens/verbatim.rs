@@ -308,17 +308,55 @@ impl<'a> Tokenizer<'a, '_> {
     pub(super) fn verbatim_argument(&mut self) {
         let bytes = self.bytes;
         let star = usize::from(bytes.get(self.pos) == Some(&b'*'));
-        let space_end = self.run_end(self.pos + star, |bytes, at| bytes[at] == b' ');
-        let spaces = space_end - (self.pos + star);
-        let open_pos = space_end;
-        let Some((body_start, body_end)) = self.group_bounds(open_pos) else {
+        let space1_start = self.pos + star;
+        let space1_end = self.skip_spaces_from(space1_start);
+        let mut cur = space1_end;
+        let mut comment_span: Option<(usize, usize)> = None;
+        let mut nl_pos: Option<usize> = None;
+        let mut space2_span: Option<(usize, usize)> = None;
+        if bytes.get(cur) == Some(&b'%') {
+            let c_end = self.run_end(cur + 1, |bytes, at| bytes[at] != b'\n');
+            if bytes.get(c_end) == Some(&b'\n') {
+                let after_nl = self.skip_spaces_from(c_end + 1);
+                if bytes.get(after_nl) != Some(&b'\n') {
+                    comment_span = Some((cur, c_end));
+                    nl_pos = Some(c_end);
+                    if after_nl > c_end + 1 {
+                        space2_span = Some((c_end + 1, after_nl));
+                    }
+                    cur = after_nl;
+                }
+            }
+        } else if bytes.get(cur) == Some(&b'\n') {
+            let after_nl = self.skip_spaces_from(cur + 1);
+            if bytes.get(after_nl) != Some(&b'\n') {
+                nl_pos = Some(cur);
+                if after_nl > cur + 1 {
+                    space2_span = Some((cur + 1, after_nl));
+                }
+                cur = after_nl;
+            }
+        }
+        let Some((body_start, body_end)) = self.group_bounds(cur) else {
             return;
         };
         if star != 0 {
             self.push_ascii(Kind::Other('*'), star);
         }
-        if spaces > 0 {
-            self.push_ascii(Kind::Space, spaces);
+        if space1_end > space1_start {
+            self.push_ascii(Kind::Space, space1_end - space1_start);
+        }
+        if let Some((c_start, c_end)) = comment_span {
+            debug_assert_eq!(self.pos, c_start);
+            self.take_to(Kind::Comment, c_end);
+        }
+        if let Some(nl) = nl_pos {
+            debug_assert_eq!(self.pos, nl);
+            self.push_ascii(Kind::Newline, 1);
+        }
+        if let Some((s2_start, s2_end)) = space2_span {
+            debug_assert_eq!(self.pos, s2_start);
+            self.push_ascii(Kind::Space, s2_end - s2_start);
         }
         self.push_ascii(Kind::Open, 1);
         debug_assert_eq!(self.pos, body_start);

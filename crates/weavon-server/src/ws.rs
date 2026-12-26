@@ -229,7 +229,32 @@ pub fn write_frame(out: &mut dyn Write, opcode: u8, payload: &[u8]) -> io::Resul
     out.flush()
 }
 
+const CLOSE_PROTOCOL_ERROR: [u8; 2] = 1002_u16.to_be_bytes();
+const CLOSE_INVALID_PAYLOAD: [u8; 2] = 1007_u16.to_be_bytes();
+
+fn is_valid_close_code(code: u16) -> bool {
+    matches!(code, 1000..=1003 | 1007..=1014 | 3000..=4999)
+}
+
+fn close_reply(payload: &[u8]) -> &[u8] {
+    match payload {
+        [] => &[],
+        [_] => &CLOSE_PROTOCOL_ERROR,
+        [hi, lo, reason @ ..] => {
+            if !is_valid_close_code(u16::from_be_bytes([*hi, *lo])) {
+                &CLOSE_PROTOCOL_ERROR
+            } else if std::str::from_utf8(reason).is_err() {
+                &CLOSE_INVALID_PAYLOAD
+            } else {
+                &payload[..2]
+            }
+        }
+    }
+}
+
 /// Answers a control message. A ping gets a pong, a close gets a close.
+/// Reserved or unassignable close codes get `1002` (Protocol Error), and
+/// non-UTF-8 close reasons get `1007` (Invalid frame payload data).
 /// Returns `false` after a close.
 ///
 /// # Errors
@@ -238,7 +263,7 @@ pub fn write_frame(out: &mut dyn Write, opcode: u8, payload: &[u8]) -> io::Resul
 pub fn answer_control(out: &mut dyn Write, opcode: u8, payload: &[u8]) -> io::Result<bool> {
     match opcode {
         PING => write_frame(out, PONG, payload).map(|()| true),
-        CLOSE => write_frame(out, CLOSE, payload.get(..2).unwrap_or_default()).map(|()| false),
+        CLOSE => write_frame(out, CLOSE, close_reply(payload)).map(|()| false),
         _ => Ok(true),
     }
 }
@@ -369,5 +394,39 @@ mod tests {
         assert!(!answer_control(&mut out, CLOSE, &[3, 232]).unwrap());
         assert_eq!(out, [0x8A, 1, b'z', 0x88, 2, 3, 232]);
         assert!(write_frame(&mut Vec::new(), TEXT, &vec![0; MAX_PAYLOAD + 1]).is_err());
+    }
+
+    #[test]
+    fn rejects_reserved_close_codes_and_invalid_utf8_close_reasons() {
+        for bad in [0_u16, 999, 1004, 1005, 1006, 1015, 1016, 2999, 5000, 65535] {
+            let mut out = Vec::new();
+            let mut payload = bad.to_be_bytes().to_vec();
+            payload.extend_from_slice(&[0xFF, 0xFE]);
+            assert!(!answer_control(&mut out, CLOSE, &payload).unwrap());
+            assert_eq!(out, [0x88, 2, 0x03, 0xEA], "code {bad}");
+        }
+        let mut short = Vec::new();
+        assert!(!answer_control(&mut short, CLOSE, &[0x03]).unwrap());
+        assert_eq!(short, [0x88, 2, 0x03, 0xEA]);
+
+        let mut bad_utf8 = Vec::new();
+        assert!(!answer_control(&mut bad_utf8, CLOSE, &[0x03, 0xE8, 0xFF, 0xFE]).unwrap());
+        assert_eq!(bad_utf8, [0x88, 2, 0x03, 0xEF]);
+
+        let mut empty = Vec::new();
+        assert!(!answer_control(&mut empty, CLOSE, &[]).unwrap());
+        assert_eq!(empty, [0x88, 0]);
+
+        for good in [1000_u16, 1001, 1002, 1003, 1007, 1011, 3000, 4999] {
+            let mut out = Vec::new();
+            let mut payload = good.to_be_bytes().to_vec();
+            payload.extend_from_slice(b"bye");
+            assert!(!answer_control(&mut out, CLOSE, &payload).unwrap());
+            assert_eq!(
+                out,
+                [0x88, 2, good.to_be_bytes()[0], good.to_be_bytes()[1]],
+                "code {good}"
+            );
+        }
     }
 }

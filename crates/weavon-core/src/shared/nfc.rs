@@ -3,7 +3,7 @@
 //! A measurement with the oracle chose 18.0 for NFC; the identifier classes use
 //! 15.1 (`I-SHARED-04`).
 //!
-//! The CommonMark reader of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> normalizes its input to NFC before it
+//! The CommonMark reader of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> normalizes its input to NFC before it
 //! parses. The algorithm is the one of Unicode Standard Annex #15: full
 //! canonical decomposition, canonical ordering of each run of combining
 //! marks, then canonical composition. Hangul syllables use the arithmetic
@@ -685,7 +685,7 @@ mod tests {
         assert_eq!(nfc("\u{AC00}\u{11A8}e\u{301}"), "\u{AC01}\u{E9}");
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, `-f commonmark`: marks of Unicode 17.0 and 18.0.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, `-f commonmark`: marks of Unicode 17.0 and 18.0.
     #[test]
     fn marks_of_unicode_18_are_ordered() {
         assert_eq!(nfc("e\u{5C8}\u{301}"), "\u{E9}\u{5C8}");

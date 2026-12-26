@@ -224,7 +224,7 @@ print(json.dumps(out))
     rec.check(
         "python-ast-walk-and-pypandoc",
         "<strong>world</strong>" in data["walk_html"]
-        and data["pypandoc_ver"] == "3.14"
+        and data["pypandoc_ver"] == "3.15"
         and data["pypandoc_html"].strip() == "<p><em>dropin</em></p>",
         f"pypandoc_ver={data['pypandoc_ver']}, walk_ok={'<strong>world</strong>' in data['walk_html']}",
         command="weavon.parse/walk/render + weavon.compat",

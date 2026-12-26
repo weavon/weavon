@@ -18,6 +18,7 @@ use crate::tokenizer::HighlightError;
 use crate::xml;
 
 mod builtin;
+mod encoding;
 mod resolve;
 
 #[cfg(test)]
@@ -492,8 +493,8 @@ impl Registry {
     /// Returns the first parse error without the path, as Pandoc reports it
     /// for `--syntax-definition`, or an error for more than
     /// [`MAX_DEFINITION_FILES`] files, a file larger than
-    /// [`MAX_DEFINITION_BYTES`] or a file that is not UTF-8. On an error,
-    /// the registry does not change.
+    /// [`MAX_DEFINITION_BYTES`] or a file with an invalid or unsupported XML
+    /// encoding. On an error, the registry does not change.
     pub fn add_definitions<'a>(
         &mut self,
         files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
@@ -693,7 +694,7 @@ impl Registry {
     }
 
     /// Highlights the code of a `CodeBlock` or `Code` element with the
-    /// classes `classes`, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does. `max_depth` is the largest
+    /// classes `classes`, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does. `max_depth` is the largest
     /// size of the context stack.
     ///
     /// - The first class that names a language selects the syntax. The
@@ -783,20 +784,17 @@ impl Registry {
     }
 
     /// The names that `--list-highlight-languages` prints: the lower-case
-    /// short names, sorted. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> leaves out `alert` (the `Alerts`
-    /// syntax), although a code block with the class `alert` highlights;
-    /// the list does the same.
+    /// short names, sorted.
     ///
     /// ```
     /// let names = weavon_highlight::Registry::embedded().language_names();
     /// assert!(names.contains(&"rust".to_string()));
-    /// assert!(!names.contains(&"alert".to_string()));
+    /// assert!(names.contains(&"alert".to_string()));
     /// ```
     pub fn language_names(&self) -> Vec<String> {
         let mut names: Vec<String> = self
             .merged_entries()
             .map(|entry| entry.short_name().to_lowercase())
-            .filter(|name| name != "alert")
             .collect();
         weavon_ast::SortCold::sort_cold(names.as_mut_slice());
         names.dedup();
@@ -834,8 +832,6 @@ impl Registry {
     }
 }
 
-/// Parses one definition file. The size limit applies first, then the
-/// UTF-8 check: Pandoc stops for a byte that is not UTF-8 also in a comment.
 fn parse_bytes(path: &str, bytes: &[u8]) -> Result<Syntax, String> {
     if bytes.len() > MAX_DEFINITION_BYTES {
         return Err(weavon_ast::join_text!(
@@ -845,8 +841,8 @@ fn parse_bytes(path: &str, bytes: &[u8]) -> Result<Syntax, String> {
             " bytes"
         ));
     }
-    let text = std::str::from_utf8(bytes).map_err(|error| utf8_message(bytes, &error))?;
-    parse_definition(path, text)
+    let text = encoding::decode_xml_bytes(bytes)?;
+    parse_definition(path, &text)
 }
 
 /// Returns the embedded definitions with the syntax definition files of
@@ -874,7 +870,7 @@ pub fn load_registry(
     Ok(Some(registry))
 }
 
-/// The message of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for a definition file that is not UTF-8.
+/// The message of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for a definition file that is not UTF-8.
 ///
 /// ```text
 /// Cannot decode byte '\xff': Data.Text.Internal.Encoding: Invalid UTF-8 stream
@@ -885,6 +881,7 @@ pub fn utf8_message(bytes: &[u8], error: &std::str::Utf8Error) -> String {
 }
 
 fn parse_definition(path: &str, text: &str) -> Result<Syntax, String> {
+    encoding::validate_declared_encoding(text)?;
     let root = xml::parse_definition(text)?;
     syntax::document_to_syntax(path, &root)
 }
@@ -956,26 +953,67 @@ mod tests {
         assert!(too_large.is_err_and(|e| e.contains("larger than")));
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> stops for a byte that is not UTF-8, also in a comment.
     #[test]
-    fn a_definition_must_be_utf8() {
+    fn definition_encodings_follow_pandoc_3_15() {
         let mut bad = b"<!-- \xff -->\n".to_vec();
         bad.extend_from_slice(TINY.as_bytes());
         let mut registry = Registry::new();
         assert_eq!(
             registry.add_definitions([("bad.xml", bad.as_slice())]),
-            Err(
-                "Cannot decode byte '\\xff': Data.Text.Internal.Encoding: Invalid UTF-8 stream"
-                    .into()
-            )
+            Err("1:6: invalid UTF-8 byte sequence".into())
         );
         assert!(registry.lookup("tiny").is_none());
-        let good = format!("\u{feff}<?xml version=\"1.0\"?>\n<!-- é -->\n{TINY}");
+
+        let good_utf8 = format!("\u{feff}<?xml version=\"1.0\"?>\n<!-- é -->\n{TINY}");
         assert_eq!(
-            registry.add_definitions([("ok.xml", good.as_bytes())]),
+            registry.add_definitions([("ok.xml", good_utf8.as_bytes())]),
             Ok(())
         );
         assert!(registry.lookup("tiny").is_some());
+
+        let mut latin1 =
+            b"<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n<!-- caf\xe9 -->\n".to_vec();
+        latin1.extend_from_slice(TINY.as_bytes());
+        let mut reg_latin1 = Registry::new();
+        assert_eq!(
+            reg_latin1.add_definitions([("latin1.xml", latin1.as_slice())]),
+            Ok(())
+        );
+        assert!(reg_latin1.lookup("tiny").is_some());
+
+        let utf16_src =
+            format!("<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n<!-- café -->\n{TINY}");
+        for (bom, le) in [(true, true), (true, false), (false, true), (false, false)] {
+            let mut raw = match (bom, le) {
+                (true, true) => vec![0xFF, 0xFE],
+                (true, false) => vec![0xFE, 0xFF],
+                _ => Vec::new(),
+            };
+            for unit in utf16_src.encode_utf16() {
+                raw.extend_from_slice(&if le {
+                    unit.to_le_bytes()
+                } else {
+                    unit.to_be_bytes()
+                });
+            }
+            let mut reg = Registry::new();
+            assert_eq!(
+                reg.add_definitions([("utf16.xml", raw.as_slice())]),
+                Ok(()),
+                "bom={bom} le={le}"
+            );
+            assert!(reg.lookup("tiny").is_some());
+        }
+
+        let unsupported = format!("<?xml version=\"1.0\" encoding=\"windows-1252\"?>\n{TINY}");
+        assert_eq!(
+            Registry::new().add_definitions([("w1252.xml", unsupported.as_bytes())]),
+            Err("1:1: unsupported encoding: windows-1252".into())
+        );
+        assert_eq!(
+            Registry::new().add_definition("w1252.xml", &unsupported),
+            Err("Error parsing file \"w1252.xml\": 1:1: unsupported encoding: windows-1252".into())
+        );
     }
 
     #[test]
@@ -1553,6 +1591,48 @@ mod tests {
         assert_eq!(name("ddl").as_deref(), Some("SQL"));
         assert_eq!(name("pm").as_deref(), Some("Perl"));
         assert_eq!(name("golang"), None);
+        assert_eq!(name("alert").as_deref(), Some("Alerts"));
+    }
+
+    #[test]
+    fn alert_language_is_listed_and_highlights_keywords() {
+        let registry = Registry::embedded();
+        let names = registry.language_names();
+        assert_eq!(names.len(), 195);
+        assert!(names.binary_search(&"alert".to_string()).is_ok());
+        let sample = "ALERT TODO FIXME NOTE WARNING noqa: ### {{{ }}} BEGIN END plain todo";
+        let highlighted = registry
+            .highlight_classes(&["alert"], sample, 64)
+            .expect("alert syntax resolves")
+            .expect("alert syntax highlights");
+        assert_eq!(highlighted.language, "alert");
+        assert_eq!(
+            highlighted.lines,
+            vec![vec![
+                (TokenType::Alert, "ALERT".to_string()),
+                (TokenType::Normal, " ".to_string()),
+                (TokenType::Alert, "TODO".to_string()),
+                (TokenType::Normal, " ".to_string()),
+                (TokenType::Alert, "FIXME".to_string()),
+                (TokenType::Normal, " ".to_string()),
+                (TokenType::Alert, "NOTE".to_string()),
+                (TokenType::Normal, " ".to_string()),
+                (TokenType::Alert, "WARNING".to_string()),
+                (TokenType::Normal, " ".to_string()),
+                (TokenType::Alert, "noqa:".to_string()),
+                (TokenType::Normal, " ".to_string()),
+                (TokenType::Alert, "###".to_string()),
+                (TokenType::Normal, " ".to_string()),
+                (TokenType::RegionMarker, "{{{".to_string()),
+                (TokenType::Normal, " ".to_string()),
+                (TokenType::RegionMarker, "}}}".to_string()),
+                (TokenType::Normal, " ".to_string()),
+                (TokenType::RegionMarker, "BEGIN".to_string()),
+                (TokenType::Normal, " ".to_string()),
+                (TokenType::RegionMarker, "END".to_string()),
+                (TokenType::Normal, " plain todo".to_string()),
+            ]]
+        );
     }
 
     #[test]

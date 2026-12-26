@@ -1867,3 +1867,68 @@ fn typst_writer_matches_pandoc_on_block_edge_spaces_and_breaks() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn typst_writer_reports_dropped_citation_prefix_for_normal_valid_labels() -> Result<()> {
+    let run = |citations: Vec<Citation>| -> Result<(String, Vec<String>)> {
+        let doc = Pandoc {
+            meta: weavon_ast::Meta::default(),
+            blocks: vec![Block::Para(vec![Inline::cite(citations, Vec::new())])],
+        };
+        let mut options = WriterOptions::default();
+        options.extensions = default_extensions("typst");
+        let mut context = Context::pure();
+        context.state.verbosity = weavon_core::Verbosity::Info;
+        let out = super::writer::write(&doc, &options, &mut context)?;
+        let logs = context
+            .log()
+            .iter()
+            .map(|msg| msg.render().into_string())
+            .collect();
+        Ok((out, logs))
+    };
+
+    let (out, logs) = run(vec![
+        Citation {
+            id: "a".into(),
+            prefix: vec![Inline::Str("see".into())],
+            suffix: vec![
+                Inline::Str(",".into()),
+                Inline::Space,
+                Inline::Str("p.".into()),
+                Inline::Space,
+                Inline::Str("3".into()),
+            ],
+            mode: CitationMode::NormalCitation,
+            note_num: 1,
+            hash: 0,
+        },
+        Citation {
+            id: "b".into(),
+            prefix: vec![],
+            suffix: vec![],
+            mode: CitationMode::NormalCitation,
+            note_num: 2,
+            hash: 0,
+        },
+    ])?;
+    assert_eq!(out, "@a[p. 3]@b\n");
+    assert_eq!(logs, vec!["[INFO] Not rendering citation prefix: see\n"]);
+
+    for (id, mode) in [
+        ("a", CitationMode::AuthorInText),
+        ("a", CitationMode::SuppressAuthor),
+        ("a/b", CitationMode::NormalCitation),
+    ] {
+        let (_, logs) = run(vec![Citation {
+            id: id.into(),
+            prefix: vec![Inline::Str("see".into())],
+            suffix: vec![],
+            mode,
+            note_num: 1,
+            hash: 0,
+        }])?;
+        assert!(logs.is_empty(), "{id:?} {mode:?}: {logs:?}");
+    }
+    Ok(())
+}

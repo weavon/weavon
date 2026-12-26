@@ -57,8 +57,14 @@ pub(super) fn join(base: &str, relative: &str) -> String {
 }
 
 pub(super) fn has_document_extension(relative: &str) -> bool {
-    file_extension(relative)
-        .is_some_and(|extension| is_document_extension(&extension.to_ascii_lowercase()))
+    file_extension(relative).is_some_and(|extension| {
+        let ext = extension.to_ascii_lowercase();
+        is_document_extension(&ext)
+            || weavon::ast::is_name!(
+                ext.as_str(),
+                "ics" | "vcf" | "vtt" | "webvtt" | "srt" | "ods" | "odp" | "fods" | "fodp"
+            )
+    })
 }
 
 pub(super) fn file_extension(relative: &str) -> Option<&str> {
@@ -96,15 +102,96 @@ pub(super) fn mark_weavon_output_dir(output_root: &Path, project_root: Option<&P
         return;
     }
     if output_root.is_dir() {
-        let _ = write_bytes_atomic(&output_root.join(MARKER_FILE), MARKER_TEXT.as_bytes());
+        let _ = write_state(&output_root.join(MARKER_FILE), MARKER_TEXT.as_bytes());
     }
 }
 
-/// Adds the relative path of each file below `dir`, sorted, to `found`.
+/// Adds the relative paths of files below `root` to `found` in order.
 /// Hidden entries, the output folder, common build folders (`dist`, `target`,
 /// `node_modules`), folders marked as earlier Weavon output directories, and
-/// links to folders are skipped.
-pub(super) fn walk(dir: &Path, prefix: &str, skip: Option<&Path>, found: &mut Vec<String>) {
+/// links to folders are skipped. Under `--sandbox`, file links stay inside
+/// `root` and a symlinked `root` pointing outside the working folder is
+/// skipped; otherwise file links stay in the working folder or `root`.
+pub(super) fn walk(root: &Path, prefix: &str, skip: Option<&Path>, found: &mut Vec<String>) {
+    walk_with_sandbox(root, prefix, skip, found, crate::sandbox_walk_active());
+}
+
+fn walk_with_sandbox(
+    root: &Path,
+    prefix: &str,
+    skip: Option<&Path>,
+    found: &mut Vec<String>,
+    sandbox: bool,
+) {
+    let Ok(source) = root.canonicalize() else {
+        return;
+    };
+    let cwd = std::env::current_dir()
+        .and_then(|dir| dir.canonicalize())
+        .ok();
+    if sandbox {
+        if cwd.as_deref().is_none_or(|dir| !source.starts_with(dir)) && path_has_symlink(root) {
+            return;
+        }
+        walk_dir(root, prefix, skip, found, &source);
+        return;
+    }
+    let boundary = cwd.filter(|dir| source.starts_with(dir)).unwrap_or(source);
+    walk_dir(root, prefix, skip, found, &boundary);
+}
+
+fn path_has_symlink(path: &Path) -> bool {
+    let mut current = PathBuf::new();
+    let mut after_root = false;
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => current.push(prefix.as_os_str()),
+            Component::RootDir => {
+                current.push(component.as_os_str());
+                after_root = true;
+            }
+            Component::CurDir => {}
+            Component::ParentDir => {
+                current.push(component.as_os_str());
+                after_root = false;
+            }
+            Component::Normal(segment) => {
+                let first_after_root = after_root;
+                after_root = false;
+                current.push(segment);
+                if std::fs::symlink_metadata(&current)
+                    .is_ok_and(|meta| meta.file_type().is_symlink())
+                    && !(first_after_root && is_macos_system_alias(&current))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn is_macos_system_alias(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(std::ffi::OsStr::to_str) else {
+        return false;
+    };
+    matches!(name, "tmp" | "var" | "etc")
+        && std::fs::read_link(path).is_ok_and(|target| target == Path::new("private").join(name))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_macos_system_alias(_path: &Path) -> bool {
+    false
+}
+
+fn walk_dir(
+    dir: &Path,
+    prefix: &str,
+    skip: Option<&Path>,
+    found: &mut Vec<String>,
+    boundary: &Path,
+) {
     let Ok(read_dir) = std::fs::read_dir(dir) else {
         return;
     };
@@ -129,9 +216,10 @@ pub(super) fn walk(dir: &Path, prefix: &str, skip: Option<&Path>, found: &mut Ve
             weavon_data::concat3(prefix, "/", &name)
         };
         if kind.is_symlink() {
-            // A link to a file counts. A link to a folder is skipped, so a
-            // loop such as `sub/up -> ..` cannot stop the walk.
-            if path.is_file() {
+            if let Ok(target) = path.canonicalize()
+                && target.starts_with(boundary)
+                && target.is_file()
+            {
                 found.push(relative);
             }
         } else if kind.is_dir() {
@@ -141,7 +229,7 @@ pub(super) fn walk(dir: &Path, prefix: &str, skip: Option<&Path>, found: &mut Ve
                     std::fs::canonicalize(&path).is_ok_and(|path| path == skip)
                 });
             if !is_output {
-                walk(&path, &relative, skip, found);
+                walk_dir(&path, &relative, skip, found, boundary);
             }
         } else if kind.is_file() {
             found.push(relative);

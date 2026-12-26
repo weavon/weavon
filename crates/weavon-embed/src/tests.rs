@@ -392,7 +392,7 @@ fn invalid_utf8_and_unreadable_file_urls_are_fatal() {
             &mut ctx
         ),
         Err(Error::Io(
-            "/path%20with%20space.png: withBinaryFile: does not exist (No such file or directory)"
+            "/path with space.png: withBinaryFile: does not exist (No such file or directory)"
                 .into()
         ))
     );
@@ -588,7 +588,7 @@ fn http_preserves_response_mime_and_resolves_css_from_the_request_url()
             headers,
             &[
                 ("X-Test".into(), "value".into()),
-                ("User-Agent".into(), "pandoc/3.14".into())
+                ("User-Agent".into(), "pandoc/3.15".into())
             ]
         );
     }

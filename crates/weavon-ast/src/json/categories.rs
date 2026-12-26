@@ -1,5 +1,5 @@
 //! The character classes of the key test of `aeson`, from the Unicode 15.1
-//! general categories of [`crate::ucd`]: <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses the Unicode 15.1
+//! general categories of [`crate::ucd`]: <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses the Unicode 15.1
 //! tables of GHC.
 
 use crate::ucd::general_category_15_1;

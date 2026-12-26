@@ -7,9 +7,9 @@ mod classify;
 mod glue;
 mod language;
 
-use accents::code_inlines_into;
+pub(super) use accents::code_inlines_into;
 pub(crate) use accents::letter_symbol;
-use classify::is_size_or_fill;
+pub(super) use classify::is_size_or_fill;
 pub(crate) use classify::{is_block_only, is_unknown_command};
 pub(super) use classify::{
     is_latex_block_only, is_latex_unknown_command, is_meta_command, is_unknown_to_pandoc,
@@ -33,7 +33,17 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if self.peek_raw().is_some_and(|tok| tok.is_other('*')) {
             let star_is_a_mode = citation_mode(name).is_some()
                 || multi_citation_mode(name).is_some()
-                || weavon_ast::is_name!(name, "enquote" | "foreignquote" | "hyphenquote")
+                || weavon_ast::is_name!(
+                    name,
+                    "enquote"
+                        | "foreignquote"
+                        | "hyphenquote"
+                        | "noindent"
+                        | "newpage"
+                        | "clearpage"
+                        | "pagebreak"
+                        | "resizebox"
+                )
                 || self.native_features && name == "nocite";
             if !is_latex_unknown_command(name, self.native_features)
                 && !star_is_a_mode
@@ -51,8 +61,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             out.push_str(text);
             return Ok(());
         }
-        if let Some((wrap, extract)) = wrapped_command_kind(name) {
-            return self.wrapped_command(wrap, extract, out);
+        if let Some((wrap, extract, block_capable)) = wrapped_command_kind(name) {
+            return self.wrapped_command(wrap, extract, block_capable, out);
         }
         weavon_ast::match_name! { name,
             "em" | "it" | "itshape" | "sl" | "slshape" => {
@@ -74,9 +84,17 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.command_with_own_locals(name, source, depth, out)
     }
 
+    fn require_style_argument(&mut self) -> R<()> {
+        if self.raw_tex() {
+            self.require_text_argument()
+        } else {
+            self.require_link_text()
+        }
+    }
+
     fn span_class_command(&mut self, class: &str, require_arg: bool, out: &mut Inlines) -> R<()> {
         if require_arg {
-            self.require_text_argument()?;
+            self.require_style_argument()?;
         }
         let content = self.argument_inlines_untrimmed()?;
         out.push(Inline::span(
@@ -170,9 +188,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         &mut self,
         wrap: fn(Vec<Inline>) -> Inline,
         extract_spaces: bool,
+        block_capable: bool,
         out: &mut Inlines,
     ) -> R<()> {
-        self.require_text_argument()?;
+        if block_capable {
+            self.require_style_argument()?;
+        } else {
+            self.require_text_argument()?;
+        }
         let mut content = self.argument_inlines_buf()?;
         if extract_spaces {
             push_extracting_spaces_from(out, &mut content, wrap);
@@ -234,10 +257,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 }
             },
             "texttt" | "textnhtt" | "nhttfamily" => {
-                self.require_text_argument()?;
                 let is_tt = name == "texttt";
                 if is_tt {
+                    self.require_style_argument()?;
                     self.code_text += 1;
+                } else {
+                    self.require_text_argument()?;
                 }
                 let content = self.argument_inlines_buf();
                 if is_tt {
@@ -257,7 +282,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 if self.raw_tex() {
                     self.unknown_inline(source, out)?;
                 } else {
-                    self.require_text_argument()?;
+                    self.require_link_text()?;
                     let mut content = self.argument_inlines_untrimmed()?;
                     walk_inlines_mut(&mut content, |inline| match inline {
                         Inline::Space | Inline::SoftBreak => {
@@ -267,6 +292,22 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         _ => {}
                     });
                     out.append(Inlines(content));
+                }
+            },
+            "centerline" => {
+                self.centerline_options()?;
+                let content = self.argument_inlines()?;
+                out.append(Inlines(content));
+            },
+            "rule" => {
+                if self.raw_tex() {
+                    self.start_record();
+                    let res = self.consume_rule_args();
+                    let rest = self.stop_record();
+                    res?;
+                    push_raw_latex_inline(out, weavon_ast::join_text!(source, rest).into());
+                } else {
+                    self.consume_rule_args()?;
                 }
             },
             "newline" => {
@@ -401,11 +442,17 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return self.unknown_inline(source, out);
         }
         weavon_ast::match_name! { name,
-            "centering" | "noindent" => {
+            "centering" => {
                 if !self.raw_tex() {
                     self.centering_command()?;
                 } else {
                     self.unknown_inline_command(name, source, out)?;
+                }
+            },
+            "noindent" | "newpage" | "clearpage" | "pagebreak" => {
+                let has_opt = name == "pagebreak";
+                if let Some(raw) = self.consume_no_arg_command(source, has_opt)? {
+                    push_raw_latex_inline(out, raw);
                 }
             },
             "footnotemark" => self.footnotemark_command(false, out)?,
@@ -420,6 +467,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             },
             "lstinline" | "mintinline" => self.inline_listing_command(name)?,
             "hskip" | "vskip" | "kern" => self.skip_dimension(name, source, out)?,
+            "font" => self.font_declaration(source, out)?,
+            "resizebox" | "scalebox" | "rotatebox" | "adjustbox" => {
+                self.box_command(name, source, out)?;
+            },
             "include" => {
                 if self.field.is_some() {
                     self.include_file(depth, false)?;
@@ -459,6 +510,55 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             _ => self.unknown_inline_command(name, source, out)?,
         }
         Ok(())
+    }
+
+    pub(super) fn consume_no_arg_command(
+        &mut self,
+        source: &str,
+        has_opt: bool,
+    ) -> R<Option<Text>> {
+        if self.raw_tex() {
+            self.start_record();
+            let starred = self.star();
+            if starred {
+                let rest = self.stop_record();
+                self.skip_word_spaces();
+                let opt = if has_opt && self.option_is_closed() == Some(true) {
+                    self.start_record();
+                    let r = self.skip_bracket_tokens();
+                    self.skip_word_spaces();
+                    let opt_raw = self.stop_record();
+                    r?;
+                    opt_raw
+                } else {
+                    Text::default()
+                };
+                let mut out = Text::with_capacity(source.len() + rest.len() + opt.len());
+                out.push_str(source);
+                out.push_str(&rest);
+                out.push_str(&opt);
+                return Ok(Some(out));
+            }
+            self.skip_word_spaces();
+            if has_opt && self.option_is_closed() == Some(true) {
+                let r = self.skip_bracket_tokens();
+                self.skip_word_spaces();
+                let rest = self.stop_record();
+                r?;
+                return Ok(Some(weavon_ast::join_text!(source, rest).into()));
+            }
+            let rest = self.stop_record();
+            return Ok(Some(weavon_ast::join_text!(source, rest).into()));
+        }
+        self.skip_word_spaces();
+        if self.star() {
+            self.skip_word_spaces();
+        }
+        if has_opt {
+            self.skip_options()?;
+            self.skip_word_spaces();
+        }
+        Ok(None)
     }
 
     fn centering_command(&mut self) -> R<()> {
@@ -585,7 +685,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn texorpdfstring_command(&mut self, out: &mut Inlines) -> R<()> {
         let content = self.argument_inlines()?;
         self.require_text_argument()?;
-        self.argument_tokens();
+        self.argument_closed_or("unexpected ()")?;
         out.append(Inlines(content));
         Ok(())
     }
@@ -755,31 +855,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
         }
     }
-
-    /// `\char65` drops the command and its decimal code, as Pandoc does.
-    /// A code with letters after it (`\char65x`) stays text.
-    pub(super) fn skip_dimension(&mut self, name: &str, source: &str, out: &mut Inlines) -> R<()> {
-        if name == "kern" && !self.has_tex_length_ahead(0, true) {
-            return self.unknown_inline(source, out);
-        }
-        self.start_record();
-        let result: R<()> = (|| {
-            if name == "kern" {
-                self.skip_options()?;
-                return self.tex_length();
-            }
-            self.skip_glue()
-        })();
-        let captured = self.stop_record();
-        result?;
-        if self.raw_tex() {
-            let mut raw = Text::with_capacity(source.len() + captured.len());
-            raw.push_str(source);
-            raw.push_str(&captured);
-            push_raw_latex_inline(out, raw);
-        }
-        Ok(())
-    }
 }
 
 const CASE_PROTECTION: &str = r"\NoCaseChange";
@@ -790,7 +865,7 @@ const PASSTHROUGH_ESCAPES: &str = r"%\{}";
 
 type InlineWrap = fn(Vec<Inline>) -> Inline;
 
-fn wrapped_command_kind(name: &str) -> Option<(InlineWrap, bool)> {
+fn wrapped_command_kind(name: &str) -> Option<(InlineWrap, bool, bool)> {
     fn span_sans(content: Vec<Inline>) -> Inline {
         Inline::span(
             Attr::new("", vec!["sans-serif".into_text()], vec![]),
@@ -801,15 +876,16 @@ fn wrapped_command_kind(name: &str) -> Option<(InlineWrap, bool)> {
         Inline::span(Attr::new("", vec!["roman".into_text()], vec![]), content)
     }
     Some(weavon_ast::match_name! { name,
-        "emph" | "textit" | "textsl" => (Inline::Emph as InlineWrap, true),
-        "textbf" => (Inline::Strong, true),
-        "underline" | "uline" | "ul" => (Inline::Underline, false),
-        "sout" | "st" => (Inline::Strikeout, true),
-        "textsc" => (Inline::SmallCaps, true),
-        "textsuperscript" => (Inline::Superscript, true),
-        "textsubscript" => (Inline::Subscript, true),
-        "textsf" => (span_sans, true),
-        "textrm" => (span_roman, true),
+        "emph" | "textit" | "textsl" => (Inline::Emph as InlineWrap, true, true),
+        "textbf" => (Inline::Strong, true, true),
+        "underline" => (Inline::Underline, false, true),
+        "uline" | "ul" => (Inline::Underline, false, false),
+        "sout" | "st" => (Inline::Strikeout, true, false),
+        "textsc" => (Inline::SmallCaps, true, true),
+        "textsuperscript" => (Inline::Superscript, true, false),
+        "textsubscript" => (Inline::Subscript, true, false),
+        "textsf" => (span_sans, true, true),
+        "textrm" => (span_roman, true, true),
         _ => return None,
     })
 }

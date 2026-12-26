@@ -35,9 +35,7 @@ pub(super) fn resolve_fences(tokens: Vec<Tok>) -> Vec<Tok> {
                 None => close_row(&mut row, Tok::Close(right)),
             },
             Tok::Script(script) => match row.pop() {
-                // Pandoc makes a subscript of each script of a dividing bar.
                 Some(bar @ Tok::Bar(_)) => {
-                    let script = script.replacen('^', "_", 1);
                     row.extend([bar, Tok::Compound(format!("{{}}{script}"))]);
                 }
                 Some(close) => row.push(Tok::Fence(close.text().to_owned() + &script)),

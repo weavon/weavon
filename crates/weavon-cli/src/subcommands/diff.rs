@@ -1,5 +1,6 @@
 //! `weavon diff`: a semantic diff of two documents (ADR 34 item 7).
 
+mod fields;
 mod matrix;
 
 use crate::Result;
@@ -201,7 +202,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     });
     refuse_binary_terminal(format, output)?;
     let mut media = MediaNames::new(format.binary_name().is_some());
-    let mut read = |path: &str, format: Option<&str>| -> Result<Pandoc> {
+    let mut read = |path: &str, format: Option<&str>| -> Result<(Pandoc, Option<fields::Parts>)> {
         let options = LoadOptions {
             from: format,
             ..LoadOptions::default()
@@ -209,7 +210,11 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         let bytes = read_input(path, sandbox)?;
         let mut context = run_context(sandbox);
         let name = if path == "-" { "" } else { path };
-        let mut doc = load_bytes(&bytes, name, &options, &mut context)?.doc;
+        let loaded = load_bytes(&bytes, name, &options, &mut context)?;
+        let parts = (loaded.format == FormatId::Docx.as_str())
+            .then(|| fields::docx_parts(&bytes, &context))
+            .transpose()?;
+        let mut doc = loaded.doc;
         note_diagnostics(&context);
         walk_mut(
             &mut doc,
@@ -218,19 +223,23 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                 names: &mut media,
             },
         );
-        Ok(doc)
+        Ok((doc, parts))
     };
-    let old = read(old_path, from_old.or(from))?;
-    let new = read(new_path, from_new.or(from))?;
+    let (mut old, old_parts) = read(old_path, from_old.or(from))?;
+    let (mut new, new_parts) = read(new_path, from_new.or(from))?;
+    let fields = fields::append_changes(&mut old, &mut new, old_parts, new_parts);
     let result = diff_documents(&old, &new, &options);
     if stats {
         note(&stats_line(&result.stats));
+        for field in &fields {
+            note(&say!("Changed {}", field));
+        }
     }
     let mut context = run_context(sandbox);
     context.media = media.bag;
     let bytes = render(&result.document, format, standalone, context)?;
     write_regular_output(output, &bytes, "-o takes")?;
-    let differs = old.meta != new.meta
+    let differs = !fields.is_empty()
         || result.stats.blocks_added > 0
         || result.stats.blocks_removed > 0
         || result.stats.blocks_modified > 0

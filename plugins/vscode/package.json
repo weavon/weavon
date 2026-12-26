@@ -1,7 +1,7 @@
 {
   "name": "weavon",
   "displayName": "Weavon",
-  "description": "Pandoc 3.14 compatible document converter in Rust. Convert, lint, format, diff Word DOCX files, and export PDF without TeX.",
+  "description": "Pandoc 3.15 compatible document converter in Rust. Convert, lint, format, diff Word DOCX files, and export PDF without TeX.",
   "version": "0.3.2",
   "publisher": "weavon",
   "license": "MIT OR Apache-2.0",

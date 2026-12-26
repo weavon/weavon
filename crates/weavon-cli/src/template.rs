@@ -5,7 +5,7 @@
 use crate::Result;
 use crate::lists::CollectVec as _;
 use weavon::ast::slicing::SliceExt as _;
-use weavon::ast::{Block, Inline, MetaValue, Pandoc};
+use weavon::ast::{Block, Inline, MetaValue, Pandoc, Text};
 use weavon::shared::IntoText;
 use weavon::{Context, Error, FormatId, LogMessage};
 use weavon_templates::{CompileError, Context as Variables, Template, Val};
@@ -107,6 +107,13 @@ pub(crate) fn bundled_template(name: &str, format: &str, native: bool) -> Option
     Some(source.into_owned())
 }
 
+fn template_dirs<'a>(user: &'a str, extra: &'a [Text]) -> impl Iterator<Item = &'a str> {
+    (user != crate::NO_FOLDER)
+        .then_some(user)
+        .into_iter()
+        .chain(extra.iter().map(Text::as_str))
+}
+
 /// Returns the default template of an output format: the file of the user
 /// data folder, else the template of `weavon-data`. A format without a
 /// default template (`json`, `native`) gives an empty template. A file of
@@ -131,14 +138,9 @@ pub fn default_template(
             is_file: false,
         });
     }
-    let extra_dirs: Vec<String> = context
-        .state
-        .data_dirs
-        .iter()
-        .map(|d| d.as_str().to_owned())
-        .collect_vec();
+    let extra_dirs = context.state.data_dirs.clone();
     let mut text = None;
-    for dir in std::iter::once(files.data_dir).chain(extra_dirs.iter().map(String::as_str)) {
+    for dir in template_dirs(files.data_dir, &extra_dirs) {
         if let Ok(bytes) = files.read(&crate::convert::data_path(dir, &name), context) {
             crate::convert::check_utf8(&name, &bytes)?;
             text =
@@ -203,7 +205,7 @@ fn scan_template_refs(source: &str, refs: &mut TemplateRefs) {
                 }
             }
         } else if bytes[next].is_ascii_alphabetic() || matches!(bytes[next], b' ' | b'\t') {
-            // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> permits white space inside the delimiters, as in
+            // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> permits white space inside the delimiters, as in
             // `$ pagetitle $`.
             let rest = source.at(next..);
             let first = rest.trim_start_matches([' ', '\t']);
@@ -289,9 +291,8 @@ pub(crate) fn compile_with_refs(
         } else {
             Vec::new()
         };
-        candidates.push((crate::convert::data_path(files.data_dir, &data_path), false));
-        for dir in &context.state.data_dirs {
-            candidates.push((crate::convert::data_path(dir.as_str(), &data_path), false));
+        for dir in template_dirs(files.data_dir, &context.state.data_dirs) {
+            candidates.push((crate::convert::data_path(dir, &data_path), false));
         }
         for (candidate, is_local) in candidates {
             match files.read(&candidate, context) {
@@ -362,6 +363,8 @@ pub struct Includes {
 /// `-V` adds a value to the earlier values of the same name; `--variable-json`
 /// and the `variables` key of a defaults file replace them. The options
 /// `--css` and the include files add their values after the `-V` values.
+/// `--epub-cover-image` and `--title-prefix` apply only when no variable of
+/// that name is set.
 /// `sourcefile` adds each input file; `outputfile`, `curdir` and
 /// `pandoc-version` apply only when no `-V` sets them. A JSON value with
 /// more than `max_depth` levels is an error.
@@ -388,8 +391,15 @@ pub fn variables(
             }
         }
     }
-    if let Some(path) = &settings.epub_cover_image {
-        vars.insert("epub-cover-image", Val::text(path.as_str()));
+    for (name, option) in [
+        ("epub-cover-image", &settings.epub_cover_image),
+        ("title-prefix", &settings.title_prefix),
+    ] {
+        if let Some(value) = option
+            && vars.get(name).is_none()
+        {
+            vars.insert(name, Val::text(value.as_str()));
+        }
     }
     let lists: [(&str, &Vec<String>); 4] = [
         ("css", &settings.css),
@@ -700,24 +710,20 @@ pub(crate) fn find_template(
     files: &TemplateFiles,
     context: &mut Context,
 ) -> Result<(weavon_templates::Template, TemplateRefs)> {
-    let extra_dirs: Vec<String> = context
-        .state
-        .data_dirs
-        .iter()
-        .map(|d| d.as_str().to_owned())
-        .collect_vec();
-    let candidates = template_candidates_with_extra(
-        name,
-        format,
-        files.data_dir,
-        &extra_dirs,
-        files.resource_path,
-    );
+    let mode = context.compat_mode();
+    let names = template_names(name, format);
     // The first file of a name that can be read is the one attempt for that
     // name: when the attempt fails, the search goes on with the next name,
     // not with the next file of the same name.
-    for group in candidates.chunk_by(|left, right| left.name == right.name) {
-        for candidate in group {
+    for tried in &names {
+        let resource = crate::convert::resource_name(tried, mode)?;
+        for candidate in &candidates_of_name(
+            tried,
+            &resource,
+            files.data_dir,
+            &context.state.data_dirs,
+            files.resource_path,
+        ) {
             let attempt = match files.read(&candidate.path, context) {
                 Ok(bytes) => compile_template_file(candidate, bytes, files, context),
                 Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
@@ -735,12 +741,12 @@ pub(crate) fn find_template(
             };
             match attempt {
                 Ok(found) => return Ok(found),
-                Err(_) if candidate.name == name && !has_extension(name) => break,
+                Err(_) if tried == name && names.len() > 1 => break,
                 Err(error) => return Err(error),
             }
         }
     }
-    let last = candidates.last().map_or(name, |c| c.name.as_str());
+    let last = names.last().map_or(name, String::as_str);
     Err(Error::CouldNotFindDataFile(
         weavon_data::concat2("templates/", file_name(last)).into_text(),
     )
@@ -804,36 +810,43 @@ pub fn template_candidates(
     data_dir: &str,
     resource_path: &VecDeque<String>,
 ) -> Vec<TemplateCandidate> {
-    template_candidates_with_extra(name, format, data_dir, &[], resource_path)
+    template_names(name, format)
+        .iter()
+        .flat_map(|name| candidates_of_name(name, name, data_dir, &[], resource_path))
+        .collect()
 }
 
-fn template_candidates_with_extra(
-    name: &str,
-    format: &str,
-    data_dir: &str,
-    extra_data_dirs: &[String],
-    resource_path: &VecDeque<String>,
-) -> Vec<TemplateCandidate> {
+fn template_names(name: &str, format: &str) -> Vec<String> {
     let mut names = vec![name.to_owned()];
     if !has_extension(name) {
         names.push(weavon_data::concat3(name, ".", format));
     }
+    names
+}
+
+/// The files for one template name. `resource` is the name in the resource
+/// path, which can be a decoded form of `name`.
+fn candidates_of_name(
+    name: &str,
+    resource: &str,
+    data_dir: &str,
+    extra_data_dirs: &[Text],
+    resource_path: &VecDeque<String>,
+) -> Vec<TemplateCandidate> {
     let mut candidates = Vec::new();
-    for name in names {
-        for path in resource_candidates(&name, resource_path) {
-            candidates.push(TemplateCandidate {
-                name: name.clone(),
-                path,
-                in_data_dir: false,
-            });
-        }
-        for dir in std::iter::once(data_dir).chain(extra_data_dirs.iter().map(String::as_str)) {
-            candidates.push(TemplateCandidate {
-                path: data_path(dir, &weavon_data::concat2("templates/", file_name(&name))),
-                name: name.clone(),
-                in_data_dir: true,
-            });
-        }
+    for path in resource_candidates(resource, resource_path) {
+        candidates.push(TemplateCandidate {
+            name: resource.to_owned(),
+            path,
+            in_data_dir: false,
+        });
+    }
+    for dir in template_dirs(data_dir, extra_data_dirs) {
+        candidates.push(TemplateCandidate {
+            path: data_path(dir, &weavon_data::concat2("templates/", file_name(name))),
+            name: name.to_owned(),
+            in_data_dir: true,
+        });
     }
     candidates
 }
@@ -870,7 +883,7 @@ mod tests {
 
     const LIST: &str = "$for(x)$<$x$>$endfor$";
 
-    // Expected values: <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> with `-t plain --template=t.tpl`.
+    // Expected values: <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> with `-t plain --template=t.tpl`.
     #[test]
     fn variable_options_add_or_replace_values() {
         let none = Includes::default();
@@ -938,7 +951,7 @@ mod tests {
                 ],
                 &includes
             ),
-            "css=[z;a.css;] h=[V;H;] b=[V;B;] a=[V;A;] tp=[O;V;]"
+            "css=[z;a.css;] h=[V;H;] b=[V;B;] a=[V;A;] tp=[V;]"
         );
         assert_eq!(
             render(
@@ -946,7 +959,15 @@ mod tests {
                 &["-V", "title-prefix=V", "--title-prefix=O"],
                 &Includes::default()
             ),
-            "css=[] h=[] b=[] a=[] tp=[V;O;]"
+            "css=[] h=[] b=[] a=[] tp=[V;]"
+        );
+        assert_eq!(
+            render(
+                source,
+                &["--title-prefix=A", "--title-prefix=B"],
+                &Includes::default()
+            ),
+            "css=[] h=[] b=[] a=[] tp=[B;]"
         );
     }
 
@@ -954,10 +975,10 @@ mod tests {
     fn environment_variables_yield_to_the_options() {
         let none = Includes::default();
         let source = "s=[$for(sourcefile)$$sourcefile$;$endfor$] o=$outputfile$ c=$curdir$ v=$pandoc-version$";
-        assert_eq!(render(source, &[], &none), "s=[x.md;] o=- c=/cwd v=3.14");
+        assert_eq!(render(source, &[], &none), "s=[x.md;] o=- c=/cwd v=3.15");
         assert_eq!(
             render(source, &["-o", "out.txt"], &none),
-            "s=[x.md;] o=out.txt c=/cwd v=3.14"
+            "s=[x.md;] o=out.txt c=/cwd v=3.15"
         );
         assert_eq!(
             render(
@@ -1162,6 +1183,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_disabled_user_folder_cannot_supply_an_empty_template() {
+        let files = TemplateFiles {
+            data_dir: crate::NO_FOLDER,
+            ..files()
+        };
+        let device = data_path(crate::NO_FOLDER, "templates/x.html");
+        let mut context = context_with(&[(&device, ""), ("/extra/templates/x.html", "extra")]);
+        assert!(matches!(
+            find_template("x", "html", &files, &mut context),
+            Err(error) if error.exit_code() == 97
+        ));
+        context.state.data_dirs.push("/extra".into());
+        let (template, _) = find_template("x", "html", &files, &mut context).unwrap();
+        assert_eq!(template.render(&Variables::new()).render(None), "extra");
+    }
+
     fn file(path: &str, text: &str) -> TemplateText {
         TemplateText {
             path: path.to_owned(),
@@ -1314,7 +1352,7 @@ mod tests {
                 pagetitle: false
             }
         );
-        // White space inside the delimiters, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> permits.
+        // White space inside the delimiters, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> permits.
         for text in [
             "<title>$ pagetitle $</title>",
             "<title>${ pagetitle }</title>",

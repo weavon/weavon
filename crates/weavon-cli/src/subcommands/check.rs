@@ -69,13 +69,6 @@ pub(super) fn option_lines() -> &'static str {
     )
 }
 
-/// A device holds no file, so no data file of the user is found.
-const NO_FOLDER: &str = if cfg!(windows) {
-    r"\\.\NUL"
-} else {
-    "/dev/null"
-};
-
 const LINT: u8 = 1;
 const AUDIT: u8 = 2;
 const FONTS: u8 = 4;
@@ -430,25 +423,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
     let input = input.unwrap_or("-");
     if settings.sandbox {
-        settings.native.current_folder_only = true;
-        let fonts = crate::convert::caller_font_files(&settings);
-        let named = settings.data_dir.iter().chain(&fonts);
-        named
-            .map(String::as_str)
-            .chain(Some(input).filter(|path| !is_stdin(Some(path))))
-            .chain(signing_key)
-            .chain(pdf_checks.trusted_file())
-            .chain(citations.source_files())
-            .try_for_each(refuse_outside_current_folder)?;
-        for spec in [&settings.from, &settings.to].into_iter().flatten() {
-            let name = FormatSpec::parse(spec).name;
-            if is_lua_script(&name) {
-                refuse_outside_current_folder(&name)?;
-            }
-        }
-        settings
-            .data_dir
-            .get_or_insert_with(|| NO_FOLDER.to_owned());
+        enforce_check_sandbox(&mut settings, input, signing_key, &pdf_checks, &citations)?;
     }
     if preflight {
         return preflight::check(
@@ -478,22 +453,30 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         ));
     }
     let readers = [
-        checks & LINT != 0,
+        checks & LINT != 0 || citations.wanted,
         converts,
+        checks & PDF != 0 && pdf_input,
         checks & INJECTION != 0,
         !own_checks.is_empty(),
     ];
-    if stdin && !shared_stdin && readers.into_iter().filter(|reads| *reads).count() > 1 {
+    let multiple_reads = readers.into_iter().filter(|reads| *reads).count() > 1;
+    if stdin && !shared_stdin && multiple_reads {
         return Err(opt_err!(
             "weavon check: these checks read standard input more than one time. Give the document as FILE."
         ));
     }
 
     let sandbox = settings.sandbox;
-    let snapshot = match bundle.is_some() || shared_stdin {
-        true => Some(evidence::snapshot(input, sandbox)?),
-        false if sandbox && !stdin => Some(read_input(input, sandbox)?),
-        false => None,
+    let stream = is_stream_input(input);
+    let mut snapshot = if stream && (bundle.is_some() || shared_stdin || multiple_reads || converts)
+    {
+        Some(read_stream_snapshot(input, sandbox)?)
+    } else if bundle.is_some() || shared_stdin {
+        Some(evidence::snapshot(input, sandbox)?)
+    } else if !stdin && (sandbox || multiple_reads) {
+        Some(read_input(input, sandbox)?)
+    } else {
+        None
     };
     if let Some(path) = signing_key
         && !stdin
@@ -501,12 +484,6 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     {
         return Err(opt_err!("The signing key cannot be the input file."));
     }
-    let read = || -> Result<Cow<'_, [u8]>> {
-        match &snapshot {
-            Some(bytes) => Ok(Cow::Borrowed(bytes)),
-            None => read_bytes(Some(input), &mut native_context()).map(Cow::Owned),
-        }
-    };
     let from_format = settings.from.clone();
     let (mut diagnostics, mut sources) = if checks & LINT != 0 || citations.wanted {
         let lint = Lint::of_check(
@@ -515,7 +492,10 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             sandbox,
             citations.wanted,
         );
-        lint::findings(lint, Some(&read()?))?
+        lint::findings(
+            lint,
+            Some(&read_source(snapshot.as_deref(), input, sandbox, stream)?),
+        )?
     } else {
         (Vec::new(), SourceMap::new())
     };
@@ -525,8 +505,36 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     if citations.wanted {
         citations.keep_findings(checks & LINT != 0, &mut diagnostics);
     }
+    let pdf_input_diagnostics = if checks & PDF != 0 && pdf_input {
+        pdf_findings(&read_source(snapshot.as_deref(), input, sandbox, stream)?)
+    } else {
+        Vec::new()
+    };
+    let mut injection_diagnostics = Vec::new();
+    if checks & INJECTION != 0 {
+        scan_injection(
+            &read_source(snapshot.as_deref(), input, sandbox, stream)?,
+            (!stdin).then_some(input),
+            injection_format(from_format.as_deref(), converts)?,
+            &mut sources,
+            &mut injection_diagnostics,
+        );
+    }
+    let mut details = Vec::new();
+    let mut own_diagnostics = Vec::new();
+    if !own_checks.is_empty() {
+        let bytes = read_source(snapshot.as_deref(), input, sandbox, stream)?;
+        pdf_checks.run(&bytes, sandbox, &mut details, &mut own_diagnostics)?;
+        let from = from_format.as_deref();
+        details.push_all(citations.run(&bytes, input, from, sandbox, &mut own_diagnostics)?);
+    }
     let conversion = if converts {
-        convert(settings, input.to_owned(), snapshot.clone())?
+        let preloaded = if bundle.is_some() {
+            snapshot.clone()
+        } else {
+            snapshot.take()
+        };
+        convert(settings, input.to_owned(), preloaded)?
     } else {
         Conversion::default()
     };
@@ -537,28 +545,14 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         }
     }
     if checks & PDF != 0 {
-        let bytes = match conversion.output {
-            Some(bytes) if !pdf_input => Cow::Owned(bytes),
-            _ => read()?,
-        };
-        diagnostics.extend(pdf_findings(&bytes));
+        if let Some(bytes) = conversion.output.as_deref().filter(|_| !pdf_input) {
+            diagnostics.extend(pdf_findings(bytes));
+        } else {
+            diagnostics.extend(pdf_input_diagnostics);
+        }
     }
-    if checks & INJECTION != 0 {
-        Report::injection(
-            read()?.into_owned(),
-            (!stdin).then_some(input),
-            injection_format(from_format.as_deref(), converts)?,
-            &mut sources,
-            &mut diagnostics,
-        );
-    }
-    let mut details = Vec::new();
-    if !own_checks.is_empty() {
-        let bytes = read()?;
-        pdf_checks.run(&bytes, sandbox, &mut details, &mut diagnostics)?;
-        let from = from_format.as_deref();
-        details.push_all(citations.run(&bytes, input, from, sandbox, &mut diagnostics)?);
-    }
+    diagnostics.extend(injection_diagnostics);
+    diagnostics.extend(own_diagnostics);
     let has_findings = checks & !AUDIT != 0 || !own_checks.is_empty();
     let report = Report {
         diagnostics: has_findings.then_some((diagnostics, sources)),
@@ -572,6 +566,48 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         evidence::write(path, signing_key, sandbox, input, &bytes, &report, &names)?;
     }
     write_with_details(&details, &report, format, fail_on, &names)
+}
+
+fn enforce_check_sandbox(
+    settings: &mut Settings,
+    input: &str,
+    signing_key: Option<&str>,
+    pdf_checks: &PdfChecks,
+    citations: &CitationCheck,
+) -> Result<()> {
+    settings.native.current_folder_only = true;
+    let fonts = crate::convert::caller_font_files(settings);
+    let named = settings.data_dir.iter().chain(&fonts);
+    named
+        .map(String::as_str)
+        .chain(Some(input).filter(|path| !is_stdin(Some(path))))
+        .chain(signing_key)
+        .chain(pdf_checks.trusted_file())
+        .chain(citations.source_files())
+        .try_for_each(refuse_outside_current_folder)?;
+    for spec in [&settings.from, &settings.to].into_iter().flatten() {
+        let name = FormatSpec::parse(spec).name;
+        if is_lua_script(&name) {
+            refuse_outside_current_folder(&name)?;
+        }
+    }
+    settings
+        .data_dir
+        .get_or_insert_with(|| crate::NO_FOLDER.to_owned());
+    Ok(())
+}
+
+fn read_source<'a>(
+    snapshot: Option<&'a [u8]>,
+    input: &str,
+    sandbox: bool,
+    stream: bool,
+) -> Result<Cow<'a, [u8]>> {
+    match snapshot {
+        Some(bytes) => Ok(Cow::Borrowed(bytes)),
+        None if stream => read_stream_snapshot(input, sandbox).map(Cow::Owned),
+        None => read_bytes(Some(input), &mut native_context()).map(Cow::Owned),
+    }
 }
 
 fn push_value(settings: &mut Settings, name: &str, raw: &str) {
@@ -589,14 +625,52 @@ fn push_value(settings: &mut Settings, name: &str, raw: &str) {
     }
 }
 
+const MAX_STREAM_BYTES: usize = 64 << 20;
+
+fn read_stream_snapshot(input: &str, sandbox: bool) -> Result<Vec<u8>> {
+    if sandbox || is_stdin(Some(input)) {
+        return evidence::snapshot(input, sandbox);
+    }
+    weavon::read_real_file_limited(input, MAX_STREAM_BYTES).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::FileTooLarge {
+            io_err!(
+                "{}: the input is larger than {} bytes",
+                display: input,
+                MAX_STREAM_BYTES
+            )
+        } else {
+            crate::native::hints::native_io_error(input, &error).into()
+        }
+    })
+}
+
+fn is_stream_input(path: &str) -> bool {
+    if is_stdin(Some(path)) {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        std::fs::metadata(path).is_ok_and(|meta| !meta.file_type().is_file())
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
 /// The format of `--from` for the injection check. A conversion reports an
 /// unknown name itself.
 fn injection_format(from: Option<&str>, converts: bool) -> Result<Option<FormatId>> {
     let Some(raw) = from else {
         return Ok(None);
     };
-    let parsed = FormatId::from_name(weavon::FormatSpec::parse(raw).name.as_str());
-    if parsed.is_none() && !converts {
+    let spec = weavon::formats::format_spec_with_mode(raw, CompatMode::Native);
+    let name = spec.name.as_str();
+    let parsed = FormatId::from_name(name);
+    if parsed.is_none()
+        && weavon::formats::reader_with_mode(name, CompatMode::Native).is_none()
+        && !converts
+    {
         return Err(option_error(say!(
             "weavon check: unknown --from format '{}'.",
             raw
@@ -605,6 +679,28 @@ fn injection_format(from: Option<&str>, converts: bool) -> Result<Option<FormatI
     Ok(parsed)
 }
 
+fn scan_injection(
+    bytes: &[u8],
+    source: Option<&str>,
+    format: Option<FormatId>,
+    sources: &mut SourceMap,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let mut shield = ShieldInput::new(bytes);
+    shield.source_name = source;
+    shield.format = format;
+    let name = source.unwrap_or("<stdin>");
+    let report = scan(&shield, &ShieldOptions::default());
+    // Without a span, a large PDF needs no second copy in memory.
+    let spans = report.findings().iter().any(|f| f.byte_span.is_some());
+    let text = if spans { bytes } else { &[] };
+    let file = sources.add_file(name, String::from_utf8_lossy(text));
+    for finding in report.findings() {
+        diagnostics.push(shield_diagnostic(finding, file));
+    }
+}
+
+#[cfg(feature = "server")]
 impl Report {
     pub(crate) fn injection(
         bytes: Vec<u8>,
@@ -613,18 +709,7 @@ impl Report {
         sources: &mut SourceMap,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
-        let mut shield = ShieldInput::new(&bytes);
-        shield.source_name = source;
-        shield.format = format;
-        let name = source.unwrap_or("<stdin>");
-        let report = scan(&shield, &ShieldOptions::default());
-        // Without a span, a large PDF needs no second copy in memory.
-        let spans = report.findings().iter().any(|f| f.byte_span.is_some());
-        let text = if spans { &bytes[..] } else { &[] };
-        let file = sources.add_file(name, String::from_utf8_lossy(text));
-        for finding in report.findings() {
-            diagnostics.push(shield_diagnostic(finding, file));
-        }
+        scan_injection(&bytes, source, format, sources, diagnostics);
     }
 }
 

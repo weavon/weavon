@@ -454,3 +454,63 @@ fn pair_value(sub: &[u8], a: u16, b: u16) -> Option<i16> {
         _ => None,
     }
 }
+
+/// Returns `(dx, dy)` placing `mark` onto `base` from mark-to-base attachment
+/// lookups (`GPOS` type 4, format 1). Returns `None` when no lookup attaches
+/// `mark` to `base`.
+pub(crate) fn mark_to_base(
+    gpos: &[u8],
+    lookups: &[u16],
+    base: u16,
+    mark: u16,
+) -> Option<(i16, i16)> {
+    let mut subtables = Subtables::new(gpos, 4, GPOS_EXTENSION);
+    lookups
+        .iter()
+        .find_map(|&index| subtables.find(index, |sub| mark_base_value(sub, base, mark)))
+}
+
+fn anchor_coords(table: &[u8], offset: u16) -> Option<(i16, i16)> {
+    if offset == 0 {
+        return None;
+    }
+    let anchor = tail(table, usize::from(offset))?;
+    match u16_at(anchor, 0)? {
+        1..=3 => Some((i16_at(anchor, 2)?, i16_at(anchor, 4)?)),
+        _ => None,
+    }
+}
+
+fn mark_base_value(sub: &[u8], base: u16, mark: u16) -> Option<(i16, i16)> {
+    if u16_at(sub, 0)? != 1 {
+        return None;
+    }
+    let mark_cov = tail(sub, usize::from(u16_at(sub, 2)?))?;
+    let base_cov = tail(sub, usize::from(u16_at(sub, 4)?))?;
+    let mark_index = coverage_index(mark_cov, mark)?;
+    let base_index = coverage_index(base_cov, base)?;
+    let class_count = usize::from(u16_at(sub, 6)?);
+    if class_count == 0 {
+        return None;
+    }
+    let mark_array = tail(sub, usize::from(u16_at(sub, 8)?))?;
+    let base_array = tail(sub, usize::from(u16_at(sub, 10)?))?;
+    if mark_index >= usize::from(u16_at(mark_array, 0)?) {
+        return None;
+    }
+    let mark_rec = 2usize.checked_add(mark_index.checked_mul(4)?)?;
+    let mark_class = usize::from(u16_at(mark_array, mark_rec)?);
+    if mark_class >= class_count {
+        return None;
+    }
+    let (mark_x, mark_y) = anchor_coords(mark_array, u16_at(mark_array, mark_rec + 2)?)?;
+    if base_index >= usize::from(u16_at(base_array, 0)?) {
+        return None;
+    }
+    let slot = base_index
+        .checked_mul(class_count)?
+        .checked_add(mark_class)?;
+    let base_anchor_off = u16_at(base_array, 2usize.checked_add(slot.checked_mul(2)?)?)?;
+    let (base_x, base_y) = anchor_coords(base_array, base_anchor_off)?;
+    Some((base_x.saturating_sub(mark_x), base_y.saturating_sub(mark_y)))
+}

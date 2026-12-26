@@ -25,13 +25,38 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
     let lua = cx.lua;
     weavon_ast::match_name! { name,
         "blocks_to_inlines" => {
-            let blocks = call.required(0, "blocks", |v| cx.list(v, |b| cx.block(b)))?;
+            let sblocks = call.required(0, "blocks", |v| cx.list(v, |b| cx.sblock(b)))?;
+            let ssep = call.optional(1, "sep", |v| cx.list(v, |i| cx.sinline(i)))?;
+            let b_stats = crate::tree::blocks_stats(&sblocks);
+            let (sep_nodes, sep_bytes) = match &ssep {
+                Some(items) => {
+                    let s = crate::tree::inlines_stats(items);
+                    (s.expanded_nodes, s.expanded_bytes)
+                }
+                None => (1, 0),
+            };
+            let sep_copies = sblocks.len().saturating_sub(1);
+            let out_nodes = b_stats
+                .expanded_nodes
+                .saturating_add(sep_copies.saturating_mul(sep_nodes));
+            let out_bytes = b_stats
+                .expanded_bytes
+                .saturating_add(sep_copies.saturating_mul(sep_bytes));
             crate::runtime::charge_host_work(
                 lua,
-                1_000u64.saturating_add((blocks.len() as u64).saturating_mul(64)),
+                1_000u64.saturating_add((out_nodes as u64).saturating_mul(32)),
             )?;
-            let separator = call.optional(1, "sep", |v| cx.list(v, |i| cx.inline(i)))?;
-            let separator = separator.unwrap_or_else(|| vec![Inline::LineBreak]);
+            crate::tree::check_can_alloc_lua(
+                lua,
+                out_nodes
+                    .saturating_mul(64)
+                    .saturating_add(out_bytes.saturating_mul(2)),
+            )?;
+            let blocks = crate::tree::blocks_to_ast(&sblocks);
+            let separator = match &ssep {
+                Some(items) => crate::tree::inlines_to_ast(items),
+                None => vec![Inline::LineBreak],
+            };
             Ok(push::inlines(lua, &blocks_to_inlines(&blocks, &separator))?)
         },
         "make_sections" => {
@@ -40,15 +65,21 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
                 Value::Nil => Ok(None),
                 other => cx.integral(other).map(Some),
             })?;
-            let blocks = call.required(2, "blocks", |v| cx.list(v, |b| cx.block(b)))?;
+            let sblocks = call.required(2, "blocks", |v| cx.list(v, |b| cx.sblock(b)))?;
+            let stats = crate::tree::blocks_stats(&sblocks);
             crate::runtime::charge_host_work(
                 lua,
-                1_000u64.saturating_add((blocks.len() as u64).saturating_mul(64)),
+                1_000u64.saturating_add((stats.expanded_nodes as u64).saturating_mul(64)),
             )?;
-            let max_number_bytes = lua
-                .app_data_ref::<crate::runtime::RuntimeLimits>()
-                .and_then(|limits| limits.max_memory)
-                .map(|limit| limit.saturating_sub(lua.used_memory()));
+            crate::tree::check_can_alloc_lua(
+                lua,
+                stats
+                    .expanded_nodes
+                    .saturating_mul(48)
+                    .saturating_add(stats.expanded_bytes.saturating_mul(2)),
+            )?;
+            let blocks = crate::tree::blocks_to_ast(&sblocks);
+            let max_number_bytes = crate::tree::remaining_memory(lua);
             let sections =
                 make_sections_with_budget(blocks, number, base, cx.max_depth, max_number_bytes)
                     .map_err(|error| PeekError::throw(error.to_string()))?;
@@ -58,6 +89,9 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
         "normalize_date" => {
             let date = call.text(0, "date")?;
             crate::runtime::charge_host_work(lua, 64u64.saturating_add(date.len() as u64))?;
+            if date.len() > 4096 {
+                crate::tree::check_can_alloc_lua(lua, date.len().saturating_mul(4))?;
+            }
             match normalize_date(&date) {
                 Some(date) => Ok(push::text(lua, &date)?),
                 None => Ok(Value::Nil),
@@ -500,7 +534,16 @@ pub(crate) fn roman_numeral(number: i64) -> String {
 /// The blocks of a `Pandoc` object, or a value that can stand for blocks.
 pub(crate) fn document_blocks(cx: &Cx, value: &Value) -> Peek<Vec<Block>> {
     if crate::typed::node_type_name(cx.lua, value) == Some("Pandoc") {
-        return Ok(cx.pandoc(value).map_err(PeekError::thrown)?.blocks);
+        let sdoc = cx.spandoc(value).map_err(PeekError::thrown)?;
+        let stats = sdoc.stats();
+        crate::tree::check_can_alloc_lua(
+            cx.lua,
+            stats
+                .expanded_nodes
+                .saturating_mul(64)
+                .saturating_add(stats.expanded_bytes.saturating_mul(2)),
+        )?;
+        return Ok(crate::tree::blocks_to_ast(&sdoc.data().blocks));
     }
     cx.blocks_fuzzy(value)
 }

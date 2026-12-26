@@ -258,7 +258,7 @@ fn blocks(blocks: Vec<Block>) -> Pandoc {
 #[test]
 fn deep_figure_alternative_text_does_not_overflow_a_small_stack() {
     // The writer gives the HTML writer the text of the alternative text,
-    // not a copy of the deep tree. Expected texts: <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for 3 levels.
+    // not a copy of the deep tree. Expected texts: <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for 3 levels.
     on_small_stack(|| {
         for n in [835, 10_000, 100_000] {
             let image = Inline::image(Attr::default(), emph(n), Target::new("i", ""));

@@ -108,8 +108,11 @@ impl Escapes {
             );
             set(b"$", SPECIAL, has(Extension::TexMathDollars));
             set(b"^", SPECIAL, has(Extension::Superscript));
-            set(b"~", SPECIAL, has(Extension::Subscript));
-            set(b"~", DOUBLED, has(Extension::Strikeout));
+            set(
+                b"~",
+                SPECIAL,
+                has(Extension::Subscript) || has(Extension::Strikeout),
+            );
             set(b"|", SPECIAL, has(Extension::PipeTables));
             set(b"@", SPECIAL, has(Extension::Citations));
             set(b"=", DOUBLED, has(Extension::Mark));
@@ -248,9 +251,7 @@ impl W<'_> {
                 '$' if self.has(Extension::TexMathDollars) => out.push_str("\\$"),
                 '=' if next == Some('=') && self.has(Extension::Mark) => out.push_str("\\="),
                 '^' if self.has(Extension::Superscript) => out.push_str("\\^"),
-                '~' if self.has(Extension::Subscript)
-                    || (self.has(Extension::Strikeout) && next == Some('~')) =>
-                {
+                '~' if self.has(Extension::Subscript) || self.has(Extension::Strikeout) => {
                     out.push_str("\\~");
                 }
                 '|' if self.has(Extension::PipeTables) => out.push_str("\\|"),
@@ -498,7 +499,7 @@ mod tests {
 
     #[test]
     fn roman_numerals_follow_the_grammar_of_the_reader() {
-        // Values and refusals of the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reader.
+        // Values and refusals of the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reader.
         for (text, value) in [
             ("IV", 4),
             ("IIII", 4),

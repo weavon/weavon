@@ -308,12 +308,12 @@ fn the_embedded_engine_keeps_the_metadata_settings_that_it_reads() {
     assert_eq!(
         dropped("context"),
         [
-            "custom_key",
-            "endnotes",
-            "mainfont",
-            "notes",
             "pdf-css",
-            "pdf-notes"
+            "mainfont",
+            "pdf-notes",
+            "notes",
+            "endnotes",
+            "custom_key"
         ]
     );
 }
@@ -326,6 +326,34 @@ fn sarif_file_uris_keep_a_backslash_of_a_unix_file_name() {
     } else {
         assert_eq!(uri, "dir/a%5Cb%20c.md");
     }
+}
+
+#[test]
+fn pptx_reports_a_table_in_a_cell_but_keeps_captions_and_notes() {
+    let mut context = native(&[]);
+    let mut doc = read(
+        "| A |\n|---|\n| x^[CellNote] |\n\n: Caption^[HiddenNote]\n",
+        &mut context,
+    );
+    let nested = read("| B |\n|---|\n| NestedMark |\n", &mut context);
+    let Block::Table(table) = &mut doc.blocks[0] else {
+        panic!("expected a table");
+    };
+    table.caption.long.extend(nested.blocks.clone());
+    table.bodies[0].body[0].cells[0]
+        .content
+        .extend(nested.blocks);
+    let mut options = AuditOptions {
+        target: "pptx".to_owned(),
+        citations_processed: false,
+        media_dirs: vec![],
+    };
+    let events = analyze_document(&doc, &options, &mut context);
+    assert_eq!(codes(&events), ["nested-table-dropped"]);
+    assert_eq!(events[0].severity, LossSeverity::Dropped);
+    assert_eq!(events[0].node_kind, Some(NodeKind::Table));
+    options.target = "html".to_owned();
+    assert!(analyze_document(&doc, &options, &mut context).is_empty());
 }
 
 #[test]

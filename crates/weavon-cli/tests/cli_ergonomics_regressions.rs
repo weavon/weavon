@@ -943,12 +943,12 @@ fn cli_polish_math_svg_sniffing_broken_pipe_diagnostics_completions_doctor_setup
         );
     }
 
-    // 7. Doctor reports 194 highlighting languages (excluding internal helper).
+    // 7. Doctor reports 195 highlighting languages (excluding internal helper).
     let doc = run_in(&work.0, &["doctor"]);
     assert_eq!(doc.code, 0, "{}", doc.stderr);
     assert!(
-        doc.stdout.contains("highlight syntaxes: 194"),
-        "doctor should report 194 languages:\n{}",
+        doc.stdout.contains("highlight syntaxes: 195"),
+        "doctor should report 195 languages:\n{}",
         doc.stdout
     );
 

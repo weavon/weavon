@@ -17,7 +17,7 @@ mod template;
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -36,7 +36,7 @@ use weavon::{
 use weavon_templates::Val;
 
 use super::args::{Arg, Args};
-use super::batch::{output_extension, resolve_real_path, write_bytes_atomic};
+use super::batch::{output_extension, resolve_real_path};
 use super::document::{note, note_diagnostics};
 use crate::convert::{decode, format_from_extension, native_format_spec};
 use data::{DataLoadOptions, MAX_DATA_FILE_BYTES, MergeRow, MergeValue, load_dataset};
@@ -148,7 +148,8 @@ pub(super) fn run(arguments: &[String], mut json: crate::JsonMode) -> Result<i32
     let protected_inputs = protected_inputs(&cli, template_path, data_path);
     let explicit_to = explicit_target(&cli, pdf_engine)?;
     let filename_pattern = filename_pattern(&cli, explicit_to.as_deref())?;
-    let compiled_filename = CompiledTemplate::compile(&filename_pattern, "--filename")?;
+    let compiled_filename =
+        CompiledTemplate::compile(&filename_pattern, "--filename")?.with_escape(Escape::Filename);
 
     // Plan and strictly validate EVERY output path BEFORE writing anything.
     let planned_rows = plan_rows(
@@ -474,13 +475,37 @@ mod tests {
             "./foo.pdf",
             "bad\0name.pdf",
             "bad\nname.pdf",
+            "CON.html",
+            "CONIN$",
+            "conout$",
+            "ConIn$/page.html",
+            "nUl",
+            "AUX.tar.gz",
+            "PRN/page.html",
+            "Com1.pdf",
+            "lpt9.txt",
+            "reports./page.html",
+            "reports /page.html",
+            "foo..html",
+            "foo .html",
+            "foo..tar.gz",
+            "foo .tar.gz",
+            "foo.bar .gz",
+            "foo.html ",
         ] {
             assert!(
                 validate_relative_filename(bad, 0).is_err(),
                 "expected rejection for {bad:?}"
             );
         }
-        for good in ["invoice-1.pdf", "2026/q1/inv-001.html", "report.docx"] {
+        for good in [
+            "invoice-1.pdf",
+            "2026/q1/inv-001.html",
+            "report.docx",
+            "foo.tar.gz",
+            "COM10.html",
+            "lpt0",
+        ] {
             assert_eq!(
                 validate_relative_filename(good, 0).ok().as_deref(),
                 Some(good)

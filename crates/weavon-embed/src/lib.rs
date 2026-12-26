@@ -62,7 +62,7 @@ fn embed(html: &str, mut fetcher: Fetcher<'_>) -> Result<String> {
             let (processed, added) =
                 css::process(css.as_bytes(), &Base::Document, None, &mut fetcher)?;
             fetcher.charge(added)?;
-            // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> permits closing tags in the CSS of an existing style element.
+            // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> permits closing tags in the CSS of an existing style element.
             *css = Cow::Owned(to_text(&processed)?.into_owned());
             rewritten.push(TokenKind::Open(name, range));
             continue;

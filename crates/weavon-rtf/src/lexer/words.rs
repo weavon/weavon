@@ -58,6 +58,7 @@ words! {
     Ilvl => "ilvl",
     Intbl => "intbl",
     Itap => "itap",
+    Trowd => "trowd",
     Par => "par",
     Pard => "pard",
     Line => "line",

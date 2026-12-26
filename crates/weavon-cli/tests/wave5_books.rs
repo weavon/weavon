@@ -3,7 +3,7 @@
 //! - Multi-target `weavon.yaml` book builds (`pdf`, `epub`, `docx`, `html` + `search.json`)
 //! - `BatchCache` compiled template reuse
 //! - `weavon init --template paper|resume|book|slides|invoice|report`
-//! - <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compat isolation for `build`, `init`, and `x_include`
+//! - <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compat isolation for `build`, `init`, and `x_include`
 
 #![allow(
     clippy::expect_used,

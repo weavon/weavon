@@ -4,16 +4,16 @@ use weavon_core::shared::{IntoText, text_from};
 
 use crate::Result;
 use weavon_ast::json::{JsonWriter, parse_value};
-use weavon_ast::{Attr, Citation, Inline, MetaValue, Text};
+use weavon_ast::{Attr, Citation, Inline, MetaValue, OrderedMap, Text};
 use weavon_core::Error;
 
 use super::Converter;
 use super::formatting::tokenize_text_preserving_edges;
 use super::join::Parts;
-use super::runs::{RawInline, strip_hyperlink_underline};
+use super::runs::{LinkCoalesce, RawInline, strip_hyperlink_underline};
 use crate::csl;
 
-fn has_any_field(items: &[RawInline]) -> bool {
+pub(super) fn has_any_field(items: &[RawInline]) -> bool {
     items.iter().any(|item| match item {
         RawInline::FldBegin
         | RawInline::FldSeparate
@@ -21,6 +21,7 @@ fn has_any_field(items: &[RawInline]) -> bool {
         | RawInline::FldInstr(_) => true,
         RawInline::Tracked { items, .. }
         | RawInline::Link { items, .. }
+        | RawInline::Dir { items, .. }
         | RawInline::Group(items) => has_any_field(items),
         _ => false,
     })
@@ -166,6 +167,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     target,
                     title,
                     items,
+                    ..
                 } => {
                     let inner =
                         self.resolve_fields_inner(items, seq, field_depth + stack.len() + 1)?;
@@ -173,8 +175,14 @@ impl<'a, 'b> Converter<'a, 'b> {
                         target,
                         title,
                         items: inner,
+                        coalesce: LinkCoalesce::Off,
                     };
                     push_field_item(&mut stack, &mut out, wrapped);
+                }
+                RawInline::Dir { dir, items } => {
+                    let inner =
+                        self.resolve_fields_inner(items, seq, field_depth + stack.len() + 1)?;
+                    push_field_item(&mut stack, &mut out, RawInline::Dir { dir, items: inner });
                 }
                 other => {
                     push_field_item(&mut stack, &mut out, other);
@@ -224,6 +232,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     target: weavon_data::concat2("#", &anchor).into_text(),
                     title: Text::default(),
                     items: result,
+                    coalesce: LinkCoalesce::Off,
                 }]
             } else {
                 result
@@ -262,6 +271,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     target,
                     title,
                     items: stripped,
+                    coalesce: LinkCoalesce::Off,
                 }]);
             }
             return Ok(result);
@@ -278,6 +288,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 target,
                 title: Text::default(),
                 items: result,
+                coalesce: LinkCoalesce::Off,
             }]);
         }
 
@@ -442,7 +453,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         if self.reference_index.contains_key(id) {
             return;
         }
-        let mut map = std::collections::BTreeMap::new();
+        let mut map = OrderedMap::new();
         map.insert("id".into_text(), MetaValue::MetaString(id.into_text()));
         map.insert(
             csl::URIS_KEY.into_text(),
@@ -459,7 +470,7 @@ impl<'a, 'b> Converter<'a, 'b> {
     }
 }
 
-/// The suffix of a citation item as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> makes it: a comma, the
+/// The suffix of a citation item as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> makes it: a comma, the
 /// label, the locator and a space before the `suffix` text, for example
 /// `, page 42 ` for the locator `42` with the label `page`.
 fn pandoc_suffix(item: &csl::Item) -> Vec<Inline> {

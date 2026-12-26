@@ -297,6 +297,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let mut safe_end = start_pos;
         let mut chain_safe = cacheable;
         let mut chain_len = 0usize;
+        let is_block_alone = self
+            .peek_raw()
+            .and_then(|tok| self.tok_word(tok))
+            .is_some_and(is_spacing_block);
         loop {
             self.round(&mut rounds)?;
             chain_len += 1;
@@ -315,7 +319,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             if raw_tex || report {
                 self.start_record();
             }
-            self.unknown_command_tokens(&mut consumed)?;
+            self.raw_block_tokens(&mut consumed)?;
             if chain_safe {
                 let cmd_tokens = consumed.at(first..);
                 let mut has_inner_cmd = false;
@@ -395,13 +399,13 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     }
                 }
             }
-            if !self.raw_block_command_ahead()? {
+            if is_block_alone || !self.raw_block_command_ahead()? {
                 break;
             }
         }
         // Pandoc reads a flag command here as raw text, and a rewind drops toggles.
         self.restore_flags(flags, conditional_state);
-        if self.raw_blocks_end_ahead() {
+        if is_block_alone || self.raw_blocks_end_ahead() {
             blocks.append(&mut raw_blocks);
             return Ok(true);
         }
@@ -429,6 +433,27 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(false)
     }
 
+    /// Takes the next command of an attempt to read raw blocks.
+    fn raw_block_tokens(&mut self, consumed: &mut Vec<Tok>) -> R<()> {
+        let name = self.peek_raw().and_then(|tok| self.tok_word(tok));
+        let takes_glue = matches!(name, Some("hskip" | "vskip"));
+        let takes_nothing = name
+            .is_some_and(|name| is_size_or_fill(name) || matches!(name, "newpage" | "clearpage"));
+        if !takes_glue && !takes_nothing {
+            return self.unknown_command_tokens(consumed);
+        }
+        self.take_raw(consumed);
+        if takes_glue {
+            self.split_text_runs();
+            for _ in 0..self.glue_tokens_ahead().unwrap_or(0) {
+                self.take_raw(consumed);
+            }
+        } else {
+            self.take_raw_while(consumed, |tok| tok.tag() == KindTag::Space);
+        }
+        Ok(())
+    }
+
     /// True when the next command joins Pandoc's attempt to read raw blocks.
     fn raw_block_command_ahead(&mut self) -> R<bool> {
         Ok(match self.peek_kind()? {
@@ -437,13 +462,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 .and_then(|tok| self.tok_word(tok))
                 .is_some_and(|name| {
                     (!self.native_features && name == "global")
-                        || (is_latex_unknown_command(name, self.native_features)
-                            && !self.is_active_definition(name)
+                        || matches!(name, "newpage" | "clearpage" | "pagebreak")
+                        || (is_raw_block_command(name, self.native_features)
                             && !name.starts_with("start"))
                 }),
-            Some(Kind::Open | Kind::Close) => {
-                !self.native_features && self.peek_raw().is_some_and(Tok::is_group_word)
-            }
             _ => false,
         })
     }
@@ -543,19 +565,56 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     /// True when Pandoc's attempt to read raw blocks succeeds: a line end
-    /// follows after spaces, or a command such as `\startdata`, or a block
-    /// command.
+    /// follows after spaces, or one of these follows without a space: a
+    /// command such as `\startdata`, a block command, or a rule, a centered
+    /// line or a `\par` that ends its line.
     fn raw_blocks_end_ahead(&self) -> bool {
-        let mut ahead = self.ahead().skip_while(|tok| tok.tag() == KindTag::Space);
-        ahead.next().is_some_and(|tok| match tok.kind() {
-            Kind::Par | Kind::Newline => true,
-            Kind::Word => self.tok_word(tok).is_some_and(|name| {
-                name.starts_with("start")
-                    || (is_latex_block_only(name) && !matches!(name, "begin" | "end"))
-            }),
-            _ => false,
-        })
+        let mut ahead = self.ahead();
+        loop {
+            let has_space = ahead.peek().is_some_and(|tok| tok.tag() == KindTag::Space);
+            while ahead.next_if(|tok| tok.tag() == KindTag::Space).is_some() {}
+            let Some(tok) = ahead.next() else {
+                return false;
+            };
+            let arguments = match tok.kind() {
+                Kind::Par if self.tok_text(tok).starts_with('\\') => {
+                    if has_space {
+                        return false;
+                    }
+                    0
+                }
+                Kind::Par | Kind::Newline => return true,
+                Kind::Word if !has_space => match self.tok_word(tok) {
+                    Some("rule") => 2,
+                    Some("centerline") => 1,
+                    Some(name) => {
+                        return name.starts_with("start")
+                            || (is_latex_block_only(name) && !matches!(name, "begin" | "end"));
+                    }
+                    None => return false,
+                },
+                _ => return false,
+            };
+            for _ in 0..arguments {
+                skip_option_gap(&mut ahead, usize::MAX);
+                read_token_group(&mut ahead, |_| {});
+            }
+        }
     }
+}
+
+/// True for a command that Pandoc reads as a block of its own, also when
+/// text follows on the line.
+pub(super) fn is_spacing_block(name: &str) -> bool {
+    matches!(name, "vspace" | "hspace" | "addcontentsline")
+}
+
+/// True for a command that Pandoc reads as a raw block when a line end
+/// follows.
+pub(super) fn is_raw_block_command(name: &str, native: bool) -> bool {
+    is_latex_unknown_command(name, native) && (native || name != "strut")
+        || is_size_or_fill(name) && name != "rm"
+        || matches!(name, "hskip" | "vskip" | "kern")
 }
 
 fn is_raw_dimension_unit(unit: &str) -> bool {
@@ -595,7 +654,7 @@ pub(super) fn code_attributes<'a>(name: &str, body: &'a str) -> (Attr, &'a str) 
     }
     let mut body = body;
     let mut minted_number_lines = false;
-    if let Some((options, rest)) = split_balanced_bracket(body) {
+    if let Some((options, rest)) = split_balanced_bracket(strip_verbatim_option_gap(body)) {
         body = rest;
         let _ = for_each_kv_option(options, None, &mut |key, value| {
             match (name, key, value) {
@@ -617,8 +676,7 @@ pub(super) fn code_attributes<'a>(name: &str, body: &'a str) -> (Attr, &'a str) 
         });
     }
     if name == "minted"
-        && let Some((language, rest)) = body
-            .trim_start_matches([' ', '\t'])
+        && let Some((language, rest)) = strip_verbatim_option_gap(body)
             .strip_prefix('{')
             .and_then(|rest| rest.split_once('}'))
     {
@@ -629,6 +687,18 @@ pub(super) fn code_attributes<'a>(name: &str, body: &'a str) -> (Attr, &'a str) 
         attr.classes.push("numberLines".into_text());
     }
     (attr, body)
+}
+
+fn strip_verbatim_option_gap(body: &str) -> &str {
+    let mut rest = body.trim_start_matches([' ', '\t']);
+    if let Some(after_pct) = rest.strip_prefix('%') {
+        if let Some((_, after_nl)) = after_pct.split_once('\n') {
+            rest = after_nl.trim_start_matches([' ', '\t']);
+        }
+    } else if let Some(after_nl) = rest.strip_prefix('\n') {
+        rest = after_nl.trim_start_matches([' ', '\t']);
+    }
+    rest
 }
 
 fn split_balanced_bracket(text: &str) -> Option<(&str, &str)> {

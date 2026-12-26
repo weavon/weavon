@@ -2,6 +2,7 @@
 
 use weavon_core::shared::IntoText as _;
 
+mod abbrev;
 mod delimiters;
 mod find;
 mod links;
@@ -11,15 +12,16 @@ mod slice;
 mod spans;
 mod text;
 
+pub use abbrev::{AbbreviationEnds, abbrev_tail};
 pub use links::{CiteGroup, is_ascii_unicode_whitespace};
 pub use text::trim_inlines;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use text::unescape;
-pub use text::{
-    AbbreviationEnds, abbrev_tail, decode_entities, decode_entities_cow, entity_at,
-    is_comment_block, is_one_comment, merge, normalize, raw_content, unescape_cow,
-};
 use text::{SPECIAL_BYTE, drain_merged, join_in_place};
+pub use text::{
+    decode_entities, decode_entities_cow, entity_at, is_comment_block, is_one_comment, merge,
+    normalize, raw_content, trim_math, unescape_cow,
+};
 use weavon_ast::slicing::SliceExt as _;
 
 pub use lookup::{Index, Tables, TablesCell, build_plain_table, build_seq_table};
@@ -193,9 +195,6 @@ pub struct MathSpan {
     display: bool,
     /// The body, without the dollars.
     body: Range<usize>,
-    /// The closing `$` follows a TeX comment line: the body loses its
-    /// trailing spaces.
-    after_comment: bool,
     /// The position after the closing dollars.
     pub end: usize,
 }

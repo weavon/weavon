@@ -1,13 +1,13 @@
 //! The command-line program of Weavon.
 //!
-//! The program accepts the options of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. The steps are: resolve
+//! The program accepts the options of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. The steps are: resolve
 //! the conversion mode ([`native::resolve_mode`]), parse the arguments
 //! ([`opts`]), apply them to the [`settings::Settings`] ([`cli`],
 //! [`defaults`]), then run an information command ([`info`]) or the
 //! conversion ([`convert`]).
 //!
 //! Compat mode (ADR 28) keeps each option, message, exit code and output of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. Native mode adds the native options ([`native`]),
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. Native mode adds the native options ([`native`]),
 //! `weavon.yaml`, "did you mean?" hints and the subcommands of
 //! [`subcommands`].
 
@@ -35,8 +35,10 @@ mod report;
 pub use report::JsonMode;
 pub mod opts;
 mod pack_loader;
+mod runtime_helpers;
 mod selftest;
 pub mod settings;
+mod staged;
 mod stderr;
 mod steps;
 pub mod subcommands;
@@ -46,12 +48,16 @@ mod terminal;
 
 use std::io::{IsTerminal, Write};
 
-use weavon::{CompatMode, Error, FormatId, search_path::Platform};
+use weavon::{CompatMode, Error, FormatId, formats, search_path::Platform};
 
 use crate::cli::{Environment, Step};
 use crate::settings::Settings;
 
 pub(crate) use errors::*;
+pub(crate) use runtime_helpers::{
+    cached_host, native_host, read_at_most, sandbox_requested, sandbox_walk_active, start_thread,
+};
+use runtime_helpers::{reset_sandbox_walk, set_sandbox_walk};
 
 /// The stack size of the conversion thread. Deep documents need a large stack.
 /// The system gives memory to the stack only when the program uses it.
@@ -78,7 +84,7 @@ pub fn try_fast_version() -> Option<i32> {
     let program = fast_version_program(&arg0)?;
     let mode = resolve_fast_version_mode(program).filter(|mode| memory::rts::no_options(*mode))?;
     let display_program = if mode.is_native() { "weavon" } else { program };
-    let text = info::version_text(display_program, &default_user_data_dir());
+    let text = info::version_text(display_program, &user_data_dir_text());
     Some(exit_code(write_stdout_text(&text).map(|()| 0), None))
 }
 
@@ -144,7 +150,7 @@ pub fn main_with_args(mut args: Vec<String>) -> i32 {
             && let Some(mode) = resolve_fast_version_mode(&program)
         {
             let display_program = if mode.is_native() { "weavon" } else { &program };
-            let dir = default_user_data_dir();
+            let dir = user_data_dir_text();
             let text = info::version_text(display_program, &dir);
             return exit_code(write_stdout_text(&text).map(|()| 0), None);
         }
@@ -158,7 +164,7 @@ pub fn main_with_args(mut args: Vec<String>) -> i32 {
                 let result = if version_requested(arguments) {
                     write_stdout_text(&info::version_text(
                         server_program(&program),
-                        &default_user_data_dir(),
+                        &user_data_dir_text(),
                     ))
                 } else {
                     memory::child_isolation().and_then(|isolation| {
@@ -298,7 +304,7 @@ fn run_server(program: &str, mode: CompatMode, mut arguments: Vec<String>) -> i3
         // Pandoc prints the text of `pandoc --version`.
         Ok(ServerCliAction::Version(_)) => write_stdout_text(&info::version_text(
             server_program(program),
-            &default_user_data_dir(),
+            &user_data_dir_text(),
         )),
         Err(error) if json => Err(opt_err(&error.to_string())),
         Err(error) => {
@@ -403,9 +409,33 @@ fn program_name(args: &[String]) -> String {
     }
 }
 
-/// Returns the default user data directory: `$XDG_DATA_HOME/pandoc`, else
-/// `$HOME/.local/share/pandoc`, else `$HOME/.pandoc` when only that exists.
+/// A device holds no file, so a search in this folder finds nothing.
+pub(crate) const NO_FOLDER: &str = if cfg!(windows) {
+    r"\\.\NUL"
+} else {
+    "/dev/null"
+};
+
+/// Returns the folder in which a run with no `--data-dir` looks for user data
+/// files: [`user_data_dir_text`], or a path that is not a folder when that is
+/// empty. An empty name is the working folder in a search.
 pub fn default_user_data_dir() -> String {
+    let dir = user_data_dir_text();
+    if dir.is_empty() {
+        NO_FOLDER.to_owned()
+    } else {
+        dir
+    }
+}
+
+/// Returns the user data directory as `--version` shows it:
+/// `$PANDOC_USER_DATA_DIR` as it is, also when it is empty or does not exist.
+/// Without that variable it is `$XDG_DATA_HOME/pandoc`, else
+/// `$HOME/.local/share/pandoc`, else `$HOME/.pandoc` when only that exists.
+pub fn user_data_dir_text() -> String {
+    if let Some(dir) = std::env::var_os("PANDOC_USER_DATA_DIR") {
+        return dir.to_string_lossy().into_owned();
+    }
     if let Some(xdg) = std::env::var("XDG_DATA_HOME")
         .ok()
         .filter(|v| !v.is_empty())
@@ -438,7 +468,7 @@ pub fn pandoc_data_dirs_raw() -> Option<String> {
 }
 
 /// Returns the absolute directories listed in `PANDOC_DATA_DIRS`, in order.
-/// Empty entries and relative paths are ignored, matching <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// Empty entries and relative paths are ignored, matching <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 pub fn pandoc_data_dirs() -> Vec<String> {
     let Some(raw) = std::env::var_os("PANDOC_DATA_DIRS") else {
         return Vec::new();
@@ -505,7 +535,7 @@ impl defaults::Loader for NativeEnvironment {
     }
 
     fn user_data_dir(&mut self, data_dir: Option<&str>) -> String {
-        data_dir.map_or_else(default_user_data_dir, str::to_owned)
+        data_dir.map_or_else(user_data_dir_text, str::to_owned)
     }
 
     fn extra_data_dirs(&mut self) -> Vec<String> {
@@ -629,10 +659,7 @@ fn run_checked(
 ) -> Result<i32> {
     if version_requested(rest) {
         let display_program = if mode.is_native() { "weavon" } else { program };
-        write_stdout_text(&info::version_text(
-            display_program,
-            &default_user_data_dir(),
-        ))?;
+        write_stdout_text(&info::version_text(display_program, &user_data_dir_text()))?;
         return Ok(0);
     }
     if mode.is_native() {
@@ -646,7 +673,7 @@ fn run_checked(
             match name.as_str() {
                 "help" => return help::run(arguments),
                 "version" if arguments.is_empty() && is_word() => {
-                    let text = info::version_text("weavon", &default_user_data_dir());
+                    let text = info::version_text("weavon", &user_data_dir_text());
                     write_stdout(text.as_bytes())?;
                     return Ok(0);
                 }
@@ -667,12 +694,14 @@ fn run_checked(
                 return run_native_with_origin(program, arguments, compat_explicit, false, json);
             }
             if let Some(command) = subcommands::Subcommand::from_name(name) {
+                let _sandbox_walk = reset_sandbox_walk();
                 return subcommands::run_with_mode(command, arguments, json);
             }
             if let Some((command, option)) = subcommands::Subcommand::from_alias(name) {
                 let arguments: Vec<String> = std::iter::once(option.to_owned())
                     .chain(arguments.iter().cloned())
                     .collect_vec();
+                let _sandbox_walk = reset_sandbox_walk();
                 return subcommands::run_with_mode(command, &arguments, json);
             }
         }
@@ -689,10 +718,7 @@ fn run_checked(
 }
 
 fn run_info(command: &cli::InfoCommand, program: &str, settings: &Settings) -> Result<()> {
-    let data_dir = settings
-        .data_dir
-        .clone()
-        .unwrap_or_else(default_user_data_dir);
+    let data_dir = settings.data_dir.clone().unwrap_or_else(user_data_dir_text);
     let mut bytes = info::run(command, program, &data_dir, settings.native.mode)?;
     if matches!(command, cli::InfoCommand::ListInputFormats) && settings.native.mode.is_native() {
         let (formats, refused) = pack_loader::plugin_formats();
@@ -729,6 +755,7 @@ fn run_native_with_origin(
     allow_subcommand_hint: bool,
     json: JsonMode,
 ) -> Result<i32> {
+    let _sandbox_walk = reset_sandbox_walk();
     let (run, after_separator) = native_settings_with_origin(
         program,
         rest,
@@ -834,7 +861,7 @@ fn native_settings_with_origin(
             .map(|output| &output.path)
             .chain(&settings.output_file)
             .filter(|path| *path != "-")
-            .filter_map(|path| convert::format_from_extension(path))
+            .filter_map(|p| formats::format_from_extension_with_mode(p, settings.native.mode))
             .collect_vec();
         let output_format = formats
             .iter()
@@ -878,71 +905,11 @@ fn native_settings_with_origin(
         return Ok((NativeRun::Exit(0), false));
     }
     let after_separator = parsed.first_positional_after_separator;
+    set_sandbox_walk(settings.sandbox);
     Ok((
         NativeRun::Convert(Box::new(settings), parsed.positional),
         after_separator,
     ))
-}
-
-/// Returns the host of a conversion without `--sandbox`: the real system,
-/// with the network policy and native SSRF guard of the conversion. Each
-/// conversion has its own host, so the policy of one conversion does not
-/// change another.
-pub(crate) fn native_host(settings: &Settings, inputs: &[String]) -> weavon::GuardedNativeHost {
-    weavon::GuardedNativeHost::for_mode(settings.native.mode, settings.native.offline, inputs)
-}
-
-#[inline(never)]
-pub(crate) fn read_at_most(
-    reader: &mut dyn std::io::Read,
-    limit: u64,
-    bytes: &mut Vec<u8>,
-) -> std::io::Result<()> {
-    use std::io::Read as _;
-    reader.take(limit).read_to_end(bytes).map(|_| ())
-}
-
-pub(crate) fn start_thread(
-    name: &str,
-    stack_bytes: usize,
-    work: Box<dyn FnOnce() + Send>,
-) -> std::io::Result<std::thread::JoinHandle<()>> {
-    std::thread::Builder::new()
-        .name(name.to_owned())
-        .stack_size(stack_bytes)
-        .spawn(work)
-}
-
-pub(crate) fn cached_host(
-    inner: Box<dyn weavon::Host>,
-    cache: std::sync::Arc<weavon::cache::BatchCache>,
-    policy: Option<weavon::CapabilityPolicy>,
-) -> Box<dyn weavon::Host> {
-    let layer = |lent| -> Box<dyn weavon::Host> {
-        let host = weavon::cache::CachedHost::new(lent, cache);
-        Box::new(match policy {
-            Some(policy) => host.with_read_policy(policy),
-            None => host,
-        })
-    };
-    let take =
-        |context: &mut weavon::Context| context.replace_host(weavon::PureHost::default().boxed());
-    weavon::Context::new(inner).with_host_layer(layer, take)
-}
-
-/// Returns `true` when the command line turns on the sandbox: the last
-/// `--sandbox` option has no value or a value other than `false`.
-pub(crate) fn sandbox_requested(parsed: &opts::Parsed) -> bool {
-    parsed
-        .actions
-        .iter()
-        .rfind(|action| action.opt == opts::Opt::Sandbox)
-        .is_some_and(|action| {
-            !action
-                .value
-                .as_deref()
-                .is_some_and(|value| value.eq_ignore_ascii_case("false"))
-        })
 }
 
 fn version_requested(arguments: &[String]) -> bool {

@@ -1,5 +1,5 @@
 //! `{empty}` before a paragraph whose text starts like an ordered list item.
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> tests the first ten
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> tests the first ten
 //! characters of the unwrapped paragraph text for a number, a letter or a
 //! roman numeral with `.`, `)` or `(…)`, and the blank after it. It escapes a
 //! paragraph, also the first one of a list item and one in an `a|` table

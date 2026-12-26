@@ -1,7 +1,7 @@
 //! The test that puts `{empty}` before a paragraph whose text starts like an
 //! ordered list item.
 //!
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> tests the first ten
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> tests the first ten
 //! characters of the paragraph text, unwrapped. A marker is a number, one
 //! letter or a roman numeral, with `.` or `)` after it and an optional `(`
 //! before it. A blank (a space or a tab) follows the marker. An upper-case

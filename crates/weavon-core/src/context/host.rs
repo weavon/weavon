@@ -113,7 +113,7 @@ impl<'a> FetchRequest<'a> {
 
     /// The idle timeout of [`Host::fetch`] on a host that sends requests to
     /// the network. It matches the 30-second response timeout of
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
     pub const DEFAULT_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
     /// The idle timeout of [`Host::fetch_with_idle`] for interactive

@@ -6,6 +6,7 @@
     reason = "a failed step stops the test with a panic"
 )]
 
+use weavon_ast::OrderedMap;
 use weavon_core::Context;
 
 const NS: &str = "xmlns=\"http://purl.org/net/xbiblio/csl\"";
@@ -205,7 +206,7 @@ fn deep_inlines_in_references_give_the_depth_error() {
                 title = vec![Inline::Emph(title)];
             }
             let mut doc = Pandoc::default();
-            let mut map = std::collections::BTreeMap::new();
+            let mut map = OrderedMap::new();
             map.insert("id".into(), MetaValue::MetaString("a".into()));
             map.insert("title".into(), MetaValue::MetaInlines(title));
             doc.meta.insert(

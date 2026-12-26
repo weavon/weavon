@@ -1,5 +1,5 @@
 //! Compares the Typst reader with exact
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> results.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> results.
 //!
 //! Each line of `oracle_cases.jsonl` is one case. A case with `math` holds an
 //! equation and its TeX. A case with `repr` holds an expression and the text

@@ -1,4 +1,4 @@
-//! The archive layout that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads, for compat mode.
+//! The archive layout that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads, for compat mode.
 //!
 //! The local entries start at byte 0 and follow each other. The central
 //! entries follow the last local entry, and the end-of-central-directory

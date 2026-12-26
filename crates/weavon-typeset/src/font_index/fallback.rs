@@ -86,7 +86,8 @@ pub(crate) fn face_covers_cluster(face: &Face<'_>, cluster: &str) -> bool {
 }
 
 pub(super) fn shows_cluster(face: &Face<'_>, cluster: &str) -> bool {
-    face_covers_cluster(face, cluster) && (!cluster.contains('\u{FE0F}') || face.has_pictures())
+    face_covers_cluster(face, cluster)
+        && picture_form(cluster).is_none_or(|picture| face.has_pictures() == picture)
 }
 
 fn usable(face: &FaceData) -> bool {
@@ -321,7 +322,8 @@ pub(crate) fn discover_for_uncovered_clusters(
         if known().any(|face| shows_cluster(&face.face(), unit)) {
             continue;
         }
-        let has_text_form = known().any(|face| face_covers_cluster(&face.face(), unit));
+        let wants_picture = prefers_picture(unit);
+        let has_other_form = known().any(|face| face_covers_cluster(&face.face(), unit));
         let is_cjk = matches!(
             script,
             ScriptId::Han | ScriptId::Kana | ScriptId::Hangul | ScriptId::FullwidthPunct
@@ -343,7 +345,7 @@ pub(crate) fn discover_for_uncovered_clusters(
             usize::MAX,
         );
         for cand in candidates {
-            if has_text_form && !cand.has_pictures {
+            if has_other_form && cand.has_pictures != wants_picture {
                 continue;
             }
             let key = (cand.path.clone(), cand.face_index);

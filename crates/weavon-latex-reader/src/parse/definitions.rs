@@ -1,13 +1,27 @@
 use super::*;
 use weavon_core::shared::{IntoText, text_from};
 
-/// Macros handled directly by the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> LaTeX reader whose template
+/// Macros handled directly by the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> LaTeX reader whose template
 /// definitions must not be expanded.
 pub(super) fn is_ignored_macro_def(name: &str) -> bool {
     weavon_ast::is_name!(
         name,
         "pandocbounded" | "pandocfootnotemark" | "pandocfootnotetext"
     )
+}
+
+impl<'a, 'c> ColdRef<'_, 'a, 'c> {
+    /// True when the body of the next `\def` is in braces: a `{` follows before
+    /// a blank line and in the group. Else the body is the next command.
+    fn definition_has_braces(&self) -> bool {
+        self.ahead()
+            .take(MAX_FAST_SCAN_TOKENS)
+            .find(|tok| {
+                matches!(tok.literal_tag(), KindTag::Open | KindTag::Close)
+                    || tok.tag() == KindTag::Par && !self.tok_text(tok).starts_with('\\')
+            })
+            .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
+    }
 }
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
@@ -50,10 +64,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 self.skip_word_spaces();
             }
         }
-        let next_word = self
-            .peek_raw()
-            .and_then(|tok| self.tok_word(tok))
-            .map(str::to_owned);
+        let next_word = {
+            self.skip_spaces();
+            self.peek_raw()
+                .and_then(|tok| self.tok_word(tok))
+                .map(str::to_owned)
+        };
         match next_word {
             Some(word) if is_def_word(&word) || word == "let" => {
                 let tok = self.bump();
@@ -82,19 +98,24 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     fn let_definition(&mut self, level: u32, global: bool) -> R<()> {
-        let name = self.defined_name()?;
+        let name = self.defined_def_name()?;
         self.skip_blank();
         if matches!(self.peek_raw().map(|t| t.kind()), Some(Kind::Other('='))) {
             self.bump();
             self.skip_blank();
         }
         let Some(mut target) = self.bump() else {
-            return self.ends_inside("unexpected end of input");
+            let msg = if self.package_end.is_some() {
+                "unexpected end of input"
+            } else {
+                "unexpected ()"
+            };
+            return self.ends_inside(msg);
         };
         if target.tag() == KindTag::Word {
             self.skip_word_spaces();
         }
-        if self.field.is_some() {
+        if self.field.is_some() || name.is_empty() {
             return Ok(());
         }
         let existing = match target.kind() {
@@ -127,7 +148,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     fn def_definition(&mut self, command: &str, level: u32, global: bool) -> R<()> {
-        let name = self.defined_name()?;
+        let name = self.defined_def_name()?;
         while self
             .peek_raw()
             .is_some_and(|tok| tok.tag() == KindTag::Space)
@@ -136,28 +157,26 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         let mut parameters = 0;
         let mut delimiters: Option<Vec<Vec<Tok>>> = None;
+        let has_braces = self.as_ref().definition_has_braces();
         let mut unbraced_body = None;
         let mut rounds = Rounds::default();
         while let Some(&tok) = self.peek_raw() {
             self.round(&mut rounds)?;
             match tok.kind() {
                 Kind::Open => break,
-                // TeX reads on, so native mode does too.
+                Kind::Word | Kind::Symbol(_) | Kind::Par
+                    if !has_braces
+                        && self.field.is_none()
+                        && self.tok_text(&tok).starts_with('\\') =>
+                {
+                    self.bump();
+                    unbraced_body = Some(vec![tok]);
+                    break;
+                }
+                Kind::Par if !self.native_features => break,
                 Kind::Space | Kind::Newline | Kind::Par | Kind::Comment if self.native_features => {
                 }
-                Kind::Newline | Kind::Par | Kind::Comment => return Err(self.unexpected_word()),
-                Kind::Space => {
-                    if self.field.is_none() {
-                        return Err(self.error_at(&tok, "unexpected  "));
-                    }
-                }
-                Kind::Word | Kind::Symbol(_) => {
-                    if self.field.is_none() {
-                        self.bump();
-                        unbraced_body = Some(vec![tok]);
-                        break;
-                    }
-                }
+                Kind::Newline | Kind::Comment => {}
                 Kind::Param(n) => {
                     parameters = usize::from(n).max(parameters);
                     if self.field.is_none() {
@@ -187,8 +206,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if matches!(command, "edef" | "xdef") {
             body = self.expand_tokens(body)?;
         }
-        // Delimiters of characters and words only; others keep the
-        // rule of undelimited parameters.
         let delimiters = if let Some(delimiters) = delimiters {
             let mut has_any = false;
             let mut all_valid = true;
@@ -201,7 +218,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         return Err(Stop::Late);
                     }
                     has_any = true;
-                    if !matches!(tok.kind(), Kind::Other(_) | Kind::Letters) {
+                    if !matches!(
+                        tok.kind(),
+                        Kind::Other(_) | Kind::Letters | Kind::Space | Kind::Word | Kind::Symbol(_)
+                    ) {
                         all_valid = false;
                         break 'check;
                     }
@@ -268,6 +288,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             level,
             global,
         );
+        self.next_block_tokens.take();
         Ok(())
     }
 
@@ -292,7 +313,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             )?;
         }
         let exists = self.macros.contains_key(&name);
-        if exists && command == "newcommand" {
+        if exists && matches!(command, "newcommand" | "algnewcommand") {
             let mut msg = Text::with_capacity(1 + name.len());
             msg.push('\\');
             msg.push_str(&name);
@@ -337,7 +358,30 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(())
     }
 
-    /// The name of the macro in `\newcommand{\name}` or `\def\name`.
+    fn defined_def_name(&mut self) -> R<Text> {
+        self.skip_spaces();
+        if let Some(&tok) = self.peek_raw() {
+            match tok.kind() {
+                Kind::Word => {
+                    self.bump();
+                    return Ok(text_from(self.tok_word(&tok).unwrap_or_default()));
+                }
+                Kind::Symbol(c) => {
+                    self.bump();
+                    let mut text = Text::default();
+                    text.push(c);
+                    return Ok(text);
+                }
+                Kind::Open | Kind::Close | Kind::Par => {}
+                _ => {
+                    self.bump();
+                    return Ok(Text::default());
+                }
+            }
+        }
+        Ok(Text::default())
+    }
+
     pub(super) fn defined_name(&mut self) -> R<Text> {
         self.skip_spaces();
         if let Some(&tok) = self.peek_raw() {
@@ -537,7 +581,7 @@ pub(crate) fn is_definition(name: &str) -> bool {
     };
     if !matches!(
         b0,
-        b'n' | b'r' | b'p' | b'd' | b'g' | b'e' | b'x' | b'l' | b'D' | b'N' | b'R' | b'P'
+        b'a' | b'n' | b'r' | b'p' | b'd' | b'g' | b'e' | b'x' | b'l' | b'D' | b'N' | b'R' | b'P'
     ) || !matches!(bytes.last(), Some(b'd' | b'f' | b'l' | b'r' | b't' | b'y'))
     {
         return false;
@@ -547,6 +591,8 @@ pub(crate) fn is_definition(name: &str) -> bool {
         "newcommand"
             | "renewcommand"
             | "providecommand"
+            | "algnewcommand"
+            | "algrenewcommand"
             | "DeclareRobustCommand"
             | "def"
             | "gdef"
@@ -570,14 +616,39 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         if self.field.is_some()
             && let Some(name) = self.peek_raw().and_then(|tok| self.tok_word(tok))
             && is_definition(name)
+            && (name != "global" || self.is_global_definition_prefix())
         {
             return Some(text_from(name));
         }
         None
     }
 
+    pub(super) fn is_global_definition_prefix(&self) -> bool {
+        let mut look = self.ahead_from(1);
+        skip_option_gap(&mut look, 1);
+        let Some(next) = look.peek() else {
+            return false;
+        };
+        self.tok_word(next).is_some_and(|word| {
+            is_def_word(word)
+                || word == "let"
+                || (!self.flags.is_empty()
+                    && word
+                        .strip_suffix("true")
+                        .or_else(|| word.strip_suffix("false"))
+                        .is_some_and(|flag| self.flags.contains_key(flag)))
+                || (self.native_features
+                    && matches!(word, "global" | "long" | "outer" | "protected"))
+        })
+    }
+
     pub(super) fn is_active_definition(&self, name: &str) -> bool {
-        self.extensions.contains(Extension::LatexMacros)
-            && (is_definition(name) || name == "provideenvironment")
+        if !self.extensions.contains(Extension::LatexMacros) {
+            return false;
+        }
+        if name == "global" {
+            return self.native_features || self.is_global_definition_prefix();
+        }
+        is_definition(name) || name == "provideenvironment"
     }
 }

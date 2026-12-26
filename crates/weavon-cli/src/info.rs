@@ -12,14 +12,14 @@ fn highlight_languages_text() -> &'static str {
     crate::cold_text::get(crate::cold_text::INFO_HIGHLIGHT_LANGUAGES)
 }
 
-/// Returns the input format names of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// Returns the input format names of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 pub fn input_formats() -> std::iter::Rev<std::str::Lines<'static>> {
     crate::cold_text::get(crate::cold_text::INFO_INPUT_FORMATS)
         .lines()
         .rev()
 }
 
-/// Returns the output format names of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// Returns the output format names of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 pub fn output_formats() -> std::iter::Rev<std::str::Lines<'static>> {
     crate::cold_text::get(crate::cold_text::INFO_OUTPUT_FORMATS)
         .lines()
@@ -509,7 +509,7 @@ mod tests {
     fn version_names_pandoc_first_when_the_program_name_is_pandoc() {
         let text = version_text("pandoc", "/h");
         let mut lines = text.lines();
-        assert_eq!(lines.next(), Some("pandoc 3.14"));
+        assert_eq!(lines.next(), Some("pandoc 3.15"));
         assert!(lines.next().is_some_and(|l| l.starts_with("Weavon ")));
         assert_eq!(
             lines.next().unwrap(),
@@ -676,14 +676,14 @@ mod tests {
     #[test]
     fn highlight_languages_and_extension_order_match_pre_pack_fingerprints() {
         let hl = highlight_languages_text();
-        assert_eq!(hl.lines().count(), 194);
+        assert_eq!(hl.lines().count(), 195);
         let mut fp: u64 = 0xcbf2_9ce4_8422_2325;
         for lang in hl.lines() {
             for byte in lang.bytes().chain([0xFF]) {
                 fp = (fp ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
             }
         }
-        assert_eq!(fp, 0xc01e_7ec8_9366_7429);
+        assert_eq!(fp, 0xf86a_36cc_2e45_17e0);
         assert!(hl.ends_with('\n'));
         let mut efp: u64 = 0xcbf2_9ce4_8422_2325;
         let ext_text = crate::cold_text::get(crate::cold_text::INFO_EXTENSION_ORDER);

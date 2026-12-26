@@ -9,7 +9,8 @@ use weavon::error::io_error;
 use weavon_pages::{OverlayOptions, Page, PageNumber, render_overlay_svg};
 use weavon_understand::PageUnderstanding;
 
-use crate::subcommands::document::{check_output_file, create_output, first_non_folder, temp_path};
+use crate::staged::{TEMPORARY, create_output, temp_path};
+use crate::subcommands::document::{check_output_file, first_non_folder};
 
 #[derive(Default)]
 pub(super) struct Rollback {
@@ -70,8 +71,8 @@ pub(super) struct RecordFile<'a> {
 impl<'a> RecordFile<'a> {
     pub(super) fn new(path: &'a str) -> Result<Self> {
         let permissions = check_output_file(path, "-o takes")?;
-        let temporary =
-            temp_path(Path::new(path)).map_err(|error| crate::io_err(&error.to_string()))?;
+        let temporary = temp_path(TEMPORARY, Path::new(path))
+            .map_err(|error| crate::io_err(&error.to_string()))?;
         Ok(Self {
             path,
             permissions,

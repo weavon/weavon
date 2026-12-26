@@ -118,19 +118,16 @@ struct Run {
 }
 
 #[test]
-fn parity_i_cli_39_bom_json_defaults_parses_as_yaml() {
+fn parity_i_cli_39_json_defaults_parse_as_yaml() {
     let work = Work::new("i-cli-39");
-    let mut bom = vec![0xef, 0xbb, 0xbf];
-    bom.extend_from_slice(br#"{"columns":2,"columns":3}"#);
-    work.write("bom.yaml", &bom);
-    work.write("plain.yaml", br#"{"columns":2,"columns":3}"#);
-
-    let r_bom = work.run_compat(&["-d", "bom.yaml", "-t", "html"], "hi\n");
-    assert_eq!(r_bom.code, 64, "stderr={}", r_bom.stderr);
-    assert!(r_bom.stderr.contains("duplicate key"), "{}", r_bom.stderr);
-
-    let r_plain = work.run_compat(&["-d", "plain.yaml", "-t", "html"], "hi\n");
-    assert_eq!(r_plain.code, 0, "stderr={}", r_plain.stderr);
+    let json = br#"{"columns":2,"columns":3}"#;
+    work.write("bom.yaml", [b"\xef\xbb\xbf".as_slice(), json].concat());
+    work.write("plain.yaml", json);
+    for file in ["bom.yaml", "plain.yaml"] {
+        let run = work.run_compat(&["-d", file, "-t", "html"], "hi\n");
+        assert_eq!(run.code, 64, "stderr={}", run.stderr);
+        assert!(run.stderr.contains("duplicate key"), "{}", run.stderr);
+    }
 }
 
 #[test]
@@ -182,29 +179,21 @@ fn parity_i_cli_22_and_41_defaults_cycles_canonicalize_dot_dir() {
 fn parity_i_cli_29_output_parent_path_normalization() {
     let work = Work::new("i-cli-29");
     work.write("f", "regular file");
-    let uncaught = |line: &str| format!("pandoc: {line}\nHasCallStack backtrace:\n");
     let r1 = work.run_compat(&["-t", "html", "-o", "./f/x"], "hi\n");
     assert_eq!(r1.code, 1, "stderr={}", r1.stderr);
-    assert!(
-        r1.stderr.starts_with(&uncaught(
-            "f: createDirectory: already exists (File exists)"
-        )),
-        "stderr={}",
-        r1.stderr
+    assert_eq!(
+        r1.stderr,
+        "f: createDirectory: already exists (File exists)\n"
     );
 
     let r2 = work.run_compat(&["-t", "html", "-o", "./f/a/b"], "hi\n");
     assert_eq!(r2.code, 1, "stderr={}", r2.stderr);
     let expected_r2 = if cfg!(windows) {
-        "f: createDirectory: already exists (File exists)"
+        "f: createDirectory: already exists (File exists)\n"
     } else {
-        "f/a: createDirectory: inappropriate type (Not a directory)"
+        "f/a: createDirectory: inappropriate type (Not a directory)\n"
     };
-    assert!(
-        r2.stderr.starts_with(&uncaught(expected_r2)),
-        "stderr={}",
-        r2.stderr
-    );
+    assert_eq!(r2.stderr, expected_r2);
 }
 
 #[test]
@@ -228,7 +217,7 @@ fn parity_i_cli_40_citation_abbreviations_json_suffix() {
         "hi\n",
     );
     assert_eq!(r_rep.code, 99, "stderr={}", r_rep.stderr);
-    assert_eq!(r_rep.stderr, "File 'z q.json' not found in resource path\n");
+    assert_eq!(r_rep.stderr, "File 'q.json' not found in resource path\n");
 
     // Existing file with implicit .json succeeds while keeping un-suffixed metadata in AST.
     work.write("abbr.json", r#"{"default":{}}"#);
@@ -291,7 +280,7 @@ fn parity_i_cli_54_gfm_lua_writer_options_includes_auto_identifiers() {
     );
     assert_eq!(run.code, 0, "stderr={}", run.stderr);
 
-    // --list-extensions=gfm still must NOT show auto_identifiers (matches <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->).
+    // --list-extensions=gfm still must NOT show auto_identifiers (matches <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->).
     let list = work.run_compat(&["--list-extensions=gfm"], "");
     assert_eq!(list.code, 0, "stderr={}", list.stderr);
     assert!(
@@ -392,7 +381,7 @@ end
     assert_eq!(native.code, 0, "stderr={}", native.stderr);
     assert_eq!(native.stdout.trim(), "SANDBOXED");
 
-    // Compat mode with --sandbox keeps Mode::Full (matching <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->).
+    // Compat mode with --sandbox keeps Mode::Full (matching <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->).
     let compat = work.run_compat(
         &["--sandbox", "doc.md", "-L", "probe.lua", "-t", "plain"],
         "",
@@ -534,8 +523,8 @@ fn url_clipper_converts_to_epub_pdf_and_markdown_and_respects_offline_and_compat
         "offline mode must not touch the network"
     );
 
-    // 2. Compat mode (--compat=pandoc-<!-- fact:pandoc_version_num -->3.14<!-- /fact --> and argv[0] == "pandoc") fetches the
-    //    URL like <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> and must NEVER invoke the native clipper.
+    // 2. Compat mode (--compat=pandoc-<!-- fact:pandoc_version_num -->3.15<!-- /fact --> and argv[0] == "pandoc") fetches the
+    //    URL like <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> and must NEVER invoke the native clipper.
     const EXPECTED_COMPAT_STDERR: &str =
         "[WARNING] Could not deduce format from file extension \n  Defaulting to markdown\n";
     const EXPECTED_COMPAT_MD: &str = "\\<!doctype html\\>\n\

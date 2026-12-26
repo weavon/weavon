@@ -153,7 +153,7 @@ fn the_bash_script_completes_commands_options_and_values() {
         (&["weavon", "--pdf-engine", "emb"], &["embedded"]),
         (
             &["weavon", "--compat", "=", "pan"],
-            &["pandoc-3.14", "pandoc-3.13"],
+            &["pandoc-3.15", "pandoc-3.14", "pandoc-3.13"],
         ),
         (&["weavon", "completions", "p"], &["powershell"]),
         (&["weavon", "--math-s"], &["--math-svg"]),
@@ -1194,7 +1194,7 @@ fn version_fast_path_matches_worker_path_for_weavon_and_pandoc() {
         assert_eq!(pandoc_worker.code, 0, "{}", pandoc_worker.stderr);
         assert_eq!(pandoc_long.stdout, pandoc_short.stdout);
         assert_eq!(pandoc_long.stdout, pandoc_worker.stdout);
-        assert!(pandoc_long.stdout.starts_with("pandoc 3.14\n"));
+        assert!(pandoc_long.stdout.starts_with("pandoc 3.15\n"));
         fn after_features(s: &str) -> Option<&str> {
             s.find("Features:").map(|idx| &s[idx..])
         }
@@ -1325,7 +1325,7 @@ fn native_cli_ux_overhaul_preserves_pandoc_compat() {
     assert_eq!(build_default.code, 0, "{}", build_default.stderr);
     assert!(work.path("dist/notes.html").is_file());
 
-    // 6. Native standalone HTML emits `weavon <ver>` generator; compat keeps `pandoc <!-- fact:pandoc_version_num -->3.14<!-- /fact -->`.
+    // 6. Native standalone HTML emits `weavon <ver>` generator; compat keeps `pandoc <!-- fact:pandoc_version_num -->3.15<!-- /fact -->`.
     let native_html = run(&work, &["-s", "notes.md"], |_| {});
     assert_eq!(native_html.code, 0, "{}", native_html.stderr);
     assert!(
@@ -1341,7 +1341,7 @@ fn native_cli_ux_overhaul_preserves_pandoc_compat() {
     assert!(
         compat_html
             .stdout
-            .contains("<meta name=\"generator\" content=\"pandoc 3.14\" />"),
+            .contains("<meta name=\"generator\" content=\"pandoc 3.15\" />"),
         "{}",
         compat_html.stdout
     );
@@ -1393,9 +1393,9 @@ fn native_cli_ux_overhaul_preserves_pandoc_compat() {
         pc_explicit.stdout
     );
 
-    // 9. `setup --help` references <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, and standardized subcommand help pages include Options & -h, --help.
+    // 9. `setup --help` references <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, and standardized subcommand help pages include Options & -h, --help.
     let setup_help = run(&work, &["setup", "--help"], |_| {});
-    assert!(setup_help.stdout.contains("Pandoc 3.14 mode"));
+    assert!(setup_help.stdout.contains("Pandoc 3.15 mode"));
     assert!(!setup_help.stdout.contains("Pandoc 3.13"));
     for cmd in ["extract", "redact", "git-setup", "server"] {
         let h = run(&work, &[cmd, "--help"], |_| {});

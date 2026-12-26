@@ -48,7 +48,10 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
             // `pandoc.json.null` is a null light userdata, the value that
             // stands for a missing argument elsewhere.
             let json = match call.arguments.first() {
-                Some(value) => to_json(cx, value, 0, &mut tracker),
+                Some(value) => {
+                    preflight_encode(cx, value)?;
+                    to_json(cx, value, 0, &mut tracker)
+                }
                 None => Err(no_tojson()),
             }
             .map_err(|error| error.with_argument("object", call.name))?;
@@ -77,7 +80,12 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
             let typed = is_none_or_nil(&typed) || !matches!(typed, Value::Boolean(false));
             if typed && may_be_typed_json(text) {
                 crate::runtime::charge_host_work(lua, (text.len() as u64).min(100_000_000))?;
-                crate::tree::check_can_alloc_lua(cx.lua, text.len().saturating_mul(4))?;
+                let values = max_json_values(text);
+                let tape = max_tape_bytes(text, values);
+                crate::tree::check_can_alloc_lua(
+                    cx.lua,
+                    tape.saturating_add(values.saturating_mul(64)),
+                )?;
                 if let Some(value) = decode_typed(cx, text)? {
                     return push::one(value);
                 }
@@ -94,10 +102,21 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
             let kind = call.text(0, "kind")?;
             let list = call.argument(1);
             let text = if kind == "Inlines" {
-                value_to_json(&cx.inlines_fuzzy(&list).map_err(PeekError::thrown)?)
+                let items = cx
+                    .sinlines_fuzzy(&list)
+                    .map_err(PeekError::thrown_if_failure)?;
+                let stats = crate::tree::inlines_stats(&items);
+                check_ast_json_text_alloc(lua, stats.expanded_nodes, stats.expanded_bytes)?;
+                value_to_json(&crate::tree::inlines_to_ast(&items))
             } else {
-                value_to_json(&cx.blocks_fuzzy(&list).map_err(PeekError::thrown)?)
+                let items = cx
+                    .sblocks_fuzzy(&list)
+                    .map_err(PeekError::thrown_if_failure)?;
+                let stats = crate::tree::blocks_stats(&items);
+                check_ast_json_text_alloc(lua, stats.expanded_nodes, stats.expanded_bytes)?;
+                value_to_json(&crate::tree::blocks_to_ast(&items))
             };
+            crate::tree::check_can_alloc_lua(lua, text.len().saturating_mul(2))?;
             push::one(push::text(lua, &text)?)
         }
         other => Err(PeekError::throw(weavon_ast::join_text!(
@@ -115,6 +134,7 @@ pub(crate) fn null() -> Value {
 /// Encodes a Lua value as a JSON string, returning a decoding error if the
 /// value cannot be converted to JSON.
 pub(crate) fn encode_to_string(cx: &Cx, value: &Value) -> Peek<String> {
+    preflight_encode(cx, value)?;
     let mut tracker = EncodeTracker::default();
     let json = to_json(cx, value, 0, &mut tracker).map_err(|error| {
         let message = match error.failure_message() {
@@ -157,6 +177,190 @@ fn json_depth(max_depth: usize) -> usize {
     max_depth.saturating_mul(9).saturating_add(2)
 }
 
+const JSON_TREE_BYTES_PER_AST_NODE: usize = 256;
+const JSON_ENCODE_TEMP_BYTES_PER_AST_NODE: usize = 160;
+
+fn ast_json_tree_bytes(expanded_nodes: usize, expanded_bytes: usize) -> usize {
+    expanded_nodes
+        .saturating_mul(JSON_TREE_BYTES_PER_AST_NODE)
+        .saturating_add(expanded_bytes.saturating_mul(2))
+}
+
+fn ast_json_temp_bytes(expanded_nodes: usize, expanded_bytes: usize) -> usize {
+    expanded_nodes
+        .saturating_mul(JSON_ENCODE_TEMP_BYTES_PER_AST_NODE)
+        .saturating_add(expanded_bytes.saturating_mul(3))
+}
+
+fn check_ast_json_alloc(
+    cx: &Cx,
+    tracker: &EncodeTracker,
+    expanded_nodes: usize,
+    expanded_bytes: usize,
+) -> Peek<usize> {
+    let est_tree = ast_json_tree_bytes(expanded_nodes, expanded_bytes);
+    let est_temp = ast_json_temp_bytes(expanded_nodes, expanded_bytes);
+    crate::tree::check_can_alloc_lua(
+        cx.lua,
+        tracker
+            .bytes
+            .saturating_add(est_tree)
+            .saturating_add(est_temp),
+    )?;
+    runtime::charge_host_work(
+        cx.lua,
+        (expanded_nodes as u64)
+            .saturating_mul(32)
+            .saturating_add(expanded_bytes as u64)
+            .max(1),
+    )?;
+    Ok(est_tree)
+}
+
+fn check_ast_json_text_alloc(
+    lua: &mlua::Lua,
+    expanded_nodes: usize,
+    expanded_bytes: usize,
+) -> Peek<()> {
+    crate::tree::check_can_alloc_lua(
+        lua,
+        expanded_nodes
+            .saturating_mul(96)
+            .saturating_add(expanded_bytes.saturating_mul(4)),
+    )?;
+    runtime::charge_host_work(
+        lua,
+        (expanded_nodes as u64)
+            .saturating_mul(32)
+            .saturating_add(expanded_bytes as u64)
+            .max(1),
+    )
+}
+
+struct EncodeEstimate {
+    steps: usize,
+    bytes: usize,
+    peak_temp: usize,
+}
+
+impl EncodeEstimate {
+    fn add(&mut self, cx: &Cx, bytes: usize, temp: usize) -> Peek<()> {
+        self.steps = self.steps.saturating_add(1);
+        self.bytes = self.bytes.saturating_add(bytes);
+        self.peak_temp = self.peak_temp.max(temp);
+        if self.steps.is_multiple_of(1024) || bytes >= 4096 || temp >= 4096 {
+            crate::tree::check_can_alloc_lua(cx.lua, self.bytes.saturating_add(self.peak_temp))?;
+            runtime::charge_host_work(cx.lua, 1024)?;
+        }
+        Ok(())
+    }
+}
+
+fn preflight_encode(cx: &Cx, value: &Value) -> Peek<()> {
+    if crate::tree::remaining_memory(cx.lua).is_none() {
+        return Ok(());
+    }
+    let mut est = EncodeEstimate {
+        steps: 0,
+        bytes: 0,
+        peak_temp: 0,
+    };
+    preflight_value(cx, value, 0, &mut est)?;
+    crate::tree::check_can_alloc_lua(cx.lua, est.bytes.saturating_add(est.peak_temp))
+}
+
+fn preflight_value(cx: &Cx, value: &Value, depth: usize, est: &mut EncodeEstimate) -> Peek<bool> {
+    if depth > cx.max_depth {
+        return Ok(false);
+    }
+    crate::bridge::ensure_stack(0)?;
+    match value {
+        Value::Nil | Value::Boolean(_) | Value::Integer(_) | Value::Number(_) => {
+            est.add(cx, JSON_VALUE_BYTES, 0)?;
+            Ok(true)
+        }
+        Value::LightUserData(data) if data.0.is_null() => {
+            est.add(cx, JSON_VALUE_BYTES, 0)?;
+            Ok(true)
+        }
+        Value::String(text) => {
+            est.add(
+                cx,
+                JSON_VALUE_BYTES.saturating_add(text.as_bytes().len()),
+                0,
+            )?;
+            Ok(true)
+        }
+        Value::UserData(_) => {
+            let Some(name) = type_name(cx.lua, value) else {
+                return Ok(false);
+            };
+            if matches!(
+                push::raw_get_value(&metatable(cx.lua, name)?, "__tojson")?,
+                Value::Function(_)
+            ) {
+                return Ok(true);
+            }
+            let Some(tn) = node_type_name(cx.lua, value) else {
+                return Ok(false);
+            };
+            let Ok(node) = cx.object(tn, value) else {
+                return Ok(false);
+            };
+            let stats = node.stats();
+            est.add(
+                cx,
+                ast_json_tree_bytes(stats.expanded_nodes, stats.expanded_bytes),
+                ast_json_temp_bytes(stats.expanded_nodes, stats.expanded_bytes),
+            )?;
+            Ok(true)
+        }
+        Value::Table(table) => {
+            let mut is_list = false;
+            if let Some(mt) = table.metatable() {
+                let name = push::raw_get_value(&mt, "__name")?;
+                let is_ast_list = matches!(
+                    &name,
+                    Value::String(name) if matches!(name.text().as_str(), "Inlines" | "Blocks")
+                );
+                if !is_ast_list && !matches!(push::raw_get_value(&mt, "__tojson")?, Value::Nil) {
+                    return Ok(true);
+                }
+                is_list = push::metatable(cx.lua, "List").is_ok_and(|list| list == mt);
+            }
+            est.add(cx, JSON_VALUE_BYTES, 0)?;
+            let length = table.raw_len();
+            if length > 0 || is_list {
+                for index in 1..=length {
+                    let item = push::raw_get_index(table, index)?;
+                    if !preflight_value(cx, &item, depth + 1, est)? {
+                        return Ok(false);
+                    }
+                }
+            } else {
+                for entry in table.pairs::<Value, Value>() {
+                    let (key, item) = entry?;
+                    let key_bytes = match &key {
+                        Value::String(text) => text.as_bytes().len(),
+                        Value::Integer(_) | Value::Number(_) => 24,
+                        _ => return Ok(false),
+                    };
+                    est.add(
+                        cx,
+                        key_bytes.saturating_add(std::mem::size_of::<(String, Json)>()),
+                        0,
+                    )?;
+                    if !preflight_value(cx, &item, depth + 1, est)? {
+                        return Ok(false);
+                    }
+                }
+            }
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
 fn element_json(
     cx: &Cx,
     levels: usize,
@@ -165,12 +369,16 @@ fn element_json(
     let limit = json_depth(cx.max_depth);
     let (bytes, json) = crate::bridge::on_enough_stack(levels, || {
         let text = to_text();
+        let values = max_json_values(&text);
+        let json_bytes = values
+            .saturating_mul(JSON_VALUE_BYTES)
+            .saturating_add(text.len());
         let json = parse_value(&text, limit).map(|tape| {
             parsed_json(tape.root(), |number| {
                 Json::Number(number.parse().unwrap_or_default())
             })
         });
-        (text.len(), json)
+        (json_bytes, json)
     })?;
     match json {
         Ok(json) => Ok((bytes, json)),
@@ -207,8 +415,13 @@ fn to_json(cx: &Cx, value: &Value, depth: usize, tracker: &mut EncodeTracker) ->
             let Some(type_name) = node_type_name(cx.lua, value) else {
                 return Err(no_tojson());
             };
-            let node = cx.object(type_name, value).map_err(PeekError::thrown)?;
-            let levels = node.stats().child_height as usize;
+            let node = cx
+                .object(type_name, value)
+                .map_err(PeekError::thrown_if_failure)?;
+            let stats = node.stats();
+            let est_tree =
+                check_ast_json_alloc(cx, tracker, stats.expanded_nodes, stats.expanded_bytes)?;
+            let levels = stats.child_height as usize;
             let (bytes, json) = match &node {
                 Node::ListAttributes(attributes) => {
                     element_json(cx, levels, &|| value_to_json(attributes))?
@@ -218,7 +431,7 @@ fn to_json(cx: &Cx, value: &Value, depth: usize, tracker: &mut EncodeTracker) ->
                     element_json(cx, levels, &|| element.json())?
                 }
             };
-            tracker.account(cx, bytes)?;
+            tracker.account(cx, bytes.max(est_tree))?;
             json
         }
         Value::Table(table) => table_json(cx, table, depth, tracker)?,
@@ -354,12 +567,26 @@ fn table_json(cx: &Cx, table: &Table, depth: usize, tracker: &mut EncodeTracker)
         let value = Value::Table(table.clone());
         let elements = match list_name.as_deref() {
             Some("Inlines") => {
-                let items: Vec<Inline> = cx.inlines_fuzzy(&value).map_err(PeekError::thrown)?;
-                Some(element_json(cx, cx.max_depth, &|| value_to_json(&items))?)
+                let items = cx
+                    .sinlines_fuzzy(&value)
+                    .map_err(PeekError::thrown_if_failure)?;
+                let stats = crate::tree::inlines_stats(&items);
+                let est_tree =
+                    check_ast_json_alloc(cx, tracker, stats.expanded_nodes, stats.expanded_bytes)?;
+                let ast = crate::tree::inlines_to_ast(&items);
+                let (bytes, json) = element_json(cx, cx.max_depth, &|| value_to_json(&ast))?;
+                Some((bytes.max(est_tree), json))
             }
             Some("Blocks") => {
-                let items: Vec<Block> = cx.blocks_fuzzy(&value).map_err(PeekError::thrown)?;
-                Some(element_json(cx, cx.max_depth, &|| value_to_json(&items))?)
+                let items = cx
+                    .sblocks_fuzzy(&value)
+                    .map_err(PeekError::thrown_if_failure)?;
+                let stats = crate::tree::blocks_stats(&items);
+                let est_tree =
+                    check_ast_json_alloc(cx, tracker, stats.expanded_nodes, stats.expanded_bytes)?;
+                let ast = crate::tree::blocks_to_ast(&items);
+                let (bytes, json) = element_json(cx, cx.max_depth, &|| value_to_json(&ast))?;
+                Some((bytes.max(est_tree), json))
             }
             _ => None,
         };
@@ -577,18 +804,22 @@ fn scientific_text(text: &str, shortest: bool) -> String {
 /// value (`Inline`, `Block`, `Pandoc`, `Vec<Inline>`, or `Vec<Block>`).
 fn may_be_typed_json(text: &str) -> bool {
     let bytes = text.as_bytes();
-    let mut i = 0;
-    while matches!(bytes.get(i), Some(b' ' | b'\t' | b'\n' | b'\r')) {
-        i += 1;
-    }
-    match bytes.get(i) {
-        Some(b'{') => true,
-        Some(b'[') => {
+    let skip_ws = |mut i: usize| {
+        while matches!(bytes.get(i), Some(b' ' | b'\t' | b'\n' | b'\r')) {
             i += 1;
-            while matches!(bytes.get(i), Some(b' ' | b'\t' | b'\n' | b'\r')) {
-                i += 1;
+        }
+        i
+    };
+    let i = skip_ws(0);
+    match bytes.get(i) {
+        Some(b'{') => matches!(bytes.get(skip_ws(i + 1)), Some(b'"')),
+        Some(b'[') => {
+            let j = skip_ws(i + 1);
+            match bytes.get(j) {
+                Some(b']') => true,
+                Some(b'{') => matches!(bytes.get(skip_ws(j + 1)), Some(b'"')),
+                _ => false,
             }
-            matches!(bytes.get(i), Some(b'{' | b']'))
         }
         _ => false,
     }

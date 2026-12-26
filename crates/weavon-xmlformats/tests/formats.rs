@@ -5,6 +5,7 @@
     reason = "a failed step stops the test with a panic"
 )]
 
+use weavon_ast::OrderedMap;
 use weavon_ast::*;
 use weavon_core::{Context, Error, Reader, ReaderOptions, Sources, WrapOption, WriterOptions};
 use weavon_xmlformats::{reader, writer};
@@ -328,7 +329,39 @@ fn xml_close_tag_span() {
     for format in ["docbook", "jats", "bits", "fb2"] {
         let error = read(format, "<broken><p>X</broken>", &mut Context::pure()).unwrap_err();
         assert!(matches!(error, Error::Xml { file, message }
-            if file.is_empty() && message == "1:13 (12)-1:22 (21): Unexpected close tag broken"));
+            if file.is_empty() && message == "1:15: mismatched end tag: expected </p>, found </broken>"));
+    }
+}
+
+#[test]
+fn xml_mismatched_tag_names_the_open_element_after_wide_characters() {
+    for (format, open, inner, close) in [
+        ("jats", "<article><body><p>", "i", "p"),
+        ("docbook", "<article><para>", "b", "para"),
+        ("fb2", "<FictionBook><body><section><p>", "b", "p"),
+    ] {
+        for text in [
+            "ee",
+            "éé",
+            "😀é",
+            "漢字漢字",
+            "é\né é\n",
+            "<b>é</b>é",
+            "\u{feff}é",
+        ] {
+            let before = format!("{open}{text}<{inner}>x");
+            let error = read(format, &format!("{before}</{close}>"), &mut Context::pure())
+                .unwrap_err()
+                .to_string();
+            let line = before.matches('\n').count() + 1;
+            let column = before.rsplit('\n').next().unwrap().chars().count() + 3;
+            assert!(
+                error.ends_with(&format!(
+                    "{line}:{column}: mismatched end tag: expected </{inner}>, found </{close}>"
+                )),
+                "{format} {text:?} {error}"
+            );
+        }
     }
 }
 
@@ -337,7 +370,7 @@ fn xml_entity_span() {
     for format in ["jats", "bits"] {
         let error = read(format, "<p>&hellip;</p>", &mut Context::pure()).unwrap_err();
         assert!(matches!(error, Error::Xml { file, message }
-            if file.is_empty() && message == "1:4 (3)-1:12 (11): Unresolved entity &hellip;"));
+            if file.is_empty() && message == "1:12: undeclared entity 'hellip'"));
     }
 }
 
@@ -1054,11 +1087,7 @@ fn xml_link_target_fallbacks() {
 fn docbook_rejected_entities() {
     for entity in ["Ugr", "Uacgr", "Udigr", "b.Upsi"] {
         let input = format!("<para>&{entity};</para>");
-        let expected = format!(
-            "1:7 (6)-1:{} ({}): Unresolved entity &{entity};",
-            9 + entity.len(),
-            8 + entity.len()
-        );
+        let expected = format!("1:{}: undeclared entity '{entity}'", 9 + entity.len());
         let error = read("docbook", &input, &mut Context::pure()).unwrap_err();
         assert!(matches!(error, Error::Xml { message, .. } if message == expected));
     }
@@ -1210,10 +1239,7 @@ fn xml_depth_uses_context_limit() {
             assert!(matches!(&doc.blocks[299], Block::Header(b) if b.0 == 300));
             let info = "<info>".repeat(1_000) + "<title>T</title>" + &"</info>".repeat(1_000);
             let doc = read("docbook", &info, &mut context).unwrap();
-            assert_eq!(
-                doc.meta.get("title"),
-                Some(&MetaValue::MetaInlines(vec![Inline::Str("T".into())]))
-            );
+            assert_eq!(doc, Pandoc::default());
         })
         .unwrap()
         .join()
@@ -1276,7 +1302,7 @@ fn tei_code_blocks_use_the_first_language_class() {
 #[test]
 fn jats_element_citations_list_cited_references_in_metadata_order() {
     let reference = |id: &str| {
-        let mut fields = std::collections::BTreeMap::new();
+        let mut fields = OrderedMap::new();
         fields.insert("id".into(), MetaValue::MetaString(id.into()));
         fields.insert(
             "type".into(),
@@ -1427,7 +1453,7 @@ fn prefixes_ids_and_numbers_jats_sections() {
     }
 }
 
-/// The output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for
+/// The output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for
 /// `--id-prefix='p<&>"-' --number-sections`.
 #[test]
 fn escapes_prefixed_ids_and_reads_unnumbered_from_the_heading() {
@@ -1712,7 +1738,7 @@ fn tei_image_lengths_are_never_infinite() {
     };
     let xml = write("tei", &doc, &mut Context::pure()).unwrap();
     assert!(!xml.contains("Infinity"), "{xml}");
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes each digit of a large finite length.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes each digit of a large finite length.
     assert!(
         xml.contains(&format!("height=\"2{}in\"", "0".repeat(300))),
         "{xml}"
@@ -1780,7 +1806,7 @@ fn fb2_nested_small_capitals_take_linear_time() {
 }
 
 /// Regression: FB2 joined the keywords with no separator
-/// (`alphabetagamma`). <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes no keywords, so compat mode now
+/// (`alphabetagamma`). <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes no keywords, so compat mode now
 /// writes none. Native mode joins the items with a comma.
 #[test]
 fn fb2_keywords_have_a_separator_in_native_mode_and_none_in_compat_mode() {

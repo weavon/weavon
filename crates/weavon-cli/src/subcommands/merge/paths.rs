@@ -152,11 +152,11 @@ pub(in crate::subcommands) fn validate_relative_filename(
         ));
     }
 
-    let mut segments = Vec::new();
-    let split_segments: Vec<&str> = raw.split('/').collect_vec();
-    let last_idx = split_segments.len().saturating_sub(1);
-    for (seg_idx, segment) in split_segments.into_iter().enumerate() {
-        if segment.is_empty() || segment == "." || segment == ".." {
+    for segment in raw.split('/') {
+        if !weavon::is_safe_media_segment(segment)
+            || segment.eq_ignore_ascii_case("CONIN$")
+            || segment.eq_ignore_ascii_case("CONOUT$")
+        {
             return Err(opt_err!(
                 "weavon merge: row {}: rendered filename '{}' contains disallowed path segment '{}'.",
                 display: row_index + 1,
@@ -164,41 +164,16 @@ pub(in crate::subcommands) fn validate_relative_filename(
                 segment
             ));
         }
-        if seg_idx == 0 && segment.contains(':') {
-            return Err(opt_err!(
-                "weavon merge: row {}: rendered filename '{}' contains a drive or colon prefix.",
-                display: row_index + 1,
-                raw
-            ));
-        }
-        if seg_idx == last_idx
-            && (segment.starts_with('.')
-                || segment.trim().starts_with('.')
-                || segment.ends_with('.'))
-        {
-            return Err(opt_err!(
-                "weavon merge: row {}: rendered filename '{}' has an empty stem or hidden dotfile name.",
-                display: row_index + 1,
-                raw
-            ));
-        }
-        segments.push(segment);
     }
-
-    let normalized = segments.join("/");
-    let path = Path::new(&normalized);
-    if path.is_absolute()
-        || !path
-            .components()
-            .all(|comp| matches!(comp, Component::Normal(_)))
-    {
+    let name = raw.rsplit('/').next().unwrap_or_default();
+    if name.trim_start().starts_with('.') || name.contains("..") || name.contains(" .") {
         return Err(opt_err!(
-            "weavon merge: row {}: rendered filename '{}' escapes --output-dir.",
+            "weavon merge: row {}: rendered filename '{}' has a disallowed stem.",
             display: row_index + 1,
             raw
         ));
     }
-    Ok(normalized)
+    Ok(raw.to_owned())
 }
 
 /// Checks every path component under `root` for symlinks or directory conflicts.

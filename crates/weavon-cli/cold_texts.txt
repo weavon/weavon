@@ -93,7 +93,7 @@ Options:
   -s, --standalone        Write a complete HTML page.
   -o, --output FILE       Write to FILE instead of standard output.
   -h, --help              Show this text.
-Weavon converts documents between formats and speaks Pandoc 3.14.
+Weavon converts documents between formats and speaks Pandoc 3.15.
 
 Usage:
   weavon [OPTIONS] [FILES]
@@ -104,19 +104,19 @@ Quick start:
   weavon notes.md -o notes.pdf                   Make a PDF (style with --css or -V pdf-css=...)
   weavon build docs --output-dir site            Convert a folder or book in parallel
   weavon diff old.docx new.docx -o redline.docx  Semantic diff with tracked changes
-  weavon setup pandoc                            Use Weavon as a drop-in pandoc 3.14
+  weavon setup pandoc                            Use Weavon as a drop-in pandoc 3.15
 
 Commands:
 Pandoc drop-in mode: invoke as 'pandoc' or pass '--compat=pandoc' (turns off native options and subcommands).
 Run 'weavon --help-all' for all native and Pandoc conversion options,
 or 'weavon help COMMAND' (or 'weavon COMMAND --help') for command help.
 Native options:
-  --compat=native|pandoc               Select native or Pandoc 3.14 mode
+  --compat=native|pandoc               Select native or Pandoc 3.15 mode
   --help-all                           Show all native and Pandoc options
   --json                               Write errors as JSON, and the result too when it has a JSON form
   --error-format=text|json             Write errors as text or JSON (default text)
   --diagnostics=human|json|sarif       Format diagnostics as text, JSON, or SARIF
-  --filter-api=1.22|1.23               Pandoc JSON filter API version (default 1.23)
+  --filter-api=1.22|1.24               Pandoc JSON filter API version (default 1.24)
   --loss-report[=human|json|sarif]     Report content dropped or degraded by conversion
   --loss-report-file=PATH              Write the loss report to PATH
   --depfile=FILE                       Write a Make rule of the outputs and the files they read

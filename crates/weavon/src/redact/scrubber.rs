@@ -1,10 +1,10 @@
 //! Finds and replaces the sensitive text of a document.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use weavon_core::shared::IntoText;
 
 use weavon_ast::walk::{self, VisitorMut};
-use weavon_ast::{Attr, Block, Inline, MetaValue, Pandoc, Text};
+use weavon_ast::{Attr, Block, Inline, MetaValue, OrderedMap, Pandoc, Text};
 use weavon_core::FormatId;
 
 use crate::MediaBag;
@@ -315,9 +315,9 @@ impl Scrubber<'_> {
         });
     }
 
-    pub(super) fn metadata(&mut self, map: &mut BTreeMap<Text, MetaValue>) {
+    pub(super) fn metadata(&mut self, map: &mut OrderedMap<MetaValue>) {
         let all = self.scrubs_metadata();
-        let mut keep = BTreeMap::new();
+        let mut keep = OrderedMap::new();
         for (key, mut value) in std::mem::take(map) {
             let known = METADATA.split(' ').find(|k| key.eq_ignore_ascii_case(k));
             if all {

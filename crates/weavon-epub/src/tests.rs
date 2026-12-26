@@ -763,6 +763,44 @@ fn reads_stylesheets_as_plain_files_as_pandoc_does() {
     }
 }
 
+/// Oracle: `--sandbox --css=CSS --epub-embed-font=FONT`.
+#[test]
+fn the_sandbox_reads_a_stylesheet_only_when_a_font_option_names_the_file() {
+    let sheet = b"p { color: red; }";
+    for (css, font, found) in [
+        ("sub/real.css", "sub/real.css", true),
+        ("./sub//real.css", "sub/real.css", true),
+        ("sub/x/../real.css", "sub/real.css", true),
+        ("/sub/real.css", "sub/real.css", false),
+        ("sub/real.css", "/sub/real.css", false),
+        ("sub/other.css", "sub/real.css", false),
+    ] {
+        let mut host = PureHost::sandboxed();
+        for path in ["sub/real.css", "/sub/real.css", "sub/other.css"] {
+            host.files.insert(path.into(), sheet.to_vec());
+        }
+        let mut options = WriterOptions::default();
+        options
+            .variables
+            .insert("css", weavon_templates::Val::List(vec![css.into()]));
+        options.epub_fonts = vec![font.into()];
+        let written = super::writer("epub3").unwrap().write(
+            &Pandoc::default(),
+            &options,
+            &mut Context::new(Box::new(host)),
+        );
+        if found {
+            let bytes = written.unwrap().into_bytes();
+            let mut zip = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
+            let style = zip.read("EPUB/styles/stylesheet1.css").unwrap().unwrap();
+            assert_eq!(style, sheet, "{css} {font}");
+        } else {
+            let error = written.unwrap_err();
+            assert_eq!(error, Error::ResourceNotFound(css.into()), "{font}");
+        }
+    }
+}
+
 #[test]
 fn source_date_epoch_gives_byte_identical_epubs() {
     use weavon_core::{CompatMode, Host, Timestamp};
@@ -945,10 +983,217 @@ fn bundles_media_bag_svg_with_manifest_type_and_spine_svg_property() {
     );
     assert!(
         opf.contains(
+            "<item id=\"ch001_xhtml\" href=\"text/ch001.xhtml\" media-type=\"application/xhtml+xml\" />"
+        ),
+        "{opf}"
+    );
+    assert!(
+        !opf.contains("properties=\"svg\""),
+        "img-only svg reference must not emit properties=\"svg\": {opf}"
+    );
+}
+
+#[test]
+fn native_epub3_emits_svg_property_only_for_inline_svg() {
+    use weavon_ast::Format;
+    use weavon_core::CompatMode;
+
+    let doc = Pandoc {
+        meta: Meta::default(),
+        blocks: vec![
+            Block::header(
+                1,
+                Attr::new("ch1", Vec::new(), Vec::new()),
+                vec![Inline::Str("Inline".into())],
+            ),
+            Block::raw_block(
+                Format("html".into()),
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#.into(),
+            ),
+        ],
+    };
+    let mut ctx = Context::pure().with_compat(CompatMode::Native);
+    let epub = super::writer("epub3")
+        .unwrap()
+        .write(&doc, &WriterOptions::default(), &mut ctx)
+        .unwrap()
+        .into_bytes();
+    let mut zip = Archive::open(&epub, ArchiveLimits::default()).unwrap();
+    let opf = String::from_utf8(zip.read("EPUB/content.opf").unwrap().unwrap()).unwrap();
+    assert!(
+        opf.contains(
             "<item id=\"ch001_xhtml\" href=\"text/ch001.xhtml\" media-type=\"application/xhtml+xml\" properties=\"svg\" />"
         ),
         "{opf}"
     );
+}
+
+#[test]
+fn compat_epub2_strips_invalid_xml_attribute_names() {
+    use weavon_archive::xml::{XmlBudget, XmlOptions};
+    use weavon_core::CompatMode;
+
+    let doc = Pandoc {
+        meta: Meta::default(),
+        blocks: vec![Block::Para(vec![Inline::span(
+            Attr::new(
+                "",
+                Vec::new(),
+                vec![
+                    ("@click".into(), "f".into()),
+                    (":class".into(), "g".into()),
+                    ("v-on:click".into(), "h".into()),
+                    ("xml:1abc".into(), "i".into()),
+                    ("xml:-k".into(), "j".into()),
+                    ("xml:lang".into(), "en".into()),
+                    ("title".into(), "ok".into()),
+                ],
+            ),
+            vec![Inline::Str("x".into())],
+        )])],
+    };
+    let mut ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+    let epub = super::writer("epub2")
+        .unwrap()
+        .write(&doc, &WriterOptions::default(), &mut ctx)
+        .unwrap()
+        .into_bytes();
+    let mut zip = Archive::open(&epub, ArchiveLimits::default()).unwrap();
+    let chapter = String::from_utf8(zip.read("EPUB/text/ch001.xhtml").unwrap().unwrap()).unwrap();
+    XmlBudget::default()
+        .parse(&chapter, XmlOptions::default())
+        .unwrap_or_else(|err| panic!("EPUB2 chapter is not well-formed XML: {err}\n{chapter}"));
+    assert!(!chapter.contains("@click"), "{chapter}");
+    assert!(!chapter.contains(":class"), "{chapter}");
+    assert!(!chapter.contains("v-on:click"), "{chapter}");
+    assert!(!chapter.contains("xml:1abc"), "{chapter}");
+    assert!(!chapter.contains("xml:-k"), "{chapter}");
+    assert!(chapter.contains("xml:lang=\"en\""), "{chapter}");
+    assert!(chapter.contains("title=\"ok\""), "{chapter}");
+}
+
+#[test]
+fn compat_epub2_balances_unmatched_closing_raw_html_and_sanitizes_raw_attrs() {
+    use weavon_archive::xml::{XmlBudget, XmlOptions};
+    use weavon_ast::Format;
+    use weavon_core::CompatMode;
+
+    for (label, blocks) in [
+        (
+            "stray-close-div",
+            vec![
+                Block::Plain(vec![Inline::Str(
+                    r#"<div @click="x" :class="y" 1a="b">hello"#.into(),
+                )]),
+                Block::raw_block(Format("html".into()), "</div>".into()),
+            ],
+        ),
+        (
+            "raw-invalid-attrs-and-misnested",
+            vec![
+                Block::raw_block(
+                    Format("html".into()),
+                    r#"<div @click="x" :class="y" 1a="b">hello</div>"#.into(),
+                ),
+                Block::raw_block(Format("html".into()), "<div><b><i>x</b></i>".into()),
+            ],
+        ),
+    ] {
+        let mut meta = Meta::default();
+        meta.insert("title", MetaValue::MetaString("Example".into()));
+        let doc = Pandoc { meta, blocks };
+        let mut ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+        let epub = super::writer("epub2")
+            .unwrap()
+            .write(&doc, &WriterOptions::default(), &mut ctx)
+            .unwrap()
+            .into_bytes();
+        let mut zip = Archive::open(&epub, ArchiveLimits::default()).unwrap();
+        let chapter =
+            String::from_utf8(zip.read("EPUB/text/ch001.xhtml").unwrap().unwrap()).unwrap();
+        XmlBudget::default()
+            .parse(&chapter, XmlOptions::default())
+            .unwrap_or_else(|err| {
+                panic!("{label}: EPUB2 chapter is not well-formed XML: {err}\n{chapter}")
+            });
+        assert!(chapter.contains("hello"), "{label}: {chapter}");
+    }
+}
+
+#[test]
+fn compat_epub2_filters_non_epub2_attributes_to_match_pandoc() {
+    use weavon_archive::xml::{XmlBudget, XmlOptions};
+    use weavon_core::CompatMode;
+
+    let attrs = |id: &str, cls: &str| {
+        Attr::new(
+            id,
+            vec![cls.into()],
+            vec![
+                ("title".into(), "t".into()),
+                ("lang".into(), "en".into()),
+                ("dir".into(), "ltr".into()),
+                ("style".into(), "color:red".into()),
+                ("xml:lang".into(), "en".into()),
+                ("custom".into(), "1".into()),
+                ("data-note".into(), "2".into()),
+                ("aria-label".into(), "3".into()),
+                ("role".into(), "note".into()),
+                ("xml:1abc".into(), "x".into()),
+                ("xml:-k".into(), "y".into()),
+            ],
+        )
+    };
+    let doc = Pandoc {
+        meta: Meta::default(),
+        blocks: vec![
+            Block::Para(vec![Inline::span(
+                attrs("sp1", "scls"),
+                vec![Inline::Str("span".into())],
+            )]),
+            Block::div(
+                attrs("dv1", "dcls"),
+                vec![Block::Para(vec![Inline::Str("div".into())])],
+            ),
+        ],
+    };
+    let mut ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+    let epub = super::writer("epub2")
+        .unwrap()
+        .write(&doc, &WriterOptions::default(), &mut ctx)
+        .unwrap()
+        .into_bytes();
+    let mut zip = Archive::open(&epub, ArchiveLimits::default()).unwrap();
+    let chapter = String::from_utf8(zip.read("EPUB/text/ch001.xhtml").unwrap().unwrap()).unwrap();
+    XmlBudget::default()
+        .parse(&chapter, XmlOptions::default())
+        .unwrap_or_else(|err| panic!("EPUB2 chapter is not well-formed XML: {err}\n{chapter}"));
+    for kept in [
+        r#"id="sp1""#,
+        r#"class="scls""#,
+        r#"id="dv1""#,
+        r#"class="dcls""#,
+        r#"title="t""#,
+        r#"lang="en""#,
+        r#"dir="ltr""#,
+        r#"style="color:red""#,
+        r#"xml:lang="en""#,
+    ] {
+        assert!(chapter.contains(kept), "missing {kept} in:\n{chapter}");
+    }
+    for dropped in [
+        "custom=",
+        "data-note=",
+        "aria-label=",
+        "role=",
+        "xml:1abc=",
+        "xml:-k=",
+    ] {
+        assert!(
+            !chapter.contains(dropped),
+            "unexpected {dropped} in:\n{chapter}"
+        );
+    }
 }
 
 #[test]
@@ -1039,5 +1284,229 @@ fn compat_links_to_nonlinear_spine_items_are_not_document_anchors() {
     assert_eq!(
         urls,
         ["../two.xhtml", "two.xhtml_answer", "#one.xhtml_local"]
+    );
+}
+
+#[test]
+fn chapter_dom_allocation_enforces_xml_memory_budget_across_modes() {
+    use weavon_core::{CompatMode, ConversionLimits};
+    let repeated = "<p>x</p>".repeat(10_000);
+    let bytes = fixture(OPF, &repeated, "<p>ok</p>");
+    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+        let mut ctx = Context::pure().with_compat(mode);
+        let mut conv = ConversionLimits::default();
+        conv.max_xml_memory = 1 << 20;
+        ctx.set_conversion_limits(conv);
+        let err = read(&bytes, &mut ctx).expect_err("DOM-heavy chapter must hit max_xml_memory");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("XML DOM allocation exceeded limit"),
+            "unexpected error for {mode:?}: {msg}"
+        );
+    }
+
+    let plain_prose = format!("<p>{}</p>", "a".repeat(200_000));
+    let prose_bytes = fixture(OPF, &plain_prose, "<p>ok</p>");
+    let mut ctx = Context::pure().with_compat(CompatMode::Native);
+    let mut conv = ConversionLimits::default();
+    conv.max_xml_memory = 1 << 20;
+    ctx.set_conversion_limits(conv);
+    read(&prose_bytes, &mut ctx).expect("large plain paragraph should fit within 1 MiB budget");
+}
+
+#[test]
+fn compat_epub2_preserves_unicode_xml_attr_names_and_rejects_invalid_names() {
+    use weavon_archive::xml::{XmlBudget, XmlOptions};
+    use weavon_ast::Format;
+    use weavon_core::CompatMode;
+
+    let mut meta = Meta::default();
+    meta.insert("title", MetaValue::MetaString("Example".into()));
+    let valid_doc = Pandoc {
+        meta: meta.clone(),
+        blocks: vec![Block::raw_block(
+            Format("html".into()),
+            r#"<div data-café="été">été</div>"#.into(),
+        )],
+    };
+    let mut ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+    let epub = super::writer("epub2")
+        .unwrap()
+        .write(&valid_doc, &WriterOptions::default(), &mut ctx)
+        .unwrap()
+        .into_bytes();
+    let mut zip = Archive::open(&epub, ArchiveLimits::default()).unwrap();
+    let chapter = zip.read("EPUB/text/ch001.xhtml").unwrap().unwrap();
+    let chapter_str = String::from_utf8(chapter.clone()).unwrap();
+    XmlBudget::default()
+        .parse(&chapter_str, XmlOptions::default())
+        .unwrap_or_else(|err| panic!("EPUB2 chapter is not well-formed XML: {err}\n{chapter_str}"));
+    let expected = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+        "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd\">\n",
+        "<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"en-US\" xml:lang=\"en-US\">\n",
+        "<head>\n",
+        "  <meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\" />\n",
+        "  <meta http-equiv=\"Content-Style-Type\" content=\"text/css\" />\n",
+        "  <meta name=\"generator\" content=\"pandoc\" />\n",
+        "  <title>ch001.xhtml</title>\n",
+        "  <style type=\"text/css\">\n",
+        "  </style>\n",
+        "  <link rel=\"stylesheet\" type=\"text/css\" href=\"../styles/stylesheet1.css\" />\n",
+        "</head>\n",
+        "<body>\n",
+        "<div id=\"example\" class=\"section level1 unnumbered\">\n",
+        "<h1 class=\"unnumbered\">Example</h1>\n",
+        "<div data-café=\"été\">été</div>\n",
+        "</div>\n",
+        "</body>\n",
+        "</html>\n",
+    );
+    assert_eq!(
+        chapter,
+        expected.as_bytes(),
+        "chapter mismatch:\n{chapter_str}"
+    );
+
+    let repair_doc = Pandoc {
+        meta,
+        blocks: vec![
+            Block::raw_block(
+                Format("html".into()),
+                r#"<div data-café="été">été</div>"#.into(),
+            ),
+            Block::raw_block(
+                Format("html".into()),
+                r#"<div @click="x" :class="y" 1a="b"><b><i>broken</b></i></div>"#.into(),
+            ),
+        ],
+    };
+    let mut ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+    let epub = super::writer("epub2")
+        .unwrap()
+        .write(&repair_doc, &WriterOptions::default(), &mut ctx)
+        .unwrap()
+        .into_bytes();
+    let mut zip = Archive::open(&epub, ArchiveLimits::default()).unwrap();
+    let repaired = zip.read("EPUB/text/ch001.xhtml").unwrap().unwrap();
+    let repaired_str = String::from_utf8(repaired.clone()).unwrap();
+    XmlBudget::default()
+        .parse(&repaired_str, XmlOptions::default())
+        .unwrap_or_else(|err| {
+            panic!("repaired EPUB2 chapter is not well-formed XML: {err}\n{repaired_str}")
+        });
+    let expected_repaired = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+        "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd\">\n",
+        "<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"en-US\" xml:lang=\"en-US\">\n",
+        "<head>\n",
+        "  <meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\" />\n",
+        "  <meta http-equiv=\"Content-Style-Type\" content=\"text/css\" />\n",
+        "  <meta name=\"generator\" content=\"pandoc\" />\n",
+        "  <title>ch001.xhtml</title>\n",
+        "  <style type=\"text/css\">\n",
+        "  </style>\n",
+        "  <link rel=\"stylesheet\" type=\"text/css\" href=\"../styles/stylesheet1.css\" />\n",
+        "</head>\n",
+        "<body>\n",
+        "<div id=\"example\" class=\"section level1 unnumbered\">\n",
+        "<h1 class=\"unnumbered\">Example</h1>\n",
+        "<div data-café=\"été\">été</div>\n",
+        "<div><b><i>broken</i></b></div>\n",
+        "</div>\n",
+        "</body>\n",
+        "</html>\n",
+    );
+    assert_eq!(
+        repaired,
+        expected_repaired.as_bytes(),
+        "repaired mismatch:\n{repaired_str}"
+    );
+}
+
+#[test]
+fn compat_epub2_preserves_inherited_template_namespaces_and_processing_instructions() {
+    use weavon_archive::xml::{XmlBudget, XmlOptions};
+    use weavon_ast::Format;
+    use weavon_core::CompatMode;
+
+    let template_src = r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:q="urn:test"><head><title>T</title></head><body><span q:note="kept">text</span><?check row?>$body$</body></html>"#;
+    let mut options = WriterOptions::default();
+    options.template = Some(
+        weavon_templates::Template::compile("mini.xhtml", template_src, 128, &mut |_| {
+            Err::<String, _>("unexpected partial")
+        })
+        .unwrap(),
+    );
+
+    let mut meta = Meta::default();
+    meta.insert("title", MetaValue::MetaString("Example".into()));
+    let valid_doc = Pandoc {
+        meta: meta.clone(),
+        blocks: vec![Block::Para(vec![Inline::Str("Hello".into())])],
+    };
+    let mut ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+    let epub = super::writer("epub2")
+        .unwrap()
+        .write(&valid_doc, &options, &mut ctx)
+        .unwrap()
+        .into_bytes();
+    let mut zip = Archive::open(&epub, ArchiveLimits::default()).unwrap();
+    let chapter = zip.read("EPUB/text/ch001.xhtml").unwrap().unwrap();
+    let chapter_str = String::from_utf8(chapter.clone()).unwrap();
+    XmlBudget::default()
+        .parse(&chapter_str, XmlOptions::default())
+        .unwrap_or_else(|err| panic!("EPUB2 chapter is not well-formed XML: {err}\n{chapter_str}"));
+    let expected = concat!(
+        "<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:q=\"urn:test\">",
+        "<head><title>T</title></head>",
+        "<body><span q:note=\"kept\">text</span><?check row?>",
+        "<div id=\"example\" class=\"section level1 unnumbered\">\n",
+        "<h1 class=\"unnumbered\">Example</h1>\n",
+        "<p>Hello</p>\n",
+        "</div>",
+        "</body></html>",
+    );
+    assert_eq!(
+        chapter,
+        expected.as_bytes(),
+        "chapter mismatch:\n{chapter_str}"
+    );
+
+    let repair_doc = Pandoc {
+        meta,
+        blocks: vec![Block::raw_block(
+            Format("html".into()),
+            "<div><b><i>broken</b></i>".into(),
+        )],
+    };
+    let mut ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+    let epub = super::writer("epub2")
+        .unwrap()
+        .write(&repair_doc, &options, &mut ctx)
+        .unwrap()
+        .into_bytes();
+    let mut zip = Archive::open(&epub, ArchiveLimits::default()).unwrap();
+    let repaired = zip.read("EPUB/text/ch001.xhtml").unwrap().unwrap();
+    let repaired_str = String::from_utf8(repaired.clone()).unwrap();
+    XmlBudget::default()
+        .parse(&repaired_str, XmlOptions::default())
+        .unwrap_or_else(|err| {
+            panic!("repaired EPUB2 chapter is not well-formed XML: {err}\n{repaired_str}")
+        });
+    let expected_repaired = concat!(
+        "<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:q=\"urn:test\">",
+        "<head><title>T</title></head>",
+        "<body><span q:note=\"kept\">text</span><?check row?>",
+        "<div id=\"example\" class=\"section level1 unnumbered\">\n",
+        "<h1 class=\"unnumbered\">Example</h1>\n",
+        "<div><b><i>broken</i></b>\n",
+        "</div></div>",
+        "</body></html>",
+    );
+    assert_eq!(
+        repaired,
+        expected_repaired.as_bytes(),
+        "repaired mismatch:\n{repaired_str}"
     );
 }

@@ -1,6 +1,6 @@
 [package]
 name = "weavon-cli"
-description = "Fast single-binary Rust replacement for Pandoc 3.14 with embedded PDF, Lua 5.4, and 194 highlight languages"
+description = "Fast single-binary Rust replacement for Pandoc 3.15 with embedded PDF, Lua 5.4, and 195 highlight languages"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -40,7 +40,7 @@ maintainer = "The Weavon contributors"
 copyright = "The Weavon contributors"
 extended-description = """\
 Weavon converts documents between Markdown, HTML, LaTeX, DOCX, ODT, EPUB, PDF \
-and many other formats. When it runs as `pandoc`, it works in Pandoc 3.14 mode."""
+and many other formats. When it runs as `pandoc`, it works in Pandoc 3.15 mode."""
 depends = "$auto"
 section = "text"
 priority = "optional"
@@ -119,8 +119,9 @@ weavon-lua = { workspace = true, optional = true }
 # The owner check of trust records needs the 'user' feature.
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", default-features = false, features = ["fs", "user"] }
-# The size of the terminal, so that a progress line never wraps.
-rustix = { version = "1", default-features = false, features = ["std", "termios"] }
+# `fs` locks the output folder of a build. `termios` gives the size of the
+# terminal, so that a progress line never wraps.
+rustix = { version = "1", default-features = false, features = ["fs", "std", "termios"] }
 
 [build-dependencies]
 weavon-buildutil.workspace = true

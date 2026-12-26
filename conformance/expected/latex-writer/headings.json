@@ -1,5 +1,5 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "heading-0#e2e:latex": {
       "key": "c091668a640df432",
@@ -10,11 +10,11 @@
     "heading-0#read": {
       "key": "df9acdde703ee23f",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"one\",[],[]],[{\"t\":\"Str\",\"c\":\"One\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"one\",[],[]],[{\"t\":\"Str\",\"c\":\"One\"}]]}]}\n",
       "stderr": ""
     },
     "heading-0#write:latex": {
-      "key": "7a29fa7e722bcaac",
+      "key": "5eae0813a912b864",
       "exit": 0,
       "stdout": "\\section{One}\\label{one}\n",
       "stderr": ""
@@ -28,11 +28,11 @@
     "heading-1#read": {
       "key": "fd326b1824ba1b67",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[2,[\"two\",[],[]],[{\"t\":\"Str\",\"c\":\"Two\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[2,[\"two\",[],[]],[{\"t\":\"Str\",\"c\":\"Two\"}]]}]}\n",
       "stderr": ""
     },
     "heading-1#write:latex": {
-      "key": "d3c6f4c267317557",
+      "key": "1fbd4d0cffeea82f",
       "exit": 0,
       "stdout": "\\subsection{Two}\\label{two}\n",
       "stderr": ""
@@ -46,11 +46,11 @@
     "heading-10#read": {
       "key": "3336490d8ca77e22",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"unlisted\",[\"unlisted\"],[]],[{\"t\":\"Str\",\"c\":\"Unlisted\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"unlisted\",[\"unlisted\"],[]],[{\"t\":\"Str\",\"c\":\"Unlisted\"}]]}]}\n",
       "stderr": ""
     },
     "heading-10#write:latex": {
-      "key": "79e2025e9d9f3d4c",
+      "key": "52eabf68cd24685c",
       "exit": 0,
       "stdout": "\\section{Unlisted}\\label{unlisted}\n",
       "stderr": ""
@@ -64,11 +64,11 @@
     "heading-11#read": {
       "key": "ddfe176c58553b44",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"both\",[\"unnumbered\",\"unlisted\"],[]],[{\"t\":\"Str\",\"c\":\"Both\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"both\",[\"unnumbered\",\"unlisted\"],[]],[{\"t\":\"Str\",\"c\":\"Both\"}]]}]}\n",
       "stderr": ""
     },
     "heading-11#write:latex": {
-      "key": "86ef5bf606efa81c",
+      "key": "acbb3114af25ffec",
       "exit": 0,
       "stdout": "\\section*{Both}\\label{both}\n",
       "stderr": ""
@@ -82,11 +82,11 @@
     "heading-12#read": {
       "key": "eee716d7b12b7343",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[2,[\"sub-emph\",[\"unnumbered\"],[]],[{\"t\":\"Str\",\"c\":\"Sub\"},{\"t\":\"Space\"},{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"emph\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[2,[\"sub-emph\",[\"unnumbered\"],[]],[{\"t\":\"Str\",\"c\":\"Sub\"},{\"t\":\"Space\"},{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"emph\"}]}]]}]}\n",
       "stderr": ""
     },
     "heading-12#write:latex": {
-      "key": "b6e9aff24ab49be7",
+      "key": "abb1903e1a2a0ad7",
       "exit": 0,
       "stdout": "\\subsection*{\\texorpdfstring{Sub \\emph{emph}}{Sub emph}}\\label{sub-emph}\n\\addcontentsline{toc}{subsection}{Sub \\emph{emph}}\n",
       "stderr": ""
@@ -100,11 +100,11 @@
     "heading-13#read": {
       "key": "d84ce66307af0c80",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"emph-heading\",[],[]],[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"Emph\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"heading\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"emph-heading\",[],[]],[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"Emph\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"heading\"}]]}]}\n",
       "stderr": ""
     },
     "heading-13#write:latex": {
-      "key": "1a17494f40859121",
+      "key": "17644155c98382c9",
       "exit": 0,
       "stdout": "\\section{\\texorpdfstring{\\emph{Emph}\nheading}{Emph heading}}\\label{emph-heading}\n",
       "stderr": ""
@@ -118,11 +118,11 @@
     "heading-14#read": {
       "key": "96ccf9f48c500d6b",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"heading-code\",[],[]],[{\"t\":\"Str\",\"c\":\"Heading\"},{\"t\":\"Space\"},{\"t\":\"Code\",\"c\":[[\"\",[],[]],\"code\"]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"heading-code\",[],[]],[{\"t\":\"Str\",\"c\":\"Heading\"},{\"t\":\"Space\"},{\"t\":\"Code\",\"c\":[[\"\",[],[]],\"code\"]}]]}]}\n",
       "stderr": ""
     },
     "heading-14#write:latex": {
-      "key": "94b1e689f8608b01",
+      "key": "0b71681162ae9369",
       "exit": 0,
       "stdout": "\\section{\\texorpdfstring{Heading\n\\texttt{code}}{Heading code}}\\label{heading-code}\n",
       "stderr": ""
@@ -136,11 +136,11 @@
     "heading-15#read": {
       "key": "2741b4f50a395b1d",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"heading-x\",[],[]],[{\"t\":\"Str\",\"c\":\"Heading\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x\"]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"heading-x\",[],[]],[{\"t\":\"Str\",\"c\":\"Heading\"},{\"t\":\"Space\"},{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x\"]}]]}]}\n",
       "stderr": ""
     },
     "heading-15#write:latex": {
-      "key": "83091b1fb0df4aa1",
+      "key": "ce4dfb8268bafb61",
       "exit": 0,
       "stdout": "\\section{\\texorpdfstring{Heading \\(x\\)}{Heading x}}\\label{heading-x}\n",
       "stderr": ""
@@ -154,11 +154,11 @@
     "heading-16#read": {
       "key": "1c3ef9f46d65f543",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"note1\",[],[]],[{\"t\":\"Str\",\"c\":\"Note\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"note\"}]}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"note1\",[],[]],[{\"t\":\"Str\",\"c\":\"Note\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"note\"}]}]}]]}]}\n",
       "stderr": ""
     },
     "heading-16#write:latex": {
-      "key": "eca56eab68ff66da",
+      "key": "51db887402aab18a",
       "exit": 0,
       "stdout": "\\section[Note]{\\texorpdfstring{Note\\footnote{the note}}{Note}}\\label{note1}\n",
       "stderr": ""
@@ -172,11 +172,11 @@
     "heading-17#read": {
       "key": "e738fa4a27109195",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"e-n-x\",[],[]],[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"E\"}]},{\"t\":\"Space\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"nn\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"x\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"e-n-x\",[],[]],[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"E\"}]},{\"t\":\"Space\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"nn\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"x\"}]]}]}\n",
       "stderr": ""
     },
     "heading-17#write:latex": {
-      "key": "6a6bdd7f9f9c4d4d",
+      "key": "afc3973fdac36c05",
       "exit": 0,
       "stdout": "\\section[\\emph{E} x]{\\texorpdfstring{\\emph{E} \\footnote{nn}\nx}{E  x}}\\label{e-n-x}\n",
       "stderr": ""
@@ -190,11 +190,11 @@
     "heading-18#read": {
       "key": "8735e56b36e43106",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"note-unnumbered1\",[\"unnumbered\"],[]],[{\"t\":\"Str\",\"c\":\"Note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"unnumbered\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"n\"}]}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"note-unnumbered1\",[\"unnumbered\"],[]],[{\"t\":\"Str\",\"c\":\"Note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"unnumbered\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"n\"}]}]}]]}]}\n",
       "stderr": ""
     },
     "heading-18#write:latex": {
-      "key": "59a4ca3656032ec8",
+      "key": "07acbd7f3f2a8768",
       "exit": 0,
       "stdout": "\\section*{\\texorpdfstring{Note\nunnumbered\\footnote{n}}{Note unnumbered}}\\label{note-unnumbered1}\n\\addcontentsline{toc}{section}{Note unnumbered}\n",
       "stderr": ""
@@ -208,11 +208,11 @@
     "heading-19#read": {
       "key": "03ef033d59afd96f",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"link\",[],[]],[{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"Link\"}],[\"http://x\",\"\"]]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"link\",[],[]],[{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"Link\"}],[\"http://x\",\"\"]]}]]}]}\n",
       "stderr": ""
     },
     "heading-19#write:latex": {
-      "key": "82430034e8136095",
+      "key": "9da52f59eb208915",
       "exit": 0,
       "stdout": "\\section{\\texorpdfstring{\\href{http://x}{Link}}{Link}}\\label{link}\n",
       "stderr": ""
@@ -226,11 +226,11 @@
     "heading-2#read": {
       "key": "4c5aa70faf7380a9",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[3,[\"three\",[],[]],[{\"t\":\"Str\",\"c\":\"Three\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[3,[\"three\",[],[]],[{\"t\":\"Str\",\"c\":\"Three\"}]]}]}\n",
       "stderr": ""
     },
     "heading-2#write:latex": {
-      "key": "3a4bb782527ea16a",
+      "key": "19b2e4894e8dcd1a",
       "exit": 0,
       "stdout": "\\subsubsection{Three}\\label{three}\n",
       "stderr": ""
@@ -244,11 +244,11 @@
     "heading-20#read": {
       "key": "35b906cf9e557e99",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"img-image\",[],[]],[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"img\"}],[\"i.png\",\"\"]]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"image\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"img-image\",[],[]],[{\"t\":\"Image\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"img\"}],[\"i.png\",\"\"]]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"image\"}]]}]}\n",
       "stderr": ""
     },
     "heading-20#write:latex": {
-      "key": "d1326f8a98996cdf",
+      "key": "700177e6deaa27df",
       "exit": 0,
       "stdout": "\\section[\nimage]{\\texorpdfstring{\\protect\\pandocbounded{\\includegraphics[keepaspectratio,alt={img}]{i.png}}\nimage}{img image}}\\label{img-image}\n",
       "stderr": ""
@@ -262,11 +262,11 @@
     "heading-21#read": {
       "key": "b8f8c237eb7f2761",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"span-id\",[],[]],[{\"t\":\"Span\",\"c\":[[\"sid\",[],[]],[{\"t\":\"Str\",\"c\":\"span\"}]]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"id\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"span-id\",[],[]],[{\"t\":\"Span\",\"c\":[[\"sid\",[],[]],[{\"t\":\"Str\",\"c\":\"span\"}]]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"id\"}]]}]}\n",
       "stderr": ""
     },
     "heading-21#write:latex": {
-      "key": "65323c479a4b859b",
+      "key": "f98334afa1814393",
       "exit": 0,
       "stdout": "\\section[ id]{\\texorpdfstring{\\protect\\hypertarget{sid}{}{span}\nid}{span id}}\\label{span-id}\n",
       "stderr": ""
@@ -280,11 +280,11 @@
     "heading-22#read": {
       "key": "1e03833c9473e763",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"section\",[],[]],[{\"t\":\"Str\",\"c\":\"123\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"section\",[],[]],[{\"t\":\"Str\",\"c\":\"123\"}]]}]}\n",
       "stderr": ""
     },
     "heading-22#write:latex": {
-      "key": "62fbc62bc0360e15",
+      "key": "b7ce9c6fca7a8525",
       "exit": 0,
       "stdout": "\\section{123}\\label{section}\n",
       "stderr": ""
@@ -298,11 +298,11 @@
     "heading-23#read": {
       "key": "aa4256339f2e7577",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"é-accent\",[],[]],[{\"t\":\"Str\",\"c\":\"é\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"accent\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"é-accent\",[],[]],[{\"t\":\"Str\",\"c\":\"é\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"accent\"}]]}]}\n",
       "stderr": ""
     },
     "heading-23#write:latex": {
-      "key": "cee92ed036d7cb77",
+      "key": "7df184cbf66d80c7",
       "exit": 0,
       "stdout": "\\section{é accent}\\label{uxe9-accent}\n",
       "stderr": ""
@@ -316,11 +316,11 @@
     "heading-24#read": {
       "key": "312cd3a6dbaba75a",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"hyphen-ateddash\",[],[]],[{\"t\":\"Str\",\"c\":\"Hyphen-ated–dash\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"hyphen-ateddash\",[],[]],[{\"t\":\"Str\",\"c\":\"Hyphen-ated–dash\"}]]}]}\n",
       "stderr": ""
     },
     "heading-24#write:latex": {
-      "key": "443ee90ab885deb4",
+      "key": "04900180dc9df41c",
       "exit": 0,
       "stdout": "\\section{Hyphen-ated--dash}\\label{hyphen-ateddash}\n",
       "stderr": ""
@@ -334,11 +334,11 @@
     "heading-25#read": {
       "key": "94e996c87f353c26",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"quoted\",[],[]],[{\"t\":\"Quoted\",\"c\":[{\"t\":\"DoubleQuote\"},[{\"t\":\"Str\",\"c\":\"Quoted\"}]]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"quoted\",[],[]],[{\"t\":\"Quoted\",\"c\":[{\"t\":\"DoubleQuote\"},[{\"t\":\"Str\",\"c\":\"Quoted\"}]]}]]}]}\n",
       "stderr": ""
     },
     "heading-25#write:latex": {
-      "key": "209a21a7a4fe3693",
+      "key": "9d272f0844fb8be3",
       "exit": 0,
       "stdout": "\\section{``Quoted''}\\label{quoted}\n",
       "stderr": ""
@@ -352,11 +352,11 @@
     "heading-26#read": {
       "key": "efa0b02d92a30010",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a-b\",[],[]],[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"&\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"B\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a-b\",[],[]],[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"&\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"B\"}]]}]}\n",
       "stderr": ""
     },
     "heading-26#write:latex": {
-      "key": "587da731d8560a9d",
+      "key": "d5a7a47e0cb232dd",
       "exit": 0,
       "stdout": "\\section{A \\& B}\\label{a-b}\n",
       "stderr": ""
@@ -370,11 +370,11 @@
     "heading-27#read": {
       "key": "389bb317eb2f224d",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"very-long-heading-that-goes-on-and-on-and-on-past-the-line-width-of-seventy-two\",[],[]],[{\"t\":\"Str\",\"c\":\"Very\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"long\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"heading\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"that\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"goes\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"on\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"and\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"on\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"and\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"on\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"past\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"line\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"width\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"of\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"seventy\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"two\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"very-long-heading-that-goes-on-and-on-and-on-past-the-line-width-of-seventy-two\",[],[]],[{\"t\":\"Str\",\"c\":\"Very\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"long\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"heading\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"that\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"goes\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"on\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"and\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"on\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"and\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"on\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"past\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"line\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"width\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"of\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"seventy\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"two\"}]]}]}\n",
       "stderr": ""
     },
     "heading-27#write:latex": {
-      "key": "f40ecdca136a2917",
+      "key": "7459b0cdce6cf8c7",
       "exit": 0,
       "stdout": "\\section{Very long heading that goes on and on and on past the line\nwidth of seventy\ntwo}\\label{very-long-heading-that-goes-on-and-on-and-on-past-the-line-width-of-seventy-two}\n",
       "stderr": ""
@@ -388,11 +388,11 @@
     "heading-28#read": {
       "key": "32cb2a8dae003b5e",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Header\",\"c\":[4,[\"four-in-quote\",[],[]],[{\"t\":\"Str\",\"c\":\"Four\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"in\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"quote\"}]]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Header\",\"c\":[4,[\"four-in-quote\",[],[]],[{\"t\":\"Str\",\"c\":\"Four\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"in\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"quote\"}]]}]}]}\n",
       "stderr": ""
     },
     "heading-28#write:latex": {
-      "key": "d0dbfafe053cf784",
+      "key": "ab2dd08ee6dcc6dc",
       "exit": 0,
       "stdout": "\\begin{quote}\n\\mbox{}%\n\\paragraph{Four in quote}\\label{four-in-quote}\n\\end{quote}\n",
       "stderr": ""
@@ -406,11 +406,11 @@
     "heading-29#read": {
       "key": "e522a1493357a5a4",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Header\",\"c\":[5,[\"five-in-quote\",[],[]],[{\"t\":\"Str\",\"c\":\"Five\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"in\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"quote\"}]]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Header\",\"c\":[5,[\"five-in-quote\",[],[]],[{\"t\":\"Str\",\"c\":\"Five\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"in\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"quote\"}]]}]}]}\n",
       "stderr": ""
     },
     "heading-29#write:latex": {
-      "key": "3895e62b19415c69",
+      "key": "34e088581d9193e1",
       "exit": 0,
       "stdout": "\\begin{quote}\n\\mbox{}%\n\\subparagraph{Five in quote}\\label{five-in-quote}\n\\end{quote}\n",
       "stderr": ""
@@ -424,11 +424,11 @@
     "heading-3#read": {
       "key": "91771226303f1c10",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[4,[\"four\",[],[]],[{\"t\":\"Str\",\"c\":\"Four\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[4,[\"four\",[],[]],[{\"t\":\"Str\",\"c\":\"Four\"}]]}]}\n",
       "stderr": ""
     },
     "heading-3#write:latex": {
-      "key": "bd82369b7b49d149",
+      "key": "8782f55de2a68389",
       "exit": 0,
       "stdout": "\\paragraph{Four}\\label{four}\n",
       "stderr": ""
@@ -442,11 +442,11 @@
     "heading-30#read": {
       "key": "656b557adc042275",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Header\",\"c\":[3,[\"three-in-quote\",[],[]],[{\"t\":\"Str\",\"c\":\"Three\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"in\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"quote\"}]]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Header\",\"c\":[3,[\"three-in-quote\",[],[]],[{\"t\":\"Str\",\"c\":\"Three\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"in\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"quote\"}]]}]}]}\n",
       "stderr": ""
     },
     "heading-30#write:latex": {
-      "key": "be682d991ef3510d",
+      "key": "67c353e79d667f6d",
       "exit": 0,
       "stdout": "\\begin{quote}\n\\mbox{}%\n\\subsubsection{Three in quote}\\label{three-in-quote}\n\\end{quote}\n",
       "stderr": ""
@@ -460,11 +460,11 @@
     "heading-31#read": {
       "key": "96026843ce4d3fa0",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Header\",\"c\":[4,[\"four-in-list\",[],[]],[{\"t\":\"Str\",\"c\":\"Four\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"in\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"list\"}]]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Header\",\"c\":[4,[\"four-in-list\",[],[]],[{\"t\":\"Str\",\"c\":\"Four\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"in\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"list\"}]]}]]}]}\n",
       "stderr": ""
     },
     "heading-31#write:latex": {
-      "key": "49180658cfa6ea7f",
+      "key": "5348a464b1b76397",
       "exit": 0,
       "stdout": "\\begin{itemize}\n\\item ~\n  \\paragraph{Four in list}\\label{four-in-list}\n\\end{itemize}\n",
       "stderr": ""
@@ -478,11 +478,11 @@
     "heading-32#read": {
       "key": "357b6820149c28cd",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"h\",[\"foo\"],[[\"key\",\"val\"]]],[{\"t\":\"Str\",\"c\":\"H\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"h\",[\"foo\"],[[\"key\",\"val\"]]],[{\"t\":\"Str\",\"c\":\"H\"}]]}]}\n",
       "stderr": ""
     },
     "heading-32#write:latex": {
-      "key": "434911b26fbd6640",
+      "key": "3ea4de84d3c84858",
       "exit": 0,
       "stdout": "\\section{H}\\label{h}\n",
       "stderr": ""
@@ -496,11 +496,11 @@
     "heading-33#read": {
       "key": "3a7a7207507d3e6b",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"empty-id\",[],[]],[{\"t\":\"Str\",\"c\":\"Empty\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"id\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"{#}\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"empty-id\",[],[]],[{\"t\":\"Str\",\"c\":\"Empty\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"id\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"{#}\"}]]}]}\n",
       "stderr": ""
     },
     "heading-33#write:latex": {
-      "key": "a8630522118dd26a",
+      "key": "e17a3fdd0770b2d2",
       "exit": 0,
       "stdout": "\\section{Empty id \\{\\#\\}}\\label{empty-id}\n",
       "stderr": ""
@@ -514,11 +514,11 @@
     "heading-34#read": {
       "key": "abcea09c2346d3a3",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"section\",[],[]],[]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"section\",[],[]],[]]}]}\n",
       "stderr": ""
     },
     "heading-34#write:latex": {
-      "key": "17e1e512320909d0",
+      "key": "4b36e5300f26b1b0",
       "exit": 0,
       "stdout": "\\section{}\\label{section}\n",
       "stderr": ""
@@ -532,11 +532,11 @@
     "heading-35#read": {
       "key": "f3159126cab30d03",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"setext\",[],[]],[{\"t\":\"Str\",\"c\":\"Setext\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"setext\",[],[]],[{\"t\":\"Str\",\"c\":\"Setext\"}]]}]}\n",
       "stderr": ""
     },
     "heading-35#write:latex": {
-      "key": "795565c8d2dcfd6c",
+      "key": "b0f2bca6dee41664",
       "exit": 0,
       "stdout": "\\section{Setext}\\label{setext}\n",
       "stderr": ""
@@ -550,11 +550,11 @@
     "heading-36#read": {
       "key": "e6f3c6dc4772b39a",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[2,[\"setext2\",[],[]],[{\"t\":\"Str\",\"c\":\"Setext2\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[2,[\"setext2\",[],[]],[{\"t\":\"Str\",\"c\":\"Setext2\"}]]}]}\n",
       "stderr": ""
     },
     "heading-36#write:latex": {
-      "key": "c8db55833c0f99f1",
+      "key": "7d94130a69bc1ac9",
       "exit": 0,
       "stdout": "\\subsection{Setext2}\\label{setext2}\n",
       "stderr": ""
@@ -568,11 +568,11 @@
     "heading-37#read": {
       "key": "59ee437c4960a536",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a\",[],[]],[{\"t\":\"Str\",\"c\":\"a\"}]]},{\"t\":\"Header\",\"c\":[2,[\"b\",[],[]],[{\"t\":\"Str\",\"c\":\"b\"}]]},{\"t\":\"Header\",\"c\":[3,[\"c\",[],[]],[{\"t\":\"Str\",\"c\":\"c\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"text\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a\",[],[]],[{\"t\":\"Str\",\"c\":\"a\"}]]},{\"t\":\"Header\",\"c\":[2,[\"b\",[],[]],[{\"t\":\"Str\",\"c\":\"b\"}]]},{\"t\":\"Header\",\"c\":[3,[\"c\",[],[]],[{\"t\":\"Str\",\"c\":\"c\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"text\"}]}]}\n",
       "stderr": ""
     },
     "heading-37#write:latex": {
-      "key": "a9c099173991b5d8",
+      "key": "0a61664c99f4eeb0",
       "exit": 0,
       "stdout": "\\section{a}\\label{a}\n\n\\subsection{b}\\label{b}\n\n\\subsubsection{c}\\label{c}\n\ntext\n",
       "stderr": ""
@@ -586,11 +586,11 @@
     "heading-38#read": {
       "key": "12266aaeffbce8da",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"note1-emph\",[],[]],[{\"t\":\"Str\",\"c\":\"Note\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"n\"}]}]},{\"t\":\"Space\"},{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"emph\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"note1-emph\",[],[]],[{\"t\":\"Str\",\"c\":\"Note\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"n\"}]}]},{\"t\":\"Space\"},{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"emph\"}]}]]}]}\n",
       "stderr": ""
     },
     "heading-38#write:latex": {
-      "key": "4ae073d3467f8163",
+      "key": "7e35400cf93aece3",
       "exit": 0,
       "stdout": "\\section[Note \\emph{emph}]{\\texorpdfstring{Note\\footnote{n}\n\\emph{emph}}{Note emph}}\\label{note1-emph}\n",
       "stderr": ""
@@ -604,11 +604,11 @@
     "heading-39#read": {
       "key": "2094a2f66e285c01",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"x\",[],[]],[{\"t\":\"SmallCaps\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"x\",[],[]],[{\"t\":\"SmallCaps\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]]}]}\n",
       "stderr": ""
     },
     "heading-39#write:latex": {
-      "key": "77b6866d5c47e2c3",
+      "key": "eb99598dcba1b4f3",
       "exit": 0,
       "stdout": "\\section{\\texorpdfstring{\\textsc{x}}{x}}\\label{x}\n",
       "stderr": ""
@@ -622,11 +622,11 @@
     "heading-4#read": {
       "key": "1c7580bc57e0e502",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[5,[\"five\",[],[]],[{\"t\":\"Str\",\"c\":\"Five\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[5,[\"five\",[],[]],[{\"t\":\"Str\",\"c\":\"Five\"}]]}]}\n",
       "stderr": ""
     },
     "heading-4#write:latex": {
-      "key": "c331fc54eb428fe0",
+      "key": "b17553377dd11520",
       "exit": 0,
       "stdout": "\\subparagraph{Five}\\label{five}\n",
       "stderr": ""
@@ -640,11 +640,11 @@
     "heading-40#read": {
       "key": "b72628a4324e54a4",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"strike-sup\",[],[]],[{\"t\":\"Strikeout\",\"c\":[{\"t\":\"Str\",\"c\":\"strike\"}]},{\"t\":\"Space\"},{\"t\":\"Superscript\",\"c\":[{\"t\":\"Str\",\"c\":\"sup\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"strike-sup\",[],[]],[{\"t\":\"Strikeout\",\"c\":[{\"t\":\"Str\",\"c\":\"strike\"}]},{\"t\":\"Space\"},{\"t\":\"Superscript\",\"c\":[{\"t\":\"Str\",\"c\":\"sup\"}]}]]}]}\n",
       "stderr": ""
     },
     "heading-40#write:latex": {
-      "key": "c4a0176282010ba1",
+      "key": "570cb09177ba2fa9",
       "exit": 0,
       "stdout": "\\section{\\texorpdfstring{\\st{strike}\n\\textsuperscript{sup}}{strike sup}}\\label{strike-sup}\n",
       "stderr": ""
@@ -658,11 +658,11 @@
     "heading-41#read": {
       "key": "f49b13f0e8a653a2",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"line\",[],[]],[{\"t\":\"Str\",\"c\":\"Line\"},{\"t\":\"LineBreak\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"break\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"line\",[],[]],[{\"t\":\"Str\",\"c\":\"Line\"},{\"t\":\"LineBreak\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"break\"}]}]}\n",
       "stderr": ""
     },
     "heading-41#write:latex": {
-      "key": "21f78d8ceb1e2532",
+      "key": "f1051312030eb692",
       "exit": 0,
       "stdout": "\\section{\\texorpdfstring{Line\\\\\n}{Line }}\\label{line}\n\nbreak\n",
       "stderr": ""
@@ -676,11 +676,11 @@
     "heading-5#read": {
       "key": "3f8bd68802b535cd",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[6,[\"six\",[],[]],[{\"t\":\"Str\",\"c\":\"Six\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[6,[\"six\",[],[]],[{\"t\":\"Str\",\"c\":\"Six\"}]]}]}\n",
       "stderr": ""
     },
     "heading-5#write:latex": {
-      "key": "3b6186ae3ef4d2d7",
+      "key": "e393e14ad0ad8acf",
       "exit": 0,
       "stdout": "Six\n",
       "stderr": ""
@@ -694,11 +694,11 @@
     "heading-6#read": {
       "key": "20b11bed86e559e0",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"myid\",[],[]],[{\"t\":\"Str\",\"c\":\"With\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"id\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"myid\",[],[]],[{\"t\":\"Str\",\"c\":\"With\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"id\"}]]}]}\n",
       "stderr": ""
     },
     "heading-6#write:latex": {
-      "key": "542a0c5c17f4ad17",
+      "key": "38f8cbcfa662ef3f",
       "exit": 0,
       "stdout": "\\section{With id}\\label{myid}\n",
       "stderr": ""
@@ -712,11 +712,11 @@
     "heading-7#read": {
       "key": "599488a4b4808422",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a_b\",[],[]],[{\"t\":\"Str\",\"c\":\"Under_score\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a_b\",[],[]],[{\"t\":\"Str\",\"c\":\"Under_score\"}]]}]}\n",
       "stderr": ""
     },
     "heading-7#write:latex": {
-      "key": "926b6813189d9901",
+      "key": "6267d7c3465f0f59",
       "exit": 0,
       "stdout": "\\section{Under\\_score}\\label{a_b}\n",
       "stderr": ""
@@ -730,11 +730,11 @@
     "heading-8#read": {
       "key": "0a3166c609040ce0",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"unnumbered\",[\"unnumbered\"],[]],[{\"t\":\"Str\",\"c\":\"Unnumbered\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"unnumbered\",[\"unnumbered\"],[]],[{\"t\":\"Str\",\"c\":\"Unnumbered\"}]]}]}\n",
       "stderr": ""
     },
     "heading-8#write:latex": {
-      "key": "30ce79d34a599067",
+      "key": "880d97fb40e27f67",
       "exit": 0,
       "stdout": "\\section*{Unnumbered}\\label{unnumbered}\n\\addcontentsline{toc}{section}{Unnumbered}\n",
       "stderr": ""
@@ -748,11 +748,11 @@
     "heading-9#read": {
       "key": "0c43819fd2fa2787",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"unnumbered2\",[\"unnumbered\"],[]],[{\"t\":\"Str\",\"c\":\"Unnumbered2\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"unnumbered2\",[\"unnumbered\"],[]],[{\"t\":\"Str\",\"c\":\"Unnumbered2\"}]]}]}\n",
       "stderr": ""
     },
     "heading-9#write:latex": {
-      "key": "bd57d513620bf0bb",
+      "key": "4e46d8966222242b",
       "exit": 0,
       "stdout": "\\section*{Unnumbered2}\\label{unnumbered2}\n\\addcontentsline{toc}{section}{Unnumbered2}\n",
       "stderr": ""

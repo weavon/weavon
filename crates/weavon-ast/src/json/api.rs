@@ -1,13 +1,14 @@
 //! The `pandoc-api-version` of a JSON document, and the read of documents
 //! that older versions of `pandoc-types` wrote.
 //!
-//! [`from_json`](super::from_json) accepts each version with the same major
-//! and minor number as [`API_VERSION`] (1.23), as Pandoc does. A JSON filter
-//! that uses an older library can write version 1.22. That version has no
+//! [`from_json`](super::from_json) accepts each version that starts with 1.23
+//! or 1.24, as Pandoc does. A JSON filter that uses an older library can write
+//! version 1.22. That version has no
 //! `Figure` block, and it has a `Null` block. [`from_json_compat`] reads it.
 
 use super::{JsonError, JsonValue, from_json_with_limit, parse_value, write_escaped_str};
-use crate::{API_VERSION, Attr, Block, Caption, Inline, Pandoc};
+use crate::{Attr, Block, Caption, Inline, PANDOC_API_VERSION, Pandoc};
+use weavon_ast_core::json::reads_api_version;
 
 /// The legacy `pandoc-api-version` written for Pandoc 2 JSON filters
 /// (`--filter-api=1.22`).
@@ -16,7 +17,7 @@ pub const LEGACY_API_VERSION_1_22: [i64; 4] = [1, 22, 2, 1];
 /// The relation of a `pandoc-api-version` to the version of this crate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApiCompatibility {
-    /// The same major and minor version: 1.23.
+    /// A version that [`from_json`](super::from_json) reads: 1.23 or 1.24.
     Current,
     /// Version 1.22, which [`from_json_compat`] reads. The list is the
     /// version of the document.
@@ -31,12 +32,12 @@ pub enum ApiCompatibility {
 }
 
 /// Returns the relation of the `pandoc-api-version` of a JSON document to
-/// [`API_VERSION`].
+/// the versions that this crate reads.
 pub fn api_compatibility(text: &str, max_depth: usize) -> ApiCompatibility {
     let Ok(tape) = parse_value(text, max_depth) else {
         return ApiCompatibility::Missing;
     };
-    let Some(value) = tape.root().lookup("pandoc-api-version") else {
+    let Some(value) = tape.root().lookup_last("pandoc-api-version") else {
         return ApiCompatibility::Missing;
     };
     let version: Option<Vec<i64>> = value
@@ -51,25 +52,23 @@ pub fn api_compatibility(text: &str, max_depth: usize) -> ApiCompatibility {
     match version {
         None => ApiCompatibility::Malformed(value.to_compact_json()),
         Some(version) if version.is_empty() => ApiCompatibility::Malformed(value.to_compact_json()),
-        Some(version) if version.len() >= 2 && version[..2] == API_VERSION[..2] => {
-            ApiCompatibility::Current
-        }
+        Some(version) if reads_api_version(&version) => ApiCompatibility::Current,
         Some(version) if version.starts_with(&[1, 22]) => ApiCompatibility::Legacy(version),
         Some(version) => ApiCompatibility::Unsupported(version),
     }
 }
 
-/// Returns a version as dotted text, for example `1.23.1.2`.
+/// Returns a version as dotted text, for example `1.24`.
 pub fn show_version(version: &[i64]) -> String {
     let parts: Vec<String> = version.iter().map(i64::to_string).collect();
     parts.join(".")
 }
 
-/// Reads a document of version 1.23 or 1.22.
+/// Reads a document of version 1.24, 1.23 or 1.22.
 ///
-/// A document of version 1.22 changes to the form of version 1.23:
+/// A document of version 1.22 changes to the form of version 1.24:
 ///
-/// - A `Null` block goes away; version 1.23 has no `Null` block.
+/// - A `Null` block goes away; version 1.24 has no `Null` block.
 /// - A paragraph with only an image whose title starts with `fig:` (an
 ///   implicit figure of Pandoc 2) becomes a `Figure` block, as Pandoc 3
 ///   reads the same Markdown. The identifier of the image and its
@@ -97,7 +96,7 @@ pub fn from_json_compat(text: &str, max_depth: usize) -> Result<Pandoc, JsonErro
     crate::walk::walk_blocks_mut(&mut doc, |block| upgrade_figure(block, &mut budget));
     if budget.is_none() {
         return Err(JsonError::syntax(
-            "The change of implicit figures to version 1.23 makes too many copies of \
+            "The change of implicit figures to version 1.24 makes too many copies of \
              image captions."
                 .to_owned(),
         ));
@@ -106,7 +105,7 @@ pub fn from_json_compat(text: &str, max_depth: usize) -> Result<Pandoc, JsonErro
 }
 
 /// Writes a value as compact JSON without `Null` blocks. At the top level,
-/// the version becomes [`API_VERSION`].
+/// the version becomes [`PANDOC_API_VERSION`].
 fn upgrade(value: JsonValue<'_>, top: bool, out: &mut String) {
     if value.is_object() {
         out.push('{');
@@ -117,7 +116,7 @@ fn upgrade(value: JsonValue<'_>, top: bool, out: &mut String) {
             write_escaped_str(out, key);
             out.push(':');
             if top && key == "pandoc-api-version" {
-                let parts: Vec<String> = API_VERSION.iter().map(i64::to_string).collect();
+                let parts: Vec<String> = PANDOC_API_VERSION.iter().map(i64::to_string).collect();
                 out.push('[');
                 out.push_str(&parts.join(","));
                 out.push(']');
@@ -283,8 +282,6 @@ pub fn to_json_v1_22(doc: &Pandoc) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use super::*;
     use crate::{MetaValue, Target};
 
@@ -300,13 +297,14 @@ mod tests {
         use ApiCompatibility::*;
         assert_eq!(check("[1,23,1,2]"), Current);
         assert_eq!(check("[1,23]"), Current);
+        assert_eq!(check("[1,24]"), Current);
         assert_eq!(check("[1,22,2]"), Legacy(vec![1, 22, 2]));
         assert_eq!(check("[1,20]"), Unsupported(vec![1, 20]));
         assert_eq!(check("[2,0]"), Unsupported(vec![2, 0]));
         assert_eq!(check("[1]"), Unsupported(vec![1]));
         assert_eq!(api_compatibility("{}", 64), Missing);
         assert_eq!(api_compatibility("[", 64), Missing);
-        assert_eq!(show_version(&API_VERSION), "1.23.1.2");
+        assert_eq!(show_version(PANDOC_API_VERSION), "1.24");
     }
 
     #[test]
@@ -323,7 +321,7 @@ mod tests {
         let text = format!(r#"{{"pandoc-api-version":[1,22],{BODY}}}"#);
         assert!(super::super::from_json(&text).is_err());
         let doc = from_json_compat(&text, 64).unwrap_or_default();
-        let expected = r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Figure","c":[["i",[],[]],[null,[{"t":"Plain","c":[{"t":"Str","c":"cap"}]}]],[{"t":"Plain","c":[{"t":"Image","c":[["",["c"],[]],[{"t":"Str","c":"cap"}],["a.png","tt"]]}]}]]},{"t":"Para","c":[{"t":"Str","c":"x"}]}]}"#;
+        let expected = r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Figure","c":[["i",[],[]],[null,[{"t":"Plain","c":[{"t":"Str","c":"cap"}]}]],[{"t":"Plain","c":[{"t":"Image","c":[["",["c"],[]],[{"t":"Str","c":"cap"}],["a.png","tt"]]}]}]]},{"t":"Para","c":[{"t":"Str","c":"x"}]}]}"#;
         assert_eq!(super::super::to_json(&doc), expected);
     }
 
@@ -348,7 +346,7 @@ mod tests {
             .map_err(|e| e.to_string());
         assert_eq!(
             error,
-            Err("Error in $: Incompatible API versions: encoded with [1,20] but attempted to decode with [1,23,1,2].".to_owned())
+            Err("Error in $: Incompatible API versions: encoded with [1,20] but attempted to decode with [1,24].".to_owned())
         );
     }
 
@@ -356,7 +354,7 @@ mod tests {
     fn a_legacy_figure_moves_alt_and_latex_placement_as_pandoc_does() {
         let text = r#"{"pandoc-api-version":[1,22],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Image","c":[["i",[],[["alt","the  alt"],["latex-placement","ht"],["k","v"],["alt","2"]]],[{"t":"Str","c":"cap"}],["a.png","fig:"]]}]}]}"#;
         let doc = from_json_compat(text, 64).unwrap_or_default();
-        let expected = r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Figure","c":[["i",[],[["latex-placement","ht"]]],[null,[{"t":"Plain","c":[{"t":"Str","c":"cap"}]}]],[{"t":"Plain","c":[{"t":"Image","c":[["",[],[["k","v"]]],[{"t":"Str","c":"the"},{"t":"Space"},{"t":"Str","c":"alt"}],["a.png",""]]}]}]]}]}"#;
+        let expected = r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Figure","c":[["i",[],[["latex-placement","ht"]]],[null,[{"t":"Plain","c":[{"t":"Str","c":"cap"}]}]],[{"t":"Plain","c":[{"t":"Image","c":[["",[],[["k","v"]]],[{"t":"Str","c":"the"},{"t":"Space"},{"t":"Str","c":"alt"}],["a.png",""]]}]}]]}]}"#;
         assert_eq!(super::super::to_json(&doc), expected);
     }
 
@@ -391,7 +389,7 @@ mod tests {
             .map_err(|e| e.to_string());
         assert_eq!(
             error,
-            Err("The change of implicit figures to version 1.23 makes too many copies of image captions.".to_owned())
+            Err("The change of implicit figures to version 1.24 makes too many copies of image captions.".to_owned())
         );
     }
 
@@ -708,7 +706,7 @@ mod tests {
                 }],
             },
         }));
-        let mut meta = BTreeMap::new();
+        let mut meta = crate::OrderedMap::new();
         meta.insert("m".into(), MetaValue::MetaBlocks(vec![simple.clone()]));
         let doc = Pandoc {
             meta: crate::Meta(meta),
@@ -771,10 +769,10 @@ mod tests {
     #[test]
     fn to_json_v1_22_matches_to_json_on_non_figure_nodes() {
         let doc = super::super::from_json(
-            r#"{"pandoc-api-version":[1,23,1,2],"meta":{"a":{"t":"MetaBool","c":true},"b":{"t":"MetaList","c":[{"t":"MetaString","c":"s"}]}},"blocks":[{"t":"Para","c":[{"t":"Cite","c":[[{"citationId":"k","citationPrefix":[{"t":"Str","c":"p"}],"citationSuffix":[{"t":"Str","c":"s"}],"citationMode":{"t":"NormalCitation"},"citationNoteNum":1,"citationHash":2}],[{"t":"Str","c":"[@k]"}]]},{"t":"Space"},{"t":"Link","c":[["",[],[]],[{"t":"Emph","c":[{"t":"Str","c":"a"}]}],["https://x.test","t"]]}]},{"t":"Table","c":[["",[],[]],[[{"t":"Str","c":"s"}],[]],[[{"t":"AlignLeft"},{"t":"ColWidth","c":0.25}]],[["th",[],[]],[[["",[],[]],[[["",[],[]],{"t":"AlignDefault"},1,2,[{"t":"Plain","c":[]}]]]]]],[[["tb",[],[]],1,[],[[["",[],[]],[]]]]],[["tf",[],[]],[]]]}]}"#,
+            r#"{"pandoc-api-version":[1,24],"meta":{"a":{"t":"MetaBool","c":true},"b":{"t":"MetaList","c":[{"t":"MetaString","c":"s"}]}},"blocks":[{"t":"Para","c":[{"t":"Cite","c":[[{"citationId":"k","citationPrefix":[{"t":"Str","c":"p"}],"citationSuffix":[{"t":"Str","c":"s"}],"citationMode":{"t":"NormalCitation"},"citationNoteNum":1,"citationHash":2}],[{"t":"Str","c":"[@k]"}]]},{"t":"Space"},{"t":"Link","c":[["",[],[]],[{"t":"Emph","c":[{"t":"Str","c":"a"}]}],["https://x.test","t"]]}]},{"t":"Table","c":[["",[],[]],[[{"t":"Str","c":"s"}],[]],[[{"t":"AlignLeft"},{"t":"ColWidth","c":0.25}]],[["th",[],[]],[[["",[],[]],[[["",[],[]],{"t":"AlignDefault"},1,2,[{"t":"Plain","c":[]}]]]]]],[[["tb",[],[]],1,[],[[["",[],[]],[]]]]],[["tf",[],[]],[]]]}]}"#,
         )
         .unwrap_or_default();
-        let expected = super::super::to_json(&doc).replacen("[1,23,1,2]", "[1,22,2,1]", 1);
+        let expected = super::super::to_json(&doc).replacen("[1,24]", "[1,22,2,1]", 1);
         assert_eq!(to_json_v1_22(&doc), expected);
     }
 
@@ -793,7 +791,7 @@ mod tests {
 
     #[test]
     fn to_json_v1_22_preserves_para_and_plain_in_simple_figures() {
-        let exact_repro = r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Figure","c":[["fig",[],[]],[null,[{"t":"Para","c":[{"t":"Str","c":"A"}]}]],[{"t":"Para","c":[{"t":"Image","c":[["",[],[]],[{"t":"Str","c":"A"}],["a.png",""]]}]}]]}]}"#;
+        let exact_repro = r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Figure","c":[["fig",[],[]],[null,[{"t":"Para","c":[{"t":"Str","c":"A"}]}]],[{"t":"Para","c":[{"t":"Image","c":[["",[],[]],[{"t":"Str","c":"A"}],["a.png",""]]}]}]]}]}"#;
         let doc = super::super::from_json(exact_repro).unwrap_or_default();
         let json_1_22 = to_json_v1_22(&doc);
         assert!(!json_1_22.contains(r#""t":"Figure""#), "{json_1_22}");

@@ -900,6 +900,8 @@ impl SceneBuilder {
                 self.doc.meta_roots.push((name.clone(), NodeIx(i as u32)));
             }
         }
+        let roots = &mut self.doc.meta_roots;
+        roots.sort_cold_by(|a, b| a.0.cmp(&b.0));
         if self.leaf_sources(&nodes).is_err() {
             self.warn("scene-budget", "the leaf tokens are above the budget");
             self.doc.leaves.clear();

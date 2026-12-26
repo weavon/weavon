@@ -192,7 +192,7 @@ fn media_links_use_plain_labels_and_keep_size_attributes() {
 
 /// Replays the oracle matrices of `tools/sections.py`, `tools/classes.py`,
 /// `tools/notes.py` and `tools/joint.py`: each case with the oracle
-/// output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 /// The data files are not part of the package (`exclude` in `Cargo.toml`),
 /// so the test reads them at run time.
 #[test]
@@ -300,7 +300,7 @@ fn replay(data: &str, quiet: bool) -> Vec<String> {
     failures
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> joins the blocks of a caption with no separator before it
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> joins the blocks of a caption with no separator before it
 /// compares them with the image description.
 #[test]
 fn a_caption_of_two_blocks_repeats_the_joined_alt_text() {
@@ -331,7 +331,7 @@ fn a_caption_of_two_blocks_repeats_the_joined_alt_text() {
     );
 }
 
-// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> with `--citeproc -M link-citations=true`: `-t html` gives
+// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> with `--citeproc -M link-citations=true`: `-t html` gives
 // `<a href="#ref-z" role="doc-biblioref">`, `-t html4` gives no role,
 // and a link to another target in a citation gets no role.
 #[test]

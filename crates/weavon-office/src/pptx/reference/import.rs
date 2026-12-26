@@ -49,6 +49,7 @@ impl Reference {
             mut parts,
             mut layouts,
             table_style,
+            other_style_mar_l,
         } = collect_parts(
             package,
             from_shadow,
@@ -108,6 +109,7 @@ impl Reference {
             source_slides,
             from_shadow,
             reserved_notes: HashSet::new(),
+            other_style_mar_l,
             width,
             height,
         };
@@ -401,6 +403,7 @@ struct PartWalk {
     parts: BTreeMap<String, Vec<u8>>,
     layouts: Vec<(String, LayoutPart)>,
     table_style: String,
+    other_style_mar_l: [Option<i64>; 9],
 }
 
 fn collect_parts(
@@ -424,6 +427,7 @@ fn collect_parts(
     );
     let mut layouts: Vec<(String, LayoutPart)> = Vec::new();
     let mut table_style = DEFAULT_TABLE_STYLE.to_owned();
+    let mut other_style_mar_l = [None; 9];
     let table_styles_path = main_rels
         .iter()
         .find(|rel| rel_kind(rel, "tableStyles"))
@@ -476,19 +480,29 @@ fn collect_parts(
         {
             table_style = style.to_owned();
         }
-        let bytes = if !from_shadow
-            && overrides.get(&path).is_some_and(|mime| {
-                mime.ends_with(".slideMaster+xml") || mime.ends_with(".viewProps+xml")
-            }) {
+        let is_slide_master = overrides
+            .get(&path)
+            .is_some_and(|mime| mime.ends_with(".slideMaster+xml"));
+        let is_view_props = overrides
+            .get(&path)
+            .is_some_and(|mime| mime.ends_with(".viewProps+xml"));
+        let bytes = if is_slide_master || (!from_shadow && is_view_props) {
             let mut document = PartXml::from_bytes(&bytes, &package.xml_budget)
                 .map_err(|error| package.error(error.format_pandoc()))?;
-            if document.root.name.local == "viewPr" {
-                document
-                    .root
-                    .attrs
-                    .keep(|(name, _)| name.ns.is_some() || name.local != "lastView");
+            if is_slide_master && other_style_mar_l.iter().all(Option::is_none) {
+                other_style_mar_l = read_other_style_mar_l(&document.root);
             }
-            canonical_xml(&document)
+            if !from_shadow {
+                if document.root.name.local == "viewPr" {
+                    document
+                        .root
+                        .attrs
+                        .keep(|(name, _)| name.ns.is_some() || name.local != "lastView");
+                }
+                canonical_xml(&document)
+            } else {
+                bytes
+            }
         } else {
             bytes
         };
@@ -498,7 +512,35 @@ fn collect_parts(
         parts,
         layouts,
         table_style,
+        other_style_mar_l,
     })
+}
+
+const DEFAULT_OTHER_STYLE_MAR_L: i64 = 347_663;
+const LVL_PPR_NAMES: [&str; 9] = [
+    "lvl1pPr", "lvl2pPr", "lvl3pPr", "lvl4pPr", "lvl5pPr", "lvl6pPr", "lvl7pPr", "lvl8pPr",
+    "lvl9pPr",
+];
+
+fn read_other_style_mar_l(root: &XmlElement) -> [Option<i64>; 9] {
+    let mut margins = [None; 9];
+    let Some(other) = root
+        .child(P, "txStyles")
+        .and_then(|styles| styles.child(P, "otherStyle"))
+    else {
+        return margins;
+    };
+    for (slot, name) in margins.iter_mut().zip(LVL_PPR_NAMES) {
+        if let Some(level) = other.child(A, name) {
+            *slot = Some(
+                level
+                    .attr_unqualified("marL")
+                    .and_then(weavon_data::parse_i64)
+                    .unwrap_or(DEFAULT_OTHER_STYLE_MAR_L),
+            );
+        }
+    }
+    margins
 }
 
 fn unreached_entries(

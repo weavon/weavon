@@ -124,6 +124,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
 
     let state = Arc::new(ProxyState {
+        port: local_addr.port(),
         backend_addr,
         #[cfg(unix)]
         doc_dir_fd,
@@ -132,31 +133,85 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         format: format.0,
         active_threads: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
     });
-    for incoming in listener.incoming() {
-        let Ok(stream) = incoming else {
-            continue;
-        };
-        let Some(slot) = ThreadSlot::try_acquire(&state.active_threads) else {
-            let _ = stream.shutdown(std::net::Shutdown::Both);
-            continue;
-        };
-        let state = Arc::clone(&state);
-        let work = move || {
-            let _slot = slot;
-            handle_connection(stream, &state);
-        };
-        let _ = crate::start_thread(
-            "weavon-preview-proxy",
-            WRAPPER_THREAD_STACK_BYTES,
-            Box::new(work),
-        );
-    }
+    serve(&listener, &state).map_err(|error| app_err!("weavon preview: {}", display: error))?;
     drop(backend);
     Ok(0)
 }
 
+/// Accepts clients, and starts a worker thread for each complete request head.
+#[cfg(feature = "server")]
+fn serve(
+    listener: &std::net::TcpListener,
+    state: &std::sync::Arc<ProxyState>,
+) -> std::io::Result<()> {
+    use std::task::Poll;
+
+    let mut pending = std::collections::VecDeque::new();
+    let mut pause = MIN_ACCEPT_PAUSE;
+    loop {
+        // Without a pending client, the thread sleeps in `accept`.
+        listener.set_nonblocking(!pending.is_empty())?;
+        let mut is_idle = true;
+        if let Ok((stream, _)) = listener.accept()
+            && let Ok(client) = PendingClient::new(stream)
+        {
+            if pending.len() >= MAX_PENDING_CLIENTS {
+                pending.pop_front();
+            }
+            pending.push_back(client);
+            is_idle = false;
+        }
+        for _ in 0..pending.len() {
+            let Some(mut client) = pending.pop_front() else {
+                break;
+            };
+            match client.poll_head() {
+                Poll::Pending => pending.push_back(client),
+                Poll::Ready(Some(head)) => {
+                    start_worker(client.stream, head, state);
+                    is_idle = false;
+                }
+                Poll::Ready(None) => {}
+            }
+        }
+        if is_idle {
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(MAX_ACCEPT_PAUSE);
+        } else {
+            pause = MIN_ACCEPT_PAUSE;
+        }
+    }
+}
+
+#[cfg(feature = "server")]
+fn start_worker(
+    mut client: std::net::TcpStream,
+    head: std::result::Result<ParsedHead, BadHead>,
+    state: &std::sync::Arc<ProxyState>,
+) {
+    let Some(slot) = ThreadSlot::try_acquire(&state.active_threads) else {
+        let _ = write_http_response(&mut client, 503, &[], b"too many connections");
+        return;
+    };
+    if client.set_nonblocking(false).is_err() {
+        return;
+    }
+    let state = std::sync::Arc::clone(state);
+    let work = move || {
+        let _slot = slot;
+        handle_connection(client, &head, &state);
+    };
+    let _ = crate::start_thread(
+        "weavon-preview-proxy",
+        WRAPPER_THREAD_STACK_BYTES,
+        Box::new(work),
+    );
+}
+
 #[cfg(feature = "server")]
 struct ProxyState {
+    /// The port of the listener that browsers use.
+    port: u16,
     backend_addr: std::net::SocketAddr,
     #[cfg(unix)]
     doc_dir_fd: std::os::fd::OwnedFd,
@@ -210,6 +265,16 @@ impl Drop for ThreadSlot {
 const MAX_WRAPPER_THREADS: usize = 64;
 #[cfg(feature = "server")]
 const WRAPPER_THREAD_STACK_BYTES: usize = 8 << 20;
+/// With more clients than this that send no complete request head, the oldest
+/// one goes. The usual limit of open files on macOS is 256.
+#[cfg(feature = "server")]
+const MAX_PENDING_CLIENTS: usize = 128;
+#[cfg(feature = "server")]
+const REQUEST_HEAD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
+#[cfg(feature = "server")]
+const MIN_ACCEPT_PAUSE: std::time::Duration = std::time::Duration::from_micros(100);
+#[cfg(feature = "server")]
+const MAX_ACCEPT_PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
 #[cfg(feature = "server")]
 const REQUEST_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 #[cfg(feature = "server")]
@@ -236,59 +301,78 @@ struct ParsedHead {
     extra: Vec<u8>,
 }
 
+/// A complete request head that is not valid HTTP.
 #[cfg(feature = "server")]
-fn read_request_head(
-    stream: &mut std::net::TcpStream,
-    deadline: std::time::Instant,
-) -> std::io::Result<Option<ParsedHead>> {
-    use std::io::Read as _;
-    use std::time::Instant;
+#[derive(Debug)]
+struct BadHead;
 
-    let mut buf = Vec::with_capacity(1024);
-    let mut chunk = [0u8; 1024];
-    let head_end = loop {
-        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            break pos;
+/// A client that did not send a complete request head yet. It uses no thread.
+#[cfg(feature = "server")]
+struct PendingClient {
+    stream: std::net::TcpStream,
+    bytes: Vec<u8>,
+    deadline: std::time::Instant,
+}
+
+#[cfg(feature = "server")]
+impl PendingClient {
+    fn new(stream: std::net::TcpStream) -> std::io::Result<Self> {
+        stream.set_nonblocking(true)?;
+        Ok(Self {
+            stream,
+            bytes: Vec::new(),
+            deadline: std::time::Instant::now() + REQUEST_HEAD_DEADLINE,
+        })
+    }
+
+    /// Reads the bytes that arrived. Gives `None` for a client that closed, that
+    /// passed the deadline or that sent too many bytes.
+    fn poll_head(&mut self) -> std::task::Poll<Option<std::result::Result<ParsedHead, BadHead>>> {
+        use std::io::{ErrorKind, Read as _};
+        use std::task::Poll;
+
+        let mut chunk = [0u8; 1024];
+        loop {
+            match self.stream.read(&mut chunk) {
+                Ok(0) => return Poll::Ready(None),
+                Ok(n) => {
+                    let searched = self.bytes.len().saturating_sub(3);
+                    self.bytes.extend_from_slice(chunk.at(..n));
+                    let new = self.bytes.at(searched..);
+                    if let Some(end) = new.windows(4).position(|w| w == b"\r\n\r\n") {
+                        return Poll::Ready(Some(parse_head(&self.bytes, searched + end)));
+                    }
+                    if self.bytes.len() >= MAX_REQUEST_HEAD_BYTES {
+                        return Poll::Ready(None);
+                    }
+                }
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error)
+                    if error.kind() == ErrorKind::WouldBlock
+                        && std::time::Instant::now() < self.deadline =>
+                {
+                    return Poll::Pending;
+                }
+                Err(_) => return Poll::Ready(None),
+            }
         }
-        if buf.len() >= MAX_REQUEST_HEAD_BYTES {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                cold!("request header too large"),
-            ));
-        }
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                cold!("request header deadline exceeded"),
-            ));
-        };
-        if remaining.is_zero() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                cold!("request header deadline exceeded"),
-            ));
-        }
-        let _ = stream.set_read_timeout(Some(remaining));
-        let n = match stream.read(&mut chunk) {
-            Ok(n) => n,
-            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(err) => return Err(err),
-        };
-        if n == 0 {
-            return Ok(None);
-        }
-        buf.extend_from_slice(chunk.at(..n));
-    };
+    }
+}
+
+#[cfg(feature = "server")]
+fn parse_head(buf: &[u8], head_end: usize) -> std::result::Result<ParsedHead, BadHead> {
     let head_str = String::from_utf8_lossy(buf.at(..head_end)).into_owned();
     let extra = buf.at(head_end + 4..).to_vec();
     let mut lines = head_str.split("\r\n");
-    let Some(req_line) = lines.next() else {
-        return Ok(None);
-    };
-    let mut parts = req_line.split_whitespace();
+    // A bare CR or LF can hide a header from the checks of this proxy.
+    let has_control_byte = |line: &str| line.bytes().any(|b| b != b'\t' && b.is_ascii_control());
+    if lines.clone().any(has_control_byte) {
+        return Err(BadHead);
+    }
+    let mut parts = lines.next().unwrap_or_default().split_whitespace();
     let (Some(method), Some(target), Some(version)) = (parts.next(), parts.next(), parts.next())
     else {
-        return Ok(None);
+        return Err(BadHead);
     };
     let mut headers = Vec::new();
     for line in lines {
@@ -296,17 +380,17 @@ fn read_request_head(
             headers.push((k.trim().to_owned(), v.trim().to_owned()));
         }
     }
-    Ok(Some(ParsedHead {
+    Ok(ParsedHead {
         method: method.to_owned(),
         target: target.to_owned(),
         version: version.to_owned(),
         headers,
         extra,
-    }))
+    })
 }
 
 #[cfg(feature = "server")]
-fn is_local_request(headers: &[(String, String)]) -> bool {
+fn is_local_request(headers: &[(String, String)], port: u16) -> bool {
     let mut hosts = headers
         .iter()
         .filter(|(k, _)| k.eq_ignore_ascii_case("host"))
@@ -320,11 +404,25 @@ fn is_local_request(headers: &[(String, String)]) -> bool {
     if !weavon_server::sse::is_loopback_origin(&weavon_data::concat2("http://", host)) {
         return false;
     }
-    let origins = headers
+    // The comparison of the text also refuses a port with a leading zero.
+    let host_port = match host.rsplit_once(':') {
+        Some((_, digits)) if !host.ends_with(']') => digits,
+        _ => "80",
+    };
+    if host_port != port.to_string() {
+        return false;
+    }
+    let mut origins = headers
         .iter()
         .filter(|(k, _)| k.eq_ignore_ascii_case("origin"))
         .map(|(_, v)| v.trim());
-    weavon_server::sse::local_request(Some(host), origins)
+    // A page of a different loopback port is a different origin.
+    let is_same_origin = origins.next().is_none_or(|origin| {
+        origin
+            .strip_prefix("http://")
+            .is_some_and(|authority| authority.eq_ignore_ascii_case(host))
+    });
+    is_same_origin && origins.next().is_none()
 }
 
 #[cfg(feature = "server")]
@@ -341,6 +439,7 @@ fn write_http_response(
         403 => "Forbidden",
         404 => "Not Found",
         502 => "Bad Gateway",
+        503 => "Service Unavailable",
         _ => "Error",
     };
     write!(out, "HTTP/1.1 {status} {reason}\r\n")?;
@@ -357,27 +456,32 @@ fn write_http_response(
 }
 
 #[cfg(feature = "server")]
-fn handle_connection(mut client: std::net::TcpStream, state: &ProxyState) {
+fn handle_connection(
+    mut client: std::net::TcpStream,
+    head: &std::result::Result<ParsedHead, BadHead>,
+    state: &ProxyState,
+) {
     let deadline = std::time::Instant::now() + REQUEST_DEADLINE;
     let _ = client.set_write_timeout(Some(CLIENT_WRITE_TIMEOUT));
-    let Ok(Some(req)) = read_request_head(&mut client, deadline) else {
+    let Ok(req) = head else {
+        let _ = write_http_response(&mut client, 400, &[], b"bad request");
         return;
     };
-    if !is_local_request(&req.headers) {
+    if !is_local_request(&req.headers, state.port) {
         let _ = write_http_response(&mut client, 403, &[], b"forbidden origin");
         return;
     }
     let path = req.target.split('?').next().unwrap_or("/");
     match (req.method.as_str(), path) {
         ("GET", "/content") => {
-            proxy_content(&mut client, &req, state);
+            proxy_content(&mut client, req, state);
         }
         (
             "GET",
             "/" | "/ws" | "/events" | "/cursor/events" | "/sourcemap" | "/cursor" | "/document.pdf",
         )
         | ("POST", "/sync" | "/scroll" | "/cursor") => {
-            proxy_passthrough(client, &req, state, deadline);
+            proxy_passthrough(client, req, state, deadline);
         }
         ("GET", asset_path) => {
             serve_local_asset(&mut client, asset_path, state);
@@ -516,7 +620,8 @@ fn proxy_passthrough(
     let mut is_upgrade = false;
     let mut content_length: usize = 0;
     for (k, v) in &req.headers {
-        if k.eq_ignore_ascii_case("host") {
+        // `is_local_request` checked the origin against the port of this proxy.
+        if k.eq_ignore_ascii_case("host") || k.eq_ignore_ascii_case("origin") {
             continue;
         }
         if k.eq_ignore_ascii_case("upgrade") && v.eq_ignore_ascii_case("websocket") {
@@ -902,15 +1007,47 @@ mod tests {
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect()
         };
+        let accepts_host = |port, host| super::is_local_request(&hdrs(&[("Host", host)]), port);
+        let is_local_request = |headers: &[_]| super::is_local_request(headers, 8080);
         assert!(is_local_request(&hdrs(&[("Host", "127.0.0.1:8080")])));
         assert!(is_local_request(&hdrs(&[
-            ("Host", "localhost:3000"),
-            ("Origin", "http://localhost:3000")
+            ("Host", "localhost:8080"),
+            ("Origin", "http://localhost:8080")
         ])));
         assert!(is_local_request(&hdrs(&[
             ("Host", "[::1]:8080"),
-            ("Origin", "https://[::1]:8080")
+            ("Origin", "http://[::1]:8080")
         ])));
+        for (port, host) in [
+            (80, "127.0.0.1"),
+            (80, "[::1]"),
+            (80, "localhost:80"),
+            (1, "[::1]:1"),
+        ] {
+            assert!(accepts_host(port, host), "{host} at {port}");
+        }
+        for (port, host) in [
+            (8080, "127.0.0.1"),
+            (8080, "127.0.0.1:80"),
+            (8080, "127.0.0.1:08080"),
+            (80, "127.0.0.1:"),
+            (80, "127.0.0.1:0"),
+            (80, "127.0.0.1:00080"),
+            (1, "[::1]"),
+        ] {
+            assert!(!accepts_host(port, host), "{host} at {port}");
+        }
+        for other in [
+            "http://127.0.0.1:9999",
+            "http://127.0.0.1",
+            "http://localhost:8080",
+            "https://127.0.0.1:8080",
+        ] {
+            assert!(
+                !is_local_request(&hdrs(&[("Host", "127.0.0.1:8080"), ("Origin", other)])),
+                "{other}"
+            );
+        }
         // Missing Host must be rejected.
         assert!(!is_local_request(&hdrs(&[])));
         // Duplicate Host must be rejected.
@@ -923,9 +1060,9 @@ mod tests {
             ("Host", "evil.example")
         ])));
         // Malformed Host must be rejected.
-        assert!(!is_local_request(&hdrs(&[("Host", "127.0.0.1/evil")])));
-        assert!(!is_local_request(&hdrs(&[("Host", "127.0.0.1@evil.com")])));
-        assert!(!is_local_request(&hdrs(&[("Host", "evil.example:80")])));
+        assert!(!accepts_host(80, "127.0.0.1/evil"));
+        assert!(!accepts_host(80, "127.0.0.1@evil.com"));
+        assert!(!accepts_host(80, "evil.example:80"));
         // Origin must match strict loopback origin grammar and not be duplicated.
         assert!(!is_local_request(&hdrs(&[
             ("Host", "127.0.0.1:8080"),
@@ -947,41 +1084,103 @@ mod tests {
     }
 
     #[test]
-    fn read_request_head_enforces_total_deadline_against_slowloris() {
+    fn a_client_waits_until_its_head_is_complete_or_its_time_ends() {
         use std::io::Write as _;
         use std::net::{TcpListener, TcpStream};
+        use std::task::Poll;
         use std::time::{Duration, Instant};
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
-        let client_thread = std::thread::spawn(move || {
+        let accept = |sent: &str| {
             let mut client = TcpStream::connect(addr).unwrap();
-            for _ in 0..20 {
-                if client.write_all(b"X").is_err() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(25));
+            let mut pending = PendingClient::new(listener.accept().unwrap().0).unwrap();
+            pending.deadline = Instant::now() + Duration::from_secs(60);
+            client.write_all(sent.as_bytes()).unwrap();
+            while pending.bytes.len() < sent.len() {
+                assert!(pending.poll_head().is_pending());
             }
-        });
-        let (mut server, _) = listener.accept().unwrap();
-        let started = Instant::now();
-        let err = read_request_head(&mut server, started + Duration::from_millis(120)).unwrap_err();
-        assert!(
-            matches!(
-                err.kind(),
-                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
-            ),
-            "expected timeout, got {err:?}"
-        );
-        if std::env::var_os("WEAVON_TIMING").is_some() {
-            assert!(
-                started.elapsed() < Duration::from_secs(2),
-                "slowloris read took too long: {:?}",
-                started.elapsed()
+            (client, pending)
+        };
+        let long = format!("GET / HTTP/1.1\r\nX-Pad: {}\r\n", "A".repeat(5000));
+        for start in ["", "GET / HTTP/1.1\r\nHost: x\r\n", &long] {
+            let (mut client, mut pending) = accept(start);
+            assert!(pending.poll_head().is_pending());
+            client.write_all(b"X").unwrap();
+            pending.deadline = Instant::now();
+            assert!(matches!(pending.poll_head(), Poll::Ready(None)));
+
+            let (mut client, mut pending) = accept(start);
+            let end = if start.is_empty() {
+                "GET / HTTP/1.1\r\n\r\nrest"
+            } else {
+                "\r\nrest"
+            };
+            client.write_all(end.as_bytes()).unwrap();
+            let head = loop {
+                if let Poll::Ready(head) = pending.poll_head() {
+                    break head.expect("an open client").expect("a valid head");
+                }
+            };
+            assert_eq!(
+                (head.target.as_str(), head.extra.as_slice()),
+                ("/", &b"rest"[..])
             );
         }
-        drop(server);
-        let _ = client_thread.join();
+    }
+
+    #[test]
+    fn the_preview_server_gets_no_origin_of_the_proxy() {
+        use std::io::{Read as _, Write as _};
+        use std::net::{TcpListener, TcpStream};
+        use std::time::{Duration, Instant};
+
+        let backend = TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = proxy.local_addr().unwrap();
+        let mut browser = TcpStream::connect(addr).unwrap();
+        let request = format!(
+            "GET /cursor HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://{addr}\r\nAccept: */*\r\n\r\n"
+        );
+        let head = parse_head(request.as_bytes(), request.len() - 4).unwrap();
+        let state = ProxyState {
+            port: addr.port(),
+            backend_addr: backend.local_addr().unwrap(),
+            #[cfg(unix)]
+            doc_dir_fd: std::fs::File::open("/").unwrap().into(),
+            #[cfg(not(unix))]
+            doc_dir: std::path::PathBuf::new(),
+            format: weavon_server::PreviewFormat::Html,
+            active_threads: std::sync::Arc::default(),
+        };
+        let client = proxy.accept().unwrap().0;
+        let server = std::thread::spawn(move || {
+            let mut stream = backend.accept().unwrap().0;
+            let mut seen = Vec::new();
+            while !seen.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).unwrap();
+                seen.push(byte[0]);
+            }
+            stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n").unwrap();
+            String::from_utf8(seen).unwrap()
+        });
+        proxy_passthrough(
+            client,
+            &head,
+            &state,
+            Instant::now() + Duration::from_secs(10),
+        );
+        let mut reply = String::new();
+        browser.read_to_string(&mut reply).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 200 OK"), "{reply}");
+        assert_eq!(
+            server.join().unwrap(),
+            format!(
+                "GET /cursor HTTP/1.1\r\nHost: {}\r\nAccept: */*\r\n\r\n",
+                state.backend_addr
+            )
+        );
     }
 
     #[cfg(unix)]

@@ -1,5 +1,5 @@
 //! The `latex` reader: LaTeX text to the document tree, with the results of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 //!
 //! The module `tokens` splits the input into TeX tokens. The module `parse`
 //! expands the macros of the input (`latex_macros`) and builds the tree with
@@ -329,19 +329,19 @@ mod tests {
     #[test]
     fn an_expanded_conditional_reports_an_error_at_the_macro_call() {
         let input = concat!(
-            "\\def\\branch{\\fi\\global\\advance\\count by1}\n",
+            "\\def\\branch{\\fi\\def| b}\n",
             "\\def\\test{\\ifdim\\wd0>0pt\\let\\choice\\branch\\fi}\n",
             "\\test\n",
         );
         let error = convert(input, "latex").unwrap_err();
         assert_eq!(
             error.to_string(),
-            "Error at (line 3, column 1):\nunexpected \\advance\n\\test\n^"
+            "Error at (line 3, column 1):\nunexpected |\n\\test\n^"
         );
     }
 
     #[test]
-    fn a_block_in_a_control_group_keeps_the_environment_definition_in_scope() {
+    fn a_block_in_a_control_group_scopes_its_environment_definition() {
         let input = concat!(
             "\\begin{document}\n",
             "\\begingroup\n",
@@ -350,9 +350,8 @@ mod tests {
             "\\endgroup\n",
             "\\end{document}\n",
         );
-        let error = convert(input, "latex").unwrap_err();
-        assert_eq!(error.exit_code(), 64);
-        assert!(error.to_string().contains("expecting \\end{document}"));
+        let doc = convert(input, "latex").expect("control group scopes renewenvironment");
+        assert!(doc.blocks.is_empty());
     }
 
     /// Runs `test` on a thread with a 2 MB stack, as a library user has.
@@ -533,7 +532,7 @@ mod tests {
         }
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> stops with a parse error when a command that needs an
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> stops with a parse error when a command that needs an
     /// argument group, or a definition that needs a name, has another token.
     #[test]
     fn a_missing_argument_group_is_the_parse_error_of_pandoc() {
@@ -545,14 +544,7 @@ mod tests {
             ("\\cite[p][q]| b", "\\cite[p][q]| b", 12, "|"),
             ("\\emph{\\section|}", "\\emph{\\section|}", 15, "|"),
             ("\\footnote{\\label|}", "\\footnote{\\label|}", 17, "|"),
-            (
-                "\\newcommand{\\x y}{z}\\x",
-                "\\newcommand{\\x y}{z}\\x",
-                16,
-                "y",
-            ),
             ("\\newcommand~{y}", "\\newcommand~{y}", 12, "~"),
-            ("\\def-{x}", "\\def-{x}", 5, "-"),
             ("a \\input@path b", "a \\input@path b", 9, "@"),
         ] {
             let caret = " ".repeat(column - 1);
@@ -564,6 +556,13 @@ mod tests {
                 other => panic!("{input}: {other:?}"),
             }
         }
+        assert_eq!(
+            convert("\\newcommand{\\x y}{z}\\x", "latex")
+                .unwrap_err()
+                .to_string(),
+            "Error at (line 1, column 18):unknown parse error\n\\newcommand{\\x y}{z}\\x\n                 ^"
+        );
+        assert!(convert("\\def-{x}", "latex").unwrap().blocks.is_empty());
     }
 
     #[test]
@@ -632,7 +631,7 @@ mod tests {
             ("\\newcommand{\\x}[1]{y}\\x".to_owned(), vec![]),
             (
                 "\\newcommand{\\x}[1]{y}\\x\n\nb".to_owned(),
-                para(vec![str("y")]),
+                para(vec![str("yb")]),
             ),
             (
                 "\\newcommand{\\x}[10]{y}\\x {a} {b} c".to_owned(),
@@ -648,7 +647,7 @@ mod tests {
     }
 
     /// A declaration in a table cell ends at the end of the cell, as in
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. Before, it read the rest of the document into the cell.
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. Before, it read the rest of the document into the cell.
     #[test]
     fn a_declaration_ends_at_the_end_of_a_cell() {
         let tree = convert(
@@ -729,12 +728,12 @@ mod tests {
                 "Error at (line 3, column 1):\nunexpected ()\n\n^",
             ),
             (
-                "a \\label\n{a}\n",
-                "Error at (line 1, column 9):\nunexpected \n\na \\label\n        ^",
+                "a \\label\n\n{a}\n",
+                "Error at (line 3, column 1):\nunexpected ()\n{a}\n^",
             ),
             (
-                "a \\url%c\n{a}\n",
-                "Error at (line 1, column 7):\nunexpected %c\na \\url%c\n      ^",
+                "a \\url%c\n%d\n{a}\n",
+                "Error at (line 2, column 3):\nunexpected \n\n%d\n  ^",
             ),
         ] {
             let error = convert(input, "latex").expect_err(input);
@@ -770,15 +769,16 @@ mod tests {
             "\\includegraphics[width=1cm]%c\n  {a.png}\n",
             "\\includegraphics[width=1cm] %c\n{a.png}\n",
             "\\includegraphics[width=1cm]\n{a.png}\n",
+            "\\includegraphics[width=1cm]\n%c\n{a.png}\n",
         ] {
             let tree = convert(input, "latex").expect(input);
             assert_eq!(tree.blocks, image("a.png"), "{input:?}");
         }
-        let error = convert("\\includegraphics[width=1cm]\n%c\n{a.png}\n", "latex")
-            .expect_err("second line end");
+        let error =
+            convert("\\includegraphics[width=1cm]\n\n{a.png}\n", "latex").expect_err("blank line");
         assert_eq!(
             error,
-            Error::Parse("Error at (line 2, column 3):\nunexpected \n\n%c\n  ^".into())
+            Error::Parse("Error at (line 3, column 1):\nunexpected ()\n{a.png}\n^".into())
         );
         let tree = convert("\\section%c\n[s]{t}\n", "latex").expect("section");
         assert!(
@@ -1003,14 +1003,19 @@ mod tests {
     }
 
     #[test]
-    fn a_rule_splits_a_paragraph() {
+    fn inline_rule_stays_in_paragraph_and_block_rule_is_horizontal_rule() {
         let input = r"\begin{center}A\rule[1pt]{1em}{2pt}B\end{center}";
-        for format in ["latex", "latex+raw_tex"] {
-            let tree = convert(input, format).expect("document");
-            assert!(matches!(tree.blocks.as_slice(), [Block::Div(b)]
-                if matches!(b.1.as_slice(), [first, Block::HorizontalRule, last]
-                    if *first == para("A")[0] && *last == para("B")[0])));
-        }
+        let plain = convert(input, "latex").expect("document");
+        assert!(matches!(plain.blocks.as_slice(), [Block::Div(b)]
+            if b.1.as_slice() == para("AB").as_slice()));
+        let raw = convert(input, "latex+raw_tex").expect("document");
+        assert!(matches!(raw.blocks.as_slice(), [Block::Div(b)]
+            if matches!(b.1.as_slice(), [Block::Para(inlines)]
+                if matches!(inlines.as_slice(),
+                    [Inline::Str(a), Inline::RawInline(_), Inline::Str(c)]
+                    if a.as_str() == "A" && c.as_str() == "B"))));
+        let block = convert(r"\rule[1pt]{1em}{2pt}", "latex").expect("document");
+        assert_eq!(block.blocks, vec![Block::HorizontalRule]);
         for malformed in [r"A\rule{x}", r"A\rule{x}{unfinished"] {
             assert!(convert(malformed, "latex").is_err());
         }
@@ -1496,7 +1501,7 @@ mod tests {
 
     #[test]
     fn compat_mode_preserves_pandoc_314_parity_for_bidi_and_extended_languages() {
-        // \foreignlanguage{chinese}{中文} emits plain text in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compat mode.
+        // \foreignlanguage{chinese}{中文} emits plain text in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compat mode.
         let fl = convert(r"\foreignlanguage{chinese}{中文}", "latex").expect("parse");
         assert_eq!(
             fl.blocks,
@@ -1513,8 +1518,8 @@ mod tests {
             )])]
         );
 
-        // Under +raw_tex in compat mode, \RL, \LR, \textarabic, and RTL/LTR
-        // stay unknown/raw just as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> produces.
+        // Under +raw_tex in compat mode, \RL, \LR, and RTL/LTR stay unknown/raw
+        // just as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> produces.
         let raw_rl = convert(r"a \RL{مرحبا} b", "latex+raw_tex").expect("parse");
         assert_eq!(
             raw_rl.blocks,
@@ -1536,15 +1541,16 @@ mod tests {
             )]
         );
 
-        let raw_arabic = convert(r"a \textarabic{مرحبا} b", "latex+raw_tex").expect("parse");
+        // Pandoc reads \textarabic as a language command, with the tag `ar`.
+        let arabic = convert(r"a \textarabic{مرحبا} b", "latex+raw_tex").expect("parse");
         assert_eq!(
-            raw_arabic.blocks,
+            arabic.blocks,
             vec![Block::Para(vec![
                 Inline::Str("a".into()),
                 Inline::Space,
-                Inline::raw_inline(
-                    weavon_ast::Format::new("latex"),
-                    r"\textarabic{مرحبا}".into(),
+                Inline::span(
+                    Attr::new("", vec![], vec![("lang".into(), "ar".into())]),
+                    vec![Inline::Str("مرحبا".into())],
                 ),
                 Inline::Space,
                 Inline::Str("b".into()),
@@ -1560,10 +1566,11 @@ mod tests {
             )]
         );
 
-        // Markdown raw_tex command_class keeps RL/LR/textarabic as Unknown for <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+        // Markdown raw_tex command_class keeps RL/LR as Unknown for <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
         assert_eq!(command_class("RL"), CommandClass::Unknown);
         assert_eq!(command_class("LR"), CommandClass::Unknown);
-        assert_eq!(command_class("textarabic"), CommandClass::Unknown);
+        assert_eq!(command_class("textbritish"), CommandClass::Unknown);
+        assert_eq!(command_class("textarabic"), CommandClass::Inline);
     }
 
     #[test]
@@ -1849,10 +1856,8 @@ mod tests {
             vec![Block::Plain(vec![Inline::Str("Title".into())])]
         );
         assert_eq!(table.head.rows.len(), 1);
-        assert_eq!(table.bodies[0].body.len(), 2);
+        assert_eq!(table.bodies[0].body.len(), 1);
 
-        // Rows between `\endfirsthead` and `\endhead` are preserved in the body,
-        // matching <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
         let distinct = convert(
             "\\begin{longtable}{l} First\\\\\\endfirsthead Repeated\\\\\\endhead Body\\\\\\end{longtable}\n",
             "latex",
@@ -1866,14 +1871,76 @@ mod tests {
             table.head.rows[0].cells[0].content,
             vec![Block::Plain(vec![Inline::Str("First".into())])]
         );
-        assert_eq!(table.bodies[0].body.len(), 2);
+        assert_eq!(table.bodies[0].body.len(), 1);
         assert_eq!(
             table.bodies[0].body[0].cells[0].content,
-            vec![Block::Plain(vec![Inline::Str("Repeated".into())])]
-        );
-        assert_eq!(
-            table.bodies[0].body[1].cells[0].content,
             vec![Block::Plain(vec![Inline::Str("Body".into())])]
+        );
+    }
+
+    #[test]
+    fn pandoc_315_reader_constructs() {
+        let doc = convert(
+            "\\institute{I \\and J}\\begin{document}\\path{/a/b_c%d} \\font\\foo=cmr10 scaled 1200 a \\resizebox{\\textwidth}{!}{b} \\scalebox{2}{c} \\rotatebox{90}{d} \\adjustbox{x}{e}\\end{document}\n",
+            "latex",
+        )
+        .expect("path, font, institute, and box wrappers");
+        assert!(doc.meta.0.contains_key("institute"));
+        assert_eq!(
+            doc.blocks,
+            vec![Block::Para(vec![
+                Inline::code(Attr::default(), "/a/b_c%d".into()),
+                Inline::Space,
+                Inline::Str("a".into()),
+                Inline::Space,
+                Inline::Str("b".into()),
+                Inline::Space,
+                Inline::Str("c".into()),
+                Inline::Space,
+                Inline::Str("d".into()),
+                Inline::Space,
+                Inline::Str("e".into()),
+            ])]
+        );
+
+        let tbl = convert(
+            "\\begin{xltabular}{\\textwidth}{lX} H & I \\\\ \\endfirsthead h & i \\\\ \\endhead f & g \\\\ \\endfoot l & m \\\\ \\endlastfoot a & b \\\\ \\end{xltabular}\n",
+            "latex",
+        )
+        .expect("xltabular head and foot");
+        let [Block::Table(table)] = tbl.blocks.as_slice() else {
+            panic!("expected table: {:?}", tbl.blocks);
+        };
+        assert_eq!(table.head.rows.len(), 1);
+        assert_eq!(table.bodies[0].body.len(), 1);
+        assert_eq!(table.foot.rows.len(), 1);
+
+        let cite = convert("\\cite<see>[p.~3]{a#b;c~d/e:f}\n", "latex")
+            .expect("apacite prefix and extended cite key");
+        let [Block::Para(inlines)] = cite.blocks.as_slice() else {
+            panic!("expected para: {:?}", cite.blocks);
+        };
+        let [Inline::Cite(b)] = inlines.as_slice() else {
+            panic!("expected cite: {inlines:?}");
+        };
+        assert_eq!(b.0[0].id.as_str(), "a#b;c~d/e:f");
+        assert_eq!(b.0[0].prefix, vec![Inline::Str("see".into())]);
+        assert_eq!(b.0[0].suffix, vec![Inline::Str("p.\u{a0}3".into())]);
+
+        let skipped = convert(
+            "\\newcolumntype{L}[1]{>{\\raggedright}p{#1}}\\newtcolorbox{mb}[1]{title=#1}\\titleformat*{\\section}{\\itshape}\\titleformat{\\section}[block]{\\bf}{\\thesection}{1em}{}[\\hrule] a\\vskip\\baselineskip b\\hskip - 2 true pt c\\kern+-3pt d\n",
+            "latex",
+        )
+        .expect("body defs, titleformat, signs, true, and length registers");
+        assert_eq!(
+            skipped.blocks,
+            vec![Block::Para(vec![
+                Inline::Str("ab".into()),
+                Inline::Space,
+                Inline::Str("c".into()),
+                Inline::Space,
+                Inline::Str("d".into()),
+            ])]
         );
     }
 }

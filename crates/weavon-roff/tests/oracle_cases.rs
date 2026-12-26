@@ -1,4 +1,4 @@
-//! Compare small documents with the recorded output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! Compare small documents with the recorded output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 #![allow(
     clippy::unwrap_used,
@@ -7,7 +7,7 @@
 )]
 
 use serde_json::Value;
-use weavon_ast::json;
+use weavon_ast::{PANDOC_API_VERSION, json};
 use weavon_core::{Context, Output, WriterOptions};
 use weavon_templates::Template;
 
@@ -18,13 +18,13 @@ fn each_case_matches_the_recorded_output() {
     for (index, line) in cases.lines().enumerate() {
         let case: Value = serde_json::from_str(line).unwrap();
         let format = case["format"].as_str().unwrap();
-        let meta = case.get("meta").cloned().unwrap_or_default();
-        let doc = serde_json::json!({
-            "pandoc-api-version": [1, 23, 1, 2],
-            "meta": if meta.is_null() { serde_json::json!({}) } else { meta },
-            "blocks": case["blocks"],
-        });
-        let doc = json::from_json(&doc.to_string()).unwrap();
+        let rest = line.strip_prefix('{').unwrap();
+        let doc_json = if case.get("meta").is_some_and(|meta| !meta.is_null()) {
+            format!(r#"{{"pandoc-api-version":{PANDOC_API_VERSION:?},{rest}"#)
+        } else {
+            format!(r#"{{"pandoc-api-version":{PANDOC_API_VERSION:?},"meta":{{}},{rest}"#)
+        };
+        let doc = json::from_json(&doc_json).unwrap();
         let mut options = WriterOptions::default();
         if let Some(text) = case["template"].as_str() {
             let template = Template::compile::<()>(format, text, 64, &mut |_| Err(()));

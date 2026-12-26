@@ -1,11 +1,11 @@
 {
   "name": "Weavon",
-  "description": "An independent document converter in Rust compatible with Pandoc 3.14.",
+  "description": "An independent document converter in Rust compatible with Pandoc 3.15.",
   "url": "https://weavon.org/",
   "repository": "https://github.com/weavon/weavon",
   "version": "0.3.2",
   "release": "https://github.com/weavon/weavon/releases/tag/v0.3.2",
-  "compatibleWith": "Pandoc 3.14",
+  "compatibleWith": "Pandoc 3.15",
   "language": "Rust",
   "license": "MIT OR Apache-2.0",
   "affiliation": "Independent project. Not affiliated with or endorsed by John MacFarlane or the Pandoc project.",
@@ -27,7 +27,7 @@
       "source": "CHANGELOG.md"
     },
     "pandocVersion": {
-      "value": "3.14",
+      "value": "3.15",
       "source": "spec/inventory/oracle.json"
     },
     "msrv": {
@@ -55,11 +55,11 @@
       "source": ".github/workflows/release.yml"
     },
     "conformancePassing": {
-      "value": 67143,
+      "value": 67395,
       "source": "spec/capabilities.json"
     },
     "conformanceTotal": {
-      "value": 67143,
+      "value": 67395,
       "source": "spec/capabilities.json"
     },
     "conformanceDeliberate": {
@@ -75,11 +75,11 @@
       "source": "spec/inventory/output-formats.json"
     },
     "nativeInputFormats": {
-      "value": 56,
+      "value": 67,
       "source": "crates/weavon/src/formats.rs"
     },
     "nativeOutputFormats": {
-      "value": 83,
+      "value": 86,
       "source": "crates/weavon/src/formats.rs"
     },
     "extensions": {
@@ -91,7 +91,7 @@
       "source": "spec/inventory/options.json"
     },
     "highlightLanguages": {
-      "value": 194,
+      "value": 195,
       "source": "spec/inventory/highlight-languages.json"
     },
     "translatedLanguageTags": {
@@ -107,7 +107,7 @@
       "source": "crates/weavon-lua/MODULES.md"
     },
     "corpusPassing": {
-      "value": 690,
+      "value": 678,
       "source": "spec/corpus.json"
     },
     "corpusTotal": {
@@ -115,23 +115,23 @@
       "source": "spec/corpus.json"
     },
     "pandocTestSuitePassing": {
-      "value": 2228,
+      "value": 2387,
       "source": "spec/pandoc-testsuite.json"
     },
     "pandocTestSuiteTotal": {
-      "value": 2231,
+      "value": 2419,
       "source": "spec/pandoc-testsuite.json"
     },
     "serverMatrixEqual": {
-      "value": 67885,
+      "value": 68137,
       "source": "spec/server-summary.json"
     },
     "serverMatrixTotal": {
-      "value": 67900,
+      "value": 68150,
       "source": "spec/server-summary.json"
     },
     "serverParityGroups": {
-      "value": 97,
+      "value": 98,
       "source": "spec/server-summary.json"
     },
     "serverContractCases": {
@@ -153,7 +153,7 @@
   },
   "facts": [
     {
-      "claim": "67,143 of 67,143 conformance units give the same output, warnings, and exit code as Pandoc 3.14 (100.00%), and 67,010 of them are byte-identical.",
+      "claim": "67,395 of 67,395 conformance units give the same output, warnings, and exit code as Pandoc 3.15 (100.00%), and 67,262 of them are byte-identical.",
       "source": "spec/baseline.json"
     },
     {
@@ -169,15 +169,15 @@
       "source": "spec/capabilities.json"
     },
     {
-      "claim": "2,228 of 2,231 tests of the Pandoc 3.14 test suite pass. 0 of the 3 failures are regressions against the test suite baseline, and docs/PANDOC_TESTSUITE.md gives the cause of each failure. 1,939 of the 4,170 tests of the tree are Haskell unit tests inside Pandoc, not applicable to a black-box run, and are not counted.",
+      "claim": "2,387 of 2,419 tests of the Pandoc 3.15 test suite pass. 0 of the 32 failures are regressions against the test suite baseline, and docs/PANDOC_TESTSUITE.md gives the cause of each failure. 1,998 of the 4,417 tests of the tree are Haskell unit tests inside Pandoc, not applicable to a black-box run, and are not counted.",
       "source": "spec/pandoc-testsuite.json"
     },
     {
-      "claim": "690 of 690 real-document conversions (230 documents, 3 output formats) are equal.",
+      "claim": "678 of 690 real-document conversions (230 documents, 3 output formats) are equal.",
       "source": "spec/corpus.json"
     },
     {
-      "claim": "93 of 97 server parity groups pass over HTTP and CGI, and each unit of the other groups that differs is deliberate. The full server matrix has 67,885 of 67,900 equal units, and the 15 other units are deliberate, as recorded for v0.3.2 against Pandoc 3.14.",
+      "claim": "94 of 98 server parity groups pass over HTTP and CGI, and each unit of the other groups that differs is deliberate. The full server matrix has 68,137 of 68,150 equal units, and the 13 other units are deliberate, as recorded for v0.3.2 against Pandoc 3.15.",
       "source": "docs/SERVER.md"
     },
     {
@@ -201,7 +201,7 @@
       "source": "README.md"
     },
     {
-      "claim": "Weavon 0.3.2 targets Pandoc 3.14 in compat mode (--compat=pandoc). It adds CSS Paged Media and built-in PDF/A-2u and PDF/UA-1 structural compliance checks in the embedded PDF engine, live Word fields, Notion (-f notion), Confluence (-f confluence), and Google Docs (-f html) import, x_charts, weavon merge, weavon audit, cancellation in the bindings, crates.io packages, and static Linux musl binaries.",
+      "claim": "Weavon 0.3.2 targets Pandoc 3.15 in compat mode (--compat=pandoc). It adds CSS Paged Media and built-in PDF/A-2u and PDF/UA-1 structural compliance checks in the embedded PDF engine, live Word fields, Notion (-f notion), Confluence (-f confluence), and Google Docs (-f html) import, x_charts, weavon merge, weavon audit, cancellation in the bindings, crates.io packages, and static Linux musl binaries.",
       "source": "CHANGELOG.md"
     }
   ],

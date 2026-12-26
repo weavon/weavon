@@ -102,7 +102,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                         break;
                     }
                     let link = text.links.copy_at(link_idx as usize);
-                    let Some(inline) = self.fast_link(link, text, doc_rels, mode.keep_styles)
+                    let Some(inline) = self.fast_link(link, text, doc_rels, mode.keep_styles)?
                     else {
                         bailed = true;
                         break;
@@ -198,33 +198,36 @@ impl<'a, 'b> Converter<'a, 'b> {
         text: FastText<'_>,
         doc_rels: &parts::RelsIndex,
         keep_styles: bool,
-    ) -> Option<Inline> {
+    ) -> Result<Option<Inline>> {
         let (link_text, is_ascii) = text.text(link.text_start, link.text_len_and_flags);
         if link_text.is_empty() || (!is_ascii && has_pua_char(link_text)) || has_edge_ws(link_text)
         {
-            return None;
+            return Ok(None);
         }
-        let rel = doc_rels.get(text.slice(link.rid_start, link.rid_len))?;
+        let Some(rel) = doc_rels.get(text.slice(link.rid_start, link.rid_len)) else {
+            return Ok(None);
+        };
         if rel.target.is_empty() {
-            return None;
-        }
-        if rel.target.starts_with('#') {
-            self.has_hash_links = true;
+            return Ok(None);
         }
         if link.style_len > 0 {
             let sid = text.slice(link.style_start, link.style_len);
             if self.styles.classify_run_style_fast(sid, keep_styles, true) != FastRunStyle::Plain {
-                return None;
+                return Ok(None);
             }
+        }
+        self.charge_expanded_link_bytes(rel.target.len())?;
+        if rel.target.starts_with('#') {
+            self.has_hash_links = true;
         }
         let mut inner = Vec::with_capacity(3);
         push_text_tokens(link_text, &mut inner, 0);
         let tip = text.slice(link.tip_start, link.tip_len);
-        Some(Inline::link(
+        Ok(Some(Inline::link(
             Attr::default(),
             inner,
             Target::new(rel.target, tip),
-        ))
+        )))
     }
 
     fn fast_snapshot(&self) -> FastSnapshot {
@@ -236,6 +239,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             has_comments: self.has_comments,
             expanded_nodes_used: self.expanded_nodes_used,
             expanded_text_bytes_used: self.expanded_text_bytes_used,
+            expanded_link_bytes_used: self.expanded_link_bytes_used,
         }
     }
 
@@ -247,6 +251,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         self.has_comments = snapshot.has_comments;
         self.expanded_nodes_used = snapshot.expanded_nodes_used;
         self.expanded_text_bytes_used = snapshot.expanded_text_bytes_used;
+        self.expanded_link_bytes_used = snapshot.expanded_link_bytes_used;
     }
 
     pub(super) fn try_fast_table(
@@ -275,7 +280,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             return Ok(false);
         }
         let num_cols = (rows[0].cell_end - rows[0].cell_start) as usize;
-        if num_cols == 0 || (!grid_widths.is_empty() && num_cols > grid_widths.len()) {
+        if num_cols == 0 || (!grid_widths.is_empty() && num_cols != grid_widths.len()) {
             return Ok(false);
         }
         let num_rows = rows.len();
@@ -682,6 +687,7 @@ struct FastSnapshot {
     has_comments: bool,
     expanded_nodes_used: usize,
     expanded_text_bytes_used: u64,
+    expanded_link_bytes_used: u64,
 }
 
 fn fast_table_header_count(

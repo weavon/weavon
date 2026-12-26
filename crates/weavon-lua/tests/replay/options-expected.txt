@@ -48,7 +48,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t html --columns 50 --tab-stop 2
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -99,7 +99,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t markdown --toc --toc-depth 2 -N
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -150,7 +150,7 @@ W table_of_contents = boolean:true
 W template = nil:nil
 W toc_depth = number:2
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t html --number-offset 2,3 --section-divs --id-prefix x- --email-obfuscation javascript
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -201,7 +201,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t html --mathjax
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -252,7 +252,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t html --katex
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -303,7 +303,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t latex --natbib --top-level-division chapter
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -354,7 +354,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-chapter"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t html --wrap none --dpi 120 --html-q-tags --ascii
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -405,7 +405,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-none"
 @@@ -t markdown --reference-links --reference-location block --markdown-headings setext --list-tables
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -456,7 +456,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t revealjs --slide-level 2 -i
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -507,7 +507,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t html -V foo=bar -V foo=baz -V k --variable n=1
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -558,7 +558,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", foo={1="bar", 2="baz"}, k="true", n="1", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", foo={1="bar", 2="baz"}, k="true", n="1", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t html --no-highlight
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -609,7 +609,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t html --lof --lot --link-images
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -660,7 +660,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t html --figure-caption-position above --table-caption-position below
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -711,7 +711,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t json --track-changes all --strip-comments --indented-code-classes a,b --default-image-extension png
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -762,7 +762,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t html --chunk-template x.html --reference-doc foo.docx
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -813,7 +813,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t html --biblatex
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -864,7 +864,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t html --wrap preserve --columns 100 --split-level 3
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -915,7 +915,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-preserve"
 @@@ -t latex --top-level-division part
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -966,7 +966,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-part"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t context --reference-location section
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -1017,7 +1017,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t gfm
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -1068,7 +1068,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t commonmark_x
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -1119,7 +1119,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t rst --email-obfuscation references
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -1170,7 +1170,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t org --track-changes reject
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -1221,7 +1221,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t docbook
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -1272,7 +1272,7 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"
 @@@ -t plain --columns 30
 PANDOC_READER_OPTIONS ReaderOptions (read-only)
@@ -1323,5 +1323,5 @@ W table_of_contents = boolean:false
 W template = nil:nil
 W toc_depth = number:3
 W top_level_division = "top-level-default"
-W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.14", sourcefile={1="-"}}
+W variables = pandoc Context {curdir="CWD", outputfile="out", pandoc-version="3.15", sourcefile={1="-"}}
 W wrap_text = "wrap-auto"

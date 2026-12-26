@@ -622,7 +622,7 @@ fn image_and_figure_labels_keep_the_first_marker_and_repeat_the_note() {
 fn image_label_note_repeats_have_depth_and_document_limits() {
     let image = |content| Inline::image(Attr::default(), content, Target::new("a.jpg", ""));
     let image_note = |body| image(vec![Inline::Note(vec![body])]);
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> doubles the notes at each level of labels inside labels
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> doubles the notes at each level of labels inside labels
     // (16 for 4 levels). The writer repeats a label up to 3 levels deep.
     for levels in [4, 40] {
         let labels = (0..levels).fold(vec![Inline::Note(vec![para("deep note")])], |inner, _| {
@@ -633,7 +633,7 @@ fn image_label_note_repeats_have_depth_and_document_limits() {
     }
 
     // A note is written after its label, so a label in a note is not inside
-    // the outer label: 5 levels give the 32 copies of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+    // the outer label: 5 levels give the 32 copies of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
     let nested = |levels| {
         (0..levels).fold(para("nested note"), |body, _| {
             Block::Para(vec![image_note(body)])
@@ -677,6 +677,10 @@ fn quoted_yaml_wraps_at_the_requested_width() {
         .collect(),
     );
     doc.meta.0.insert(
+        "multiline".into(),
+        MetaValue::MetaInlines(vec![text("one"), Inline::LineBreak, text("two")]),
+    );
+    doc.meta.0.insert(
         "references".into(),
         MetaValue::MetaList(vec![MetaValue::MetaMap(
             [
@@ -686,10 +690,6 @@ fn quoted_yaml_wraps_at_the_requested_width() {
             .into_iter()
             .collect(),
         )]),
-    );
-    doc.meta.0.insert(
-        "multiline".into(),
-        MetaValue::MetaInlines(vec![text("one"), Inline::LineBreak, text("two")]),
     );
     let prefix = "---\nmultiline: |\n  one\\\n  two\nreferences:\n- id: x\n";
     let title = r#"  title: "Survey: \"quoted\" C:\\\\Tools"#;

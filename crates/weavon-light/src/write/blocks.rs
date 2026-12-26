@@ -298,7 +298,7 @@ impl<'a, 'd> State<'a, 'd> {
                     html_attribute(&mut opening, "class", &attr.classes.join(" "));
                 }
                 for (name, value) in &attr.attributes {
-                    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> applies the HTML5 writer rule: other names get a `data-` prefix.
+                    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> applies the HTML5 writer rule: other names get a `data-` prefix.
                     if weavon_html::shared::is_html5_attribute(name) {
                         html_attribute(&mut opening, name, value);
                     } else {

@@ -76,7 +76,7 @@ fn from_table<O>(
 }
 
 /// Applies the fields that Lua assigned to an options object.
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> parses an assigned value only when a function
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> parses an assigned value only when a function
 /// uses the object, so a wrong value fails at that use. A later assignment
 /// can correct it.
 fn settle<O>(
@@ -367,7 +367,7 @@ fn extensions(cx: &Cx, value: &Value) -> Peek<(Extensions, Option<Vec<Text>>)> {
 }
 
 /// Reads a math method. `mathsvg` is a native method: it needs native mode
-/// and no URL. In compatibility mode it gives the error of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->,
+/// and no URL. In compatibility mode it gives the error of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->,
 /// which shows each value that is not a method as JSON.
 fn math_method(cx: &Cx, value: &Value) -> Peek<HtmlMathMethod> {
     if let Some(method) = known_math_method(cx, value)? {

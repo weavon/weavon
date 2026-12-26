@@ -398,16 +398,16 @@ fn jats_article_meta_root_reads_permissions() {
         parsed.meta.get("copyright"),
         Some(&map(&[
             ("holder", "A"),
-            ("year", "2025"),
-            ("statement", "© A")
+            ("statement", "© A"),
+            ("year", "2025")
         ]))
     );
     assert_eq!(
         parsed.meta.get("license"),
         Some(&map(&[
-            ("type", "open"),
             ("link", "https://example.org/license"),
-            ("text", "Free to share.")
+            ("text", "Free to share."),
+            ("type", "open")
         ]))
     );
 }

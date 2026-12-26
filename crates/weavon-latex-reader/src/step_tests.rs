@@ -3,7 +3,7 @@
 use weavon_ast::{Block, Inline};
 use weavon_core::Context;
 
-use crate::parse::{Cold, new_parser};
+use crate::parse::{COPIED_LINE_BYTES, Cold, RETURNED_BLOCKS, new_parser};
 use crate::tests::options;
 
 /// The parser steps for each construct repeated: four times the input
@@ -218,6 +218,122 @@ fn nested_whole_groups_take_linear_steps() {
             };
             let (small, large) = (steps(500).max(1), steps(2_000));
             assert!(large <= small * 5, "{small} steps, then {large}");
+        })
+        .expect("thread")
+        .join()
+        .expect("no stack overflow");
+}
+
+/// Boxes in boxes: four times the depth takes at most five times the steps,
+/// also when each box holds a macro, a blank line, or a block.
+#[test]
+fn nested_boxes_take_linear_steps() {
+    std::thread::Builder::new()
+        .stack_size(512 * 1024 * 1024)
+        .spawn(|| {
+            for (open, content, close) in [
+                (r"\scalebox{2}{", "x", "}"),
+                (r"\scalebox{2}{\textbf{x} ", "x", "}"),
+                (r"\resizebox{1}{1}{", "a\n\nb", "}"),
+                (r"\scalebox{2}{", r"\begin{tabular}{l}x\end{tabular}", "}"),
+                (r"\scalebox{2}{\x ", "x", "}"),
+                ("\\scalebox{2}{a\n\nb ", "x", "}"),
+                (r"\scalebox{2}{\begin{tabular}{l}x\end{tabular}", "x", "}"),
+                (r"\scalebox{2}{", "x", r"\begin{tabular}{l}x\end{tabular}}"),
+                ("\\scalebox{2}{a\n\nb ", "x", "\\par }"),
+            ] {
+                let steps = |n: usize| {
+                    let mut context = Context::pure();
+                    context.limits.max_nesting_depth = 100_000;
+                    let input = format!(
+                        "\\newcommand{{\\x}}{{y}}{}{content}{}",
+                        open.repeat(n),
+                        close.repeat(n)
+                    );
+                    let mut parser = new_parser(&input, options("latex").extensions, &mut context)
+                        .expect("parser");
+                    let blocks = Cold(&mut parser).document();
+                    assert!(blocks.is_ok(), "{open}{content}{close}: {blocks:?}");
+                    Cold(&mut parser).steps()
+                };
+                let (small, large) = (steps(500).max(1), steps(2_000));
+                assert!(
+                    large <= small * 5,
+                    "{open}{content}{close}: {small} steps, then {large}"
+                );
+            }
+        })
+        .expect("thread")
+        .join()
+        .expect("no stack overflow");
+}
+
+/// Commands in commands that each hold a table before or after the inner one:
+/// the blocks are those of the tables and the text in a row. Four times the
+/// depth gives at most five times the summed lengths of the returned block
+/// vectors, and at most five times the bytes copied to error messages.
+#[test]
+fn blocks_in_nested_commands_take_linear_work() {
+    fn read(input: &str) -> (Vec<Block>, [usize; 2]) {
+        let mut context = Context::pure();
+        context.limits.max_nesting_depth = 100_000;
+        let mut parser =
+            new_parser(input, options("latex").extensions, &mut context).expect("parser");
+        let work = || [RETURNED_BLOCKS.get(), COPIED_LINE_BYTES.get()];
+        let before = work();
+        let blocks = Cold(&mut parser).document().expect("document");
+        let after = work();
+        (blocks, [after[0] - before[0], after[1] - before[1]])
+    }
+    let table = |i: usize| format!("\\begin{{tabular}}{{l}}{i}\\end{{tabular}}");
+    std::thread::Builder::new()
+        .stack_size(512 * 1024 * 1024)
+        .spawn(move || {
+            for (open, close) in [
+                (r"\scalebox{2}{", "}"),
+                (r"\resizebox{1}{1}{", "}"),
+                (r"\rotatebox{1}{", "}"),
+                (r"\parbox{1cm}{", "}"),
+                (r"\mbox{", "}"),
+                ("{", "}"),
+                (r"\begin{sloppypar}", r"\end{sloppypar}"),
+                (r"\begin{otherlanguage}{zz}", r"\end{otherlanguage}"),
+            ] {
+                for tables_first in [true, false] {
+                    let work = |n: usize| {
+                        let tables: Vec<String> = (0..n).map(table).collect();
+                        let (nested, flat) = if tables_first {
+                            let opened: String = tables
+                                .iter()
+                                .map(|table| format!("{open}{table}"))
+                                .collect();
+                            (
+                                format!("{opened}é🙂{}", close.repeat(n)),
+                                format!("{}\n\né🙂", tables.concat()),
+                            )
+                        } else {
+                            let closed: String = tables
+                                .iter()
+                                .map(|table| format!("{table}{close}"))
+                                .collect();
+                            (
+                                format!("{}é🙂{closed}", open.repeat(n)),
+                                format!("é🙂\n\n{}", tables.concat()),
+                            )
+                        };
+                        let (blocks, work) = read(&nested);
+                        assert_eq!(blocks.len(), n + 1, "{open}");
+                        assert!(blocks == read(&flat).0, "{open} at depth {n}");
+                        work
+                    };
+                    let (small, large) = (work(500), work(2_000));
+                    assert!(
+                        large[0] <= small[0] * 5 && large[1] <= small[1] * 5,
+                        "{open} with tables_first={tables_first}: \
+                         {small:?} blocks and bytes, then {large:?}"
+                    );
+                }
+            }
         })
         .expect("thread")
         .join()

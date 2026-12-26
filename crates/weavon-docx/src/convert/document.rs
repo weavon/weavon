@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
-use weavon_core::shared::text_from;
+use weavon_ast::slicing::EditExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Table, Text};
 use weavon_core::shared::auto_identifier;
@@ -13,7 +14,7 @@ mod heading_ids;
 pub(super) use self::heading_ids::apply_identifiers_and_bookmarks;
 
 /// Moves the leading metadata paragraphs (`Title`, `Author` and so on) into
-/// the metadata. With `keep_heading_edges` (<!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> mode), their edge
+/// the metadata. With `keep_heading_edges` (<!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> mode), their edge
 /// spaces stay, as the edge spaces of headings do.
 pub(super) fn extract_metadata(blocks: &mut Vec<Block>, keep_heading_edges: bool) -> Meta {
     let mut meta = Meta::default();
@@ -77,7 +78,7 @@ pub(super) fn extract_metadata(blocks: &mut Vec<Block>, keep_heading_edges: bool
 
 /// Removes the spaces and line breaks at the start and end of each
 /// paragraph, also in nested blocks. Headings keep them when
-/// `keep_heading_edges` is true (<!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> mode).
+/// `keep_heading_edges` is true (<!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> mode).
 pub(super) fn trim_all_block_edges(blocks: &mut [Block], keep_heading_edges: bool) {
     for block in blocks.iter_mut() {
         match block {
@@ -527,5 +528,26 @@ fn prune_unreferenced_anchors(blocks: &mut [Block], referenced: &HashSet<Text>) 
     }
     for block in blocks.iter_mut() {
         weavon_ast::walk::walk_mut(block, &mut Pruner(referenced));
+    }
+}
+
+pub(super) fn strip_caption_separator(inlines: &mut Vec<Inline>) {
+    let start = inlines
+        .iter()
+        .position(|inline| !matches!(inline, Inline::Span(b) if b.1.is_empty()))
+        .unwrap_or(inlines.len());
+    let Some(Inline::Str(text)) = inlines.get_mut(start) else {
+        return;
+    };
+    let Some(rest) = text.strip_prefix(':') else {
+        return;
+    };
+    if rest.is_empty() {
+        inlines.remove_at(start);
+        if matches!(inlines.get(start), Some(Inline::Space)) {
+            inlines.remove_at(start);
+        }
+    } else {
+        *text = rest.into_text();
     }
 }

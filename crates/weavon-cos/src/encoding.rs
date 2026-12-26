@@ -115,6 +115,9 @@ pub fn glyph_text(name: &str) -> Option<String> {
     {
         return Some(glyph_name(text).to_owned());
     }
+    if let Some(extra) = extra_ligature_text(base) {
+        return Some(extra.to_owned());
+    }
     if let Ok(index) = GLYPHS.binary_search_by(|&(glyph, _)| glyph_name(glyph).cmp(base)) {
         return char::from_u32(u32::from(GLYPHS[index].1)).map(String::from);
     }
@@ -148,6 +151,30 @@ pub fn glyph_text(name: &str) -> Option<String> {
             .map(String::from);
     }
     None
+}
+
+fn extra_ligature_text(base: &str) -> Option<&'static str> {
+    match base {
+        "st" | "longst" | "longs_t" => Some("st"),
+        "ct" => Some("ct"),
+        "ij" => Some("ij"),
+        "IJ" => Some("IJ"),
+        "longs" => Some("\u{017F}"),
+        "Germandbls" => Some("\u{1E9E}"),
+        "fb" => Some("fb"),
+        "fh" => Some("fh"),
+        "fj" => Some("fj"),
+        "fk" => Some("fk"),
+        "ft" => Some("ft"),
+        "ffb" => Some("ffb"),
+        "ffh" => Some("ffh"),
+        "ffj" => Some("ffj"),
+        "ffk" => Some("ffk"),
+        "fft" => Some("fft"),
+        "tt" => Some("tt"),
+        "tz" => Some("tz"),
+        _ => None,
+    }
 }
 
 const CP1252_HIGH: [u16; 32] = [

@@ -1,7 +1,7 @@
 //! Whole documents through the citation filter against the oracle.
 //! `tests/replay/document.txt` holds, for each case, a style, the input
 //! document (Pandoc JSON from the oracle's Markdown reader) and the
-//! document that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gave with `--citeproc`
+//! document that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gave with `--citeproc`
 //! (`tools/document_cases.py`). The cases cover sorting, disambiguation,
 //! collapse, cite positions in a note style, the bibliography, links,
 //! locators, `nocite` and inline references.
@@ -381,7 +381,7 @@ fn a_document_without_citations_or_references_skips_the_default_style() {
     for metadata in [
         String::new(),
         format!(
-            r#""nocite":{{"t":"MetaInlines","c":[{}]}},"link-citations":{{"t":"MetaBool","c":true}}"#,
+            r#""link-citations":{{"t":"MetaBool","c":true}},"nocite":{{"t":"MetaInlines","c":[{}]}}"#,
             cite_json("*", 1)
         ),
         r#""references":{"t":"MetaList","c":[]},"bibliography":{"t":"MetaList","c":[]}"#.into(),
@@ -529,4 +529,59 @@ fn compare_documents(replay: &str) {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn embedded_default_style_matches_pandoc_3_15_all_types_and_en_gb() {
+    let refs = br#"[
+        {"id":"a","type":"article-journal","title":"Title one","author":[{"family":"Doe","given":"Jane"},{"family":"Roe","given":"R. S."}],"issued":{"date-parts":[[2020]]},"container-title":"J","volume":"3","issue":"2","page":"1-10","DOI":"10.1/x"},
+        {"id":"b","type":"book","title":"Book: sub","author":[{"family":"van Gogh","given":"V"}],"issued":{"date-parts":[[2019]]},"publisher":"P","publisher-place":"L"},
+        {"id":"c","type":"chapter","title":"Chap","author":[{"family":"Li","given":"X"}],"editor":[{"family":"Ed","given":"E"}],"container-title":"Coll","issued":{"date-parts":[[2018]]},"page":"3-4","publisher":"Q"},
+        {"id":"d","type":"webpage","title":"Web","URL":"http://x.org","accessed":{"date-parts":[[2021,2,3]]}},
+        {"id":"e","type":"article-newspaper","title":"News","container-title":"NYT","issued":{"date-parts":[[2017,5,6]]}},
+        {"id":"f","type":"thesis","title":"Th","author":[{"family":"Z","given":"Y"}],"genre":"PhD","publisher":"U","issued":{"date-parts":[[2016]]}},
+        {"id":"g","type":"report","title":"Rep","author":[{"literal":"Org"}],"issued":{"date-parts":[[2015]]},"number":"7"},
+        {"id":"h","type":"legal_case","title":"A v. B","issued":{"date-parts":[[1999]]},"volume":"1","container-title":"F.2d","page":"5","authority":"S.D.N.Y."}
+    ]"#;
+    let run_lang = |lang: Option<&str>| {
+        let mut host = PureHost::default();
+        host.files.insert("refs.json".into(), refs.to_vec());
+        let mut context = Context::new(Box::new(host));
+        let meta = match lang {
+            Some(l) => format!(
+                "{},{}",
+                meta_string("bibliography", "refs.json"),
+                meta_string("lang", l)
+            ),
+            None => meta_string("bibliography", "refs.json"),
+        };
+        let input = document(
+            &meta,
+            &["a", "b", "c", "d", "e", "f", "g", "h"],
+            &[0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        let doc = filter(&mut context, &input).unwrap();
+        doc.blocks
+            .iter()
+            .map(|block| weavon_core::shared::stringify_blocks(std::slice::from_ref(block)))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let us = run_lang(None);
+    assert!(us.contains("In Coll, edited by E. Ed. Q."), "{us}");
+    assert!(us.contains("Org. 2015. Rep. No. 7."), "{us}");
+    assert!(
+        us.contains("“Web.” n.d. Accessed February 3, 2021. http://x.org."),
+        "{us}"
+    );
+    let gb = run_lang(Some("en-GB"));
+    assert!(
+        gb.contains("Li, X. 2018. ‘Chap’. In Coll, edited by E. Ed. Q."),
+        "{gb}"
+    );
+    assert!(gb.contains("Org. 2015. Rep. No. 7."), "{gb}");
+    assert!(
+        gb.contains("‘Web’. n.d. Accessed 3 February 2021. http://x.org."),
+        "{gb}"
+    );
 }

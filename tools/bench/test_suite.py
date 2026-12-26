@@ -9,6 +9,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tarfile
@@ -57,7 +58,7 @@ def _make_valid_result(root: pathlib.Path = ROOT) -> dict:
     )
     p_cold = bench_suite.build_tool_metrics(
         tool="pandoc",
-        version="pandoc 3.14",
+        version="pandoc 3.15",
         command=["pandoc", "--version"],
         input_record=None,
         warmup=2,
@@ -87,7 +88,7 @@ def _make_valid_result(root: pathlib.Path = ROOT) -> dict:
         w_t = bench_suite.build_tool_metrics(
             tool="weavon",
             version=FIXTURE_WEAVON,
-            command=["weavon", "--compat=pandoc-3.14", *spec["args"], spec["input"]],
+            command=["weavon", "--compat=pandoc-3.15", *spec["args"], spec["input"]],
             input_record=dict(inp),
             warmup=2,
             samples_ms=[15.0, 16.0, 17.0],
@@ -98,7 +99,7 @@ def _make_valid_result(root: pathlib.Path = ROOT) -> dict:
         )
         p_t = bench_suite.build_tool_metrics(
             tool="pandoc",
-            version="pandoc 3.14",
+            version="pandoc 3.15",
             command=["pandoc", *spec["args"], spec["input"]],
             input_record=dict(inp),
             warmup=2,
@@ -252,7 +253,7 @@ def _make_valid_result(root: pathlib.Path = ROOT) -> dict:
         },
         "tools": {
             "weavon": {"name": "weavon", "version": FIXTURE_WEAVON, "binary_bytes": 8_995_752, "sha256": dummy_sha},
-            "pandoc": {"name": "pandoc", "version": "pandoc 3.14", "binary_bytes": 196_964_448, "sha256": dummy_sha},
+            "pandoc": {"name": "pandoc", "version": "pandoc 3.15", "binary_bytes": 196_964_448, "sha256": dummy_sha},
         },
         "settings": {
             "suites": list(bench_suite.ALL_SUITES),
@@ -500,20 +501,23 @@ class InputReproducibilityTests(unittest.TestCase):
             for name, fmt in (("suite-1m.html", "html"), ("suite-1m.tex", "latex")):
                 scale = make_inputs.SUITE_SCALES["html" if fmt == "html" else "tex"]
                 out = subprocess.run(
-                    [str(weavon), "--compat=pandoc-3.14", "-f", "markdown", "-t", fmt],
+                    [str(weavon), "--compat=pandoc-3.15", "-f", "markdown", "-t", fmt],
                     input=make_inputs.markdown(scale).encode("utf-8"),
                     capture_output=True,
                     check=True,
                 ).stdout
                 if fmt == "latex":
                     out = out.replace(b"\\begin{description}\n\\tightlist\n", b"\\begin{description}\n")
+                else:
+                    # The oracle that wrote the committed file had the other attribute order.
+                    out = re.sub(rb'<math (xmlns="[^"]*") (display="[^"]*")>', rb"<math \2 \1>", out)
                 self.assertEqual(
                     self._sha256_bytes((inputs_dir / name).read_bytes()),
                     self._sha256_bytes(out),
                     f"{name} drifted from make_inputs.py output",
                 )
             docx_out = subprocess.run(
-                [str(weavon), "--compat=pandoc-3.14", "-f", "markdown", "-t", "docx"],
+                [str(weavon), "--compat=pandoc-3.15", "-f", "markdown", "-t", "docx"],
                 input=make_inputs.markdown(make_inputs.SUITE_SCALES["docx"]).encode("utf-8"),
                 capture_output=True,
                 check=True,
@@ -533,9 +537,10 @@ class InputReproducibilityTests(unittest.TestCase):
                 capture_output=True,
                 check=True,
             ).stdout
+            # The oracle that wrote the committed file had an older API version.
             self.assertEqual(
                 self._sha256_bytes((inputs_dir / "suite-1m.json").read_bytes()),
-                self._sha256_bytes(json_out),
+                self._sha256_bytes(re.sub(rb'"pandoc-api-version":\[[0-9,]+\]', b'"pandoc-api-version":[1,23,1,2]', json_out, count=1)),
                 "suite-1m.json drifted from make_inputs.py output",
             )
 

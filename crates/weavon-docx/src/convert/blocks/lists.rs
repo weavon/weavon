@@ -129,7 +129,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             {
                 idx += 1;
             } else if !p.inlines.is_empty()
-                && is_list_continuation(p, root_ilvl, item_indent)
+                && is_list_continuation(p, item_indent)
                 && let Some(last) = list_items.last_mut()
             {
                 // Continuation block inside a list item (deleted bullet,
@@ -137,7 +137,6 @@ impl<'a, 'b> Converter<'a, 'b> {
                 // the indent of the open item: an outer level takes the
                 // indent of its own item).
                 let open = OpenItem {
-                    root_ilvl,
                     indent: item_indent,
                 };
                 if is_source_code_style(&p.style_names) && !p.style_names.is_blockquote() {
@@ -264,7 +263,6 @@ impl ListCounters {
 
 #[derive(Clone, Copy)]
 pub(super) struct OpenItem {
-    pub(super) root_ilvl: i64,
     pub(super) indent: Option<i64>,
 }
 
@@ -283,17 +281,9 @@ fn list_start_number(resolved: &ResolvedListItem<'_>, ilvl: i64, counters: &List
     }
 }
 
-pub(super) fn is_list_continuation(
-    p: &ParsedPara,
-    root_ilvl: i64,
-    item_indent: Option<i64>,
-) -> bool {
+pub(super) fn is_list_continuation(p: &ParsedPara, item_indent: Option<i64>) -> bool {
     !p.style_names.is_heading()
-        && (p
-            .props
-            .num_pr
-            .as_ref()
-            .is_some_and(|np| np.num_id == "0" || np.ilvl >= root_ilvl)
+        && (p.props.num_pr.is_some()
             || (p.props.indent_left.is_some() && p.props.indent_left == item_indent))
 }
 

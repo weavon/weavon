@@ -468,20 +468,25 @@ impl Cold<'_> {
         let first = lines.first()?;
         let name = scan.name;
         let key = |line: &Ln| (line.src_id(), line.text_start(), text_from(name));
-        let cached = self
-            .cold_state()
-            .html_close
-            .get(&key(first))
-            .and_then(|(found, rest)| match found {
-                // No closer up to the end of the slice that the scan read.
-                None => (lines.len() <= *rest).then_some(None),
-                // The position is in the shared text of the closing line: a line
-                // can lose leading spaces after the pass that found its tag.
-                Some((distance, src, position)) => {
-                    let line = lines.get(*distance).filter(|l| l.src_id() == *src)?;
-                    Some(Some((*distance, position.checked_sub(line.off.get())?)))
-                }
-            });
+        let cached =
+            self.cold_state()
+                .html_close
+                .get(&key(first))
+                .and_then(|(found, rest, opener_end)| match found {
+                    // No closer up to the end of the slice that the scan read.
+                    None => (lines.len() <= *rest && first.end == *opener_end).then_some(None),
+                    // The position is in the shared text of the closing line: a line
+                    // can lose leading spaces after the pass that found its tag.
+                    Some((distance, src, position)) => {
+                        let line = lines.get(*distance).filter(|l| l.src_id() == *src)?;
+                        let min_end =
+                            position + name.len() + 2 + usize::from(*distance + 1 == lines.len());
+                        (min_end <= line.end)
+                            .then(|| position.checked_sub(line.off.get()))
+                            .flatten()
+                            .map(|pos| Some((*distance, pos)))
+                    }
+                });
         let found = match cached {
             Some(found) => found,
             None => {
@@ -506,9 +511,19 @@ impl Cold<'_> {
                         let line = lines.get(j)?;
                         Some((j - open, line.src_id(), line.off.get() + pos))
                     });
-                    cs.kept_sources.push(Arc::clone(&opener.src));
+                    if !cs
+                        .kept_sources
+                        .last()
+                        .is_some_and(|s| Arc::ptr_eq(s, &opener.src))
+                    {
+                        cs.kept_sources.push(Arc::clone(&opener.src));
+                    }
                     if let Some((j, _)) = close
                         && let Some(line) = lines.get(j)
+                        && !cs
+                            .kept_sources
+                            .last()
+                            .is_some_and(|s| Arc::ptr_eq(s, &line.src))
                     {
                         cs.kept_sources.push(Arc::clone(&line.src));
                     }
@@ -517,7 +532,7 @@ impl Cold<'_> {
                         opener.off.get() + open_pos,
                         text_from(name),
                     );
-                    cs.html_close.insert(k, (value, rest));
+                    cs.html_close.insert(k, (value, rest, opener.end));
                 }
                 found
             }

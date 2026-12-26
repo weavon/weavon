@@ -230,7 +230,7 @@ impl State<'_> {
         Ok(Block::Para(inlines))
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> adds each block
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> adds each block
     /// that has no blank line before it, except after a block macro.
     fn attached(&self, lines: &[&str], i: usize) -> bool {
         self.context.compat_mode().is_compat()

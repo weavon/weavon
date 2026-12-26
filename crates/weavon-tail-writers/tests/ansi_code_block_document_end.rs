@@ -1,6 +1,6 @@
 //! Checks that the ANSI writer adds an empty line after a code block that
 //! ends the document only when the code itself ends with a line break, as
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does.
 
 use weavon_ast::{Attr, Block, Inline, Meta, Pandoc};
 use weavon_core::{Context, Output, WriterOptions};

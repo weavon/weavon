@@ -1,6 +1,9 @@
 //! The pipeline of one conversion. It resolves the formats, prepares the
 //! writer, reads the document, changes it and writes it.
 
+use std::fs::File;
+use std::io::{Seek as _, SeekFrom};
+
 use super::*;
 use weavon::shared::IntoText;
 
@@ -13,6 +16,7 @@ pub(crate) use transform::apply_filters;
 use transform::{audit_loss, finish_document, run_filters, set_writer_options};
 
 /// The inputs and the flags of one conversion, as the caller gives them.
+#[derive(Clone, Copy)]
 struct Job<'a> {
     settings: &'a Settings,
     inputs: &'a [String],
@@ -76,6 +80,47 @@ struct WriterSetup {
     file_metadata: Option<weavon::ast::Meta>,
     word_pages: Option<u32>,
     citeproc_enabled: bool,
+}
+
+/// The inputs that name an open descriptor of a regular file, with the read
+/// position of each one.
+///
+/// On macOS, an open of `/dev/stdin` or `/dev/fd/N` shares the read position of
+/// the descriptor. A second read of the input then starts at the end of the
+/// first one, so the pipeline restores the position between two reads.
+struct DescriptorInputs(Vec<(File, u64)>);
+
+impl DescriptorInputs {
+    fn new(inputs: &[String]) -> Self {
+        let position = |path: &String| {
+            let mut file = File::open(path).ok()?;
+            let position = file.stream_position().ok()?;
+            Some((file, position))
+        };
+        Self(
+            inputs
+                .iter()
+                .filter(|path| *path == "/dev/stdin" || path.starts_with("/dev/fd/"))
+                .filter(|path| std::fs::metadata(path).is_ok_and(|meta| meta.is_file()))
+                .filter_map(position)
+                .collect_vec(),
+        )
+    }
+
+    fn restore(&mut self) -> Result<()> {
+        for (file, position) in &mut self.0 {
+            file.seek(SeekFrom::Start(*position))
+                .map_err(|error| io_err!("{}", display: error))?;
+        }
+        Ok(())
+    }
+}
+
+/// Returns `true` for a pipe, a socket or a terminal. The program can read its
+/// bytes one time only.
+fn is_stream(path: &str) -> bool {
+    path != "/dev/null"
+        && std::fs::metadata(path).is_ok_and(|meta| !meta.is_file() && !meta.is_dir())
 }
 
 fn maybe_standalone_pdf_check(
@@ -151,7 +196,9 @@ pub(super) fn convert_with_cache(
             .filter(|_| !settings.sandbox && mode.is_native() && loss.is_none()),
         build_dep_hash,
     };
+    let mut descriptors = DescriptorInputs::new(inputs);
     let (format, reader_setup) = resolve_formats(&job, context, preloaded)?;
+    descriptors.restore()?;
     let ReaderSetup {
         from,
         mut reader,
@@ -196,8 +243,23 @@ pub(super) fn convert_with_cache(
         loss: &loss,
         post_process: &post_process,
     };
+    let is_later_output = shared
+        .as_deref()
+        .is_some_and(|shared| shared.from.is_some());
+    let has_later_output = shared.as_deref().is_some_and(|shared| !shared.last);
+    // `load_document` refuses a second read of `-`, and a pipe is the same.
+    let stream_names = is_later_output.then(|| {
+        inputs
+            .iter()
+            .map(|input| if is_stream(input) { "-" } else { input }.to_owned())
+            .collect_vec()
+    });
+    let read_job = Job {
+        inputs: stream_names.as_deref().unwrap_or(inputs),
+        ..job
+    };
     let (mut doc, read_blocks, include_deps, audit) = match load_document(
-        &job,
+        &read_job,
         &format,
         from,
         shared.as_deref_mut(),
@@ -213,6 +275,9 @@ pub(super) fn convert_with_cache(
         } => (doc, read_blocks, include_deps, audit),
         LoadedDocument::Finished(converted) => return Ok(converted),
     };
+    if has_later_output {
+        descriptors.restore()?;
+    }
     expand_document(
         &job,
         &format,
@@ -330,16 +395,20 @@ fn resolve_formats<'a>(
             return Err(Error::ShouldNeverHappen(cold!("Expected one input file.").into()).into());
         }
     };
+    let paths = &inputs
+        .iter()
+        .map(|input| input_path(input, mode).into_owned())
+        .collect_vec();
     let mut plugin = None;
     let mut named = settings.from.clone().or_else(|| join::run_format(settings));
     if named.is_none()
         && reads_packs(settings)
-        && plugin::are_local_files(inputs)
-        && inputs
+        && plugin::are_local_files(paths)
+        && paths
             .iter()
             .all(|path| weavon::formats::native_extension_format(path).is_none())
     {
-        plugin = plugin::plugin_for_inputs(inputs, context)?;
+        plugin = plugin::plugin_for_inputs(paths, context)?;
         named = plugin.as_ref().map(|plugin| plugin.format().to_owned());
     }
     let from = match (named, &preloaded) {
@@ -370,12 +439,12 @@ fn resolve_formats<'a>(
         }
         (None, None)
             if mode.is_native()
-                && inputs
+                && paths
                     .iter()
                     .all(|path| weavon::formats::native_extension_format(path).is_none()) =>
         {
             let limit = usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX);
-            let first = inputs
+            let first = paths
                 .iter()
                 .find(|path| *path != "-" && !is_http_url(path))
                 .filter(|path| std::fs::metadata(path).is_ok_and(|meta| meta.is_file()))
@@ -711,6 +780,34 @@ fn configure_run(
     Ok(())
 }
 
+fn is_epub(format: &str) -> bool {
+    let format = FormatId::from_name(format);
+    matches!(
+        format,
+        Some(FormatId::Epub | FormatId::Epub2 | FormatId::Epub3)
+    )
+}
+
+/// Reads the cover image as Pandoc does, by its name as it is: not in the
+/// resource path, and with no URI. The writer finds a file in more places.
+fn check_epub_cover(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> Result<()> {
+    let variable = match options.variables.get("epub-cover-image") {
+        Some(weavon_templates::Val::Simple(text)) => Some(text.render(None)),
+        _ => None,
+    };
+    let metadata = || {
+        let value = doc.meta.get("cover-image")?;
+        Some(weavon::shared::stringify_meta(value).into_string())
+    };
+    if let Some(path) = variable.or_else(|| metadata().filter(|path| !path.is_empty())) {
+        context
+            .host()
+            .read_file(&path)
+            .map_err(|error| io_error(&path, "openBinaryFile", &error))?;
+    }
+    Ok(())
+}
+
 /// Extracts the media, then writes the document as PDF, as streamed JSON
 /// or as the bytes of the writer.
 #[expect(
@@ -813,8 +910,7 @@ fn write_document(
     // does not double while the Pandoc AST is still live.
     if stream_json {
         finalize_log_and_warnings(settings, context)?;
-        stream_json_output(&doc, output, standalone, settings.eol)
-            .map_err(|error| Error::from(error).uncaught_io(mode))?;
+        stream_json_output(mode, &doc, output, standalone, settings.eol)?;
         if mode.is_native() {
             native_steps::print_diagnostics(&settings.native, context, None);
         }
@@ -832,6 +928,9 @@ fn write_document(
         for (k, _) in context.media.iter() {
             before_latex_media.insert(k.to_string());
         }
+    }
+    if mode.is_compat() && !settings.sandbox && is_epub(&to_spec.name) {
+        check_epub_cover(&doc, writer_options, context)?;
     }
     let written = writer.write(&doc, writer_options, context);
     report_template_messages(context);

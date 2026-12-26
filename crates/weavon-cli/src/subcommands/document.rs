@@ -6,7 +6,6 @@
 
 use crate::BoxError;
 use crate::Result;
-use crate::lists::{CollectVec as _, PushAll as _};
 use std::path::{Component, Path, PathBuf};
 
 use weavon::ast::Pandoc;
@@ -20,6 +19,7 @@ use weavon::{
 };
 
 use crate::convert::decode;
+use crate::staged::{self, NewFolders, StagedFile, TEMPORARY};
 
 const MAX_LINKS: u8 = 40;
 
@@ -434,8 +434,8 @@ pub(super) fn write_regular_output(path: Option<&str>, bytes: &[u8], needs: &str
 
 #[derive(Default)]
 pub(super) struct StagedOutputs {
-    files: Vec<(std::path::PathBuf, std::path::PathBuf)>,
-    folders: Vec<std::path::PathBuf>,
+    files: Vec<StagedFile>,
+    folders: NewFolders,
 }
 
 impl StagedOutputs {
@@ -443,104 +443,39 @@ impl StagedOutputs {
         use std::io::Write as _;
 
         let permissions = check_output_file(path, needs)?;
-        let target = std::path::Path::new(path);
-        if let Some(parent) = target.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            let missing: Vec<_> = parent
-                .ancestors()
-                .take_while(|folder| {
-                    !folder.as_os_str().is_empty() && std::fs::symlink_metadata(folder).is_err()
-                })
-                .map(std::path::Path::to_path_buf)
-                .collect_vec();
-            self.folders.push_all(missing.into_iter().rev());
-            std::fs::create_dir_all(parent).map_err(|error| {
-                crate::io_error(&parent.to_string_lossy(), "createDirectory", &error)
-            })?;
+        let target = Path::new(path);
+        if let Some(parent) = target.parent() {
+            self.folders.create(parent)?;
         }
         let failed = |error: std::io::Error| crate::io_error(path, "withFile", &error);
-        let temporary = temp_path(target).map_err(|error| crate::io_err(&error.to_string()))?;
-        let mut file = create_output(&temporary, permissions).map_err(failed)?;
-        self.files.push((temporary, target.to_path_buf()));
+        let (staged, mut file) =
+            StagedFile::create(TEMPORARY, target, permissions).map_err(failed)?;
+        self.files.push(staged);
         file.write_all(bytes)
             .and_then(|()| file.sync_all())
             .map_err(failed)
     }
 
-    pub(super) fn commit(mut self) -> Result<()> {
-        self.folders.clear();
-        while let Some((temporary, target)) = self.files.pop() {
-            if let Err(error) = std::fs::rename(&temporary, &target) {
-                let _ = std::fs::remove_file(&temporary);
-                return Err(crate::io_error(
-                    &target.to_string_lossy(),
-                    "withFile",
-                    &error,
-                ));
-            }
+    pub(super) fn commit(self) -> Result<()> {
+        for mut staged in self.files.into_iter().rev() {
+            staged.publish()?;
         }
         Ok(())
     }
 }
 
-impl Drop for StagedOutputs {
-    fn drop(&mut self) {
-        for (temporary, _) in &self.files {
-            let _ = std::fs::remove_file(temporary);
-        }
-        for folder in self.folders.iter().rev() {
-            let _ = std::fs::remove_dir(folder);
-        }
-    }
-}
-
-pub(super) fn create_output(
-    path: &std::path::Path,
-    replaced: Option<std::fs::Permissions>,
-) -> std::io::Result<std::fs::File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    if replaced.is_some() {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    let file = options.open(path)?;
-    if let Some(permissions) = replaced {
-        file.set_permissions(permissions)?;
-    }
-    Ok(file)
-}
-
-pub(super) fn temp_path(
-    dest: &std::path::Path,
-) -> std::result::Result<std::path::PathBuf, getrandom::Error> {
-    let mut nonce = [0u8; 16];
-    getrandom::fill(&mut nonce)?;
-    Ok(dest.with_file_name(format!(".weavon-{:032x}.tmp", u128::from_ne_bytes(nonce))))
-}
-
 pub(super) fn check_output_file(path: &str, needs: &str) -> Result<Option<std::fs::Permissions>> {
-    let not_a_file = || opt_err!("{} a new file or a regular file, not '{}'.", needs, path);
-    let target = std::path::Path::new(path);
+    let target = Path::new(path);
     let last = path
         .rsplit(std::path::is_separator)
         .next()
         .unwrap_or_default();
     if matches!(last, "" | "." | "..") || target.file_name().is_none() {
-        return Err(not_a_file());
+        return Err(staged::not_a_file(target, needs));
     }
-    let link = |place: &std::path::Path| {
-        opt_err!(
-            "{} a new file or a regular file, but {} is a symbolic link.",
-            display: needs,
-            place.display()
-        )
-    };
     if let Some((folder, metadata)) = first_non_folder(target.parent())? {
         return Err(if metadata.is_symlink() {
-            link(&folder)
+            staged::is_a_link(&folder, needs)
         } else {
             opt_err!(
                 "{} a new file or a regular file, but {} is not a folder.",
@@ -549,16 +484,7 @@ pub(super) fn check_output_file(path: &str, needs: &str) -> Result<Option<std::f
             )
         });
     }
-    match std::fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_symlink() => Err(link(target)),
-        Ok(metadata) if !metadata.is_file() => Err(not_a_file()),
-        Ok(metadata) if metadata.permissions().readonly() => {
-            let denied = std::io::ErrorKind::PermissionDenied.into();
-            Err(crate::io_error(path, "withFile", &denied))
-        }
-        Ok(metadata) => Ok(Some(metadata.permissions())),
-        Err(_) => Ok(None),
-    }
+    staged::replaced_permissions(target, needs)
 }
 
 /// A link directly below the root, as `/tmp` on macOS, belongs to the

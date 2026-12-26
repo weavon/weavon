@@ -56,7 +56,7 @@ pub(crate) fn read(
         lines = spans::join(input, lines, names, options, native)?;
     }
     let start = state
-        .metadata(&lines)
+        .metadata(&lines, native)
         .map_err(|error| error.into_error(input, names, &lines))?;
     lines.drain(..start);
     if format == Format::T2t {

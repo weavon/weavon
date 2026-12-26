@@ -1,7 +1,7 @@
 use weavon_ast::SortCold as _;
 use weavon_ast::Text;
 
-use super::commands::{delimiter_command, sym};
+use super::commands::{delimiter_command, sized_delimiter_command, sym};
 use super::failure::{Braces, Expect, Follow, Lead, Parsed, RowStart};
 use super::{Parser, Stop, char_text, is_tex_space, quoted, single};
 use crate::tree::{Aligns, Exp, Row};
@@ -114,7 +114,7 @@ impl Parser<'_> {
             Some('\\') => {
                 self.pos += 1;
                 let command = self.control_name()?;
-                match delimiter_command(&command) {
+                match sized_delimiter_command(&command) {
                     Some((class, text)) => sym(class, text),
                     None => return self.not_a_delimiter(),
                 }
@@ -143,7 +143,7 @@ impl Parser<'_> {
         self.pos += 1;
         let text = match c {
             '.' => return Ok(Delimiter::Invisible),
-            '(' | ')' | '[' | ']' | '|' => char_text(c),
+            '(' | ')' | '[' | ']' | '|' | '/' => char_text(c),
             '<' => Text::const_new("\u{27e8}"),
             '>' => Text::const_new("\u{27e9}"),
             '\\' => {
@@ -450,7 +450,13 @@ impl Parser<'_> {
                 _ => break,
             }
         }
-        rows.push(row);
+        if !matches!(stop, Stop::Cell { .. })
+            || rows.is_empty()
+            || row.len() != 1
+            || !row[0].is_empty()
+        {
+            rows.push(row);
+        }
         Ok(rows)
     }
 

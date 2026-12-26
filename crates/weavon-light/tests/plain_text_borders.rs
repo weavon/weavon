@@ -1,5 +1,5 @@
 //! Checks the text next to markup, white space and addresses. The expected
-//! trees are the output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! trees are the output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use weavon_ast::{Attr, Block, Inline, Target};
 use weavon_core::{Context, Reader, ReaderOptions, Sources, default_extensions};

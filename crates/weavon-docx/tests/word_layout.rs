@@ -1,6 +1,6 @@
 //! Content of a Word page that the reader gives to the document tree and to
 //! the layout model. Each compat text is the output of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for the same document.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the same document.
 
 use std::sync::Arc;
 

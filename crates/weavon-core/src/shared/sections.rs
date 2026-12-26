@@ -1,5 +1,7 @@
 //! Groups document blocks into sections.
 
+use std::collections::HashSet;
+
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Attr, Block, Inline, Text};
 
@@ -446,15 +448,17 @@ impl Sections {
                 header_attr.id = heading_id;
             }
         }
+        let mut classes: HashSet<Text> = section.classes.iter().cloned().collect();
         for class in outer.classes {
-            if !section.classes.contains(&class) {
+            if classes.insert(class.clone()) {
                 section.classes.push(class);
             }
         }
+        let keys: HashSet<&Text> = section.attributes.iter().map(|(key, _)| key).collect();
         let mut attributes: Vec<(Text, Text)> = outer
             .attributes
             .into_iter()
-            .filter(|(key, _)| !section.attributes.iter().any(|(k, _)| k == key))
+            .filter(|(key, _)| !keys.contains(key))
             .collect();
         attributes.append(&mut section.attributes);
         section.attributes = attributes;

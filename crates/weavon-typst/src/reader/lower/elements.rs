@@ -32,25 +32,35 @@ impl<'a> Evaluator<'a, '_> {
             url.insert(0, '#');
         }
         let target = Target::new(url.clone(), "");
-        Ok(if element.pos.len() <= 1 {
-            inline(Inline::link(
-                Attr::default(),
-                vec![Inline::Str(weavon_core::shared::text_owned(url))],
-                target,
-            ))
+        let mut body = if element.pos.len() > 1 {
+            self.content(body(element), depth, pos)?
         } else {
-            let mut body = self.content(body(element), depth, pos)?;
-            let trailing = if matches!(body.last(), Some(Item::Inline(Inline::SoftBreak))) {
-                body.pop()
+            Flow::new()
+        };
+        Ok(
+            if body.is_empty() && !matches!(element.pos.get(1), Some(Value::Text(_))) {
+                inline(Inline::link(
+                    Attr::default(),
+                    vec![Inline::Str(weavon_core::shared::text_owned(url))],
+                    target,
+                ))
             } else {
-                None
-            };
-            let mut result = wrap(body, |xs| Inline::link(Attr::default(), xs, target.clone()));
-            if let Some(trailing) = trailing {
-                result.push(trailing);
-            }
-            result
-        })
+                let trailing = if matches!(body.last(), Some(Item::Inline(Inline::SoftBreak))) {
+                    body.pop()
+                } else {
+                    None
+                };
+                let mut result = if trailing.is_some() && body.is_empty() {
+                    body
+                } else {
+                    wrap(body, |xs| Inline::link(Attr::default(), xs, target.clone()))
+                };
+                if let Some(trailing) = trailing {
+                    result.push(trailing);
+                }
+                result
+            },
+        )
     }
 
     pub(super) fn cite_element(
@@ -248,8 +258,6 @@ impl<'a> Evaluator<'a, '_> {
         Ok(
             if body.as_slice().iter().any(|i| matches!(i, Item::Block(_))) {
                 block(Block::div(attr, finish(body)))
-            } else if name == "rotate" && body.as_slice().is_empty() {
-                inline(Inline::span(attr, vec![]))
             } else {
                 wrap(body, |xs| Inline::span(attr.clone(), xs))
             },

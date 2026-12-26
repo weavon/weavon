@@ -36,6 +36,8 @@ mod forms;
 #[cfg(feature = "document")]
 mod geometry;
 #[cfg(feature = "document")]
+mod hyphen;
+#[cfg(feature = "document")]
 mod incremental;
 #[cfg(feature = "document")]
 mod layers;
@@ -107,6 +109,7 @@ pub use {
         FieldKind, FieldOption, FieldValue, FillOptions, FillValue, FormField, Widget, drawn_text,
         fill_form, list_form_fields,
     },
+    hyphen::{should_dehyphenate_line_break, should_preserve_compound_hyphen},
     incremental::IncrementalWriter,
     limits::{CosLimits, Limit},
     object::{Dict, Indirect, Name, ObjRef, Object, PdfString, StreamRef, StringForm},
@@ -121,7 +124,8 @@ pub use {
     },
     redact::{
         LeakPlace, PdfAudit, RedactOptions, RedactStats, RedactTarget, RedactionLeak,
-        RedactionReport, RemainingText, audit_text, redact_pdf, remaining_text, verify_redaction,
+        RedactionReport, RemainingText, audit_text, count_text_matches, redact_pdf, remaining_text,
+        verify_redaction,
     },
     repair::object_header,
     revision::{Anomaly, AnomalyKind},

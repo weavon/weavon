@@ -1,5 +1,5 @@
 //! In Pandoc mode, superscript and subscript text wraps like other text,
-//! as in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. Native mode keeps it on one line, because its spaces
+//! as in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. Native mode keeps it on one line, because its spaces
 //! are written as U+00A0.
 
 mod support;

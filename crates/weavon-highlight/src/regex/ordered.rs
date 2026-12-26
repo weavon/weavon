@@ -122,6 +122,7 @@ enum Node {
         body: Box<Node>,
         lazy: bool,
         last_end_only: bool,
+        first_pass_only: bool,
         any_order: bool,
         tests: Box<[u64; 129]>,
     },
@@ -377,6 +378,164 @@ impl Node {
             _ => false,
         }
     }
+
+    fn mark_first_pass_only(&mut self, reads: &[usize], at_end: bool) {
+        match self {
+            Node::Seq(items) => {
+                if items.iter().any(|item| matches!(item, Node::Doubt)) {
+                    return;
+                }
+                let last = items
+                    .iter()
+                    .rposition(|item| !matches!(item, Node::Prune(_)));
+                for (i, item) in items.iter_mut().enumerate() {
+                    item.mark_first_pass_only(reads, at_end && Some(i) == last);
+                }
+            }
+            Node::Alt(alt) => {
+                for branch in &mut alt.branches {
+                    branch.mark_first_pass_only(reads, at_end);
+                }
+            }
+            Node::Capture(_, body) => body.mark_first_pass_only(reads, at_end),
+            Node::Loop {
+                body,
+                lazy: false,
+                last_end_only,
+                first_pass_only,
+                any_order: false,
+                ..
+            } if (at_end || *last_end_only)
+                && !body.writes(reads)
+                && is_disjoint_greedy_body(body) =>
+            {
+                *first_pass_only = true;
+            }
+            _ => {}
+        }
+    }
+}
+
+fn unwrap_wrappers(mut node: &Node) -> &Node {
+    loop {
+        match node {
+            Node::Capture(_, inner) => node = inner,
+            Node::Seq(items) => {
+                let mut non_prune = items.iter().filter(|n| !matches!(n, Node::Prune(_)));
+                match (non_prune.next(), non_prune.next()) {
+                    (Some(only), None) => node = only,
+                    _ => return node,
+                }
+            }
+            _ => return node,
+        }
+    }
+}
+
+fn is_single_end(node: &Node) -> bool {
+    match unwrap_wrappers(node) {
+        Node::Char(_)
+        | Node::Begin
+        | Node::End
+        | Node::Boundary
+        | Node::Ahead { .. }
+        | Node::Behind { .. }
+        | Node::Atomic(_)
+        | Node::Null
+        | Node::Prune(_) => true,
+        Node::Seq(items) => items.iter().all(is_single_end),
+        Node::Alt(alt) => {
+            let mut seen = Chars::NONE;
+            alt.branches.iter().all(|branch| {
+                is_single_end(branch)
+                    && branch.first().is_some_and(|first| {
+                        let apart = first.disjoint(seen);
+                        seen = seen.union(first);
+                        apart
+                    })
+            })
+        }
+        _ => false,
+    }
+}
+
+fn is_disjoint_char_or_ahead(pred: &Pred, tail: &Node) -> bool {
+    let Node::Alt(alt) = unwrap_wrappers(tail) else {
+        return false;
+    };
+    let [first, second] = &*alt.branches else {
+        return false;
+    };
+    let (q, r) = match (unwrap_wrappers(first), unwrap_wrappers(second)) {
+        (
+            Node::Char(q),
+            Node::Ahead {
+                negative: false,
+                body,
+            },
+        )
+        | (
+            Node::Ahead {
+                negative: false,
+                body,
+            },
+            Node::Char(q),
+        ) => match unwrap_wrappers(body) {
+            Node::Char(r) => (q, r),
+            _ => return false,
+        },
+        _ => return false,
+    };
+    pred.chars().disjoint(q.chars()) && q.chars().disjoint(r.chars())
+}
+
+fn is_first_end_dominant(branch: &Node) -> bool {
+    if is_single_end(branch) {
+        return true;
+    }
+    match unwrap_wrappers(branch) {
+        Node::Repeat {
+            lazy: false,
+            empty: false,
+            ..
+        } => true,
+        Node::Seq(items) => {
+            let parts: Vec<&Node> = items
+                .iter()
+                .filter(|n| !matches!(n, Node::Prune(_)))
+                .collect();
+            match parts.as_slice() {
+                [
+                    Node::Repeat {
+                        pred,
+                        lazy: false,
+                        empty: false,
+                        ..
+                    },
+                    tail,
+                ] => is_disjoint_char_or_ahead(pred, tail),
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+fn is_disjoint_greedy_body(body: &Node) -> bool {
+    let inner = unwrap_wrappers(body);
+    let branches = match inner {
+        Node::Alt(alt) => &*alt.branches,
+        other => std::slice::from_ref(other),
+    };
+    let mut seen = Chars::NONE;
+    branches.iter().all(|branch| {
+        is_first_end_dominant(branch)
+            && branch.first().is_some_and(|first| {
+                let apart = first.disjoint(seen);
+                seen = seen.union(first);
+                apart
+            })
+    })
 }
 
 #[derive(Debug)]
@@ -397,11 +556,13 @@ impl Program {
             nodes: 0,
             boundaries: 0,
         };
-        let (root, _) = build_or_doubt(re, 0, &mut plan)?;
+        let (mut root, _) = build_or_doubt(re, 0, &mut plan)?;
         let mut reads = Vec::new();
+        let lookback = root.lookback(&mut reads);
+        root.mark_first_pass_only(&reads, true);
         Some(Program {
             number,
-            lookback: root.lookback(&mut reads),
+            lookback,
             root,
             reads,
         })
@@ -738,6 +899,7 @@ fn build_repeat(
         body: Box::new(body),
         lazy,
         last_end_only: false,
+        first_pass_only: false,
         any_order,
     };
     Some((node, out))
@@ -795,4 +957,52 @@ fn behind(negative: bool, body: &Regex) -> Option<Node> {
         })
         .collect::<Option<_>>()?;
     Some(Node::Behind { negative, body })
+}
+
+#[cfg(test)]
+mod first_pass_tests {
+    use super::*;
+    use crate::regex::compile_expression;
+
+    #[test]
+    fn zsh_normal_text_option_uses_first_pass_only() {
+        let pat = "([^[ \t<>|&;()${}'\"`\\\\]+|(?:}+(?:[^*?#^~[ \t<>|&;()${}'\"`\\\\]|(?=[}$'\"`\\\\]))))+";
+        let re = compile_expression(pat, true, false).unwrap();
+        let prog = Program::new(&re).expect("program builds");
+        assert!(
+            matches!(
+                unwrap_wrappers(&prog.root),
+                Node::Loop {
+                    first_pass_only: true,
+                    ..
+                }
+            ),
+            "expected first_pass_only loop, got:\n{:#?}",
+            prog.root
+        );
+
+        let ambiguous = compile_expression("(?:a+b?|bccc|c)+", true, false).unwrap();
+        let amb_prog = Program::new(&ambiguous).expect("ambiguous builds");
+        assert!(matches!(
+            unwrap_wrappers(&amb_prog.root),
+            Node::Loop {
+                first_pass_only: false,
+                ..
+            }
+        ));
+        let (found, _) = amb_prog.run(
+            "aaabccc",
+            100_000,
+            &mut super::super::LineMemory::default(),
+            0,
+        );
+        assert!(found.is_err());
+        let (set_found, _) = super::super::set_search(
+            &std::collections::HashMap::new(),
+            &ambiguous,
+            "aaabccc",
+            100_000,
+        );
+        assert_eq!(set_found.map(|m| m.len), Some(6));
+    }
 }

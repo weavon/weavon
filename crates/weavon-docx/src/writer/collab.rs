@@ -1,7 +1,7 @@
 //! Collaboration markup (ADR 34 items 7 and 12): tracked changes, comment
 //! spans and callout boxes.
 //!
-//! Compat mode writes each `insertion` or `deletion` span as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->
+//! Compat mode writes each `insertion` or `deletion` span as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->
 //! does: one `w:ins` or `w:del` element around the span content, a `w:id`
 //! count for each kind that starts at 1, and the `date` pair as it is.
 //!
@@ -26,7 +26,7 @@ use super::blocks::Flow;
 use super::inlines::Run;
 use super::xml::{Arg, Xml, bookmark_end};
 
-/// The author of a tracked change with no `author` pair, as in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// The author of a tracked change with no `author` pair, as in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 const DEFAULT_AUTHOR: &str = "unknown";
 
 /// The changes that make the runs of a deletion deleted text, as Word
@@ -101,7 +101,7 @@ impl Renderer<'_> {
     /// comment. With native tracked changes, the value must be an
     /// `xsd:dateTime` or a date. A date gets the time `T00:00:00Z`. For
     /// another value, the result is `None` and the context gets a warning.
-    /// Compat mode keeps the value as it is, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does.
+    /// Compat mode keeps the value as it is, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does.
     pub(super) fn date_of(&mut self, attr: &Attr) -> Option<String> {
         let date = attr.get("date")?;
         if !self.collab.tracking {
@@ -126,7 +126,7 @@ impl Renderer<'_> {
 
     /// Returns the `w:author` value of a comment. A comment with no `author`
     /// pair gets the author `unknown` with native tracked changes, because
-    /// OOXML requires the attribute. Compat mode omits it, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->
+    /// OOXML requires the attribute. Compat mode omits it, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->
     /// does.
     pub(super) fn comment_author<'a>(&self, attr: &'a Attr) -> Option<&'a str> {
         attr.get("author")
@@ -215,6 +215,43 @@ impl Renderer<'_> {
         self.collab.change = Some(change);
     }
 
+    pub(super) fn write_tr_pr(&mut self, out: &mut Xml, header: bool, row: &weavon_ast::Row) {
+        let row_mark = self.table_row_change(row);
+        if !header && row_mark.is_none() {
+            return;
+        }
+        out.raw("<w:trPr>");
+        if header {
+            out.raw(r#"<w:tblHeader w:val="on" />"#);
+        }
+        if let Some((kind, author, date)) = row_mark {
+            out.fill("<\0", &[Arg::Raw(kind.tag())]);
+            self.change_attributes(out, &author, date.as_deref());
+            out.raw(" />");
+        }
+        out.raw("</w:trPr>");
+    }
+
+    fn table_row_change(
+        &mut self,
+        row: &weavon_ast::Row,
+    ) -> Option<(ChangeKind, String, Option<String>)> {
+        if !self.collab.tracking {
+            return None;
+        }
+        if let Some(change) = &self.collab.change {
+            return Some((change.kind, change.author.clone(), change.date.clone()));
+        }
+        let kind = ChangeKind::of(&row.attr)?;
+        let author = row.attr.get("author").unwrap_or(DEFAULT_AUTHOR).to_owned();
+        let date = if row.attr.get("date").is_some() {
+            self.date_of(&row.attr)
+        } else {
+            self.collab.date.clone()
+        };
+        Some((kind, author, date))
+    }
+
     /// Writes an `insertion` or `deletion` span as a tracked change.
     /// Returns `false`, and writes nothing, for another span.
     pub(super) fn tracked_span(
@@ -236,7 +273,7 @@ impl Renderer<'_> {
         result.map(|()| true)
     }
 
-    /// Writes an `insertion` or `deletion` span as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does: the
+    /// Writes an `insertion` or `deletion` span as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does: the
     /// span bookmark around one `w:ins` or `w:del` element with the span
     /// content. The text of a deletion and of its notes becomes
     /// `w:delText`. Returns `false`, and writes nothing, for another span.
@@ -330,7 +367,7 @@ impl Renderer<'_> {
     /// `false`, and writes nothing, when neither native mode nor
     /// `x_criticmarkup` is active or the span has no `comment` class. Without
     /// native mode or `x_criticmarkup`, the span text stays in the body, as in
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
     pub(super) fn comment_span(
         &mut self,
         out: &mut Xml,
@@ -461,7 +498,7 @@ pub(super) struct Collab {
     /// The change in effect.
     change: Option<Change>,
     /// The last `w:id` of a compat insertion span and deletion span.
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> counts each kind from 1, apart from the other IDs.
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> counts each kind from 1, apart from the other IDs.
     span_ids: (u64, u64),
     /// The invalid `date` values that already have a warning.
     invalid_dates: HashSet<String>,

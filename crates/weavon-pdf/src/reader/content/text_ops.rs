@@ -92,11 +92,10 @@ impl Interpreter<'_, '_> {
             }
             let from = text.len();
             for c in glyph.text.chars().filter(|c| !c.is_control() || *c == '\t') {
-                if text.len() + c.len_utf8() > left {
+                if !push_decoded_char(&mut text, c, left) {
                     full_budget = true;
                     return false;
                 }
-                text.push(c);
             }
             let spacing = char_spacing + if glyph.is_space { word_spacing } else { 0.0 };
             // Horizontal text moves by tx and vertical text by ty
@@ -151,12 +150,11 @@ impl Interpreter<'_, '_> {
                     .chars()
                     .filter(|c| !c.is_control() || *c == '\t')
                 {
-                    if text.len() + c.len_utf8() > left {
+                    if !push_decoded_char(&mut text, c, left) {
                         self.budget.exhausted = true;
                         self.stop();
                         break;
                     }
-                    text.push(c);
                 }
             }
             true
@@ -246,4 +244,31 @@ impl Interpreter<'_, '_> {
         self.out.runs.push(run);
         self.run_actual_ranges.push(actual_ranges);
     }
+}
+
+fn expand_latin_ligature(c: char) -> Option<&'static str> {
+    match c {
+        '\u{FB00}' => Some("ff"),
+        '\u{FB01}' => Some("fi"),
+        '\u{FB02}' => Some("fl"),
+        '\u{FB03}' => Some("ffi"),
+        '\u{FB04}' => Some("ffl"),
+        '\u{FB05}' | '\u{FB06}' => Some("st"),
+        _ => None,
+    }
+}
+
+fn push_decoded_char(text: &mut String, c: char, limit: usize) -> bool {
+    if let Some(expanded) = expand_latin_ligature(c) {
+        if text.len() + expanded.len() > limit {
+            return false;
+        }
+        text.push_str(expanded);
+        return true;
+    }
+    if text.len() + c.len_utf8() > limit {
+        return false;
+    }
+    text.push(c);
+    true
 }

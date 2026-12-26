@@ -38,6 +38,7 @@ pub use weavon_ast_core::json::{
 };
 pub use writer::{JsonWriter, write_escaped_str};
 
+use weavon_ast_core::json::decimal::ExponentError;
 use weavon_ast_core::json::{encode, fast, haskell, swar};
 
 use crate::Pandoc;
@@ -80,6 +81,10 @@ impl JsonError {
         match error {
             ParseError::Syntax(message) => JsonError::syntax(message),
             ParseError::BadString => JsonError::syntax(parse::INVALID_STRING.to_owned()),
+            ParseError::Exponent(error) => JsonError::syntax(match error {
+                ExponentError::TooLarge => "Scientific notation with exponent too large".to_owned(),
+                ExponentError::TooSmall => "Scientific notation with exponent too small".to_owned(),
+            }),
             ParseError::TooDeep => JsonError {
                 message: "the document is nested too deeply".to_owned(),
                 kind: JsonErrorKind::TooDeep,
@@ -161,8 +166,8 @@ pub fn value_from_json<T: FromJson>(text: &str) -> Result<T, JsonError> {
 
 /// Reads a part of a document from JSON, with a depth limit.
 ///
-/// As in `aeson`, the reader converts the first value before it checks that
-/// only white space follows it.
+/// Only white space can follow the value. As in Pandoc, the reader checks this
+/// before it converts the value.
 pub fn value_from_json_with_limit<T: FromJson>(
     text: &str,
     max_depth: usize,
@@ -182,9 +187,8 @@ fn value_from_json_with_limit_cold<T: FromJson>(
     max_depth: usize,
 ) -> Result<T, JsonError> {
     let (tape, end) = parse_value_prefix(text, max_depth)?;
-    let value = T::decode(tape.root()).map_err(|error| JsonError::from_decode(&error))?;
-    check_rest(text, end)?;
-    Ok(value)
+    check_rest(text, end, "Unexpected data after the JSON document")?;
+    T::decode(tape.root()).map_err(|error| JsonError::from_decode(&error))
 }
 
 /// Parses one JSON value, for JSON that is not a document, for example CSL
@@ -207,7 +211,7 @@ fn value_from_json_with_limit_cold<T: FromJson>(
 /// ```
 pub fn parse_value(text: &str, max_depth: usize) -> Result<JsonTape<'_>, JsonError> {
     let (tape, end) = parse::parse(text, max_depth).map_err(JsonError::from_parse)?;
-    check_rest(text, end)?;
+    check_rest(text, end, TRAILING_GARBAGE)?;
     Ok(tape)
 }
 
@@ -226,8 +230,11 @@ pub fn parse_value_prefix(
     parse::parse(text, max_depth).map_err(JsonError::from_parse)
 }
 
+/// The text of `aeson` for text after a value.
+const TRAILING_GARBAGE: &str = "Trailing garbage";
+
 /// Accepts only white space after the value that ends at `end`.
-fn check_rest(text: &str, end: usize) -> Result<(), JsonError> {
+fn check_rest(text: &str, end: usize, error: &str) -> Result<(), JsonError> {
     let rest = text.as_bytes().get(end..).unwrap_or_default();
     if rest
         .iter()
@@ -235,7 +242,7 @@ fn check_rest(text: &str, end: usize) -> Result<(), JsonError> {
     {
         Ok(())
     } else {
-        Err(JsonError::syntax("Trailing garbage".to_owned()))
+        Err(JsonError::syntax(error.to_owned()))
     }
 }
 
@@ -287,7 +294,6 @@ mod tests {
 
     use super::*;
     use crate::{Block, Inline, MetaValue, Text};
-    use std::collections::BTreeMap;
     use std::io;
 
     #[test]
@@ -305,7 +311,7 @@ mod tests {
             }
         }
         let text = "a \"quoted\" \\ text\twith\u{1}controls, é and 中";
-        let mut meta = BTreeMap::new();
+        let mut meta = crate::OrderedMap::new();
         meta.insert(Text::from("title"), MetaValue::MetaString(text.into()));
         let block = Block::Div(Box::new((
             crate::Attr {
@@ -350,7 +356,7 @@ mod tests {
             )])],
         };
         let expected = concat!(
-            r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a\u0001"#,
+            r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a\u0001"#,
             "\u{7f}",
             r#"\u0008\u000c\n\t<>&"#,
             "\u{e9}\u{2028}\u{1f600}",
@@ -369,7 +375,7 @@ mod tests {
     #[test]
     fn reads_deep_documents_without_the_default_recursion_limit() {
         let depth = 200;
-        let mut text = String::from(r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":["#);
+        let mut text = String::from(r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":["#);
         for _ in 0..depth {
             text.push_str(r#"{"t":"BlockQuote","c":["#);
         }
@@ -390,17 +396,17 @@ mod tests {
 
     #[test]
     fn rejects_text_after_the_document() {
-        let text = r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[]} x"#;
+        let text = r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[]} x"#;
         assert!(from_json(text).is_err());
     }
 
     #[test]
     fn version_errors_match_pandoc_messages() {
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> prints these messages after "JSON parse error: Error in $: ".
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> prints these messages after "JSON parse error: Error in $: ".
         let old = from_json(r#"{"pandoc-api-version":[1,22],"meta":{},"blocks":[]}"#).unwrap_err();
         assert_eq!(
             old.to_string(),
-            "Error in $: Incompatible API versions: encoded with [1,22] but attempted to decode with [1,23,1,2]."
+            "Error in $: Incompatible API versions: encoded with [1,22] but attempted to decode with [1,24]."
         );
         let missing = from_json(r#"{"meta":{},"blocks":[]}"#).unwrap_err();
         assert_eq!(
@@ -421,14 +427,25 @@ mod tests {
     }
 
     #[test]
-    fn accepts_a_version_with_the_same_first_two_parts() {
-        let text = r#"{"pandoc-api-version":[1,23],"meta":{},"blocks":[]}"#;
-        assert_eq!(from_json(text).unwrap(), Pandoc::default());
-        let short = r#"{"pandoc-api-version":[1],"meta":{},"blocks":[]}"#;
-        assert!(from_json(short).is_err());
+    fn accepts_each_version_that_starts_with_1_23_or_1_24() {
+        let document = |version: &str| {
+            from_json(&format!(
+                r#"{{"pandoc-api-version":{version},"meta":{{}},"blocks":[]}}"#
+            ))
+        };
+        for version in ["[1,23]", "[1,23,1,2]", "[1,24]", "[1,24,0,0]", "[1,24.0]"] {
+            assert_eq!(document(version), Ok(Pandoc::default()), "{version}");
+        }
+        for version in ["[]", "[1]", "[1,22]", "[1,25]", "[2,24]"] {
+            let error = document(version).unwrap_err().to_string();
+            let expected = format!(
+                "Error in $: Incompatible API versions: encoded with {version} but attempted to decode with [1,24]."
+            );
+            assert_eq!(error, expected);
+        }
     }
 
-    const H: &str = r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":"#;
+    const H: &str = r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":"#;
 
     fn round(text: &str) -> String {
         to_json(&from_json(text).unwrap())
@@ -439,16 +456,30 @@ mod tests {
     }
 
     #[test]
-    fn the_first_of_two_equal_keys_wins_as_in_pandoc() {
-        let text = r#"{"pandoc-api-version":[1,23,1,2],"meta":{"a":{"t":"MetaBool","c":true},"a":{"t":"MetaBool","c":false}},"blocks":[{"t":"Para","t":"Plain","c":[],"c":[{"t":"Space"}]}],"blocks":[]}"#;
+    fn the_last_of_two_equal_keys_wins_in_the_document_and_in_the_metadata() {
+        let text = r#"{"pandoc-api-version":null,"meta":5,"blocks":5,"pandoc-api-version":[1,24],"meta":{"b":{"t":"MetaBool","c":true},"a":{"t":"X","c":5,"t":"MetaBool","c":true},"b":{"t":"MetaBool","c":false}},"blocks":[{"t":"HorizontalRule"}]}"#;
         assert_eq!(
             round(text),
-            r#"{"pandoc-api-version":[1,23,1,2],"meta":{"a":{"t":"MetaBool","c":true}},"blocks":[{"t":"Para","c":[]}]}"#
+            r#"{"pandoc-api-version":[1,24],"meta":{"b":{"t":"MetaBool","c":false},"a":{"t":"MetaBool","c":true}},"blocks":[{"t":"HorizontalRule"}]}"#
         );
-        let versions = r#"{"pandoc-api-version":[1,23,1,2],"pandoc-api-version":[1,22],"meta":{},"blocks":[]}"#;
-        assert_eq!(from_json(versions).unwrap(), Pandoc::default());
-        let blocks = r#"{"pandoc-api-version":[1,23],"meta":{},"blocks":[],"blocks":[{"t":"HorizontalRule"}]}"#;
-        assert_eq!(from_json(blocks).unwrap(), Pandoc::default());
+        let blocks = r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[],"blocks":5}"#;
+        assert_eq!(
+            error(blocks),
+            "Error in $.blocks: parsing [] failed, expected Array, but encountered Number"
+        );
+    }
+
+    #[test]
+    fn the_first_of_two_equal_keys_wins_in_a_block_and_in_a_citation() {
+        let text = format!(
+            r#"{H}[{{"t":"Para","t":"Plain","c":[{{"t":"Cite","c":[[{{"citationId":"a","citationId":"b","citationPrefix":[],"citationSuffix":[],"citationMode":{{"t":"NormalCitation"}},"citationNoteNum":1,"citationHash":0}}],[]]}}],"c":5}}]}}"#
+        );
+        assert_eq!(
+            round(&text),
+            format!(
+                r#"{H}[{{"t":"Para","c":[{{"t":"Cite","c":[[{{"citationId":"a","citationPrefix":[],"citationSuffix":[],"citationMode":{{"t":"NormalCitation"}},"citationNoteNum":1,"citationHash":0}}],[]]}}]}}]}}"#
+            )
+        );
     }
 
     #[test]
@@ -466,7 +497,7 @@ mod tests {
 
     #[test]
     fn constructors_without_content_ignore_c() {
-        let text = r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"HorizontalRule","c":5},{"t":"Para","c":[{"t":"Space","c":[]},{"t":"SoftBreak","c":{}},{"t":"LineBreak","c":"x"}]},{"t":"OrderedList","c":[[1,{"t":"Decimal","c":5},{"t":"Period","c":[]}],[]]}]}"#;
+        let text = r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"HorizontalRule","c":5},{"t":"Para","c":[{"t":"Space","c":[]},{"t":"SoftBreak","c":{}},{"t":"LineBreak","c":"x"}]},{"t":"OrderedList","c":[[1,{"t":"Decimal","c":5},{"t":"Period","c":[]}],[]]}]}"#;
         assert_eq!(
             round(text),
             format!(
@@ -515,27 +546,124 @@ mod tests {
     #[test]
     fn error_texts_match_the_oracle() {
         // Issue I-001. Each expected text is from Pandoc, after "JSON parse error: ".
+        let meta =
+            |value: &str| format!(r#"{{"pandoc-api-version":[1,24],"meta":{value},"blocks":[]}}"#);
         let cases = [
-            (format!(r#"{H}[{{"t":"Nonsense"}}]}}"#), "Error in $.blocks[0]: When parsing Text.Pandoc.Definition.Block expected an Object with a tag field where the value is one of [Plain, Para, LineBlock, CodeBlock, RawBlock, BlockQuote, OrderedList, BulletList, DefinitionList, Header, HorizontalRule, Table, Figure, Div], but got Nonsense."),
-            (format!(r#"{H}[{{"t":"Para"}}]}}"#), r#"Error in $.blocks[0]: key "c" not found"#),
-            (format!(r#"{H}[{{"t":5,"c":[]}}]}}"#), "Error in $.blocks[0].t: parsing Key failed, expected String, but encountered Number"),
-            (format!(r#"{H}[{{"t":"Header","c":[1,["",[],[]]]}}]}}"#), "Error in $.blocks[0]: When parsing the constructor Header of type Text.Pandoc.Definition.Block expected Array of length 3 but got Array of length 2."),
-            (format!(r#"{H}[{{"t":"Header","c":null}}]}}"#), "Error in $.blocks[0]: When parsing the constructor Header of type Text.Pandoc.Definition.Block expected Array but got Null."),
-            (format!(r#"{H}[{{"t":"CodeBlock","c":[["",[],[["a"]]],""]}}]}}"#), "Error in $.blocks[0][2][0]: cannot unpack array of length 1 into a tuple of length 2"),
-            (format!(r#"{H}[{{"t":"CodeBlock","c":[5,""]}}]}}"#), "Error in $.blocks[0]: parsing (a, b, c) failed, expected Array, but encountered Number"),
-            (format!(r#"{H}[{{"t":"Header","c":[9223372036854775808,["",[],[]],[]]}}]}}"#), "Error in $.blocks[0]: parsing Int failed, value is either floating or will cause over or underflow 9.223372036854775808e18"),
-            (format!(r#"{H}[{{"t":"Para","c":[{{"t":"Cite","c":[[{{"citationId":"k"}}],[]]}}]}}]}}"#), "Error in $.blocks[0][0][0]: When parsing the record Citation of type Text.Pandoc.Definition.Citation the key citationPrefix was not present."),
-            (format!(r#"{H}[{{"t":"Table","c":[["",[],[]],[null,[]],[[{{"t":"AlignDefault"}},{{"t":"ColWidth","c":true}}]],[["",[],[]],[]],[],[["",[],[]],[]]]}}]}}"#), "Error in $.blocks[0][0][1]: parsing Double failed, unexpected Boolean"),
-            (r#"{"pandoc-api-version":[1,23,1,2],"meta":{"b":5,"a'b":{"t":"MetaBool","c":1}},"blocks":[]}"#.to_owned(), r"Error in $.meta['a\'b']: expected Bool, but encountered Number"),
-            (r#"{"pandoc-api-version":[1,23,1,2],"meta":[],"blocks":[]}"#.to_owned(), "Error in $.meta: parsing Map ~Text failed, expected Object, but encountered Array"),
-            (r#"{"pandoc-api-version":[1,23.5],"meta":{},"blocks":[]}"#.to_owned(), "Error in $['pandoc-api-version'][1]: parsing Int failed, value is either floating or will cause over or underflow 23.5"),
-            (r#"{"pandoc-api-version":null,"meta":{},"blocks":[]}"#.to_owned(), "Error in $: JSON missing pandoc-api-version."),
-            (r#"{"pandoc-api-version":[1,23,1,2],"blocks":[]}"#.to_owned(), r#"Error in $: key "meta" not found"#),
-            (r#"{"pandoc-api-version":[1,23,1,2],"meta":{}}"#.to_owned(), r#"Error in $: key "blocks" not found"#),
-            ("true x".to_owned(), "Error in $: mempty"),
-            (format!("{H}[]}} x"), "Trailing garbage"),
-            (format!("{H}[]}}\u{c}"), "Trailing garbage"),
-            ("hello\n\n".to_owned(), r#"Unexpected "hello\n\n", expecting JSON value"#),
+            (
+                format!(r#"{H}[{{"t":"Nonsense"}}]}}"#),
+                "Error in $.blocks[0]: When parsing Text.Pandoc.Definition.Block expected an Object with a tag field where the value is one of [Plain, Para, LineBlock, CodeBlock, RawBlock, BlockQuote, OrderedList, BulletList, DefinitionList, Header, HorizontalRule, Table, Figure, Div], but got Nonsense.",
+            ),
+            (
+                format!(r#"{H}[{{"t":"Para"}}]}}"#),
+                r#"Error in $.blocks[0]: key "c" not found"#,
+            ),
+            (
+                format!(r#"{H}[{{"t":5,"c":[]}}]}}"#),
+                "Error in $.blocks[0].t: parsing Key failed, expected String, but encountered Number",
+            ),
+            (
+                format!(r#"{H}[{{"t":"Header","c":[1,["",[],[]]]}}]}}"#),
+                "Error in $.blocks[0]: When parsing the constructor Header of type Text.Pandoc.Definition.Block expected Array of length 3 but got Array of length 2.",
+            ),
+            (
+                format!(r#"{H}[{{"t":"Header","c":null}}]}}"#),
+                "Error in $.blocks[0]: When parsing the constructor Header of type Text.Pandoc.Definition.Block expected Array but got Null.",
+            ),
+            (
+                format!(r#"{H}[{{"t":"CodeBlock","c":[["",[],[["a"]]],""]}}]}}"#),
+                "Error in $.blocks[0][2][0]: cannot unpack array of length 1 into a tuple of length 2",
+            ),
+            (
+                format!(r#"{H}[{{"t":"CodeBlock","c":[5,""]}}]}}"#),
+                "Error in $.blocks[0]: parsing (a, b, c) failed, expected Array, but encountered Number",
+            ),
+            (
+                format!(r#"{H}[{{"t":"Header","c":[9223372036854775808,["",[],[]],[]]}}]}}"#),
+                "Error in $.blocks[0]: parsing Int failed, value is either floating or will cause over or underflow 9.223372036854775808e18",
+            ),
+            (
+                format!(
+                    r#"{H}[{{"t":"Para","c":[{{"t":"Cite","c":[[{{"citationId":"k"}}],[]]}}]}}]}}"#
+                ),
+                "Error in $.blocks[0][0][0]: When parsing the record Citation of type Text.Pandoc.Definition.Citation the key citationPrefix was not present.",
+            ),
+            (
+                format!(
+                    r#"{H}[{{"t":"Table","c":[["",[],[]],[null,[]],[[{{"t":"AlignDefault"}},{{"t":"ColWidth","c":true}}]],[["",[],[]],[]],[],[["",[],[]],[]]]}}]}}"#
+                ),
+                "Error in $.blocks[0][0][1]: parsing Double failed, unexpected Boolean",
+            ),
+            (
+                meta(r#"{"b":{"t":"MetaBool","c":true},"a":{"t":"MetaBool","c":1}}"#),
+                "Error in $.meta[1][1].c: expected Bool, but encountered Number",
+            ),
+            (
+                meta("5"),
+                "Error in $.meta: parsing Map ~Text failed, expected Object, but encountered Number",
+            ),
+            (
+                meta(r#"[["a"]]"#),
+                "Error in $.meta[0]: cannot unpack array of length 1 into a tuple of length 2",
+            ),
+            (
+                meta(r#"{"a":[]}"#),
+                "Error in $.meta[0][1]: parsing MetaValue failed, expected Object, but encountered Array",
+            ),
+            (
+                meta(r#"{"a":{"c":5}}"#),
+                r#"Error in $.meta[0][1]: key "t" not found"#,
+            ),
+            (
+                meta(r#"{"a":{"t":null,"c":1}}"#),
+                "Error in $.meta[0][1].t: parsing Text failed, expected String, but encountered Null",
+            ),
+            (
+                meta(r#"{"a":{"t":"X"}}"#),
+                "Error in $.meta[0][1]: Unknown MetaValue constructor X",
+            ),
+            (
+                meta(
+                    r#"{"a":{"t":"MetaMap","c":{"x":{"t":"MetaBool","c":true},"y":{"t":"MetaBool"}}}}"#,
+                ),
+                r#"Error in $.meta[0][1].c[1][1]: key "c" not found"#,
+            ),
+            (
+                meta(r#"{"a":{"t":"MetaBlocks","c":[5]}}"#),
+                "Error in $.meta[0][1].c[0]: When parsing Text.Pandoc.Definition.Block expected Object but got Number.",
+            ),
+            (
+                r#"{"pandoc-api-version":[1,23.5],"meta":{},"blocks":[]}"#.to_owned(),
+                "Error in $['pandoc-api-version'][1]: parsing Int failed, value is either floating or will cause over or underflow 23.5",
+            ),
+            (
+                r#"{"pandoc-api-version":null,"meta":{},"blocks":[]}"#.to_owned(),
+                "Error in $: JSON missing pandoc-api-version.",
+            ),
+            (
+                r#"{"pandoc-api-version":[1,24],"blocks":[]}"#.to_owned(),
+                r#"Error in $: key "meta" not found"#,
+            ),
+            (
+                r#"{"pandoc-api-version":[1,24],"meta":{}}"#.to_owned(),
+                r#"Error in $: key "blocks" not found"#,
+            ),
+            ("true".to_owned(), "Error in $: mempty"),
+            (
+                "true x".to_owned(),
+                "Unexpected data after the JSON document",
+            ),
+            (
+                format!("{H}5}} x"),
+                "Unexpected data after the JSON document",
+            ),
+            (
+                format!("{H}[]}}\u{c}"),
+                "Unexpected data after the JSON document",
+            ),
+            (
+                "hello\n\n".to_owned(),
+                r#"Unexpected "hello\n\n", expecting JSON value"#,
+            ),
         ];
         for (text, expected) in cases {
             assert_eq!(error(&text), expected, "input {text}");
@@ -543,20 +671,48 @@ mod tests {
     }
 
     #[test]
-    fn an_int_exponent_that_wraps_to_the_minimum_stops_pandoc() {
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> exits with `magnitude: with negative argument`
-        // for each input of `stops`. It reads zero. For the other inputs it
-        // gives the error of `aeson` or it does not stop.
+    fn an_exponent_out_of_range_is_a_syntax_error() {
+        let too_large = [
+            "1e9223372036854775808",
+            "1.5e9223372036854775808",
+            "0e9223372036854775808",
+            "-1E+99999999999999999999",
+        ];
+        let too_small = [
+            "1e-9223372036854775809",
+            "0.0e-9223372036854775808",
+            "2.50e-9223372036854775807",
+        ];
+        for (numbers, word) in [(&too_large[..], "large"), (&too_small[..], "small")] {
+            for number in numbers {
+                let expected = format!("Scientific notation with exponent too {word}");
+                assert_eq!(error(&format!("{H}[{number} x")), expected, "{number}");
+                let other = parse_value(number, 4).unwrap_err();
+                assert_eq!(other.to_string(), expected, "{number}");
+            }
+        }
+        for number in [
+            "1.5e9223372036854775807",
+            "0e-9223372036854775808",
+            "1e0000000000000000000009",
+        ] {
+            assert!(parse_value(number, 4).is_ok(), "{number}");
+        }
+    }
+
+    #[test]
+    fn an_int_with_the_smallest_exponent_stops_pandoc() {
+        // Pandoc exits with `magnitude: with negative argument` for each
+        // input of `stops`. For the other inputs it gives the error of
+        // `aeson` or it does not stop.
         let int = |number: &str| format!(r#"{H}[{{"t":"Header","c":[{number},["",[],[]],[]]}}]}}"#);
         let stops = [
             int("1e-9223372036854775808"),
-            int("1e9223372036854775808"),
-            int("1e27670116110564327424"),
             int("-10e-9223372036854775808"),
             int("100e-9223372036854775808"),
             int("1.5e-9223372036854775807"),
             int("0.1e-9223372036854775807"),
-            r#"{"pandoc-api-version":[1e-9223372036854775808,23,1,2],"meta":{},"blocks":[]}"#
+            r#"{"pandoc-api-version":[1e-9223372036854775808,24],"meta":{},"blocks":[]}"#
                 .to_owned(),
             format!(
                 r#"{H}[{{"t":"OrderedList","c":[[1e-9223372036854775808,{{"t":"Decimal"}},{{"t":"Period"}}],[]]}}]}}"#
@@ -570,7 +726,6 @@ mod tests {
         for number in [
             "1e-9223372036854775807",
             "2e-9223372036854775807",
-            "1.0e-9223372036854775808",
             "10e9223372036854775807",
         ] {
             let error = from_json(&int(number)).unwrap_err();
@@ -600,7 +755,7 @@ mod tests {
 
     #[test]
     fn each_node_type_reads_and_writes_the_oracle_bytes() {
-        // The outputs of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for the cases in conformance/cases/json/nodes.toml.
+        // The outputs of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the cases in conformance/cases/json/nodes.toml.
         let expected = include_str!("../../../conformance/expected/json/nodes.json");
         let (tree, _) = parse::parse(expected, 16).unwrap();
         let Some(units) = tree.root().lookup("units") else {
@@ -736,7 +891,7 @@ mod tests {
             with_vec::<Pandoc>(),
             with_vec::<Meta>(),
             with_vec::<MetaValue>(),
-            with_vec::<std::collections::BTreeMap<Text, MetaValue>>(),
+            with_vec::<OrderedMap<MetaValue>>(),
             with_vec::<Block>(),
             with_vec::<Inline>(),
             with_vec::<Attr>(),
@@ -815,7 +970,6 @@ mod tests {
             ("-100e9223372036854775807", "\"-inf\""),
             ("1.50e9223372036854775807", "\"+inf\""),
             ("100e-9223372036854775808", "0.0"),
-            ("10.0e-9223372036854775808", "\"+inf\""),
         ];
         for (input, output) in cases {
             let width: crate::ColWidth =
@@ -836,11 +990,11 @@ mod tests {
         const LEAF_INLINE: &str = r#"{"t":"Str","c":"x"}"#;
         const LEAF_META: &str = r#"{"t":"MetaBool","c":true}"#;
         let blocks = |inner: &str| {
-            format!(r#"{{"pandoc-api-version":[1,23,1,2],"meta":{{}},"blocks":[{inner}]}}"#)
+            format!(r#"{{"pandoc-api-version":[1,24],"meta":{{}},"blocks":[{inner}]}}"#)
         };
         let inlines = |inner: &str| blocks(&format!(r#"{{"t":"Para","c":[{inner}]}}"#));
         let meta = |inner: &str| {
-            format!(r#"{{"pandoc-api-version":[1,23,1,2],"meta":{{"m":{inner}}},"blocks":[]}}"#)
+            format!(r#"{{"pandoc-api-version":[1,24],"meta":{{"m":{inner}}},"blocks":[]}}"#)
         };
         let meta_blocks = |inner: &str| meta(&format!(r#"{{"t":"MetaBlocks","c":[{inner}]}}"#));
         let meta_inlines = |inner: &str| meta(&format!(r#"{{"t":"MetaInlines","c":[{inner}]}}"#));

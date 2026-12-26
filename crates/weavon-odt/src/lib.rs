@@ -1,4 +1,4 @@
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compatible ODT, FODT, and OpenDocument readers and writers, and
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compatible ODT, FODT, and OpenDocument readers and writers, and
 //! readers of OpenDocument spreadsheets and presentations.
 
 #![forbid(unsafe_code)]
@@ -8,6 +8,7 @@ mod gather;
 mod ns;
 mod ods;
 mod reader;
+mod xml_encoding;
 
 pub use ods::sheet_cells;
 
@@ -60,6 +61,10 @@ struct PackageReader {
 impl BinaryReader for PackageReader {
     fn read(&self, bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
         check_mode(self.body, &self.name, context)?;
+        if let Some(repacked) = xml_encoding::transcode_package(bytes, self.body, context)? {
+            return reader::read_package(self.body, &repacked, options, context)
+                .map_err(Into::into);
+        }
         reader::read_package(self.body, bytes, options, context).map_err(Into::into)
     }
 }

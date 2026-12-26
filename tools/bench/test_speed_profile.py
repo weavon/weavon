@@ -63,7 +63,7 @@ def _workload(wl_id: str, speedup: float) -> dict:
             "suite": "cold-start",
             "input": None,
             "comparison": {"speedup_median": speedup},
-            "tools": {"weavon": {"command": ["weavon", "--compat=pandoc-3.14", "--version"]}},
+            "tools": {"weavon": {"command": ["weavon", "--compat=pandoc-3.15", "--version"]}},
         }
     path = f"benchmarks/inputs/{wl_id}.txt"
     return {
@@ -71,7 +71,7 @@ def _workload(wl_id: str, speedup: float) -> dict:
         "suite": "conversion",
         "input": {"path": path},
         "comparison": {"speedup_median": speedup},
-        "tools": {"weavon": {"command": ["weavon", "--compat=pandoc-3.14", "-t", "html", path]}},
+        "tools": {"weavon": {"command": ["weavon", "--compat=pandoc-3.15", "-t", "html", path]}},
     }
 
 
@@ -207,7 +207,7 @@ class RecordTests(unittest.TestCase):
         md_html = calls[2][calls[2].index("--") + 1 :]
         self.assertEqual(
             md_html,
-            [str(self.weavon), "--compat=pandoc-3.14", "-t", "html", str(pathlib.Path("/src/benchmarks/inputs/md-html.txt"))],
+            [str(self.weavon), "--compat=pandoc-3.15", "-t", "html", str(pathlib.Path("/src/benchmarks/inputs/md-html.txt"))],
         )
 
         errors = verify_results.validate_result(profile, root=ROOT)

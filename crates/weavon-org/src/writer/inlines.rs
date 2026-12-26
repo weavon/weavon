@@ -77,7 +77,7 @@ impl Render<'_> {
             Inline::Superscript(body) => self.delimit("^{", body, "}", depth)?,
             Inline::Subscript(body) => self.delimit("_{", body, "}", depth)?,
             Inline::SmallCaps(body) => self.inlines(body, depth + 1)?,
-            // An empty span with an id is an anchor. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes it
+            // An empty span with an id is an anchor. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes it
             // only for a span without classes or attributes; native mode
             // keeps the anchor of each such span.
             Inline::Span(b)

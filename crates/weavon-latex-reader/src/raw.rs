@@ -1,5 +1,5 @@
 //! Raw TeX in the text of another format, as the Markdown reader of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads it: the extent of a command or an environment, the
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads it: the extent of a command or an environment, the
 //! commands that make a raw block, and the macros of `latex_macros`. The
 //! rules were found with Pandoc as a black box.
 
@@ -64,9 +64,16 @@ pub struct RawTex {
     pub kind: RawKind,
 }
 
-/// Returns the class of the command `name` (without the backslash).
+/// Returns the class of the command `name` (without the backslash). A
+/// `\rule` and a `\centerline` can also be inline content: their arguments
+/// decide, so the [`RawKind`] of the raw TeX gives the class of one use.
 pub fn command_class(name: &str) -> CommandClass {
-    if parse::is_block_only(name) || matches!(name, "titleformat" | "write" | "par") {
+    if parse::is_block_only(name)
+        || matches!(
+            name,
+            "titleformat" | "write" | "par" | "rule" | "centerline"
+        )
+    {
         CommandClass::Block
     } else if weavon_ast::is_name!(
         name,
@@ -105,13 +112,14 @@ pub fn raw_tex_inline_until(text: &str, can_read: &mut dyn FnMut() -> bool) -> O
         stopped = stopped || !can_read();
         !stopped
     };
-    let raw = raw_tex_with_letters(bounded(text), false, &mut can_read);
+    let raw = raw_tex_with_letters(bounded(text), false, false, &mut can_read);
     raw.filter(|_| !stopped)
 }
 
 fn raw_tex_with_letters(
     text: &str,
     at_letter: bool,
+    in_block: bool,
     can_read: &mut dyn FnMut() -> bool,
 ) -> Option<RawTex> {
     let name = control_word(text, at_letter)?;
@@ -125,7 +133,7 @@ fn raw_tex_with_letters(
             RawKind::Definition
         }
         _ => {
-            let class = command_class(name);
+            let mut class = command_class(name);
             scan.spaces();
             scan.star();
             scan.overlays();
@@ -134,12 +142,38 @@ fn raw_tex_with_letters(
                 "parbox" => scan.parbox()?,
                 "write" => scan.write_stream()?,
                 "graphicspath" => scan.graphicspath()?,
+                "centerline" => {
+                    scan.required_arguments(1)?;
+                    class = CommandClass::BlockOrInline;
+                }
+                "rule" if in_block || scan.rule_is_block() => scan.required_arguments(2)?,
+                "rule" => {
+                    scan.rule_inline()?;
+                    class = CommandClass::BlockOrInline;
+                }
+                "expandafter" if scan.group_is_open() => return None,
                 "par" => {
                     scan.spaces();
                     scan.options_with_spaces();
                 }
                 _ if class == CommandClass::Inline => scan.known_arguments(name)?,
-                _ => scan.unknown_arguments()?,
+                _ => {
+                    let require_first_group = class == CommandClass::Block
+                        && !weavon_ast::is_name!(
+                            name,
+                            "item"
+                                | "maketitle"
+                                | "bibliographystyle"
+                                | "usepackage"
+                                | "listoffigures"
+                                | "listoftables"
+                                | "raggedright"
+                                | "include"
+                                | "ExplSyntaxOn"
+                                | "ExplSyntaxOff"
+                        );
+                    scan.unknown_arguments(require_first_group)?;
+                }
             }
             RawKind::Command(class)
         }
@@ -188,7 +222,7 @@ pub fn raw_tex_block_until(
             return None;
         }
         let rest = text.get(pos..)?;
-        let (len, raw, block) = match raw_tex_with_letters(rest, at_letter, &mut can_read) {
+        let (len, raw, block) = match raw_tex_with_letters(rest, at_letter, true, &mut can_read) {
             Some(RawTex {
                 len,
                 text,
@@ -370,13 +404,21 @@ impl<'t, 'c> Scan<'t, 'c> {
     }
 
     /// Options, a dimension if present, then adjacent argument groups.
-    /// A group without its end makes the command text.
-    fn unknown_arguments(&mut self) -> Option<()> {
+    /// Stops before an unclosed group unless `require_first_group` is set and
+    /// no group has been read yet.
+    fn unknown_arguments(&mut self, require_first_group: bool) -> Option<()> {
         self.options_with_spaces();
         self.take(dimension_len(self.rest()));
+        let mut groups = 0usize;
         while self.rest().starts_with('{') {
-            let len = self.group_len()?;
+            let Some(len) = self.group_len() else {
+                if require_first_group && groups == 0 {
+                    return None;
+                }
+                break;
+            };
             self.take(len);
+            groups += 1;
         }
         Some(())
     }
@@ -446,6 +488,75 @@ impl<'t, 'c> Scan<'t, 'c> {
         self.known_group()?;
         self.spaces();
         self.known_group()
+    }
+
+    /// The length of the spaces, line ends and comments at the start.
+    fn gap_len(&self) -> usize {
+        let mut rest = self.rest();
+        let len = rest.len();
+        loop {
+            rest = rest.trim_start_matches([' ', '\t', '\n']);
+            let Some(comment) = rest.strip_prefix('%') else {
+                return len - rest.len();
+            };
+            rest = comment.trim_start_matches(|c| c != '\n');
+        }
+    }
+
+    /// True when a group without its end follows.
+    fn group_is_open(&mut self) -> bool {
+        self.rest().starts_with('{') && self.group_len().is_none()
+    }
+
+    fn required_arguments(&mut self, count: usize) -> Option<()> {
+        self.options_with_spaces();
+        for _ in 0..count {
+            self.take(self.gap_len());
+            let rest = self.rest();
+            match rest.chars().next() {
+                Some('{') => self.known_group()?,
+                Some('\\') => {
+                    let len = control_word(rest, self.at_letter).map_or_else(
+                        || 1 + rest.chars().nth(1).map_or(0, char::len_utf8),
+                        |name| 1 + name.len(),
+                    );
+                    self.take(len);
+                }
+                Some('#') if rest.as_bytes().get(1).is_some_and(u8::is_ascii_digit) => {
+                    return None;
+                }
+                Some(c) if !c.is_whitespace() && c != '}' => self.take(c.len_utf8()),
+                _ => return None,
+            }
+        }
+        Some(())
+    }
+
+    /// True when Pandoc ends the paragraph at this `\rule`: its width is a
+    /// line width or is not in braces.
+    fn rule_is_block(&mut self) -> bool {
+        let (pos, len) = (self.pos, self.out.len());
+        self.options_with_spaces();
+        self.take(self.gap_len());
+        let group = self.group_len().and_then(|len| self.rest().get(..len));
+        let is_block = match group {
+            Some(width) => parse::text_holds_line_width(width),
+            None => !self.rest().starts_with('{'),
+        };
+        self.pos = pos;
+        self.out.truncate(len);
+        is_block
+    }
+
+    fn rule_inline(&mut self) -> Option<()> {
+        self.options_with_spaces();
+        let mut groups = 0usize;
+        while self.rest().starts_with('{') {
+            let len = self.group_len()?;
+            self.take(len);
+            groups += 1;
+        }
+        (groups > 0).then_some(())
     }
 
     fn title_format(&mut self) -> Option<()> {
@@ -877,7 +988,19 @@ mod tests {
         assert_eq!(raw("\\foo{a}[b]{c}"), Some((7, "\\foo{a}".into(), unknown)));
         assert_eq!(raw("\\foo[a] y"), Some((8, "\\foo[a] ".into(), unknown)));
         assert_eq!(raw("\\foo[a y"), Some((4, "\\foo".into(), unknown)));
-        assert_eq!(raw("\\foo{a y"), None);
+        assert_eq!(raw("\\foo{a y"), Some((4, "\\foo".into(), unknown)));
+        assert_eq!(raw("\\frac{1$"), Some((5, "\\frac".into(), unknown)));
+        assert_eq!(raw("\\frac{1}{2$"), Some((8, "\\frac{1}".into(), unknown)));
+        let block = RawKind::Command(CommandClass::Block);
+        assert_eq!(raw("\\section{open"), None);
+        assert_eq!(
+            raw("\\section{a}{open"),
+            Some((11, "\\section{a}".into(), block))
+        );
+        assert_eq!(
+            raw("\\usepackage{open"),
+            Some((11, "\\usepackage".into(), block))
+        );
         let inline = RawKind::Command(CommandClass::Inline);
         assert_eq!(raw("\\b  c d"), Some((5, "\\b  c".into(), inline)));
         assert_eq!(
@@ -1112,5 +1235,74 @@ mod tests {
         let mut macros = Macros::default();
         macros.define("\\def\\a{\\a\\a}");
         assert_eq!(macros.expand_math("\\a"), "\\a");
+    }
+
+    #[test]
+    fn rule_and_centerline_follow_pandoc_315_block_and_inline_rules() {
+        let both = RawKind::Command(CommandClass::BlockOrInline);
+        let block = RawKind::Command(CommandClass::Block);
+        assert_eq!(
+            raw_tex_block(r"\rule{1}{2}{b} c"),
+            Some((11, r"\rule{1}{2}".into()))
+        );
+        assert_eq!(
+            raw_tex_block(r"\rule[1pt]{1}{2}{b} c"),
+            Some((16, r"\rule[1pt]{1}{2}".into()))
+        );
+        assert_eq!(
+            raw_tex_block(r"\rule{1} c"),
+            Some((10, r"\rule{1} c".into()))
+        );
+        assert_eq!(raw_tex_block(r"\rule{1}"), None);
+        assert_eq!(raw(r"\rule{1} c"), Some((8, r"\rule{1}".into(), both)));
+        assert_eq!(
+            raw(r"\rule{1}{2}{b} c"),
+            Some((14, r"\rule{1}{2}{b}".into(), both))
+        );
+        assert_eq!(raw(r"\rule c"), None);
+        assert_eq!(
+            raw_tex_block(r"\centerline{a}{b} c"),
+            Some((14, r"\centerline{a}".into()))
+        );
+        assert_eq!(
+            raw(r"\centerline{a}{b} c"),
+            Some((14, r"\centerline{a}".into(), both))
+        );
+        assert_eq!(
+            raw(r"\centerline x"),
+            Some((13, r"\centerline x".into(), both))
+        );
+        assert_eq!(raw(r"\centerline"), None);
+        assert_eq!(raw_tex_block(r"\centerline"), None);
+        for (source, length, kind) in [
+            (r"\rule{\textwidth}{1pt} x", 22, block),
+            (r"\rule{0.5\linewidth}{1pt} x", 25, block),
+            (r"\rule 1 2", 9, block),
+            (r"\rule{1cm}{2pt} x", 15, both),
+            (r"\rule{\\linewidth}{2pt} x", 23, both),
+            (r"\rule{\\\linewidth}{2pt} x", 24, block),
+            (r"\rule{\%\linewidth}{2pt} x", 24, block),
+            ("\\rule{%\\linewidth\n1cm}{2pt} x", 27, both),
+            ("\\rule{1cm%\\linewidth\n}{2pt} x", 27, both),
+            ("\\rule{%c\n\\linewidth}{2pt} x", 25, block),
+            (r"\rule{\texttt{\\linewidth}}{2pt} x", 32, both),
+            (r"\rule{^^\linewidth}{2pt} x", 24, both),
+        ] {
+            assert_eq!(
+                raw(source).map(|found| (found.0, found.2)),
+                Some((length, kind)),
+                "{source}"
+            );
+        }
+        assert_eq!(
+            raw_tex_block("\\centerline%\n{a} x"),
+            Some((16, "\\centerline%\n{a}".into()))
+        );
+    }
+
+    #[test]
+    fn expandafter_before_an_open_group_is_not_raw_tex() {
+        assert_eq!(raw(r"\expandafter{ a"), None);
+        assert!(raw(r"\expandafter{a} b").is_some());
     }
 }

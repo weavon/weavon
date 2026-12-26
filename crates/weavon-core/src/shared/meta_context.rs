@@ -1,4 +1,4 @@
-//! The template context of a document, with the rules of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! The template context of a document, with the rules of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 //!
 //! [`meta_to_context`] converts the metadata, adds the variables of the
 //! writer options and sets `meta-json`. The writer then adds its own fields
@@ -342,7 +342,7 @@ mod tests {
     use super::*;
     use weavon_layout::literal;
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> (`pandoc lua`, `$date-meta$` of `pandoc.write` with a
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> (`pandoc lua`, `$date-meta$` of `pandoc.write` with a
     /// template): each text and its result; an empty result is no date.
     const DATES: &[(&str, &str)] = &[
         ("202103", "2021-03-01"),

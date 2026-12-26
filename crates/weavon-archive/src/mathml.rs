@@ -10,7 +10,7 @@ use crate::xml::{self, XmlElement, XmlLimits, XmlNode, XmlOptions};
 use fences::{fence, has_middle, plain_fence, resolve_fences, stretched_fence};
 use symbols::{
     command_needs_space, escape_tex_text, math_chars, math_space, mathvariant_cmd, operator,
-    over_accent_cmd, plain_math_letter, styled_unicode_ident, under_accent_cmd,
+    over_accent_cmd, styled_math_chars, under_accent_cmd,
 };
 pub use symbols::{is_known_func, tex_delim};
 
@@ -135,7 +135,8 @@ fn only_row(el: &XmlElement) -> Option<&XmlElement> {
 
 fn is_row(el: &XmlElement) -> bool {
     match el.name.local.as_str() {
-        "mrow" | "mstyle" | "mpadded" | "mmultiscripts" | "semantics" | "maction" => true,
+        "mrow" | "mpadded" | "mmultiscripts" | "semantics" | "maction" => true,
+        "mstyle" => el.attr_local("mathvariant").is_none_or(str::is_empty),
         "menclose" => !is_box(el),
         _ => false,
     }
@@ -155,13 +156,40 @@ fn token_text(el: &XmlElement) -> String {
             XmlNode::Element(_) => None,
         })
         .collect();
-    text.trim_matches(|ch: char| ch.is_ascii_whitespace())
-        .to_owned()
+    let trimmed = text.trim_matches(|ch: char| ch.is_ascii_whitespace());
+    let mut out = String::with_capacity(trimmed.len());
+    let mut in_space = false;
+    for ch in trimmed.chars() {
+        if ch.is_ascii_whitespace() {
+            if !in_space {
+                out.push(' ');
+                in_space = true;
+            }
+        } else {
+            out.push(ch);
+            in_space = false;
+        }
+    }
+    out
 }
 
 /// `before` and then `body` in braces.
 fn braced(before: &str, body: &str) -> String {
     weavon_ast::join_text!(before, "{", body, "}")
+}
+
+/// `body` as the argument of a style command. A body that has only one style
+/// needs no second command when the styles are equal, and bold is also upright.
+fn styled(command: &str, body: &str) -> String {
+    let inner = [command, "\\mathrm"]
+        .into_iter()
+        .take(if command == "\\mathbf" { 2 } else { 1 })
+        .find_map(|style| {
+            let group = body.strip_prefix(style)?;
+            let inner = strip_outer_braces(group.to_owned());
+            (inner.len() < group.len()).then_some(inner)
+        });
+    braced(command, inner.as_deref().unwrap_or(body))
 }
 
 #[derive(Debug, Clone)]
@@ -261,6 +289,14 @@ impl MmlCtx {
     fn parse_node(&mut self, el: &XmlElement, depth: usize, out: &mut Vec<Tok>) {
         if depth > self.max_depth {
             self.unsupported = true;
+            return;
+        }
+        if el.name.local == "mstyle"
+            && let Some(variant) = el.attr_local("mathvariant").filter(|name| !name.is_empty())
+        {
+            let content = render_group(self.parse_children(el, depth + 1));
+            let command = mathvariant_cmd(Some(variant)).unwrap_or("\\mathrm");
+            out.push(Tok::Ident(styled(command, &content)));
             return;
         }
         weavon_ast::match_name! { el.name.local.as_str(),
@@ -495,6 +531,10 @@ impl MmlCtx {
     fn parse_mfenced(&mut self, el: &XmlElement, depth: usize, out: &mut Vec<Tok>) {
         let open = el.attr_local("open").unwrap_or("(");
         let close = el.attr_local("close").unwrap_or(")");
+        if open.is_empty() || close.is_empty() {
+            self.unsupported = true;
+            return;
+        }
         let separators = el.attr_local("separators").unwrap_or(",");
         let mut separators = separators.chars().filter(|ch| !ch.is_whitespace());
         let mut separator = separators.next();
@@ -675,20 +715,18 @@ impl MmlCtx {
             return;
         }
         if let Some(cmd) = mathvariant_cmd(variant) {
-            let plain: String = trimmed.chars().map(plain_math_letter).collect();
-            out.push(Tok::Ident(braced(cmd, &math_chars(&plain))));
-            return;
-        }
-        if let Some(styled) = styled_unicode_ident(trimmed) {
-            out.push(Tok::Ident(styled));
+            let letters = styled_math_chars(trimmed, Some(cmd));
+            out.push(Tok::Ident(styled(cmd, &strip_outer_braces(letters))));
             return;
         }
         let mapped = math_chars(trimmed);
-        if trimmed.chars().count() > 1 {
-            out.push(Tok::Ident(braced("", &mapped)));
+        out.push(Tok::Ident(if trimmed.chars().count() > 1 {
+            braced("", &mapped)
+        } else if variant.is_some_and(|variant| !variant.is_empty()) {
+            styled("\\mathrm", &strip_outer_braces(mapped))
         } else {
-            out.push(Tok::Ident(mapped));
-        }
+            mapped
+        }));
     }
 
     fn parse_mo(&self, el: &XmlElement, out: &mut Vec<Tok>) {

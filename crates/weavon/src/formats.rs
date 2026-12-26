@@ -159,6 +159,28 @@ const NATIVE_READERS: &[&str] = &[
     "confluence",
     #[cfg(feature = "reader-pdf")]
     "pdf",
+    #[cfg(feature = "format-markup")]
+    "icalendar",
+    #[cfg(feature = "format-markup")]
+    "ics",
+    #[cfg(feature = "format-markup")]
+    "vcard",
+    #[cfg(feature = "format-markup")]
+    "vcf",
+    #[cfg(feature = "format-markup")]
+    "webvtt",
+    #[cfg(feature = "format-markup")]
+    "vtt",
+    #[cfg(feature = "format-markup")]
+    "srt",
+    #[cfg(feature = "format-office")]
+    "ods",
+    #[cfg(feature = "format-office")]
+    "odp",
+    #[cfg(feature = "format-office")]
+    "fods",
+    #[cfg(feature = "format-office")]
+    "fodp",
 ];
 
 /// The writers that only native mode knows (ADR 34 items 6 and 8).
@@ -169,6 +191,12 @@ const NATIVE_WRITERS: &[&str] = &[
     "hugo-md",
     "starlight-md",
     "myst-md",
+    #[cfg(feature = "format-markup")]
+    "webvtt",
+    #[cfg(feature = "format-markup")]
+    "vtt",
+    #[cfg(feature = "format-markup")]
+    "srt",
 ];
 
 /// Returns the names of the readers that only native mode knows.
@@ -182,7 +210,7 @@ pub fn native_writer_names() -> &'static [&'static str] {
 }
 
 /// Returns the specification of a native format name with its extension
-/// changes, for example `docusaurus-mdx+x_mdx_safe`. A native name has a
+/// changes, for example `docusaurus-mdx+x_mdx_safe`. A native name can have a
 /// `-` (`llm-markdown`), so the name is read before the extension changes.
 /// Other names give `None`.
 pub fn native_format_spec(spec: &str) -> Option<FormatSpec> {
@@ -229,10 +257,11 @@ pub fn is_native_only_format(name: &str) -> bool {
 
 /// Returns the reader for a format name in a conversion mode.
 ///
-/// Compat mode gives the result of [`reader`]. Native mode also knows the
-/// names of [`native_reader_names`]. A native name comes first, so that a
-/// format crate cannot hide it.
+/// Only native mode accepts the names in [`native_reader_names`].
 pub fn reader_with_mode(name: &str, mode: CompatMode) -> Option<Reader> {
+    if mode.is_compat() && NATIVE_READERS.contains(&name) {
+        return None;
+    }
     if mode.is_native()
         && let Some(reader) = native_reader(name)
     {
@@ -252,9 +281,11 @@ pub fn text_reader_with_mode(name: &str, mode: CompatMode) -> Option<Arc<dyn Tex
 
 /// Returns the writer for a format name in a conversion mode.
 ///
-/// Compat mode gives the result of [`writer`]. Native mode also knows the
-/// names of [`native_writer_names`].
+/// Only native mode accepts the names in [`native_writer_names`].
 pub fn writer_with_mode(name: &str, mode: CompatMode) -> Option<Writer> {
+    if mode.is_compat() && NATIVE_WRITERS.contains(&name) {
+        return None;
+    }
     if mode.is_native()
         && let Some(writer) = native_writer(name)
     {
@@ -490,7 +521,7 @@ pub fn is_http_url(input: &str) -> bool {
     })
 }
 
-/// The file extensions that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> maps to a format, checked with the
+/// The file extensions that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> maps to a format, checked with the
 /// oracle. A digit extension from `.1` to `.9` is `man`.
 /// An entry without `=` uses the extension as the format name.
 const EXTENSION_FORMATS: &str = "\
@@ -508,6 +539,11 @@ const EXTENSION_FORMATS: &str = "\
 /// with no `?query` and no `#fragment`. A root URL (`http://host` or
 /// `http://host/`) is `html`.
 pub fn format_from_extension(path: &str) -> Option<&'static str> {
+    format_from_extension_with_mode(path, CompatMode::Pandoc)
+}
+
+/// Returns the format that the selected mode assigns to the file extension.
+pub fn format_from_extension_with_mode(path: &str, mode: CompatMode) -> Option<&'static str> {
     let path = if is_http_url(path) {
         let path = path.split(['#', '?']).next().unwrap_or(path);
         let after_scheme = path.split_once("://").map_or("", |(_, rest)| rest);
@@ -523,6 +559,23 @@ pub fn format_from_extension(path: &str) -> Option<&'static str> {
     if matches!(extension.as_bytes(), [b'1'..=b'9']) {
         return Some("man");
     }
+    if mode.is_native() {
+        match extension.as_str() {
+            #[cfg(feature = "format-markup")]
+            "vtt" | "webvtt" => return Some("webvtt"),
+            #[cfg(feature = "format-markup")]
+            "ics" => return Some("ics"),
+            #[cfg(feature = "format-markup")]
+            "vcf" => return Some("vcf"),
+            #[cfg(feature = "format-markup")]
+            "srt" => return Some("srt"),
+            #[cfg(feature = "format-office")]
+            "fods" => return Some("fods"),
+            #[cfg(feature = "format-office")]
+            "fodp" => return Some("fodp"),
+            _ => {}
+        }
+    }
     EXTENSION_FORMATS.split(' ').find_map(|entry| {
         let (ext, format) = entry.split_once('=').unwrap_or((entry, entry));
         (extension == ext).then_some(format)
@@ -532,7 +585,7 @@ pub fn format_from_extension(path: &str) -> Option<&'static str> {
 /// Returns the format of the file extension of `name` when native mode has
 /// a reader for it.
 pub fn native_extension_format(name: &str) -> Option<&'static str> {
-    format_from_extension(name).filter(|format| {
+    format_from_extension_with_mode(name, CompatMode::Native).filter(|format| {
         let spec = format_spec_with_mode(format, CompatMode::Native);
         reader_with_mode(&spec.name, CompatMode::Native).is_some()
     })
@@ -632,13 +685,11 @@ mod tests {
     fn native_formats_need_native_mode() {
         for name in native_reader_names() {
             assert!(is_native_only_format(name));
-            assert!(reader(name).is_none(), "{name}");
             assert!(reader_with_mode(name, CompatMode::Native).is_some());
             assert!(reader_with_mode(name, CompatMode::Pandoc3_14).is_none());
         }
         for name in native_writer_names() {
             assert!(is_native_only_format(name));
-            assert!(writer(name).is_none(), "{name}");
             assert!(
                 writer_with_mode(name, CompatMode::Native).is_some(),
                 "{name}"

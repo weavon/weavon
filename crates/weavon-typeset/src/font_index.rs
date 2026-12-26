@@ -15,7 +15,7 @@ use weavon_ast::SortCold as _;
 use weavon_core::{Context, PathKind, PathTimes};
 use weavon_font::{
     Collection, CoverageSummary, Face, FaceData, FaceStyle, FontLimits, ScriptId,
-    grapheme_clusters, is_cluster_visible, normalize_nfc, prefers_picture,
+    grapheme_clusters, is_cluster_visible, normalize_nfc, picture_form, prefers_picture,
 };
 
 use super::font::{

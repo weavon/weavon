@@ -34,6 +34,7 @@ mod redact_images;
 mod redact_limits;
 mod redact_profiles;
 mod redact_region;
+mod redact_security;
 mod redact_tags;
 mod remaining;
 mod repair;

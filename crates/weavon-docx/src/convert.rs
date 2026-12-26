@@ -69,7 +69,7 @@ fn doc_error() -> &'static str {
 const DEFAULT_PAGE_WIDTH: f64 = 9360.0;
 
 fn relationship_base(main_part: &str, native: bool) -> String {
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> takes the relationships of the main part from `word/_rels/`
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> takes the relationships of the main part from `word/_rels/`
     // and resolves their targets against `word/`, wherever the main part is.
     if native {
         main_part.to_owned()
@@ -237,6 +237,11 @@ pub(crate) fn read_docx(
     if !references.is_empty() {
         meta.insert("references", MetaValue::MetaList(references));
     }
+    if meta.0.len() > 1 {
+        let mut entries: Vec<_> = meta.0.into_iter().collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        meta.0 = entries.into_iter().collect();
+    }
     if native && facts.has_tracked_changes {
         join_change_spans(&mut blocks);
     }
@@ -272,31 +277,6 @@ pub(crate) fn read_docx(
         ));
     }
     Ok(doc)
-}
-
-/// Removes the separator after a caption label, as in `Figure 1: Text`,
-/// in native mode. The reader drops the label, and the DOCX writer writes
-/// the label and the separator again. Empty bookmark spans before the
-/// separator stay.
-fn strip_caption_separator(inlines: &mut Vec<Inline>) {
-    let start = inlines
-        .iter()
-        .position(|inline| !matches!(inline, Inline::Span(b) if b.1.is_empty()))
-        .unwrap_or(inlines.len());
-    let Some(Inline::Str(text)) = inlines.get_mut(start) else {
-        return;
-    };
-    let Some(rest) = text.strip_prefix(':') else {
-        return;
-    };
-    if rest.is_empty() {
-        inlines.remove_at(start);
-        if matches!(inlines.get(start), Some(Inline::Space)) {
-            inlines.remove_at(start);
-        }
-    } else {
-        *text = rest.into_text();
-    }
 }
 
 fn extract_page_width_from_sect(sect: ElemRef<'_>, ns: &DocxNs) -> f64 {
@@ -492,6 +472,7 @@ struct Converter<'a, 'b> {
     expanded_nodes_used: usize,
     max_expanded_nodes: usize,
     expanded_text_bytes_used: u64,
+    expanded_link_bytes_used: u64,
     max_expanded_text_bytes: u64,
     media_index: HashMap<String, usize>,
     media_cache: Vec<Option<Text>>,
@@ -553,8 +534,13 @@ impl<'a, 'b> Converter<'a, 'b> {
         parts: &'a DocParts,
         native_features: bool,
     ) -> Self {
+        const DEFAULT_MAX_EXPANDED_BYTES: u64 = 32 * 1024 * 1024;
         let max_expanded_nodes = context.limits.max_table_cells.saturating_mul(2).max(50_000);
-        let max_expanded_text_bytes = context.limits.max_archive_size;
+        let max_expanded_text_bytes = context
+            .limits
+            .max_archive_size
+            .min(context.conversion_limits().max_xml_memory)
+            .min(DEFAULT_MAX_EXPANDED_BYTES);
         Converter {
             archive,
             shadow,
@@ -570,6 +556,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             expanded_nodes_used: 0,
             max_expanded_nodes,
             expanded_text_bytes_used: 0,
+            expanded_link_bytes_used: 0,
             max_expanded_text_bytes,
             media_index: HashMap::new(),
             media_cache: Vec::new(),
@@ -641,7 +628,7 @@ impl<'a, 'b> Converter<'a, 'b> {
     /// Returns true when the reader keeps the spaces and line breaks at the
     /// start and end of a heading and of a leading metadata paragraph
     /// (`Title`, `Author` and so on), and keeps such a paragraph when it has
-    /// nothing else. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does this; it trims only body paragraphs.
+    /// nothing else. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does this; it trims only body paragraphs.
     /// Native mode trims all of them.
     fn keep_heading_edges(&self) -> bool {
         !self.context.compat_mode().is_native()
@@ -658,6 +645,17 @@ impl<'a, 'b> Converter<'a, 'b> {
         part_path: &str,
         rels: PartRels<'_>,
     ) -> Result<Vec<BodyItem>> {
+        self.parse_body_children_with_skipped(parent, ns, part_path, rels, false)
+    }
+
+    fn parse_body_children_with_skipped(
+        &mut self,
+        parent: ElemRef<'_>,
+        ns: &DocxNs,
+        part_path: &str,
+        rels: PartRels<'_>,
+        report_skipped: bool,
+    ) -> Result<Vec<BodyItem>> {
         if self.depth > self.context.limits.max_nesting_depth {
             return Err(self.nesting_error().into());
         }
@@ -668,7 +666,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         // Most child elements give one item.
         let mut items = Vec::with_capacity(parent.elements().count());
         for child in parent.elements() {
-            self.parse_body_element(child, ns, part_path, rels, &mut items)?;
+            self.parse_body_element(child, ns, part_path, rels, report_skipped, &mut items)?;
         }
         self.depth -= 1;
         Ok(items)
@@ -680,6 +678,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         ns: &DocxNs,
         part_path: &str,
         rels: PartRels<'_>,
+        report_skipped: bool,
         out: &mut Vec<BodyItem>,
     ) -> Result<()> {
         if self.in_expanded_note_or_comment() {
@@ -718,38 +717,55 @@ impl<'a, 'b> Converter<'a, 'b> {
                     }
                 }
                 KnownTag::Tbl => {
-                    let (table, list_level, sources) = self.parse_table(el, ns, part_path, rels)?;
-                    out.push(BodyItem::Table(table, list_level, sources));
+                    if let Some((table, list_level, sources)) =
+                        self.parse_table(el, ns, part_path, rels)?
+                    {
+                        out.push(BodyItem::Table(table, list_level, sources));
+                    }
                 }
                 KnownTag::Sdt => {
                     if let Some(content) = ns.w_child_tag(el, KnownTag::SdtContent) {
-                        let inner = self.parse_body_children(content, ns, part_path, rels)?;
-                        out.extend(inner);
+                        out.extend(self.parse_body_children_with_skipped(
+                            content,
+                            ns,
+                            part_path,
+                            rels,
+                            report_skipped,
+                        )?);
                     }
                 }
-                KnownTag::SmartTag | KnownTag::CustomXml => {
-                    let inner = self.parse_body_children(el, ns, part_path, rels)?;
-                    out.extend(inner);
-                }
-                KnownTag::Ins | KnownTag::MoveTo
-                    if self.options.track_changes != TrackChanges::RejectChanges =>
+                tag @ (KnownTag::SmartTag
+                | KnownTag::CustomXml
+                | KnownTag::Ins
+                | KnownTag::MoveTo
+                | KnownTag::Del
+                | KnownTag::MoveFrom)
+                    if matches!(tag, KnownTag::SmartTag | KnownTag::CustomXml)
+                        || (matches!(tag, KnownTag::Ins | KnownTag::MoveTo)
+                            && self.options.track_changes != TrackChanges::RejectChanges)
+                        || (matches!(tag, KnownTag::Del | KnownTag::MoveFrom)
+                            && self.options.track_changes != TrackChanges::AcceptChanges) =>
                 {
-                    let inner = self.parse_body_children(el, ns, part_path, rels)?;
-                    out.extend(inner);
+                    out.extend(self.parse_body_children_with_skipped(
+                        el,
+                        ns,
+                        part_path,
+                        rels,
+                        report_skipped,
+                    )?);
                 }
-                KnownTag::Del | KnownTag::MoveFrom
-                    if self.options.track_changes != TrackChanges::AcceptChanges =>
-                {
-                    let inner = self.parse_body_children(el, ns, part_path, rels)?;
-                    out.extend(inner);
-                }
+                KnownTag::TcPr | KnownTag::SectPr | KnownTag::BookmarkStart => {}
+                _ if report_skipped => self.report_skipped_element(el, ns),
                 _ => {}
             }
         } else if ns.is_mc(el, "AlternateContent")
             && let Some(chosen) = choose_alternate_content(el, ns)
         {
-            let inner = self.parse_body_children(chosen, ns, part_path, rels)?;
+            let inner =
+                self.parse_body_children_with_skipped(chosen, ns, part_path, rels, report_skipped)?;
             out.extend(inner);
+        } else if report_skipped {
+            self.report_skipped_element(el, ns);
         }
         Ok(())
     }
@@ -873,7 +889,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         self.run_atoms.truncate(atom_start);
         self.run_text_buf.truncate_at(text_start);
         if label_end.is_some() && native {
-            strip_caption_separator(&mut inlines);
+            document::strip_caption_separator(&mut inlines);
         }
         let holds_moved_text = !native
             && !style_names.is_heading()

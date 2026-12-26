@@ -45,11 +45,15 @@ impl<'a, 'c> Parser<'a, 'c> {
         until: Until,
     ) -> R<()> {
         if matches!(until, Until::Argument | Until::Delimiter(_))
-            && self.fast_is_latex_block_only(name)
+            && (self.fast_is_latex_block_only(name)
+                || name == "rule"
+                    && !self.native_features
+                    && (self.cold.inline_cmd_holds_block)(self, name))
         {
             return Err(self.block_in_argument());
         }
-        if self.fast_is_active_definition(name) {
+        let is_active_def = self.fast_is_active_definition(name);
+        if is_active_def {
             self.commit_body();
         }
         self.check_argument(name, 1)?;
@@ -78,7 +82,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             return Err(self.error_at(&tok, "unexpected \\end"));
         }
         self.skip_overlay(true);
-        if self.fast_is_active_definition(name) {
+        if is_active_def {
             let origin = self.tok_origin(&tok);
             (self.cold.definition)(self, name, origin)?;
         } else {
@@ -119,7 +123,9 @@ impl<'a, 'c> Parser<'a, 'c> {
                 return Err(self.unexpected());
             }
         }
-        let unclosed_group_word = self.unclosed_group_word_ahead();
+        let unclosed_group_word = (matches!(until, Until::Paragraph | Until::Quote(_))
+            || self.native_features)
+            && self.unclosed_group_word_ahead();
         let Some(tok) = self.bump() else {
             return Ok(());
         };
@@ -175,10 +181,6 @@ impl<'a, 'c> Parser<'a, 'c> {
                     }
                 } else {
                     self.recycle_inlines(inner_buf);
-                    if self.tok_text(&tok).starts_with("\\begingroup") {
-                        self.star();
-                        (self.cold.raw_inline_suffix)(self)?;
-                    }
                 }
             }
             Kind::Dollar => (self.cold.dollar_math)(self, out)?,

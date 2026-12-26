@@ -1,6 +1,6 @@
 //! Replays `tests/oracle_cases.jsonl` (`tools/oracle_cases.py`): Markdown
 //! inputs with the standard output, the standard error output and the exit
-//! code of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! code of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 #![allow(
     clippy::panic,
     clippy::unwrap_used,

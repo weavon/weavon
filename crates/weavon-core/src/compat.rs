@@ -1,4 +1,4 @@
-//! The conversion mode: strict <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compatibility or native Weavon
+//! The conversion mode: strict <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compatibility or native Weavon
 //! behaviour (ADR 28 and ADR 34 item 1).
 
 use weavon_ast::slicing::SliceExt as _;
@@ -9,7 +9,7 @@ use weavon_ast::slicing::SliceExt as _;
 /// file. Readers and writers get plain options and do not read the mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum CompatMode {
-    /// Byte-identical output and messages with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. A library caller
+    /// Byte-identical output and messages with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. A library caller
     /// gets this mode by default, so that no behaviour changes without a
     /// request.
     #[default]
@@ -19,13 +19,24 @@ pub enum CompatMode {
     Native,
 }
 
+#[allow(
+    non_upper_case_globals,
+    reason = "the constants stand for a variant, so they have the name form of a variant"
+)]
 impl CompatMode {
-    /// Returns the mode for a `--compat` value: `pandoc-<!-- fact:pandoc_version_num -->3.14<!-- /fact -->`, `pandoc-3.13`
-    /// (compatibility alias), or `pandoc` for compat mode, `native` or
-    /// `weavon` for native mode.
+    /// The compat mode without a Pandoc version in its name.
+    pub const Pandoc: Self = Self::Pandoc3_14;
+    /// Another name of [`CompatMode::Pandoc3_14`].
+    pub const Pandoc3_15: Self = Self::Pandoc3_14;
+}
+
+impl CompatMode {
+    /// Returns the mode for a `--compat` value: `pandoc-<!-- fact:pandoc_version_num -->3.15<!-- /fact -->`, `pandoc-3.14`
+    /// or `pandoc-3.13` (compatibility aliases), or `pandoc` for compat
+    /// mode, `native` or `weavon` for native mode.
     pub fn parse(value: &str) -> Option<Self> {
         weavon_ast::match_name! { value,
-            "pandoc-3.14" | "pandoc-3.13" | "pandoc" => Some(Self::Pandoc3_14),
+            "pandoc-3.15" | "pandoc-3.14" | "pandoc-3.13" | "pandoc" => Some(Self::Pandoc3_14),
             "native" | "weavon" => Some(Self::Native),
             _ => None,
         }
@@ -54,10 +65,10 @@ impl CompatMode {
         }
     }
 
-    /// Returns the canonical `--compat` value: `pandoc-<!-- fact:pandoc_version_num -->3.14<!-- /fact -->` or `native`.
+    /// Returns the canonical `--compat` value: `pandoc-<!-- fact:pandoc_version_num -->3.15<!-- /fact -->` or `native`.
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Pandoc3_14 => "pandoc-3.14",
+            Self::Pandoc3_14 => "pandoc-3.15",
             Self::Native => "native",
         }
     }
@@ -87,18 +98,14 @@ mod tests {
 
     #[test]
     fn parses_each_compat_value() {
-        assert_eq!(
-            CompatMode::parse("pandoc-3.14"),
-            Some(CompatMode::Pandoc3_14)
-        );
-        assert_eq!(
-            CompatMode::parse("pandoc-3.13"),
-            Some(CompatMode::Pandoc3_14)
-        );
-        assert_eq!(CompatMode::parse("pandoc"), Some(CompatMode::Pandoc3_14));
+        for name in ["pandoc", "pandoc-3.15", "pandoc-3.14", "pandoc-3.13"] {
+            assert_eq!(CompatMode::parse(name), Some(CompatMode::Pandoc), "{name}");
+        }
+        assert_eq!(CompatMode::Pandoc, CompatMode::Pandoc3_14);
+        assert_eq!(CompatMode::Pandoc3_15, CompatMode::Pandoc3_14);
         assert_eq!(CompatMode::parse("native"), Some(CompatMode::Native));
         assert_eq!(CompatMode::parse("weavon"), Some(CompatMode::Native));
-        assert_eq!(CompatMode::parse("pandoc-3.12"), None);
+        assert_eq!(CompatMode::parse("pandoc-3.16"), None);
         assert_eq!(CompatMode::parse(""), None);
         for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
             assert_eq!(CompatMode::parse(mode.as_str()), Some(mode));

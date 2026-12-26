@@ -643,14 +643,10 @@ pub(super) fn registry(options: &WriterOptions) -> Result<Cow<'static, Registry>
         return Ok(Cow::Borrowed(Registry::embedded()));
     }
     let mut registry = Registry::embedded().clone();
-    for definition in &options.syntax_definitions {
-        let source = std::str::from_utf8(&definition.bytes).map_err(|error| {
-            Error::SyntaxMap(weavon_highlight::utf8_message(&definition.bytes, &error).into_text())
-        })?;
-        registry
-            .add_definition(&definition.path, source)
-            .map_err(|error| Error::SyntaxMap(error.into_text()))?;
-    }
+    let files = options.syntax_definitions.iter();
+    registry
+        .add_definitions(files.map(|file| (file.path.as_str(), &*file.bytes)))
+        .map_err(|error| Error::SyntaxMap(error.into_text()))?;
     Ok(Cow::Owned(registry))
 }
 

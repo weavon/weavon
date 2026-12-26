@@ -1,6 +1,6 @@
 # weavon
 
-Rust document conversion library compatible with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> across Markdown,
+Rust document conversion library compatible with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> across Markdown,
 HTML, LaTeX, DOCX, EPUB, Typst, and embedded PDF.
 
 - [Website](https://weavon.org/)
@@ -34,7 +34,7 @@ use weavon::{Context, ReaderOptions, Sources, WriterOptions};
 let reader = weavon::formats::text_reader("json").unwrap();
 let writer = weavon::formats::writer("json").unwrap();
 let mut context = Context::pure();
-let input = r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[]}"#;
+let input = r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[]}"#;
 let doc = reader
     .read(&Sources::from_text(input), &ReaderOptions::default(), &mut context)
     .unwrap();

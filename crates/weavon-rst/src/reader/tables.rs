@@ -66,34 +66,75 @@ fn make_table(cols: Vec<ColSpec>, mut rows: Vec<Row>, head: usize) -> Table {
     table
 }
 
-fn grid_separator(text: &str) -> bool {
-    let text = text.trim_end();
-    if !text.starts_with(['+', '|']) || !text.ends_with(['+', '|']) || !text.contains('+') {
-        return false;
+fn grid_marks(text: &str) -> impl Iterator<Item = (usize, usize, &str)> {
+    let mut previous = 0;
+    let mut column = 0;
+    text.match_indices(['+', '|']).map(move |(byte, mark)| {
+        column += weavon_layout::real_length(&text[previous..byte]);
+        previous = byte;
+        (column, byte, mark)
+    })
+}
+
+fn grid_cuts(text: &str, points: &[usize]) -> Vec<usize> {
+    if text.is_ascii() {
+        return cuts(text, points);
     }
-    let mut parts = text.split('+');
-    parts.next();
-    let mut parts = parts.peekable();
-    while let Some(part) = parts.next() {
-        if parts.peek().is_some()
-            && !part.is_empty()
-            && (part.bytes().all(|b| b == b'-') || part.bytes().all(|b| b == b'='))
-        {
-            return true;
+    let mut marks = grid_marks(text).peekable();
+    points
+        .iter()
+        .map(|&point| {
+            while marks.peek().is_some_and(|&(col, _, _)| col < point) {
+                marks.next();
+            }
+            match marks.peek() {
+                Some(&(col, byte, _)) if col == point => byte,
+                _ => text.len(),
+            }
+        })
+        .collect()
+}
+
+fn grid_edges(lines: &[Line<'_>], width: usize) -> Vec<bool> {
+    let mut edges = vec![true; width];
+    for line in lines {
+        let mut start = 0;
+        for (col, _, _) in grid_marks(line.text) {
+            if col >= width {
+                break;
+            }
+            if start < col {
+                edges.at_mut(start..col).fill(false);
+            }
+            start = col + 1;
         }
+        edges.at_mut(start..).fill(false);
     }
-    false
+    edges
+}
+
+fn grid_separator(text: &str, edges: &[bool], boundaries: &mut [bool]) -> bool {
+    let mut anchor = None;
+    for (column, byte, mark) in grid_marks(text) {
+        if mark != "+" || edges.get(column) != Some(&true) {
+            continue;
+        }
+        if let Some((left, start)) = anchor {
+            let rule: &str = &text[start..byte];
+            if rule.bytes().all(|b| b"+-=".contains(&b)) {
+                for (offset, _) in rule.match_indices('+') {
+                    *boundaries.at_mut(left + offset) = true;
+                }
+            }
+        }
+        anchor = Some((column, byte));
+    }
+    anchor.is_some()
 }
 
 fn full_rule(text: &str, marker: u8) -> bool {
     let text = text.trim_end();
     text.starts_with('+') && text.ends_with('+') && text.bytes().all(|b| b == b'+' || b == marker)
-}
-
-struct GridRow<'a> {
-    content: &'a [Line<'a>],
-    bottom: Line<'a>,
-    end: usize,
 }
 
 struct GridCell<'a> {
@@ -266,56 +307,51 @@ impl Parser<'_> {
         depth: usize,
     ) -> Result<Option<(Block, usize)>> {
         let mut rows = Vec::new();
-        let mut boundaries = Vec::new();
-        let mut width = 0;
-        let mut band = start + 1;
+        let mut boundaries: Vec<_> = input
+            .at(start)
+            .text
+            .trim_end()
+            .bytes()
+            .map(|b| b == b'+')
+            .collect();
         let mut end = start;
-        let mut head = 0;
-        for (i, &line) in input.iter().enumerate().skip(start) {
+        let mut next = start + 1;
+        for (i, line) in input.iter().enumerate().skip(start + 1) {
             let text = line.text.trim_end();
-            if !(text.starts_with(['|', '+']) && text.ends_with(['|', '+'])) {
+            if !text.starts_with(['|', '+'])
+                || !text.ends_with(['|', '+'])
+                || weavon_layout::real_length(text) != boundaries.len()
+            {
                 break;
             }
-            if i == start {
-                width = text.len().saturating_sub(1);
-                boundaries.resize(width + 1, false);
+            next = i + 1;
+            if full_rule(text, b'-') {
+                end = i;
             }
-            if weavon_layout::real_length(text) != width + 1 {
-                break;
-            }
-            if !grid_separator(text) {
-                continue;
-            }
-            let mut position = 0;
-            for c in text.chars() {
-                if c == '+' {
-                    *boundaries.at_mut(position) = true;
-                }
-                position += weavon_layout::real_length(c.encode_utf8(&mut [0; 4]));
-            }
-            if i >= band {
-                if i == band {
-                    break;
-                }
-                rows.push(GridRow {
-                    content: input.get(band..i).unwrap_or_default(),
-                    bottom: line,
-                    end: i,
-                });
-                if full_rule(text, b'=') {
-                    head = rows.len();
-                }
-                if full_rule(text, b'-') {
-                    end = i;
-                }
-            }
-            band = i + 1;
         }
-        if end <= start {
+        if end == start {
             return Ok(None);
         }
-        while rows.last().is_some_and(|row| row.end > end) {
-            rows.pop();
+        let mut band = start;
+        let mut head = 0;
+        for i in start + 1..=end {
+            let rule = input.at(i).text;
+            let header = full_rule(rule, b'=');
+            if !header && !full_rule(rule, b'-') {
+                continue;
+            }
+            let edges = grid_edges(input.at(band..=i), boundaries.len());
+            let mut top = band;
+            for j in band + 1..=i {
+                if grid_separator(input.at(j).text, &edges, &mut boundaries) {
+                    rows.push(input.at(top..=j));
+                    top = j;
+                }
+            }
+            if header {
+                head = rows.len();
+            }
+            band = i;
         }
         let points: Vec<_> = boundaries
             .iter()
@@ -330,16 +366,15 @@ impl Parser<'_> {
         let mut all = Vec::<GridCell<'_>>::new();
         let mut active = vec![None::<usize>; columns];
         for (row_index, row) in rows.iter().enumerate() {
-            let first = row.content.at(0).text;
-            let boundaries = cuts(first, &points);
-            let bottom = cuts(row.bottom.text, &points);
+            let bottom_line = row.at(row.len() - 1);
+            let bottom = grid_cuts(bottom_line.text, &points);
+            let vertical = grid_edges(row, boundaries.len());
             let mut row_cells = Vec::new();
             let mut col = 0;
             while col < columns {
                 let left = col;
                 col += 1;
-                while col < columns && first.as_bytes().get(boundaries.copy_at(col)) != Some(&b'|')
-                {
+                while col < columns && !vertical.copy_at(points.copy_at(col)) {
                     col += 1;
                 }
                 let existing = active.at(left).filter(|&i| all.at(i).end == col);
@@ -357,7 +392,7 @@ impl Parser<'_> {
                 let cell = all.at_mut(index);
                 cell.span += 1;
                 let segment = weavon_core::shared::str_range(
-                    row.bottom.text,
+                    bottom_line.text,
                     bottom.copy_at(left),
                     bottom.copy_at(col),
                 );
@@ -369,15 +404,10 @@ impl Parser<'_> {
                     .fill(if closed { None } else { Some(index) });
                 row_cells.push((index, closed));
             }
-            for (offset, &line) in row
-                .content
-                .iter()
-                .chain(std::iter::once(&row.bottom))
-                .enumerate()
-            {
-                let offsets = cuts(line.text, &points);
+            for (offset, &line) in row.iter().enumerate().skip(1) {
+                let offsets = grid_cuts(line.text, &points);
                 for &(index, closed) in &row_cells {
-                    if closed && offset == row.content.len() {
+                    if closed && offset + 1 == row.len() {
                         continue;
                     }
                     let cell = all.at_mut(index);
@@ -394,13 +424,11 @@ impl Parser<'_> {
         }
         let mut rendered = vec![Row::default(); rows.len()];
         for cell in all {
-            let offset = cell
-                .content
-                .iter()
-                .filter(|l| !l.blank())
-                .map(|l| l.indent())
-                .min()
-                .unwrap_or(0);
+            let offset = usize::from(
+                cell.content
+                    .iter()
+                    .all(|line| line.blank() || line.text.starts_with(' ')),
+            );
             let content: Vec<_> = cell.content.into_iter().map(|l| l.cut(offset)).collect();
             let blocks = self.blocks(&content, depth + 1)?;
             let mut parsed = Cell {
@@ -414,10 +442,9 @@ impl Parser<'_> {
         if rendered.iter().all(simple_row) {
             rendered.iter_mut().for_each(plain_row);
         }
-        let columns = points
-            .last()
-            .copied()
-            .unwrap_or_default()
+        let content_width = boundaries.len() - points.len();
+        let table_width = content_width + 2 * (columns - 1);
+        let columns = table_width
             .max(usize::try_from(self.options.columns).unwrap_or_default())
             .max(1);
         let cols = points
@@ -429,7 +456,7 @@ impl Parser<'_> {
             .collect();
         Ok(Some((
             Block::Table(Box::new(make_table(cols, rendered, head))),
-            end + 1,
+            next,
         )))
     }
 

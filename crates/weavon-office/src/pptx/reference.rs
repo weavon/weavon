@@ -196,6 +196,7 @@ pub(super) struct Reference {
     pub(super) source_slides: Vec<String>,
     pub(super) from_shadow: bool,
     reserved_notes: HashSet<String>,
+    other_style_mar_l: [Option<i64>; 9],
     width: i64,
     height: i64,
 }
@@ -413,6 +414,12 @@ impl Reference {
             _ => self.entry_order.get(path).copied().unwrap_or(usize::MAX),
         };
         (rank, order)
+    }
+
+    pub(super) fn ordered_list_indent(&self, level: usize) -> Option<(i64, i64)> {
+        let prev = self.other_style_mar_l.get(level).copied().flatten()?;
+        let curr = self.other_style_mar_l.get(level + 1).copied().flatten()?;
+        Some((prev.checked_sub(curr)?, curr))
     }
 
     pub(super) fn bounds(&self, layout: Layout, slot: usize) -> Bounds {

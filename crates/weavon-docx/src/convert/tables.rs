@@ -54,6 +54,8 @@ struct CellGrid {
     skip: Vec<Vec<bool>>,
 }
 
+type ParsedTable = (Box<Table>, Option<i64>, CellSources);
+
 impl<'a, 'b> Converter<'a, 'b> {
     pub(super) fn parse_table(
         &mut self,
@@ -61,7 +63,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         ns: &DocxNs,
         part_path: &str,
         rels: PartRels<'_>,
-    ) -> Result<(Box<Table>, Option<i64>, CellSources)> {
+    ) -> Result<Option<ParsedTable>> {
         // A list in a cell resets deeper lists in the enclosing document.
         // The cell keeps its own item counts.
         let mut list_level = None;
@@ -82,11 +84,36 @@ impl<'a, 'b> Converter<'a, 'b> {
         let mut raw_rows: Vec<RawRow> = Vec::new();
         let mut table_explicit_cells = 0usize;
         let mut next_tc = 0u32;
+        for child in tbl.elements() {
+            if !ns.in_w(child)
+                || !matches!(
+                    child.local(),
+                    "tblPr"
+                        | "tblGrid"
+                        | "tr"
+                        | "sdt"
+                        | "customXml"
+                        | "smartTag"
+                        | "bookmarkStart"
+                        | "bookmarkEnd"
+                )
+            {
+                self.report_skipped_element(child, ns);
+            }
+        }
+        let mut dropped_tracked_row = false;
         for tr in collect_table_children(tbl, ns, "tr") {
+            if native && self.row_dropped_by_track_changes(tr, ns) {
+                dropped_tracked_row = true;
+                continue;
+            }
             let (row, explicit_cells) =
                 self.read_table_row(tr, ns, part_path, rels, &mut list_level, &mut next_tc)?;
             table_explicit_cells = table_explicit_cells.saturating_add(explicit_cells);
             raw_rows.push(row);
+        }
+        if dropped_tracked_row && raw_rows.is_empty() {
+            return Ok(None);
         }
 
         let header_count = mark_header_rows(&mut raw_rows, tbl_look_first_row);
@@ -147,7 +174,18 @@ impl<'a, 'b> Converter<'a, 'b> {
             bodies,
             foot: TableFoot::default(),
         });
-        Ok((table, list_level, sources))
+        Ok(Some((table, list_level, sources)))
+    }
+
+    fn row_dropped_by_track_changes(&self, tr: ElemRef<'_>, ns: &DocxNs) -> bool {
+        let Some(tr_pr) = ns.w_child(tr, "trPr") else {
+            return false;
+        };
+        match self.options.track_changes {
+            weavon_core::TrackChanges::AcceptChanges => ns.w_child(tr_pr, "del").is_some(),
+            weavon_core::TrackChanges::RejectChanges => ns.w_child(tr_pr, "ins").is_some(),
+            weavon_core::TrackChanges::AllChanges => false,
+        }
     }
 
     fn table_grid(&self, tbl: ElemRef<'_>, ns: &DocxNs) -> Result<(Vec<f64>, bool)> {
@@ -248,7 +286,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             })
             .unwrap_or(VMerge::None);
 
-        let items = self.parse_body_children(tc, ns, part_path, rels)?;
+        let items = self.parse_body_children_with_skipped(tc, ns, part_path, rels, true)?;
         let cell_list_level = items
             .iter()
             .filter_map(|item| match item {
@@ -277,18 +315,17 @@ impl<'a, 'b> Converter<'a, 'b> {
         grid_widths: &[f64],
         explicit_cells: usize,
     ) -> Result<usize> {
-        let row_width = raw_rows
-            .get(header_count)
-            .or_else(|| raw_rows.first())
-            .map_or(0, |row| {
-                row.cells
-                    .iter()
-                    .fold(0usize, |width, cell| width.saturating_add(cell.col_span))
-            });
         let max_cols = if grid_widths.is_empty() {
-            row_width
+            raw_rows
+                .get(header_count)
+                .or_else(|| raw_rows.first())
+                .map_or(0, |row| {
+                    row.cells
+                        .iter()
+                        .fold(0usize, |width, cell| width.saturating_add(cell.col_span))
+                })
         } else {
-            row_width.min(grid_widths.len())
+            grid_widths.len()
         };
         let grid_slots = raw_rows.len().saturating_mul(max_cols);
         let implicit_grid_cells = grid_slots.saturating_sub(explicit_cells);
@@ -379,7 +416,7 @@ impl<'a, 'b> Converter<'a, 'b> {
     }
 
     fn column_widths(&self, grid_widths: &[f64], max_cols: usize) -> Vec<ColWidth> {
-        // Exact <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> ColWidth formula, over the whole grid:
+        // The ColWidth formula of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, over the whole grid:
         // fracs = [w / (page_width - 10*(n-1))], normalized by sum(fracs) if sum(fracs) > 1.0.
         // The table keeps the first `max_cols` of them; a zero width is the default.
         let columns = grid_widths.len();

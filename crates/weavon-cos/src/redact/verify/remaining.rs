@@ -4,12 +4,13 @@ use super::Check;
 use crate::content::{Item, Unused};
 use crate::doc::CosDoc;
 use crate::error::{CosError, Result, skip_damage};
-use crate::object::{Dict, ObjRef, Object};
+use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::{Data, Node, Overlay, Stream};
 use crate::redact::names::{Names, is_shown_text};
 use crate::redact::pattern::{self, Pattern};
 use crate::redact::uses::{Uses, is_content};
 use crate::redact::{RedactTarget, cmap_text, image, markup, packet, plain, walk};
+use crate::sort::sorted_by;
 use crate::stream::Codec;
 use crate::text;
 
@@ -50,15 +51,32 @@ pub struct PdfAudit {
 pub(super) struct Reader<'p> {
     names: Names<'p>,
     name_texts: CosSet<String>,
+    counted_names: CosSet<Name>,
     texts: Vec<String>,
+    match_count: Option<usize>,
     holds_target: bool,
     binary_files: Vec<ObjRef>,
     audit: Option<PdfAudit>,
 }
 
 impl Reader<'_> {
+    fn is_counting(&self) -> bool {
+        self.match_count.is_some()
+    }
+
+    fn add_matches(&mut self, count: usize) {
+        if let Some(total) = &mut self.match_count {
+            *total += count;
+        }
+    }
+
     pub(super) fn glyphs(&mut self, glyphs: &[walk::Glyph]) {
-        self.texts.push(walk::joined(glyphs));
+        if self.is_counting() {
+            let count = count_glyph_matches(self.names.patterns, glyphs);
+            self.add_matches(count);
+        } else {
+            self.texts.push(walk::joined(glyphs));
+        }
     }
 
     pub(super) fn content(&mut self, items: &[Item], unused: &Unused, data: &[u8]) -> Option<()> {
@@ -76,9 +94,15 @@ impl Reader<'_> {
             .iter()
             .for_each(|unused| self.object(unused));
         for unused in unused.texts(data) {
-            let mut patterns = self.names.patterns.iter();
-            self.holds_target |= patterns.any(|one| pattern::in_bytes(one, unused));
-            self.texts.extend(plain::read(unused)?.texts);
+            if self.is_counting() {
+                let texts = plain::read(unused)?.texts;
+                let count = count_plain_texts(self.names.patterns, &texts, unused);
+                self.add_matches(count);
+            } else {
+                let mut patterns = self.names.patterns.iter();
+                self.holds_target |= patterns.any(|one| pattern::in_bytes(one, unused));
+                self.texts.extend(plain::read(unused)?.texts);
+            }
         }
         Some(())
     }
@@ -86,15 +110,35 @@ impl Reader<'_> {
     pub(super) fn object(&mut self, object: &Object) {
         match object {
             Object::Name(name) => {
-                self.holds_target |= self.names.remains(name);
-                self.name_texts.extend(self.names.changeable_text(name));
+                if self.is_counting() {
+                    if self.names.remains(name) {
+                        self.counted_names.insert(name.clone());
+                    }
+                } else {
+                    self.holds_target |= self.names.remains(name);
+                    self.name_texts.extend(self.names.changeable_text(name));
+                }
             }
             Object::String(string) => {
-                let mut patterns = self.names.patterns.iter();
-                self.holds_target |= patterns.any(|one| pattern::in_bytes(one, &string.bytes));
-                // A string can be a rich text (ISO 32000-1, 12.7.3.4).
                 let text = text::decode(&string.bytes);
-                self.texts.extend(markup::shown_in_string(&text));
+                if self.is_counting() {
+                    let mut count = pattern::count_in_string(self.names.patterns, &text);
+                    if count == 0
+                        && self
+                            .names
+                            .patterns
+                            .iter()
+                            .any(|one| pattern::in_bytes(one, &string.bytes))
+                    {
+                        count = 1;
+                    }
+                    self.add_matches(count);
+                } else {
+                    let mut patterns = self.names.patterns.iter();
+                    self.holds_target |= patterns.any(|one| pattern::in_bytes(one, &string.bytes));
+                    // A string can be a rich text (ISO 32000-1, 12.7.3.4).
+                    self.texts.extend(markup::shown_in_string(&text));
+                }
             }
             Object::Array(items) => items.iter().for_each(|item| self.object(item)),
             Object::Dict(dict) => self.dict(dict),
@@ -108,6 +152,70 @@ impl Reader<'_> {
             self.object(value);
         }
     }
+}
+
+fn count_plain_texts(patterns: &[Pattern], texts: &[String], raw: &[u8]) -> usize {
+    let count: usize = texts
+        .iter()
+        .map(|text| pattern::count_in_text(patterns, text))
+        .sum();
+    if count == 0 && patterns.iter().any(|one| pattern::in_bytes(one, raw)) {
+        1
+    } else {
+        count
+    }
+}
+
+fn count_glyph_matches(patterns: &[Pattern], glyphs: &[walk::Glyph]) -> usize {
+    if patterns.is_empty() || glyphs.is_empty() {
+        return 0;
+    }
+    let stream_order: Vec<usize> = (0..glyphs.len()).collect();
+    let order = walk::reading_order(glyphs);
+    let mut read_pos = vec![0usize; glyphs.len()];
+    for (pos, &glyph_idx) in order.iter().enumerate() {
+        read_pos[glyph_idx] = pos;
+    }
+    let mut candidates: Vec<(usize, usize, Vec<usize>)> = Vec::new();
+    let mut push_matches = |glyph_order: &[usize]| {
+        let texts: Vec<&str> = glyph_order
+            .iter()
+            .map(|&at| glyphs[at].text.as_str())
+            .collect();
+        let mut ranges = pattern::find(patterns, &texts);
+        let skip = walk::line_end_hyphens(glyphs, glyph_order);
+        if skip.iter().any(|&flag| flag) {
+            ranges.extend(pattern::find_skipping(patterns, &texts, &skip));
+        }
+        for range in ranges {
+            let indices = sorted_by(glyph_order[range].to_vec(), |&a, &b| {
+                read_pos[a].cmp(&read_pos[b])
+            });
+            let mut deduped = Vec::with_capacity(indices.len());
+            for g in indices {
+                if deduped.last() != Some(&g) {
+                    deduped.push(g);
+                }
+            }
+            if let Some(&first_glyph) = deduped.first() {
+                candidates.push((read_pos[first_glyph], deduped.len(), deduped));
+            }
+        }
+    };
+    push_matches(&stream_order);
+    push_matches(&order);
+    let candidates = sorted_by(candidates, |a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+    let mut claimed = vec![false; glyphs.len()];
+    let mut count = 0;
+    for (_, _, indices) in candidates {
+        if indices.iter().all(|&g| !claimed[g]) {
+            for g in indices {
+                claimed[g] = true;
+            }
+            count += 1;
+        }
+    }
+    count
 }
 
 /// Reads the text of the newest revision of `doc`. This is the text that the
@@ -144,7 +252,51 @@ pub fn audit_text(doc: &CosDoc<'_>) -> Result<PdfAudit> {
     read(doc, &[], Some(PdfAudit::default()))
 }
 
-fn read(doc: &CosDoc<'_>, targets: &[RedactTarget], audit: Option<PdfAudit>) -> Result<PdfAudit> {
+#[doc(hidden)]
+pub fn count_text_matches(doc: &CosDoc<'_>, targets: &[RedactTarget]) -> Result<usize> {
+    let patterns = compile_text_patterns(targets)?;
+    if patterns.is_empty() {
+        return Ok(0);
+    }
+    let overlay = Overlay::new(doc);
+    let mut names = Names::new(&patterns, doc.limits());
+    let reachable = names.read(&overlay)?;
+    let uses = Uses::read(&overlay, &reachable)?;
+    let mut check = Check {
+        reader: Some(Reader {
+            names,
+            name_texts: CosSet::new(),
+            counted_names: CosSet::new(),
+            texts: Vec::new(),
+            match_count: Some(0),
+            holds_target: false,
+            binary_files: Vec::new(),
+            audit: None,
+        }),
+        ..Check::default()
+    };
+    check.pages(doc)?;
+    for r in reachable {
+        overlay.limits().check()?;
+        match overlay.get(r)? {
+            Node::Object(object) => check.object(r, &object),
+            Node::Stream(stream) => check.undrawn_stream(&overlay, r, &stream, &uses)?,
+        }
+    }
+    if let Some(info) = overlay.info() {
+        check.object(ObjRef::new(0, 0), info);
+    }
+    let Some(reader) = check.reader else {
+        return Ok(0);
+    };
+    let mut total = reader.match_count.unwrap_or(0);
+    for name in reader.counted_names.into_sorted_vec() {
+        total += pattern::count_in_text(&patterns, &pattern::name_text(&name)).max(1);
+    }
+    Ok(total)
+}
+
+fn compile_text_patterns(targets: &[RedactTarget]) -> Result<Vec<Pattern>> {
     let mut patterns = Vec::new();
     for target in targets {
         if let RedactTarget::Text { text, ignore_case } = target {
@@ -153,6 +305,11 @@ fn read(doc: &CosDoc<'_>, targets: &[RedactTarget], audit: Option<PdfAudit>) -> 
             ))?);
         }
     }
+    Ok(patterns)
+}
+
+fn read(doc: &CosDoc<'_>, targets: &[RedactTarget], audit: Option<PdfAudit>) -> Result<PdfAudit> {
+    let patterns = compile_text_patterns(targets)?;
     let overlay = Overlay::new(doc);
     let mut names = Names::new(&patterns, doc.limits());
     let reachable = names.read(&overlay)?;
@@ -163,7 +320,9 @@ fn read(doc: &CosDoc<'_>, targets: &[RedactTarget], audit: Option<PdfAudit>) -> 
         reader: Some(Reader {
             names,
             name_texts: CosSet::new(),
+            counted_names: CosSet::new(),
             texts: Vec::new(),
+            match_count: None,
             holds_target: false,
             binary_files: Vec::new(),
             audit,
@@ -188,11 +347,30 @@ fn read(doc: &CosDoc<'_>, targets: &[RedactTarget], audit: Option<PdfAudit>) -> 
     reader.texts.extend(reader.name_texts.into_sorted_vec());
     for text in &mut reader.texts {
         let mut patterns_of_text = patterns.iter();
-        if patterns_of_text.any(|pattern| pattern::contains(pattern, text)) {
+        if patterns_of_text.any(|pattern| pattern::in_text(pattern, text)) {
             holds_target = true;
-            *text = pattern::scrub(&patterns, text).unwrap_or_default();
+            *text = pattern::scrub(&patterns, text)
+                .or_else(|| pattern::scrub_xml(&patterns, text))
+                .unwrap_or_default();
         }
     }
+    let mut seen: CosSet<String> = reader.texts.iter().cloned().collect();
+    let mut shadows = Vec::new();
+    for text in &reader.texts {
+        for mut shadow in pattern::canonical_shadow(text) {
+            if patterns
+                .iter()
+                .any(|pattern| pattern::contains(pattern, &shadow))
+            {
+                holds_target = true;
+                shadow = pattern::scrub(&patterns, &shadow).unwrap_or_default();
+            }
+            if !shadow.is_empty() && seen.insert(shadow.clone()) {
+                shadows.push(shadow);
+            }
+        }
+    }
+    reader.texts.extend(shadows);
     Ok(PdfAudit {
         text: RemainingText {
             texts: reader.texts,
@@ -241,6 +419,9 @@ impl Check<'_> {
             return Ok(());
         }
         let is_map = uses.maps.contains(&r);
+        if self.reader.as_ref().is_some_and(Reader::is_counting) {
+            return self.count_undrawn_stream(overlay, r, dict, &data, uses, is_map);
+        }
         let texts = if uses.is_packet(r, dict, &data) {
             let texts = packet::texts(&data, overlay.limits())?;
             if let Some(reader) = &mut self.reader
@@ -274,6 +455,36 @@ impl Check<'_> {
         Ok(())
     }
 
+    fn count_undrawn_stream(
+        &mut self,
+        overlay: &Overlay<'_, '_>,
+        r: ObjRef,
+        dict: &Dict,
+        data: &[u8],
+        uses: &Uses,
+        is_map: bool,
+    ) -> Result<()> {
+        let patterns = self.reader.as_ref().map_or(&[][..], |r| r.names.patterns);
+        let count = if uses.is_packet(r, dict, data) {
+            packet::count_matches(patterns, data, overlay.limits())?
+        } else if is_map {
+            cmap_text::texts(data)
+                .iter()
+                .map(|text| pattern::count_in_text(patterns, text))
+                .sum()
+        } else {
+            let Some(found) = plain::read(data) else {
+                self.unchecked.insert(r);
+                return Ok(());
+            };
+            count_plain_texts(patterns, &found.texts, data)
+        };
+        if let Some(reader) = &mut self.reader {
+            reader.add_matches(count);
+        }
+        Ok(())
+    }
+
     pub(super) fn image(&mut self, r: ObjRef, data: &[u8], codec: &Codec) {
         let Some(reader) = &mut self.reader else {
             return;
@@ -282,6 +493,13 @@ impl Check<'_> {
             return;
         };
         match format.texts(data) {
+            Some(texts) if reader.is_counting() => {
+                let count: usize = texts
+                    .iter()
+                    .map(|text| pattern::count_in_text(reader.names.patterns, text))
+                    .sum();
+                reader.add_matches(count);
+            }
             Some(texts) => reader.texts.extend(texts),
             None => {
                 self.unchecked.insert(r);

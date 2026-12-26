@@ -222,9 +222,16 @@ pub(super) fn format_excel_styled_number(
         };
         return Some(format!("{percent:.decimals$}%"));
     }
+    // The last day is 9999-12-31. Pandoc has no last day, so compat mode stops
+    // at the largest integer that `f64` holds exactly.
+    let last_day = if native {
+        2_958_465.0
+    } else {
+        9_007_199_254_740_992.0
+    };
     if matches!(kind, NumFmtKind::General)
         || !serial.is_finite()
-        || !(0.0..=2_958_465.0).contains(&serial)
+        || !(0.0..=last_day).contains(&serial)
     {
         return None;
     }
@@ -244,6 +251,14 @@ pub(super) fn format_excel_styled_number(
     let mm = (total_secs % 3600) / 60;
     let ss = total_secs % 60;
     let days = whole_days + extra_days;
+    // Pandoc keeps the number of a day that the 1900 calendar does not have.
+    if !native
+        && !date1904
+        && matches!(days, 0 | 60)
+        && matches!(kind, NumFmtKind::Date | NumFmtKind::DateTime { .. })
+    {
+        return None;
+    }
     // Unix epoch (1970-01-01) is serial 25569 in 1900 system and 24107 in 1904 system.
     let unix_days = if date1904 {
         days - 24_107
@@ -296,6 +311,8 @@ fn format_elapsed(serial: f64, unit: ElapsedUnit, width: usize, fields: u8) -> S
     out
 }
 
+/// Formats a number as the `General` format of a spreadsheet program does, with
+/// at most 15 significant digits.
 pub(super) fn format_excel_general(number: f64) -> String {
     if !number.is_finite() {
         return show_double(number);
@@ -303,29 +320,51 @@ pub(super) fn format_excel_general(number: f64) -> String {
     if number == 0.0 {
         return "0".to_owned();
     }
-    let abs = number.abs();
-    if !(1e-9..1e11).contains(&abs) {
-        let raw = format!("{number:.10E}");
-        if let Some((mantissa, exp)) = raw.split_once('E') {
-            let trimmed = mantissa.trim_end_matches('0').trim_end_matches('.');
-            let exp_val = weavon_data::parse_i32(exp).unwrap_or(0);
-            let mut out = weavon_data::concat2(trimmed, if exp_val >= 0 { "E+" } else { "E-" });
-            weavon_data::push_u64_padded(&mut out, u64::from(exp_val.unsigned_abs()), 2);
-            return out;
+    let shortest = format!("{:e}", number.abs());
+    let (mantissa, exponent) = shortest.split_once('e').unwrap_or((&shortest, "0"));
+    let mut exponent = weavon_data::parse_i32(exponent).unwrap_or(0);
+    let mut digits: u64 = 0;
+    for byte in mantissa.bytes().filter(u8::is_ascii_digit) {
+        digits = digits * 10 + u64::from(byte - b'0');
+    }
+    let count = mantissa.len() - usize::from(mantissa.len() > 1);
+    if count > 15 {
+        let unit = 10u64.pow(count as u32 - 15);
+        digits = (digits + unit / 2) / unit;
+        exponent += i32::from(digits == 1_000_000_000_000_000);
+    }
+    while digits.is_multiple_of(10) {
+        digits /= 10;
+    }
+    let digits = weavon_data::u64_str(digits);
+    let mut out = String::with_capacity(24);
+    if number < 0.0 {
+        out.push('-');
+    }
+    if (-9..11).contains(&exponent) {
+        let whole = exponent + 1;
+        if whole <= 0 {
+            out.push_str("0.");
+            out.extend(std::iter::repeat_n('0', whole.unsigned_abs() as usize));
+            out.push_str(&digits);
+        } else if digits.len() <= whole as usize {
+            out.push_str(&digits);
+            out.extend(std::iter::repeat_n('0', whole as usize - digits.len()));
+        } else {
+            let (whole, fraction) = digits.split_at(whole as usize);
+            out.push_str(whole);
+            out.push('.');
+            out.push_str(fraction);
         }
-        return raw;
+        return out;
     }
-    if number.fract() == 0.0 {
-        return weavon_data::i64_str(number as i64);
+    let (first, rest) = digits.split_at(1);
+    out.push_str(first);
+    if !rest.is_empty() {
+        out.push('.');
+        out.push_str(rest);
     }
-    // Use plain decimal without scientific notation for values in [1e-9, 1e11).
-    let s = format!("{number}");
-    if !s.contains(['e', 'E']) {
-        return s;
-    }
-    let formatted = format!("{number:.15}");
-    formatted
-        .trim_end_matches('0')
-        .trim_end_matches('.')
-        .to_owned()
+    out.push_str(if exponent >= 0 { "E+" } else { "E-" });
+    weavon_data::push_u64_padded(&mut out, u64::from(exponent.unsigned_abs()), 2);
+    out
 }

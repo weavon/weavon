@@ -270,6 +270,9 @@ impl<'a> Engine<'a> {
     }
 
     fn word(&self, text: &str, style: Style) -> Option<MathBox> {
+        if crate::layout::has_rtl(text) {
+            return Some(self.body_text(text, style));
+        }
         let mut out = MathBox::default();
         let mut run = Vec::new();
         let size = self.size(style);
@@ -347,37 +350,66 @@ impl<'a> Engine<'a> {
     }
 
     fn row(&self, nodes: &[Node], style: Style) -> Option<MathBox> {
-        let is_fence = |node: &Node| {
-            matches!(
-                node,
-                Node::Operator(Operator {
-                    size: OperatorSize::Fence,
-                    ..
-                })
-            )
-        };
-        let mut boxes = Vec::with_capacity(nodes.len());
+        fn bidi_run_text(node: &Node) -> Option<(&str, bool)> {
+            #[cfg(test)]
+            super::OT_BIDI_INSPECTIONS.with(|c| c.set(c.get() + 1));
+            match node {
+                Node::Identifier { text, italic } => {
+                    let rtl = crate::layout::has_rtl(text);
+                    (rtl || !italic).then_some((text.as_str(), rtl))
+                }
+                Node::Number(text) => Some((text.as_str(), false)),
+                _ => None,
+            }
+        }
+        let mut parts: Vec<(Option<Class>, Option<MathBox>, Option<&Operator>)> =
+            Vec::with_capacity(nodes.len());
         let axis = self.axis(style);
         let mut half = 0.0f64;
-        for node in nodes {
-            let part = if is_fence(node) {
-                None
-            } else {
-                let part = self.node(node, style)?;
+        let mut i = 0;
+        while i < nodes.len() {
+            let mut end = i;
+            let mut any_rtl = false;
+            while let Some((_, rtl)) = nodes.get(end).and_then(bidi_run_text) {
+                any_rtl |= rtl;
+                end += 1;
+            }
+            if any_rtl && end - i >= 2 {
+                let mut merged = String::new();
+                for node in &nodes[i..end] {
+                    if let Some((text, _)) = bidi_run_text(node) {
+                        merged.push_str(text);
+                    }
+                }
+                let part = self.body_text(&merged, style);
                 half = half.max(part.ascent - axis).max(part.descent + axis);
-                Some(part)
-            };
-            boxes.push(part);
+                parts.push((Some(Class::Ordinary), Some(part), None));
+                i = end;
+                continue;
+            }
+            let stop = end.max(i + 1);
+            for node in &nodes[i..stop] {
+                if let Node::Operator(op) = node
+                    && op.size == OperatorSize::Fence
+                {
+                    parts.push((node_class(node), None, Some(op)));
+                } else {
+                    let part = self.node(node, style)?;
+                    half = half.max(part.ascent - axis).max(part.descent + axis);
+                    parts.push((node_class(node), Some(part), None));
+                }
+            }
+            i = stop;
         }
         let mut out = MathBox::default();
         let mut before: Option<Class> = None;
-        for (node, part) in nodes.iter().zip(boxes) {
-            let part = match (part, node) {
+        for (class, part, op) in parts {
+            let part = match (part, op) {
                 (Some(part), _) => part,
-                (None, Node::Operator(operator)) => self.operator(operator, Some(half), style)?,
-                (None, _) => continue,
+                (None, Some(operator)) => self.operator(operator, Some(half), style)?,
+                (None, None) => continue,
             };
-            if let Some(class) = node_class(node) {
+            if let Some(class) = class {
                 if let Some(before) = before {
                     out.width += space(before, class, style.level > 0) * self.size(style);
                 }

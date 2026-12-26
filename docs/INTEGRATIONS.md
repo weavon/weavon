@@ -1,6 +1,6 @@
 # Integrations
 
-Weavon fits into the tools you already use. Each section below takes one step, and most of them work with no change to your scripts, because Weavon answers to the name `pandoc` and writes the same output as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+Weavon fits into the tools you already use. Each section below takes one step, and most of them work with no change to your scripts, because Weavon answers to the name `pandoc` and writes the same output as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 ## GitHub Actions
 
@@ -121,7 +121,7 @@ ln -s /path/to/weavon/plugins/vim-weavon ~/.vim/pack/weavon/start/vim-weavon
 
 ## Quarto, R Markdown and Make
 
-These tools run a program named `pandoc`. Weavon runs in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> mode when you start it with that name, so a link is all you need.
+These tools run a program named `pandoc`. Weavon runs in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> mode when you start it with that name, so a link is all you need.
 
 ```sh
 ln -s "$(command -v weavon)" ~/.local/bin/pandoc
@@ -148,7 +148,7 @@ pypandoc.convert_file("report.md", "docx", outputfile="report.docx")
 pypandoc.convert_file("report.md", "pdf", outputfile="report.pdf")
 ```
 
-`weavon.compat` provides `convert_text`, `convert_file`, `get_pandoc_version`, `get_pandoc_formats`, and `get_pandoc_path`, and writes output that matches <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. A PDF comes from the built-in engine, so it needs no TeX. With the native extension, `extra_args` and `filters` take the conversion options of Pandoc, for example `--citeproc`, `--template`, `--lua-filter` and `--reference-doc`. Without the extension, `weavon.compat` takes only the options of the C library, and each other option raises `CompatError` (a `RuntimeError` subclass). Use the `weavon` CLI for an option that writes files, or use `weavon.parse`, `weavon.walk`, and `weavon.render` for in-process Python AST filters. The [Python README](../bindings/python/README.md) shows how to install the package.
+`weavon.compat` provides `convert_text`, `convert_file`, `get_pandoc_version`, `get_pandoc_formats`, and `get_pandoc_path`, and writes output that matches <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. A PDF comes from the built-in engine, so it needs no TeX. With the native extension, `extra_args` and `filters` take the conversion options of Pandoc, for example `--citeproc`, `--template`, `--lua-filter` and `--reference-doc`. Without the extension, `weavon.compat` takes only the options of the C library, and each other option raises `CompatError` (a `RuntimeError` subclass). Use the `weavon` CLI for an option that writes files, or use `weavon.parse`, `weavon.walk`, and `weavon.render` for in-process Python AST filters. The [Python README](../bindings/python/README.md) shows how to install the package.
 
 The prebuilt Linux wheels are `manylinux_2_28` wheels (needing glibc 2.28 or newer, such as Ubuntu 20.04, Debian 10, or RHEL 8 and newer), alongside a source distribution (`sdist`) for older or non-glibc systems. You can also build the C library from source as the Python README shows.
 
@@ -171,7 +171,7 @@ document.querySelector("main").innerHTML = html;
 document.title = meta.title;
 ```
 
-The WebAssembly module of the npm package reads <!-- fact:native_inputs -->56<!-- /fact --> formats and writes <!-- fact:native_outputs -->83<!-- /fact --> formats, with no npm dependency and no subprocess. An async call runs in a Worker thread, so a cancel stops it. The optional native Node-API addon in `bindings/node/native` takes the same options, and it also runs Lua filters. The `weavon/vite` plugin loads the packaged `weavon_wasm.wasm` automatically, or reads the path in `WEAVON_WASM_PATH` or the `wasm` option. The same plugin object works in Rollup. The [Node.js README](../bindings/node/README.md) shows how to use Weavon directly in Node.js.
+The WebAssembly module of the npm package reads <!-- fact:native_inputs -->67<!-- /fact --> formats and writes <!-- fact:native_outputs -->86<!-- /fact --> formats, with no npm dependency and no subprocess. An async call runs in a Worker thread, so a cancel stops it. The optional native Node-API addon in `bindings/node/native` takes the same options, and it also runs Lua filters. The `weavon/vite` plugin loads the packaged `weavon_wasm.wasm` automatically, or reads the path in `WEAVON_WASM_PATH` or the `wasm` option. The same plugin object works in Rollup. The [Node.js README](../bindings/node/README.md) shows how to use Weavon directly in Node.js.
 
 ## Terminal document viewers
 
@@ -213,7 +213,7 @@ Key integration details for sandboxed desktop exports.
 
 - **Zero subprocesses and offline execution.** `--pdf-engine=embedded` renders PDF 1.7, `PDF/A-2u`, and `PDF/UA-1` in pure Rust inside the `weavon` process. It does not invoke TeX, Chromium, or network fetches.
 - **Bundled fonts, `.ttc` collections, and sandbox font allowlisting.** Bundled Croscore Arimo and Cousine subsets cover Latin text with no extra setup. Under `--sandbox`, caller-supplied CLI flags `-V mainfont=...`, `-V monofont=...`, `-V CJKmainfont=...`, and `-V pdf-font=...` (along with installed font packs in the canonical user data directory) are allowlisted exclusively to the embedded PDF font loader. TrueType and OpenType collections (`.ttc` and `.otc`, including macOS `PingFang.ttc` and `Hiragino`, with optional `#N` face index selection) and CID-keyed CFF OpenType fonts are supported directly.
-- **Trust boundary between document metadata and caller CLI flags.** Treat YAML front matter inside the user's document as untrusted. Under `--sandbox`, document metadata fields such as `pdf-font` or `pdf-css` cannot read arbitrary paths from the user's filesystem, and environment variables (including `SOURCE_DATE_EPOCH`) are hidden from the document run. Caller-allowlisted font paths cannot be read as document inputs, includes, images, or templates. Never forward unsanitized user text into `-V` arguments or shell strings. Spawn `weavon` with an argument array (`child_process.execFile`).
+- **Trust boundary between document metadata and caller CLI flags.** Treat YAML front matter inside the user's document as untrusted. Under `--sandbox`, document metadata fields such as `pdf-font` or `pdf-css` cannot read arbitrary paths from the user's filesystem, and the document cannot read an environment variable. `weavon --sandbox` itself still uses `SOURCE_DATE_EPOCH` for the dates in the output, so repeated runs give the same bytes. `weavon build --sandbox` ignores the variable and uses the current time. Caller-allowlisted font paths cannot be read as document inputs, includes, images, or templates. Never forward unsanitized user text into `-V` arguments or shell strings. Spawn `weavon` with an argument array (`child_process.execFile`).
 
 ```js
 // Electron main or utility process (no shell, empty PATH, explicit argument array).

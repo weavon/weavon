@@ -89,7 +89,7 @@ The
 and [trust boundary](docs/NATIVE_FEATURES.md#trust-boundary-and-weavon-trust)
 sections give the full rules.
 
-## Multi-tenant hardening
+## Resource limits for shared services
 
 [ADR 30](docs/ADR.md#adr-30-sandboxed-lua-virtual-filesystem-and-multi-tenant-resource-caps)
 defines the multi-tenant security boundaries for services, edge workers, and

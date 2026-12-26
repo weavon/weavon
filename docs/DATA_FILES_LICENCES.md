@@ -1,6 +1,6 @@
 # Licences of the Pandoc data files
 
-This document examines the data files that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses for its output.
+This document examines the data files that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses for its output.
 For each file or group it gives the licence, whether Weavon can include it,
 the necessary attribution, and the size. For each file that Weavon cannot
 include, it gives the gap and what Weavon ships in its place.
@@ -16,13 +16,13 @@ approved it.
 1. Pandoc's own licence rule is in `COPYRIGHT`. All material is
    GPL-2.0-or-later "with the exceptions noted below". A file in `data/`
    without an exception in `COPYRIGHT` and without its own licence statement is
-   GPL-2.0-or-later. `pandoc.cabal` of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> also says
+   GPL-2.0-or-later. `pandoc.cabal` of <!-- facts:history-start -->Pandoc 3.14<!-- facts:history-end --> also says
    `license: GPL-2.0-or-later`.
 2. **Weavon includes the templates.** `COPYRIGHT` says that the files in
    `data/templates` are dual-licensed as GPL-2.0-or-later or BSD-3-Clause.
    Weavon uses the BSD-3-Clause option and keeps the notice. The 62 files in
-   `crates/weavon-data/data/templates/` (106 442 bytes) are byte-identical to
-   the output of the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> oracle.
+   `crates/weavon-data/data/templates/` (106 617 bytes) are byte-identical to
+   the output of the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> oracle.
 3. **Weavon includes the dzslides template** (WTFPL, `COPYRIGHT`) and
    <!-- fact:highlight_kde_defs -->62<!-- /fact --> KDE syntax definitions with a permissive licence, plus the shared
    `alert.xml` helper. These 63 files use MIT, BSD-3-Clause, WTFPL, or the NCSA
@@ -59,11 +59,13 @@ approved it.
 
 ## Method
 
-The audit ran on 2026-12-14 against the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> release binary. Its SHA-256
+The audit ran on 2026-12-14 against the <!-- facts:history-start -->Pandoc 3.14<!-- facts:history-end --> release binary. On
+2026-12-25, the checks of the binary ran again against the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->
+release binary, and the sizes below come from that run. The SHA-256 of this binary
 is the value in `spec/inventory/oracle.json`. Each fact below comes from one
 of three sources.
 
-**The <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> binary.** These facts come from the command-line output
+**The <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> binary.** These facts come from the command-line output
 of the oracle only.
 
 - `--print-default-data-file templates/NAME` gives the same bytes as each of
@@ -74,8 +76,8 @@ of the oracle only.
   `--print-default-template=FORMAT` prints a template that is equal to one of
   the 62 files. The other 8 formats (`csljson`, `fb2`, `ipynb`, `json`,
   `native`, `pdf`, `pptx`, and `xml`) have no default template. So
-  <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> has no default template that Weavon lacks.
-- `--list-highlight-languages` lists <!-- fact:highlight_languages -->194<!-- /fact --> languages. The list is equal to
+  <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> has no default template that Weavon lacks.
+- `--list-highlight-languages` lists <!-- fact:highlight_languages -->195<!-- /fact --> languages. The list is equal to
   `spec/inventory/highlight-languages.json` and to the list that Weavon
   prints. `--list-highlight-styles` lists the 8 styles that
   `crates/weavon-highlight/src/style.rs` defines, in the same order.
@@ -85,9 +87,13 @@ of the oracle only.
   `translations/TAG.yaml` file in the oracle.
 - `--bash-completion` prints a script of 12 569 bytes.
 
+<!-- facts:history-start -->
+
 **Public release metadata.** These facts come from `COPYRIGHT` and
 `pandoc.cabal` at the `3.14` tag of <https://github.com/jgm/pandoc>, read over
 HTTPS, and from the Hackage packages of `skylighting-core`.
+
+<!-- facts:history-end -->
 
 - The templates and dzslides paragraphs of `COPYRIGHT` are the text that the
   next section quotes.
@@ -136,7 +142,7 @@ reference document, the size is the size of the archive.
 
 | File or group | Files | Bytes | Licence | Proof | Weavon includes it? | Attribution |
 | --- | ---: | ---: | --- | --- | --- | --- |
-| `templates/*` (all `default.*`, `styles.html`, `styles.citations.html`, the LaTeX parts, `affiliations.jats`, `article.jats_publishing`, `template.typst`) | 62 | 106 442 | GPL-2.0-or-later or BSD-3-Clause | `COPYRIGHT`, templates paragraph | **Yes**, under BSD-3-Clause | "Copyright (c) 2014--2024, John MacFarlane" and the BSD-3-Clause text, in `THIRD_PARTY_NOTICES.md` and `crates/weavon-data/data/templates/LICENSE`. Do not use the name of the author to promote Weavon. |
+| `templates/*` (all `default.*`, `styles.html`, `styles.citations.html`, the LaTeX parts, `affiliations.jats`, `article.jats_publishing`, `template.typst`) | 62 | 106 617 | GPL-2.0-or-later or BSD-3-Clause | `COPYRIGHT`, templates paragraph | **Yes**, under BSD-3-Clause | "Copyright (c) 2014--2024, John MacFarlane" and the BSD-3-Clause text, in `THIRD_PARTY_NOTICES.md` and `crates/weavon-data/data/templates/LICENSE`. Do not use the name of the author to promote Weavon. |
 | `dzslides/template.html` | 1 | 18 800 | WTFPL (JavaScript and CSS of Paul Rouget) | `COPYRIGHT`, dzslides paragraph | **Yes** | Credit to Paul Rouget in `THIRD_PARTY_NOTICES.md`. The rest of the file is a sample page, recorded as part of the same WTFPL file. |
 | `reference.docx` (from `data/docx/*`) | 16 | 10 953 | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No** | Not applicable |
 | `reference.odt` (from `data/odt/*`) | 6 | 8 098 | GPL-2.0-or-later | Same | **No** | Not applicable |
@@ -147,7 +153,7 @@ reference document, the size is the size of the archive.
 | `init.lua` (comment lines only) | 1 | 182 | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No**. The file has no code, but the text is still Pandoc text. | Not applicable |
 | `abbreviations` (80 English abbreviations) | 1 | 385 | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No** | Not applicable |
 | `docbook-entities.txt` (2 237 lines of entity name and code point) | 1 | 28 876 | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No** | Not applicable |
-| `default.csl` (Chicago author-date) | 1 | 152 596 | CC BY-SA 3.0 | The `<rights>` element of the file | **No** | Not applicable |
+| `default.csl` (Chicago author-date) | 1 | 167 761 | CC BY-SA 3.0 | The `<rights>` element of the file | **No** | Not applicable |
 | `citeproc/biblatex-localization/*.lbx.strings` (outside `data/`, listed in `data-files`) | 48 in the earlier inventory | Not measured | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No** | Not applicable |
 
 ### Data that is not in `data/`
@@ -157,7 +163,7 @@ its source code.
 
 | Data | Where Pandoc has it | Licence | Proof | Weavon includes it? | Attribution |
 | --- | --- | --- | --- | --- | --- |
-| Syntax definitions (KDE XML), <!-- fact:highlight_languages -->194<!-- /fact --> languages in `--list-highlight-languages` | `skylighting-core` 0.15 series, directory `xml/` | Code BSD-3-Clause. Each XML file has its own `license=` attribute. | `skylighting-core/LICENSE`, `skylighting-core.cabal` (`license: BSD3`), the `license=` attribute in each XML file | **Yes for 63 of 195 files.** 98 files are copyleft, and 34 files have no licence grant. | The full licence text and the copyright notices of each file, in `third_party/licences/syntax-definitions.txt` and `crates/weavon-highlight/NOTICE.md` |
+| Syntax definitions (KDE XML), <!-- fact:highlight_languages -->195<!-- /fact --> languages in `--list-highlight-languages` | `skylighting-core` 0.15 series, directory `xml/` | Code BSD-3-Clause. Each XML file has its own `license=` attribute. | `skylighting-core/LICENSE`, `skylighting-core.cabal` (`license: BSD3`), the `license=` attribute in each XML file | **Yes for 63 of 195 files.** 98 files are copyleft, and 34 files have no licence grant. | The full licence text and the copyright notices of each file, in `third_party/licences/syntax-definitions.txt` and `crates/weavon-highlight/NOTICE.md` |
 | Highlight styles (`pygments`, `tango`, `espresso`, `zenburn`, `kate`, `monochrome`, `breezedark`, `haddock`) | `skylighting-core` | BSD-3-Clause | `skylighting-core/LICENSE` | **Yes** | Copyright John MacFarlane, BSD-3-Clause text |
 | Emoji names (`emoji` extension) | `emojis` 0.1 series | BSD-3-Clause. The data comes from `gemoji` (MIT) and Unicode emoji files (Unicode licence). | `emojis/LICENSE`, `github/gemoji/LICENSE` | **Yes** | BSD-3-Clause notice of `emojis`, MIT notice of `gemoji`, Unicode licence notice |
 | HTML named entities | `commonmark` 0.3 series and `tagsoup` | BSD-3-Clause | `commonmark/LICENSE` | **Yes**. Weavon uses the table of `commonmark` 0.3.1, which comes from TagSoup. | BSD-3-Clause notice |
@@ -173,19 +179,19 @@ The inventory below comes from `skylighting-core/xml/*.xml` at commit
 `9a414fca3ac94dee81fb76e0ef4f88c9e6037618`, which is version 0.15. The
 directory has 195 XML files. It also has 5 patch files (`haskell`, `isocpp`,
 `latex`, `php`, `raku`) that change these 5 definitions from the KDE versions.
-The oracle lists <!-- fact:highlight_languages -->194<!-- /fact --> languages. The command was:
+The oracle lists <!-- fact:highlight_languages -->195<!-- /fact --> languages. The command was:
 
 ```sh
 for f in xml/*.xml; do grep -o -m1 'license="[^"]*"' "$f" || echo 'license=(none)'; done | sort | uniq -c
 ```
 
-<!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> requires `skylighting-core` 0.15.0.1 or a later 0.15 release.
+<!-- facts:history-start -->Pandoc 3.14<!-- facts:history-end --> requires `skylighting-core` 0.15.0.1 or a later 0.15 release.
 The same command gives the same counts for 0.15.0.1 and 0.15.1. In both
 releases, 7 XML files have content that differs from 0.15. Two of them,
 `csv.xml` and `raku.xml`, are in the permissive group. Weavon ships the 0.15
 copies of 62 permissive files. It ships a changed `csv.xml`, which Weavon
 contributors updated under MIT to match the CSV highlighting of
-<!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. That file keeps the credit to its author, Jonathan Poelen.
+<!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. That file keeps the credit to its author, Jonathan Poelen.
 
 | `license=` value | Files | Group | Weavon includes it? |
 | --- | ---: | --- | --- |
@@ -267,7 +273,7 @@ option that loads the Pandoc file from a copy that the user has.
 | `default.csl` | Citations without `--csl` use a different style. | The original Weavon Author-Date style and locale tables (ADR 27). | `--csl`, or `--data-dir` |
 | `biblatex-localization/*.lbx.strings` | The BibLaTeX reader gives localized terms. | The built-in table `crates/weavon-data/data/cold/bibtex_bibstring.txt`. | None |
 | Shell completion scripts | `--bash-completion` and `--completion=SHELL` output differs. | Scripts that Weavon generates from its own option table. See `I-CLI-13` and `I-CLI-32`. | None |
-| 98 copyleft and 34 ungranted syntax definitions | Code blocks in these languages need other rules. | <!-- fact:highlight_rust_defs -->132<!-- /fact --> original Rust definitions (ADR 25). With the <!-- fact:highlight_kde_defs -->62<!-- /fact --> permissive KDE definitions, all <!-- fact:highlight_languages -->194<!-- /fact --> languages highlight. | `--syntax-definition` |
+| 98 copyleft and 34 ungranted syntax definitions | Code blocks in these languages need other rules. | <!-- fact:highlight_rust_defs -->132<!-- /fact --> original Rust definitions (ADR 25). With the <!-- fact:highlight_kde_defs -->62<!-- /fact --> permissive KDE definitions and Alerts, all <!-- fact:highlight_languages -->195<!-- /fact --> languages highlight. | `--syntax-definition` |
 | TeX math (`texmath`) | MathML, OMML, and other math output need a new implementation. | `weavon-math`, written from the manual and black-box tests. See the `I-MATH` rows. | None |
 
 ## Packs and model weights
@@ -303,6 +309,10 @@ families are Carlito, Caladea, Liberation Sans, Liberation Serif, Liberation
 Mono, Gelasio, and Selawik. Each file is pinned by URL and SHA-256. The
 Caladea files are Apache-2.0, and the other files are OFL-1.1.
 
+## LaTeX pack
+
+The [LaTeX pack](../packs/latex/README.md) in `packs/latex` contains the PGF driver and the LaTeX packages that Weavon contributors wrote. The MIT licence applies to these files.
+
 ## Decisions for the maintainers
 
 Each decision below records what Weavon ships today and the decision record
@@ -327,7 +337,7 @@ that approved it.
 - **D4. The 34 syntax definitions without a clear grant are not shipped.**
   Weavon highlights these languages, and the 98 copyleft ones, with
   <!-- fact:highlight_rust_defs -->132<!-- /fact --> original Rust definitions (ADR 25). Together with the <!-- fact:highlight_kde_defs -->62<!-- /fact --> permissive KDE
-  definitions and the `alert.xml` helper, the registry covers all <!-- fact:highlight_languages -->194<!-- /fact -->
+  definitions and the `alert.xml` helper, the registry covers all <!-- fact:highlight_languages -->195<!-- /fact -->
   languages of `--list-highlight-languages`. `--syntax-definition` loads a
   KDE definition that the user has.
 
@@ -338,8 +348,8 @@ A change that adds one of the "Yes" files also adds a row to
 
 | Material | Source | Licence | Notice to keep |
 | --- | --- | --- | --- |
-| Default templates | Pandoc 3.14 `data/templates` | BSD-3-Clause (option of the dual licence in `COPYRIGHT`) | "Copyright (c) 2014--2024, John MacFarlane" and the BSD-3-Clause text |
-| dzslides template | Pandoc 3.14 `data/dzslides/template.html`, from Paul Rouget's dzslides | WTFPL | Credit to Paul Rouget |
+| Default templates | <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> `data/templates` | BSD-3-Clause (option of the dual licence in `COPYRIGHT`) | "Copyright (c) 2014--2024, John MacFarlane" and the BSD-3-Clause text |
+| dzslides template | <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> `data/dzslides/template.html`, from Paul Rouget's dzslides | WTFPL | Credit to Paul Rouget |
 | 63 syntax definitions | `skylighting-core` 0.15 `xml/`, with `csv.xml` changed by Weavon contributors | MIT, BSD-3-Clause, WTFPL, NCSA (per file) | The full licence texts and the copyright notices in a notice file (section "Licence texts for the 63 syntax definitions"), and the header of each file |
 | Highlight styles | `skylighting-core` 0.15 | BSD-3-Clause | "Copyright (c) 2016-2018, John MacFarlane" and the BSD-3-Clause text |
 | Emoji table | `emojis` 0.1.5, `gemoji` | BSD-3-Clause, MIT, Unicode-3.0 | The three licence texts with their copyright notices |

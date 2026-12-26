@@ -257,7 +257,7 @@ fn redact_markdown_docx_pdf_and_dry_run() {
     assert_eq!(result["exif_images"], 1);
     assert_eq!(
         result["metadata_keys"],
-        serde_json::json!(["author", "[custom]", "title"])
+        serde_json::json!(["author", "title", "[custom]"])
     );
     let output = w.run(&["redact", "source.md", "--typed-placeholders"]);
     let text = String::from_utf8(output).expect("UTF-8 Markdown");

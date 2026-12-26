@@ -784,24 +784,24 @@ fn a_table_with_rows_of_one_length_keeps_its_bodies_header_columns_and_foot() {
 }
 
 #[test]
-fn a_mathml_close_tag_out_of_order_ends_the_open_elements() {
+fn a_mathml_close_tag_out_of_order_falls_back_to_a_math_span() {
     assert_cases(&[
         (
             r#"html"#,
             r#"<math><mrow><mi>a</mi><mo>+</mn></mrow></mi></mo><mi>b</mi></math>"#,
-            r#"[{"t":"Plain","c":[{"t":"Math","c":[{"t":"InlineMath"},"{a\\operatorname{+</mn>}}b"]}]}]"#,
+            r#"[{"t":"Plain","c":[{"t":"Span","c":[["",["math"],[]],[{"t":"Str","c":"a+b"}]]}]}]"#,
             &[],
         ),
         (
             r#"html"#,
             r#"<math><mrow><mi>a</mrow><mi>b</mi></math>"#,
-            r#"[{"t":"Plain","c":[{"t":"Math","c":[{"t":"InlineMath"},"ab"]}]}]"#,
+            r#"[{"t":"Plain","c":[{"t":"Span","c":[["",["math"],[]],[{"t":"Str","c":"ab"}]]}]}]"#,
             &[],
         ),
         (
             r#"html"#,
             r#"<math><mrow></mi><mi>a</mi></mrow><mi>b</mi></math>"#,
-            r#"[{"t":"Plain","c":[{"t":"Math","c":[{"t":"InlineMath"},"ab"]}]}]"#,
+            r#"[{"t":"Plain","c":[{"t":"Span","c":[["",["math"],[]],[{"t":"Str","c":"ab"}]]}]}]"#,
             &[],
         ),
         (
@@ -813,7 +813,7 @@ fn a_mathml_close_tag_out_of_order_ends_the_open_elements() {
         (
             r#"html"#,
             r#"<math><mrow><mi>a</mn></mi></mrow><mi>c</mi></math>"#,
-            r#"[{"t":"Plain","c":[{"t":"Math","c":[{"t":"InlineMath"},"{a</mn>}c"]}]}]"#,
+            r#"[{"t":"Plain","c":[{"t":"Span","c":[["",["math"],[]],[{"t":"Str","c":"ac"}]]}]}]"#,
             &[],
         ),
     ]);

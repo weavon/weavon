@@ -1,6 +1,7 @@
 use crate::Result;
 use crate::lists::CollectVec as _;
 use weavon::shared::IntoText;
+mod media_write;
 mod sandbox_host;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -9,11 +10,11 @@ use std::path::{Component, Path, is_separator};
 use weavon::ast::{Inline, MetaValue, Pandoc};
 use weavon::error::io_error;
 use weavon::options::Abbreviations;
-use weavon::{Context, Error, LogMessage};
+use weavon::{CompatMode, Context, Error, LocalResource, LogMessage};
 
 use super::input::{decode_owned, utf8_decoding_error};
 use super::metadata::{data_abbreviations, data_metadata_file, stays_in_metadata_directory};
-use super::{check_utf8, is_http_url, write_error};
+use super::{check_utf8, is_http_url};
 use crate::cli::HIGHLIGHT_STYLES;
 use crate::settings::{Filter, Settings, VarJson, VarValue};
 pub use sandbox_host::SandboxHost;
@@ -98,7 +99,7 @@ fn fetch_media_url(
 }
 
 /// Extracts media into `dir` and rewrites matching `Image` URLs in `doc` to
-/// match <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->'s `--extract-media` output.
+/// match <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->'s `--extract-media` output.
 ///
 /// Outside `--sandbox`, also fetches referenced local images (and `data:` URIs)
 /// into `context.media` within `context.limits`, replacing missing local images
@@ -164,7 +165,7 @@ pub(super) fn extract_media(
     }
 
     // Step 2: Write all entries in `context.media` safely confined under `dir`.
-    let rewrites = write_media_entries(dir, url_to_key, staged, context)?;
+    let rewrites = media_write::write_media_entries(dir, url_to_key, settings, staged, context)?;
 
     // Step 3: Rewrite extracted image URLs and replace missing local images.
     rewrite_media_urls(doc, &rewrites, &missing_urls);
@@ -377,54 +378,6 @@ fn fetch_media_for_url(
     }
 }
 
-/// Writes each entry of `context.media` under `dir` and returns the new
-/// target of each media key and each image URL.
-fn write_media_entries(
-    dir: &str,
-    url_to_key: HashMap<String, String>,
-    mut staged: Option<&mut Vec<super::output::StagedMedia>>,
-    context: &mut Context,
-) -> Result<HashMap<String, String>> {
-    let entries: Vec<(String, weavon::MediaItem)> = context
-        .media
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.clone()))
-        .collect_vec();
-    let clean_dir = dir.trim_end_matches(is_separator);
-    let mut rewrites: HashMap<String, String> = HashMap::new();
-
-    for (key, item) in entries {
-        let safe_key = weavon_archive::media::sanitize_media_path(&key, &item.contents);
-        let ast_target = if clean_dir.is_empty() {
-            weavon_data::concat2("/", &safe_key)
-        } else {
-            weavon_data::concat3(clean_dir, "/", &safe_key)
-        };
-        let log_target = ast_target.strip_prefix("./").unwrap_or(ast_target.as_str());
-        context.report(LogMessage::Extracting(log_target.into_text()));
-        if staged.is_some() && context.media.get(&ast_target).is_none() {
-            context.media.insert(ast_target.clone(), item.clone());
-        }
-        super::output::write_media(
-            staged.as_deref_mut(),
-            dir,
-            &safe_key,
-            item.contents,
-            context,
-        )
-        .map_err(|err| write_error(&ast_target, "withBinaryFile", &err))?;
-        rewrites.insert(key, ast_target.clone());
-        rewrites.insert(safe_key.into_string(), ast_target);
-    }
-
-    for (orig_url, key) in url_to_key {
-        if let Some(target) = rewrites.get(&key).cloned() {
-            rewrites.insert(orig_url, target);
-        }
-    }
-    Ok(rewrites)
-}
-
 /// Rewrites the URL of each extracted image and replaces each missing image
 /// with a placeholder.
 fn rewrite_media_urls(
@@ -502,16 +455,37 @@ pub(super) fn read_epub_metadata(path: &str, context: &mut Context) -> Result<St
         .map_err(|error| utf8_decoding_error(path, error.as_bytes(), error.utf8_error()))
 }
 
-/// Selects the file names for one sandbox option.
-type SandboxNamedFiles = fn(&Settings) -> Vec<&String>;
+fn sandbox_named_files(settings: &Settings) -> impl Iterator<Item = String> + '_ {
+    let citation = |name: &String| {
+        let mode = settings.native.mode;
+        if mode.is_native() {
+            citation_path(name, mode)
+        } else {
+            name.clone()
+        }
+    };
+    settings
+        .reference_doc
+        .iter()
+        .chain(&settings.epub_cover_image)
+        .cloned()
+        .chain(
+            settings
+                .csl
+                .iter()
+                .chain(&settings.citation_abbreviations)
+                .map(citation),
+        )
+        .chain(settings.epub_fonts.iter().cloned())
+        .chain(settings.bibliography.iter().map(citation))
+}
 
-const SANDBOX_NAMED_FILES: &[SandboxNamedFiles] = &[
-    |s| s.reference_doc.iter().collect_vec(),
-    |s| s.csl.iter().collect_vec(),
-    |s| s.citation_abbreviations.iter().collect_vec(),
-    |s| s.epub_fonts.iter().collect_vec(),
-    |s| s.bibliography.iter().collect_vec(),
-];
+pub(super) fn citation_path(name: &str, mode: CompatMode) -> String {
+    match weavon::local_resource(name, mode) {
+        LocalResource::Path(path) | LocalResource::FileUri { path, .. } => path,
+        _ => name.to_owned(),
+    }
+}
 
 /// Checks the named files that Pandoc reads only in sandbox mode, in read order.
 #[cold]
@@ -520,18 +494,15 @@ pub(super) fn read_sandbox_named_files(settings: &Settings, context: &mut Contex
     if !settings.sandbox {
         return Ok(());
     }
-    let mode = context.compat_mode();
-    for named in SANDBOX_NAMED_FILES {
-        for path in named(settings) {
-            if !matches!(
-                context.host().path_kind(path, true),
-                Ok(weavon::PathKind::Directory)
-            ) {
-                context
-                    .host()
-                    .read_file(path)
-                    .map_err(|error| io_error(path, "withBinaryFile", &error).uncaught_io(mode))?;
-            }
+    for path in sandbox_named_files(settings) {
+        if !matches!(
+            context.host().path_kind(&path, true),
+            Ok(weavon::PathKind::Directory)
+        ) {
+            context
+                .host()
+                .read_file(&path)
+                .map_err(|error| io_error(&path, "withBinaryFile", &error))?;
         }
     }
     Ok(())
@@ -578,7 +549,6 @@ fn read_syntax_definition_files(
         )
         .into());
     }
-    let mode = context.compat_mode();
     let mut files = Vec::with_capacity(paths.len());
     let mut total_bytes: usize = 0;
     for path in paths {
@@ -605,25 +575,14 @@ fn read_syntax_definition_files(
                 {
                     io_error(
                         path,
-                        "openBinaryFile",
+                        "withBinaryFile",
                         &std::io::ErrorKind::IsADirectory.into(),
                     )
                 } else {
-                    io_error(path, "openBinaryFile", &error)
+                    io_error(path, "withBinaryFile", &error)
                 }
-                .uncaught_io(mode)
             })?;
         total_bytes = total_bytes.saturating_add(bytes.len());
-        // Pandoc decodes the file before it parses it: a byte that is not
-        // UTF-8, also in a comment, stops the run with exit code 1.
-        if let Err(error) = std::str::from_utf8(&bytes) {
-            let message = weavon_highlight::utf8_message(&bytes, &error);
-            return Err(if mode.is_compat() {
-                Error::uncaught(&message, weavon::Uncaught::TextDecode).into()
-            } else {
-                crate::io_err(&message)
-            });
-        }
         files.push(weavon::LoadedFile {
             path: path.into_text(),
             bytes: bytes.into(),
@@ -816,6 +775,21 @@ pub(super) fn find_resource(
         .find(|candidate| context.host().file_exists(candidate))
 }
 
+/// The local file name that an option value gives: the decoded path of a
+/// `file:` URI, else the value. In compat mode each `%XX` escape of a plain
+/// name is decoded too, and another URI scheme is an error, as in Pandoc.
+pub(crate) fn resource_name(value: &str, mode: CompatMode) -> weavon::Result<String> {
+    match weavon::local_resource(value, mode) {
+        LocalResource::FileUri { path, .. } => Ok(path),
+        LocalResource::Path(path) if mode.is_compat() => Ok(path),
+        LocalResource::InvalidScheme if mode.is_compat() => Err(Error::Http {
+            url: value.into_text(),
+            message: weavon::invalid_scheme_message(value).into_text(),
+        }),
+        _ => Ok(value.to_owned()),
+    }
+}
+
 /// Reads an include file as Pandoc does: an absolute name directly, a
 /// relative name at the first of its resource candidates that is a regular
 /// file. Each read is reported as a loaded resource.
@@ -826,18 +800,19 @@ pub(super) fn read_include(
     settings: &Settings,
     context: &mut Context,
 ) -> Result<Vec<u8>> {
+    let path = &resource_name(path, context.compat_mode())?;
     let found = if Path::new(path).has_root() {
         path.to_owned()
     } else {
         find_resource(path, settings, context)
-            .ok_or_else(|| Error::ResourceNotFound(path.into_text()))?
+            .ok_or_else(|| Error::ResourceNotFound(path.as_str().into_text()))?
     };
     let bytes = context
         .host()
         .read_file(&found)
         .map_err(|error| io_error(&found, "withBinaryFile", &error))?;
     context.report(LogMessage::LoadedResource(
-        path.into_text(),
+        path.as_str().into_text(),
         found.into_text(),
     ));
     Ok(bytes)

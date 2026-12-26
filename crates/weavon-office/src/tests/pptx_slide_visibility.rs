@@ -42,3 +42,90 @@ fn pptx_native_accepts_both_false_slide_visibility_values() {
         }
     }
 }
+
+#[test]
+fn pptx_writer_hides_slides_with_hidden_class_and_prefixes_list_code_items() {
+    let doc = Pandoc {
+        blocks: vec![
+            Block::header(
+                1,
+                Attr::new("sec", vec!["hidden".into()], vec![]),
+                vec![Inline::Str("Secret".into())],
+            ),
+            Block::header(
+                2,
+                Attr::new("s1", vec!["hidden".into()], vec![]),
+                vec![Inline::Str("Hidden".into())],
+            ),
+            Block::BulletList(vec![vec![Block::Plain(vec![Inline::code(
+                Attr::default(),
+                "item".into(),
+            )])]]),
+            Block::OrderedList(Box::new((
+                ListAttributes::default(),
+                vec![vec![Block::Plain(vec![Inline::code(
+                    Attr::default(),
+                    "first".into(),
+                )])]],
+            ))),
+            Block::header(2, Attr::default(), vec![Inline::Str("Visible".into())]),
+            Block::Para(vec![Inline::code(Attr::default(), "plain".into())]),
+        ],
+        ..Pandoc::default()
+    };
+    let bytes = write(&doc, &WriterOptions::default(), &mut Context::pure()).unwrap();
+    let parts = pptx_parts(&bytes);
+    let slide1 = std::str::from_utf8(&parts["ppt/slides/slide1.xml"]).unwrap();
+    let slide2 = std::str::from_utf8(&parts["ppt/slides/slide2.xml"]).unwrap();
+    let slide3 = std::str::from_utf8(&parts["ppt/slides/slide3.xml"]).unwrap();
+    assert!(slide1.contains(r#"<p:sld show="0" "#), "{slide1}");
+    assert!(slide2.contains(r#"<p:sld show="0" "#), "{slide2}");
+    assert!(!slide3.contains(r#"show="0""#), "{slide3}");
+    assert!(
+        slide2.contains("<a:t>\u{200b}</a:t></a:r><a:r><a:rPr"),
+        "{slide2}"
+    );
+    assert!(
+        slide2.contains(r#"indent="-342900" marL="342900"><a:buAutoNum type="arabicPeriod" />"#),
+        "{slide2}"
+    );
+    assert!(!slide3.contains('\u{200b}'), "{slide3}");
+
+    let round_trip = read("pptx", &bytes, &mut Context::pure()).unwrap();
+    let hidden_count = round_trip
+        .blocks
+        .iter()
+        .filter(|block| matches!(block, Block::Header(h) if h.1.has_class("hidden")))
+        .count();
+    assert_eq!(hidden_count, 2);
+}
+
+#[test]
+fn pptx_ordered_list_indents_follow_reference_other_style() {
+    let ref_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../conformance/fixtures/writer-baseline/reference.pptx");
+    let ref_bytes = std::fs::read(&ref_path).unwrap();
+    let doc = Pandoc {
+        blocks: vec![Block::OrderedList(Box::new((
+            ListAttributes {
+                start: 3,
+                ..ListAttributes::default()
+            },
+            vec![vec![Block::Plain(vec![Inline::Str("Item".into())])]],
+        )))],
+        ..Pandoc::default()
+    };
+    let mut host = weavon_core::PureHost::default();
+    host.files.insert("ref.pptx".into(), ref_bytes);
+    let mut ctx = Context::new(Box::new(host));
+    let mut options = WriterOptions::default();
+    options.reference_doc = Some("ref.pptx".into());
+    let bytes = write(&doc, &options, &mut ctx).unwrap();
+    let parts = pptx_parts(&bytes);
+    let slide1 = std::str::from_utf8(&parts["ppt/slides/slide1.xml"]).unwrap();
+    assert!(
+        slide1
+            .contains(r#"<a:pPr lvl="0"><a:buAutoNum startAt="3" type="arabicPeriod" /></a:pPr>"#),
+        "{slide1}"
+    );
+}

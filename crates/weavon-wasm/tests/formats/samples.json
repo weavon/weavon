@@ -20,6 +20,14 @@
     "vimwiki": "= Lighthouse =\n\nThe *lighthouse* has a lamp.\n"
   },
   "files": {
+    "ics": "crates/weavon-light/tests/fixtures/calendar.ics",
+    "icalendar": "crates/weavon-light/tests/fixtures/calendar.ics",
+    "vcf": "crates/weavon-light/tests/fixtures/contacts.vcf",
+    "vcard": "crates/weavon-light/tests/fixtures/contacts.vcf",
+    "ods": "crates/weavon-odt/tests/fixtures/book.ods",
+    "fods": "crates/weavon-odt/tests/fixtures/book.fods",
+    "odp": "crates/weavon-odt/tests/fixtures/deck.odp",
+    "fodp": "crates/weavon-odt/tests/fixtures/deck.fodp",
     "pdf": "crates/weavon-c/tests/parity/addresses/report.pdf",
     "xlsx": "conformance/fixtures/reader-baseline/xlsx-shared-strings.xlsx"
   }

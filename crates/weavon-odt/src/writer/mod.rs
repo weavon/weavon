@@ -18,6 +18,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use weavon_archive::xml::{escape_xml_text_quot, is_illegal_xml_1_0_char};
+use weavon_ast::ucd::{is_letter, is_mark, is_number};
 use weavon_ast::{
     Attr, Block, Caption, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MetaValue,
     Pandoc,
@@ -164,7 +165,7 @@ fn render(
         figure_count: 0,
         quote_depth: 0,
         references: Vec::new(),
-        registry: highlight_registry(options),
+        registry: highlight_registry(options)?,
     };
     if renderer.has(Extension::XrefsName) || renderer.has(Extension::XrefsNumber) {
         renderer.collect_references(&doc.blocks, 0)?;
@@ -490,7 +491,8 @@ impl Renderer<'_> {
             }
             Block::Div(b) => {
                 let (attr, blocks) = &**b;
-                let custom = attr.get("custom-style");
+                let custom = attr.get("custom-style").map(style_name);
+                let custom = custom.as_deref();
                 let inner_style = custom.or_else(|| (style != BODY).then_some(style));
                 let previous = self.direction;
                 self.direction = match attr.get("dir") {
@@ -840,17 +842,20 @@ impl Renderer<'_> {
     }
 }
 
-fn highlight_registry(options: &WriterOptions) -> Option<weavon_highlight::Registry> {
+fn highlight_registry(options: &WriterOptions) -> Result<Option<weavon_highlight::Registry>> {
     if options.syntax_definitions.is_empty() || options.highlight_style.is_none() {
-        return None;
+        return Ok(None);
     }
     let mut registry = weavon_highlight::Registry::embedded().clone();
-    for file in &options.syntax_definitions {
-        if let Ok(source) = std::str::from_utf8(&file.bytes) {
-            let _ = registry.add_definition(&file.path, source);
-        }
-    }
-    Some(registry)
+    registry
+        .add_definitions(
+            options
+                .syntax_definitions
+                .iter()
+                .map(|file| (file.path.as_str(), &*file.bytes)),
+        )
+        .map_err(|error| Error::SyntaxMap(error.into()))?;
+    Ok(Some(registry))
 }
 
 /// Writes one paragraph for each line. As with Haskell's `lines`, a final
@@ -908,6 +913,28 @@ fn code_text(value: &str, tab_stop: usize, at_start: bool) -> String {
         }
     }
     out
+}
+
+/// Encodes the name of a style as an XML name without a colon: `_20_` stands
+/// for a space.
+fn style_name(name: &str) -> Cow<'_, str> {
+    let allowed = |index: usize, c: char| {
+        c == '_'
+            || is_letter(c)
+            || index > 0 && (matches!(c, '-' | '.') || is_number(c) || is_mark(c))
+    };
+    if name.char_indices().all(|(index, c)| allowed(index, c)) {
+        return Cow::Borrowed(name);
+    }
+    let mut encoded = String::with_capacity(name.len() + 8);
+    for (index, c) in name.char_indices() {
+        if allowed(index, c) {
+            encoded.push(c);
+        } else {
+            encoded.push_str(&format!("_{:x}_", u32::from(c)));
+        }
+    }
+    Cow::Owned(encoded)
 }
 
 fn escaped(value: &str) -> String {

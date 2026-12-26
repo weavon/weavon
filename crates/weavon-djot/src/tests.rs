@@ -1,6 +1,8 @@
 use weavon_ast::{Attr, Block, Inline, Pandoc};
 use weavon_core::{Context, Extension, ReaderOptions, Sources, WrapOption, WriterOptions};
 
+mod attrs_compat;
+
 fn read(source: &str, context: &mut Context) -> weavon_core::Result<Pandoc> {
     super::reader::read(
         &Sources::from_text(source),
@@ -797,7 +799,7 @@ fn writer_puts_empty_braces_before_a_space_after_a_preserved_soft_break() {
 
 #[test]
 fn writer_puts_the_spaces_of_headings_and_line_blocks_like_pandoc() {
-    // Each output is from <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+    // Each output is from <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
     let s = |text: &str| Inline::Str(text.into());
     let (space, soft) = (Inline::Space, Inline::SoftBreak);
     let heading = |inlines| vec![Block::Header(Box::new((1, Attr::default(), inlines)))];
@@ -1858,4 +1860,72 @@ fn footnote_expansion_includes_reference_depth() {
         let error = read(&source, &mut context).unwrap_err();
         assert_eq!(error.to_string(), super::depth_error().to_string());
     }
+}
+
+#[test]
+fn multiline_block_attributes_and_comments_match_pandoc_and_native() {
+    let mut compat = Context::pure();
+    let mut native = Context::pure();
+    native.set_compat_mode(weavon_core::CompatMode::Native);
+
+    for ctx in [&mut compat, &mut native] {
+        let doc = read("{.warning\n #intro}\n# Heading\n", ctx).unwrap();
+        let [Block::Div(section)] = doc.blocks.as_slice() else {
+            panic!("expected section Div, got {:?}", doc.blocks);
+        };
+        assert_eq!(section.0.id, "intro");
+        assert_eq!(section.0.classes, vec!["warning", "section"]);
+        assert!(matches!(section.1.as_slice(), [Block::Header(h)] if h.0 == 1));
+    }
+
+    for ctx in [&mut compat, &mut native] {
+        let doc = read("{% internal note\n   more %}\n\nPublic text\n", ctx).unwrap();
+        assert_eq!(
+            doc.blocks,
+            vec![Block::Para(vec![
+                plain("Public"),
+                Inline::Space,
+                plain("text")
+            ])]
+        );
+    }
+
+    let doc = read("{% a\n b %} y\n", &mut compat).unwrap();
+    assert_eq!(
+        doc.blocks,
+        vec![Block::Para(vec![Inline::Space, plain("y")])]
+    );
+
+    let doc = read("{a\n b\n", &mut compat).unwrap();
+    assert_eq!(
+        doc.blocks,
+        vec![Block::Para(vec![
+            plain("{a"),
+            Inline::SoftBreak,
+            plain("b")
+        ])]
+    );
+
+    let doc = read("{a\nb\n", &mut compat).unwrap();
+    assert_eq!(
+        doc.blocks,
+        vec![
+            Block::Para(vec![plain("{a")]),
+            Block::Para(vec![plain("b")]),
+        ]
+    );
+    let doc = read("{=x=} a\nb\n", &mut compat).unwrap();
+    assert_eq!(doc.blocks.len(), 2);
+
+    let doc = read("{key=\"line1\n line2\"}\npara\n", &mut compat).unwrap();
+    let [Block::Div(div)] = doc.blocks.as_slice() else {
+        panic!("expected wrapper Div, got {:?}", doc.blocks);
+    };
+    assert_eq!(div.0.get("key"), Some("line1 line2"));
+
+    let doc = read("- {.a\n   .b}\n  para\n", &mut compat).unwrap();
+    assert!(matches!(
+        doc.blocks.as_slice(),
+        [Block::BulletList(items)] if matches!(items[0].as_slice(), [Block::Div(d)] if d.0.classes == vec!["a", "b"])
+    ));
 }

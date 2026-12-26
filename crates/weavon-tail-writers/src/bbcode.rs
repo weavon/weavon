@@ -272,7 +272,20 @@ impl Renderer {
                         return empty();
                     }
                 }
-                vcat(parts)
+                while parts.last().is_some_and(Doc::is_empty) {
+                    parts.pop();
+                }
+                if !self.fits(parts.len().saturating_sub(1)) || !self.min_layout_size_fits(&parts) {
+                    return empty();
+                }
+                let mut joined = Vec::with_capacity(parts.len().saturating_mul(2));
+                for (index, part) in parts.into_iter().enumerate() {
+                    if index != 0 {
+                        joined.push(literal_static("\n"));
+                    }
+                    joined.push(part);
+                }
+                hcat(joined)
             }
             Block::Header(b) => {
                 let content = self.inlines(&b.2);

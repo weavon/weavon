@@ -25,7 +25,7 @@ pub(super) enum Layout {
     /// The central directory from the end record names each entry. A read
     /// checks the local header, the size and the CRC-32 of the entry.
     Directory,
-    /// The layout that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads. The data range of each entry is
+    /// The layout that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads. The data range of each entry is
     /// known at open, and a read checks only the limits.
     Sequential,
 }
@@ -60,7 +60,7 @@ impl<'a> Archive<'a> {
     }
 
     /// Opens a ZIP archive from `bytes` as `mode` reads it. In compat mode
-    /// the reader accepts and refuses the archives that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> accepts
+    /// the reader accepts and refuses the archives that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> accepts
     /// and refuses, with the same messages, and a later entry with the name
     /// of an earlier entry stays hidden. The limits apply in each mode.
     pub fn open_in_mode(
@@ -80,7 +80,7 @@ impl<'a> Archive<'a> {
             return Err(ArchiveError::NotEnoughBytes.into());
         }
         // A compound file is not an archive, also when a ZIP archive follows
-        // it. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does not read such a file either.
+        // it. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does not read such a file either.
         if let Some(file) = cfb::sniff(bytes) {
             return Err(ArchiveOpenError::CompoundFile(file));
         }

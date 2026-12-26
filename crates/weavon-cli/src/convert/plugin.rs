@@ -4,7 +4,7 @@ use weavon::ast::Pandoc;
 use weavon::shared::IntoText;
 use weavon::{CompatMode, Context, FormatSpec, LogMessage, formats};
 
-use super::input::{append, extension_of};
+use super::input::{append, extension_of, input_path};
 use crate::pack_loader::{Plugin, Wanted};
 use crate::settings::Settings;
 
@@ -18,12 +18,13 @@ pub(super) fn read_files_with_plugin(
     let mode = context.compat_mode();
     let max_bytes = context.limits.max_input_size;
     let mut combined = Pandoc::default();
-    for path in inputs {
+    for input in inputs {
+        let path = input_path(input, mode);
         let source = context
             .host()
-            .open_regular_file(path, max_bytes)
+            .open_regular_file(&path, max_bytes)
             .map_err(|error| {
-                crate::native::hints::io_error_for_mode(mode, path, "withBinaryFile", &error)
+                crate::native::hints::io_error_for_mode(mode, &path, "withBinaryFile", &error)
             })?;
         append(&mut combined, plugin.read(&*source, context)?);
     }

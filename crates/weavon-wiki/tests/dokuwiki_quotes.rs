@@ -1,4 +1,4 @@
-//! Checks DokuWiki quotes against <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> and their reading time.
+//! Checks DokuWiki quotes against <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> and their reading time.
 
 #![allow(
     clippy::panic,

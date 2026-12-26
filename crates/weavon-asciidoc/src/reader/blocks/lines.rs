@@ -90,14 +90,14 @@ pub(super) fn take_fence<'a, 'b>(
     (position, lines.get(start..end).unwrap_or_default())
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> takes only three
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> takes only three
 /// apostrophes as a rule.
 pub(super) fn horizontal(line: &str, mode: CompatMode) -> bool {
     (line == "'''" || mode.is_native() && line.len() >= 3 && line.bytes().all(|ch| ch == b'\''))
         || weavon_ast::is_name!(line, "---" | "***" | "- - -" | "* * *" | "_ _ _")
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> continues the text
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> continues the text
 /// over the start of each block that has no blank line before it.
 pub(in crate::reader) fn interrupt(line: &str, sections: Option<bool>, mode: CompatMode) -> bool {
     let text = line.trim_end();

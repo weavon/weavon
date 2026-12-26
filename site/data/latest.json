@@ -2,7 +2,7 @@
   "$schema": "./dashboard.schema.json",
   "schema": 1,
   "weavonVersion": "0.3.2",
-  "pandocVersion": "3.14",
+  "pandocVersion": "3.15",
   "siteCommit": "41bbdc4",
   "measuredRelease": "v0.3.2",
   "measuredDate": "2026-12-21",
@@ -18,9 +18,9 @@
   ],
   "summary": {
     "conformance": {
-      "passing": 67143,
-      "total": 67143,
-      "byteIdentical": 67010,
+      "passing": 67395,
+      "total": 67395,
+      "byteIdentical": 67262,
       "skipped": 0,
       "deliberate": 0,
       "regressions": 0
@@ -54,15 +54,15 @@
       "total": 109
     },
     "pandocTestSuite": {
-      "passing": 2228,
-      "failing": 3,
-      "total": 2231,
-      "oracle": "Pandoc 3.14",
+      "passing": 2387,
+      "failing": 32,
+      "total": 2419,
+      "oracle": "Pandoc 3.15",
       "regressions": 0,
-      "note": "Of the 3 failures, 0 are regressions against the test suite baseline. The Pandoc test tree has 4,170 tests. 1,939 of them are Haskell unit tests inside Pandoc, which are not applicable to a black-box run, so these numbers do not count them."
+      "note": "Of the 32 failures, 0 are regressions against the test suite baseline. The Pandoc test tree has 4,417 tests. 1,998 of them are Haskell unit tests inside Pandoc, which are not applicable to a black-box run, so these numbers do not count them."
     },
     "corpus": {
-      "passing": 690,
+      "passing": 678,
       "total": 690,
       "documents": 230,
       "formats": [
@@ -73,28 +73,26 @@
     },
     "server": {
       "recordedFor": "v0.3.2",
-      "oracle": "Pandoc 3.14",
-      "parityGroups": 97,
-      "parityGroupsPass": 93,
-      "checks": 195,
-      "checksPass": 188,
+      "oracle": "Pandoc 3.15",
+      "parityGroups": 98,
+      "parityGroupsPass": 94,
+      "checks": 197,
+      "checksPass": 190,
       "contractCases": 18,
       "contractCasesPass": 17,
-      "matrixEqual": 67885,
-      "matrixTotal": 67900,
-      "notComparable": 6,
+      "matrixEqual": 68137,
+      "matrixTotal": 68150,
+      "notComparable": 4,
       "conversionTimeout": 30,
-      "deliberate": 15,
+      "deliberate": 13,
       "deliberateGroups": [
         {
           "id": "I-JSON-01",
-          "units": 6,
+          "units": 4,
           "reason": "The oracle crashes in the Haskell library scientific on extreme JSON integer exponents.",
           "unitIds": [
             "http/e2e/json/numbers/int-36#e2e:json/json",
             "http/e2e/json/numbers/int-36#e2e:json/text",
-            "http/e2e/json/numbers/int-42#e2e:json/json",
-            "http/e2e/json/numbers/int-42#e2e:json/text",
             "http/e2e/json/numbers/int-43#e2e:json/json",
             "http/e2e/json/numbers/int-43#e2e:json/text"
           ]
@@ -123,13 +121,13 @@
           ]
         }
       ],
-      "measured_by": "tools/server/server.py --timeout 30 at 280681ef with version 0.3.2, Apple M5 Max (arm64), 2026-12-21"
+      "measured_by": "tools/server/server.py --timeout 30 at b3a2a6e5 with version 0.3.2, Apple M5 Max (arm64), 2026-12-26"
     },
     "lua": {
       "equal": 468,
       "total": 468
     },
-    "highlightLanguages": 194
+    "highlightLanguages": 195
   },
   "inputFormats": [
     {
@@ -137,9 +135,14 @@
       "status": "passing",
       "checks": [
         {
+          "kind": "end_to_end",
+          "passing": 2,
+          "total": 2
+        },
+        {
           "kind": "read",
-          "passing": 16,
-          "total": 16
+          "passing": 17,
+          "total": 17
         }
       ]
     },
@@ -159,9 +162,14 @@
       "status": "passing",
       "checks": [
         {
+          "kind": "end_to_end",
+          "passing": 2,
+          "total": 2
+        },
+        {
           "kind": "read",
-          "passing": 17,
-          "total": 17
+          "passing": 18,
+          "total": 18
         }
       ]
     },
@@ -192,9 +200,14 @@
       "status": "passing",
       "checks": [
         {
+          "kind": "end_to_end",
+          "passing": 2,
+          "total": 2
+        },
+        {
           "kind": "read",
-          "passing": 614,
-          "total": 614
+          "passing": 615,
+          "total": 615
         }
       ]
     },
@@ -215,13 +228,13 @@
       "checks": [
         {
           "kind": "end_to_end",
-          "passing": 186,
-          "total": 186
+          "passing": 188,
+          "total": 188
         },
         {
           "kind": "read",
-          "passing": 162,
-          "total": 162
+          "passing": 163,
+          "total": 163
         }
       ]
     },
@@ -252,9 +265,14 @@
       "status": "passing",
       "checks": [
         {
+          "kind": "end_to_end",
+          "passing": 4,
+          "total": 4
+        },
+        {
           "kind": "read",
-          "passing": 16,
-          "total": 16
+          "passing": 18,
+          "total": 18
         }
       ]
     },
@@ -307,9 +325,14 @@
       "status": "passing",
       "checks": [
         {
+          "kind": "end_to_end",
+          "passing": 2,
+          "total": 2
+        },
+        {
           "kind": "read",
-          "passing": 16,
-          "total": 16
+          "passing": 17,
+          "total": 17
         }
       ]
     },
@@ -373,9 +396,14 @@
       "status": "passing",
       "checks": [
         {
+          "kind": "end_to_end",
+          "passing": 2,
+          "total": 2
+        },
+        {
           "kind": "read",
-          "passing": 16,
-          "total": 16
+          "passing": 17,
+          "total": 17
         }
       ]
     },
@@ -439,13 +467,13 @@
       "checks": [
         {
           "kind": "end_to_end",
-          "passing": 1851,
-          "total": 1851
+          "passing": 1855,
+          "total": 1855
         },
         {
           "kind": "read",
-          "passing": 3091,
-          "total": 3091
+          "passing": 3093,
+          "total": 3093
         }
       ]
     },
@@ -558,9 +586,14 @@
       "status": "passing",
       "checks": [
         {
+          "kind": "end_to_end",
+          "passing": 2,
+          "total": 2
+        },
+        {
           "kind": "read",
-          "passing": 16,
-          "total": 16
+          "passing": 17,
+          "total": 17
         }
       ]
     },
@@ -602,9 +635,14 @@
       "status": "passing",
       "checks": [
         {
+          "kind": "end_to_end",
+          "passing": 2,
+          "total": 2
+        },
+        {
           "kind": "read",
-          "passing": 40,
-          "total": 40
+          "passing": 41,
+          "total": 41
         }
       ]
     },
@@ -695,9 +733,14 @@
       "status": "passing",
       "checks": [
         {
+          "kind": "end_to_end",
+          "passing": 2,
+          "total": 2
+        },
+        {
           "kind": "read",
-          "passing": 17,
-          "total": 17
+          "passing": 18,
+          "total": 18
         }
       ]
     },
@@ -706,9 +749,14 @@
       "status": "passing",
       "checks": [
         {
+          "kind": "end_to_end",
+          "passing": 2,
+          "total": 2
+        },
+        {
           "kind": "read",
-          "passing": 40,
-          "total": 40
+          "passing": 41,
+          "total": 41
         }
       ]
     },
@@ -1419,8 +1467,8 @@
         },
         {
           "kind": "write",
-          "passing": 202,
-          "total": 202
+          "passing": 196,
+          "total": 196
         }
       ]
     },
@@ -1462,13 +1510,13 @@
       "checks": [
         {
           "kind": "end_to_end",
-          "passing": 3811,
-          "total": 3811
+          "passing": 3825,
+          "total": 3825
         },
         {
           "kind": "write",
-          "passing": 3811,
-          "total": 3811
+          "passing": 3825,
+          "total": 3825
         }
       ]
     },
@@ -1606,13 +1654,13 @@
       "checks": [
         {
           "kind": "end_to_end",
-          "passing": 672,
-          "total": 672
+          "passing": 686,
+          "total": 686
         },
         {
           "kind": "write",
-          "passing": 636,
-          "total": 636
+          "passing": 650,
+          "total": 650
         }
       ]
     },
@@ -1684,7 +1732,7 @@
       "name": "pdf",
       "status": "not_applicable",
       "checks": [],
-      "reason": "The Pandoc 3.14 matrix has no PDF oracle comparison. Mock-engine tests cover external engines. Native --pdf-engine=embedded has separate tests in crates/weavon-pdf/tests/embedded_pdf.rs."
+      "reason": "The Pandoc 3.15 matrix has no PDF oracle comparison. Mock-engine tests cover external engines. Native --pdf-engine=embedded has separate tests in crates/weavon-pdf/tests/embedded_pdf.rs."
     },
     {
       "name": "plain",
@@ -2969,8 +3017,8 @@
       "checks": [
         {
           "kind": "units",
-          "passing": 48,
-          "total": 48
+          "passing": 50,
+          "total": 50
         }
       ]
     },
@@ -3008,8 +3056,8 @@
       "checks": [
         {
           "kind": "units",
-          "passing": 12,
-          "total": 12
+          "passing": 13,
+          "total": 13
         }
       ]
     },
@@ -3030,8 +3078,8 @@
       "checks": [
         {
           "kind": "units",
-          "passing": 2,
-          "total": 2
+          "passing": 4,
+          "total": 4
         }
       ]
     },
@@ -3041,8 +3089,8 @@
       "checks": [
         {
           "kind": "units",
-          "passing": 13,
-          "total": 13
+          "passing": 16,
+          "total": 16
         }
       ]
     },
@@ -3074,8 +3122,8 @@
       "checks": [
         {
           "kind": "units",
-          "passing": 3,
-          "total": 3
+          "passing": 4,
+          "total": 4
         }
       ]
     },
@@ -3085,8 +3133,8 @@
       "checks": [
         {
           "kind": "units",
-          "passing": 85,
-          "total": 85
+          "passing": 86,
+          "total": 86
         }
       ]
     },
@@ -3096,8 +3144,8 @@
       "checks": [
         {
           "kind": "units",
-          "passing": 20,
-          "total": 20
+          "passing": 21,
+          "total": 21
         }
       ]
     },
@@ -3162,8 +3210,8 @@
       "checks": [
         {
           "kind": "units",
-          "passing": 11,
-          "total": 11
+          "passing": 12,
+          "total": 12
         }
       ]
     },
@@ -3195,8 +3243,8 @@
       "checks": [
         {
           "kind": "units",
-          "passing": 5,
-          "total": 5
+          "passing": 6,
+          "total": 6
         }
       ]
     },
@@ -3206,8 +3254,8 @@
       "checks": [
         {
           "kind": "units",
-          "passing": 3,
-          "total": 3
+          "passing": 4,
+          "total": 4
         }
       ]
     },
@@ -3283,8 +3331,8 @@
       "checks": [
         {
           "kind": "units",
-          "passing": 5,
-          "total": 5
+          "passing": 6,
+          "total": 6
         }
       ]
     },
@@ -3360,8 +3408,8 @@
       "checks": [
         {
           "kind": "units",
-          "passing": 25,
-          "total": 25
+          "passing": 26,
+          "total": 26
         }
       ]
     },
@@ -3646,8 +3694,8 @@
       "checks": [
         {
           "kind": "units",
-          "passing": 47,
-          "total": 47
+          "passing": 48,
+          "total": 48
         }
       ]
     },
@@ -3723,8 +3771,8 @@
       "checks": [
         {
           "kind": "units",
-          "passing": 5,
-          "total": 5
+          "passing": 6,
+          "total": 6
         }
       ]
     },
@@ -3855,8 +3903,8 @@
       "checks": [
         {
           "kind": "units",
-          "passing": 87,
-          "total": 87
+          "passing": 89,
+          "total": 89
         }
       ]
     },
@@ -3976,8 +4024,8 @@
       "checks": [
         {
           "kind": "units",
-          "passing": 6,
-          "total": 6
+          "passing": 7,
+          "total": 7
         }
       ]
     },
@@ -3987,8 +4035,8 @@
       "checks": [
         {
           "kind": "units",
-          "passing": 955,
-          "total": 955
+          "passing": 959,
+          "total": 959
         }
       ]
     },
@@ -4020,8 +4068,8 @@
       "checks": [
         {
           "kind": "units",
-          "passing": 147,
-          "total": 147
+          "passing": 148,
+          "total": 148
         }
       ]
     },
@@ -4108,8 +4156,8 @@
       "checks": [
         {
           "kind": "units",
-          "passing": 7,
-          "total": 7
+          "passing": 11,
+          "total": 11
         }
       ]
     },
@@ -4141,8 +4189,8 @@
       "checks": [
         {
           "kind": "units",
-          "passing": 111,
-          "total": 111
+          "passing": 114,
+          "total": 114
         }
       ]
     }

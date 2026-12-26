@@ -2,6 +2,7 @@ use super::graphics::image_file;
 use super::*;
 use weavon_ast::join_text;
 use weavon_core::byte_source::SliceSource;
+use weavon_core::shared::nfc;
 use weavon_cos::{CosDoc, CosError, CosLimits, PdfAudit, audit_text};
 
 /// Extracted text, metadata, annotations, structure-tree strings, and embedded
@@ -571,7 +572,162 @@ pub fn extract_pdf_audit_surface(bytes: &[u8]) -> Result<PdfAuditSurface> {
     }
 
     add_hidden(&mut surface, bytes);
+    append_normalized_audit_shadows(&mut surface);
     Ok(surface)
+}
+
+fn append_normalized_audit_shadows(surface: &mut PdfAuditSurface) {
+    let mut seen: HashSet<String> = surface.hidden_texts.iter().cloned().collect();
+    let mut shadows = Vec::new();
+    let mut inspect = |text: &str| {
+        if let Some(normalized) = normalize_audit_text(text)
+            && !normalized.is_empty()
+            && seen.insert(normalized.clone())
+        {
+            shadows.push(normalized);
+        }
+    };
+    for (_, text) in &surface.page_texts {
+        inspect(text);
+    }
+    for (_, text) in &surface.raw_stream_texts {
+        inspect(text);
+    }
+    for (_, text) in &surface.actual_texts {
+        inspect(text);
+    }
+    for (_, text) in &surface.alt_texts {
+        inspect(text);
+    }
+    for (_, text) in &surface.info_entries {
+        inspect(text);
+    }
+    for (_, text) in &surface.link_uris {
+        inspect(text);
+    }
+    for text in &surface.hidden_texts {
+        inspect(text);
+    }
+    surface.hidden_texts.extend(shadows);
+}
+
+fn normalize_audit_text(text: &str) -> Option<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut stage = String::with_capacity(text.len());
+    let mut changed = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\u{001B}' {
+            let mut len = 0;
+            while len < 4
+                && chars
+                    .get(i + 1 + len)
+                    .is_some_and(char::is_ascii_alphabetic)
+            {
+                len += 1;
+            }
+            if len >= 2 && chars.get(i + 1 + len) == Some(&'\u{001B}') {
+                i += len + 2;
+                changed = true;
+                continue;
+            }
+        }
+        if matches!(
+            c,
+            '\u{00AD}' | '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{FEFF}'
+        ) {
+            i += 1;
+            changed = true;
+            continue;
+        }
+        if matches!(c, '-' | '\u{2010}') {
+            let mut j = i + 1;
+            while chars.get(j).is_some_and(|&ws| matches!(ws, ' ' | '\t')) {
+                j += 1;
+            }
+            if let Some(&nl) = chars.get(j)
+                && matches!(nl, '\r' | '\n')
+            {
+                j += 1;
+                if nl == '\r' && chars.get(j) == Some(&'\n') {
+                    j += 1;
+                }
+                while chars.get(j).is_some_and(|&ws| matches!(ws, ' ' | '\t')) {
+                    j += 1;
+                }
+                let stem = stage.rsplit(char::is_whitespace).next().unwrap_or("");
+                let after: String = chars[j..]
+                    .iter()
+                    .copied()
+                    .take_while(|ch| !ch.is_whitespace())
+                    .take(64)
+                    .collect();
+                if weavon_cos::should_dehyphenate_line_break(stem, &after) {
+                    i = j;
+                    changed = true;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+        match c {
+            '\u{FB00}' => {
+                stage.push_str("ff");
+                changed = true;
+            }
+            '\u{FB01}' => {
+                stage.push_str("fi");
+                changed = true;
+            }
+            '\u{FB02}' => {
+                stage.push_str("fl");
+                changed = true;
+            }
+            '\u{FB03}' => {
+                stage.push_str("ffi");
+                changed = true;
+            }
+            '\u{FB04}' => {
+                stage.push_str("ffl");
+                changed = true;
+            }
+            '\u{FB05}' | '\u{FB06}' => {
+                stage.push_str("st");
+                changed = true;
+            }
+            '\u{0132}' => {
+                stage.push_str("IJ");
+                changed = true;
+            }
+            '\u{0133}' => {
+                stage.push_str("ij");
+                changed = true;
+            }
+            '\u{FF01}'..='\u{FF5E}' => {
+                stage.push(char::from_u32(u32::from(c) - 0xFEE0).unwrap_or(c));
+                changed = true;
+            }
+            '\u{2018}' | '\u{2019}' | '\u{201B}' | '\u{02BC}' => {
+                stage.push('\'');
+                changed = true;
+            }
+            '\u{201C}' | '\u{201D}' => {
+                stage.push('"');
+                changed = true;
+            }
+            '\u{2010}' | '\u{2011}' | '\u{2012}' | '\u{2013}' | '\u{2212}' => {
+                stage.push('-');
+                changed = true;
+            }
+            _ => stage.push(c),
+        }
+    }
+    let composed = nfc(&stage);
+    if !changed && composed.as_ref() == text {
+        return None;
+    }
+    Some(composed.into_owned())
 }
 
 fn hidden_audit(bytes: &[u8]) -> std::result::Result<PdfAudit, CosError> {

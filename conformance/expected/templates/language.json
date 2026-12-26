@@ -1,5 +1,5 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "adjacent#cmd": {
       "key": "4d1d109af99ed759",

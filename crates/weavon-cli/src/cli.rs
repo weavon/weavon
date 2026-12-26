@@ -455,7 +455,7 @@ pub fn apply(
         Opt::Citeproc => s.filters.push(Filter::Citeproc),
         Opt::Bibliography => s.bibliography.push(arg.to_owned()),
         Opt::Csl => s.csl = Some(arg.to_owned()),
-        Opt::CitationAbbreviations => apply_citation_abbreviations(s, arg),
+        Opt::CitationAbbreviations => s.citation_abbreviations = Some(arg.to_owned()),
         Opt::Natbib => s.cite_method = CiteMethod::Natbib,
         Opt::Biblatex => s.cite_method = CiteMethod::Biblatex,
         // Native mode also accepts the SVG math of ADR 31 (`mathsvg` or `svg`).
@@ -607,7 +607,7 @@ fn eol(arg: &str) -> Result<Eol> {
 
 fn pdf_engine(arg: &str, native: bool) -> Result<String> {
     // Native mode also accepts the built-in engine. Compat mode
-    // gives the error of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for it.
+    // gives the error of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for it.
     let embedded = native && arg == weavon_pdf::EMBEDDED_ENGINE;
     if !embedded {
         weavon_pdf::validate_pdf_engine(arg).map_err(|err| {
@@ -737,8 +737,7 @@ fn email_obfuscation(arg: &str) -> Result<ObfuscationMethod> {
 }
 
 fn apply_title_prefix(s: &mut Settings, arg: &str) {
-    s.variables
-        .push(("title-prefix".to_owned(), VarValue::Text(arg.to_owned())));
+    s.title_prefix = Some(arg.to_owned());
     s.standalone = true;
 }
 
@@ -753,14 +752,6 @@ fn ipynb_output(arg: &str) -> Result<IpynbOutput> {
             ));
         }
     })
-}
-
-fn apply_citation_abbreviations(s: &mut Settings, arg: &str) {
-    s.citation_abbreviations_options.push(arg.to_owned());
-    s.metadata.push((
-        "citation-abbreviations".to_owned(),
-        MetaValue::MetaString(arg.into_text()),
-    ));
 }
 
 fn completion_shell(arg: &str) -> Result<Shell> {

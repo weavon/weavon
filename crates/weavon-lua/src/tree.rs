@@ -11,15 +11,14 @@
 //! (I-LUA-07).
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
 use std::mem::size_of;
 use std::rc::Rc;
 
 use mlua::{Lua, WeakLua};
 use weavon_ast::{
     Alignment, Attr, Block, Caption, Cell as AstCell, Citation, CitationMode, ColSpec, Format,
-    Inline, ListAttributes, MathType, Meta, MetaValue, Pandoc, QuoteType, Row, Table, TableBody,
-    TableFoot, TableHead, Target, Text,
+    Inline, ListAttributes, MathType, Meta, MetaValue, OrderedMap, Pandoc, QuoteType, Row, Table,
+    TableBody, TableFoot, TableHead, Target, Text,
 };
 
 use crate::peek::{Cx, Peek, PeekError};
@@ -28,6 +27,7 @@ use crate::runtime::RuntimeLimits;
 mod block;
 mod inline;
 mod table;
+mod work;
 
 pub(crate) use block::{SBlock, SBlockKind, STable, blocks_from_ast, blocks_to_ast};
 pub(crate) use inline::{
@@ -160,6 +160,26 @@ pub(crate) fn check_can_alloc_lua(lua: &Lua, extra_bytes: usize) -> Peek<()> {
     check_can_alloc(lua, &memory_tracker(lua), extra_bytes)
 }
 
+pub(crate) fn check_materialize_ast(
+    lua: &Lua,
+    expanded_nodes: usize,
+    expanded_bytes: usize,
+) -> Peek<()> {
+    check_can_alloc_lua(
+        lua,
+        expanded_nodes
+            .saturating_mul(48)
+            .saturating_add(expanded_bytes.saturating_mul(2)),
+    )?;
+    crate::runtime::charge_host_work(
+        lua,
+        (expanded_nodes as u64)
+            .saturating_mul(16)
+            .saturating_add(expanded_bytes as u64)
+            .max(1),
+    )
+}
+
 fn check_can_alloc(lua: &Lua, tracker: &AstMemory, extra_bytes: usize) -> Peek<()> {
     if let Some(limit) = tracker.limit {
         let exceeds = |used: usize| {
@@ -172,6 +192,8 @@ fn check_can_alloc(lua: &Lua, tracker: &AstMemory, extra_bytes: usize) -> Peek<(
             let _ = lua.gc_collect();
             let _ = lua.gc_collect();
             if exceeds(tracker.used.get()) {
+                let penalty = extra_bytes.clamp(100_000, 10_000_000) as u64;
+                crate::runtime::charge_host_work(lua, penalty)?;
                 return Err(PeekError::memory("not enough memory".into()));
             }
         }
@@ -354,6 +376,10 @@ impl<T> Shared<T> {
 
     pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
+    }
+
+    pub(crate) fn ptr_id(&self) -> usize {
+        Rc::as_ptr(&self.0) as usize
     }
 }
 
@@ -553,7 +579,7 @@ impl SVersion {
 )]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SMetaValue {
-    MetaMap(BTreeMap<Text, SMetaValue>),
+    MetaMap(OrderedMap<SMetaValue>),
     MetaList(Vec<SMetaValue>),
     MetaBool(bool),
     MetaString(Text),
@@ -561,8 +587,8 @@ pub(crate) enum SMetaValue {
     MetaBlocks(Vec<SBlock>),
 }
 
-fn meta_map_to_ast(map: &BTreeMap<Text, SMetaValue>) -> BTreeMap<Text, MetaValue> {
-    let mut out = BTreeMap::new();
+fn meta_map_to_ast(map: &OrderedMap<SMetaValue>) -> OrderedMap<MetaValue> {
+    let mut out = OrderedMap::new();
     for (key, value) in map {
         out.insert(key.clone(), value.to_ast());
     }
@@ -574,7 +600,7 @@ impl SMetaValue {
         crate::bridge::ensure_stack(0)?;
         Ok(match value {
             MetaValue::MetaMap(map) => {
-                let mut out = BTreeMap::new();
+                let mut out = OrderedMap::new();
                 for (k, v) in map {
                     out.insert(k.clone(), Self::from_ast(lua, v)?);
                 }
@@ -669,11 +695,11 @@ impl SMetaValue {
 
 /// Shared metadata map.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct SMeta(pub(crate) BTreeMap<Text, SMetaValue>);
+pub(crate) struct SMeta(pub(crate) OrderedMap<SMetaValue>);
 
 impl SMeta {
     pub(crate) fn from_ast(lua: &Lua, meta: &Meta) -> Peek<Self> {
-        let mut out = BTreeMap::new();
+        let mut out = OrderedMap::new();
         for (k, v) in &meta.0 {
             out.insert(k.clone(), SMetaValue::from_ast(lua, v)?);
         }
@@ -745,5 +771,9 @@ impl SPandoc {
             meta: self.data().meta.to_ast(),
             blocks: blocks_to_ast(&self.data().blocks),
         }
+    }
+
+    pub(crate) fn write_work_estimate(&self) -> (usize, usize) {
+        work::write_work_estimate(self)
     }
 }

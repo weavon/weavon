@@ -9,7 +9,7 @@ mod tags;
 use std::collections::BTreeMap;
 
 use weavon_archive::xml::XmlElement;
-use weavon_ast::{Meta, MetaValue, Text};
+use weavon_ast::{Meta, MetaValue, OrderedMap};
 use weavon_plugin_kit::compare;
 use weavon_plugin_kit::doc::{DocumentWriter, meta_text};
 use weavon_plugin_kit::work::{Work, check_fuel};
@@ -281,9 +281,9 @@ fn document_info(info: &XmlElement, meta: &mut Meta, package: &mut Package<'_>) 
 }
 
 fn insert_fields<'a>(meta: &mut Meta, name: &str, fields: impl Iterator<Item = (&'a str, String)>) {
-    let mut map: BTreeMap<Text, MetaValue> = match meta.0.remove(name) {
+    let mut map: OrderedMap<MetaValue> = match meta.0.remove(name) {
         Some(MetaValue::MetaMap(map)) => map,
-        _ => BTreeMap::new(),
+        _ => OrderedMap::new(),
     };
     for (field, text) in fields {
         if let Some(value) = meta_text(&text)
@@ -293,6 +293,7 @@ fn insert_fields<'a>(meta: &mut Meta, name: &str, fields: impl Iterator<Item = (
         }
     }
     if !map.is_empty() {
+        map.sort_keys();
         meta.insert(name, MetaValue::MetaMap(map));
     }
 }

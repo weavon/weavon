@@ -7,11 +7,12 @@ use std::borrow::Cow;
 use weavon_ast::MathType;
 use weavon_ast::slicing::SliceExt as _;
 
-use weavon_font::Direction;
+use weavon_font::{Direction, reorder_bidi};
 use weavon_math::layout::{GlyphMetrics, MathFont, MathItem, MathMetrics, MathPathSeg};
 
 use super::display::{Cap, DisplayList, DrawOp, Join, PaintOp, Path, Pen, Segment, Shape, Symbol};
 use super::font::{Font, Fonts, Rgb};
+use crate::layout::has_rtl;
 
 mod glyphs;
 mod open_type;
@@ -21,6 +22,11 @@ mod tree;
 
 use open_type::{Engine, Ink, Item};
 pub(crate) use plain_text::tex_to_text;
+
+#[cfg(test)]
+std::thread_local! {
+    pub(super) static OT_BIDI_INSPECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// A formula that is ready to draw. The lengths are in em.
 #[derive(Debug)]
@@ -167,6 +173,21 @@ impl MathMetrics for FaceMetrics<'_> {
             };
         }
         let (text, _) = plain_math(self.0, text, style);
+        if has_rtl(&text) {
+            let (mut width, mut ascent, mut descent) = (0.0_f64, 0.0_f64, 0.0_f64);
+            for run in reorder_bidi(&text, None) {
+                let sub = text.at(run.range);
+                let part = self.0.extent_with_dir(sub, style, run.direction);
+                width += part.width;
+                ascent = ascent.max(part.ascent);
+                descent = descent.max(part.descent);
+            }
+            return GlyphMetrics {
+                width: width * size_em,
+                ascent: ascent * size_em,
+                descent: descent * size_em,
+            };
+        }
         let extent = self.0.extent(&text, style);
         GlyphMetrics {
             width: extent.width * size_em,
@@ -569,11 +590,44 @@ fn draw_text(
         return None;
     }
     let (rendered, fallback) = plain_math(fonts, text, style);
-    let dir = Direction::Ltr;
-    if !artifact && rendered.as_ref() != text {
-        fonts.show_with_actual(out, &rendered, text, style, size, color, at, dir, stretch);
-    } else {
-        fonts.show(out, &rendered, style, size, color, at, dir, stretch);
+    if !has_rtl(&rendered) {
+        let dir = Direction::Ltr;
+        if !artifact && rendered.as_ref() != text {
+            fonts.show_with_actual(out, &rendered, text, style, size, color, at, dir, stretch);
+        } else {
+            fonts.show(out, &rendered, style, size, color, at, dir, stretch);
+        }
+        return fallback;
+    }
+    let runs = reorder_bidi(&rendered, None);
+    let mut x = at.0;
+    for run in &runs {
+        let sub = rendered.at(run.range.clone());
+        if !artifact && rendered.as_ref() != text && runs.len() == 1 {
+            fonts.show_with_actual(
+                out,
+                sub,
+                text,
+                style,
+                size,
+                color,
+                (x, at.1),
+                run.direction,
+                stretch,
+            );
+        } else {
+            fonts.show(
+                out,
+                sub,
+                style,
+                size,
+                color,
+                (x, at.1),
+                run.direction,
+                stretch,
+            );
+        }
+        x += fonts.measure_with_dir(sub, style, run.direction) * size;
     }
     fallback
 }

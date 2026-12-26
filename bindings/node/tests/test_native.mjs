@@ -61,7 +61,7 @@ test("backend detection reports expected backend and version", () => {
   }
   const info = version();
   assert.match(info.version, /^\d+\.\d+\.\d+/);
-  assert.equal(info.pandoc_version, "3.14");
+  assert.equal(info.pandoc_version, "3.15");
   assert.ok(info.features.includes("pdf"));
 });
 

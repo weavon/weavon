@@ -3,9 +3,9 @@ use weavon_core::shared::{IntoText, text_from};
 
 use crate::Result;
 use weavon_ast::{Attr, Inline, MathType, Text};
-use weavon_core::TrackChanges;
+use weavon_core::{Error, TrackChanges};
 
-use super::fields::has_whole_fields;
+use super::fields::{has_any_field, has_whole_fields};
 use super::formatting::char_style_span;
 use super::join::Parts;
 use super::parts::{NoteKind, PartScope, choose_alternate_content};
@@ -15,6 +15,13 @@ use crate::omml::omml_to_tex;
 use crate::styles::{RunFlag, RunProps, first_fonts};
 use crate::symbol::SymbolDecoder;
 use crate::xml::{ElemRef, KnownTag};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LinkCoalesce {
+    Off,
+    Ready,
+    Grouped,
+}
 
 #[derive(Debug)]
 #[cfg_attr(test, derive(Clone))]
@@ -33,6 +40,11 @@ pub(super) enum RawInline {
     Link {
         target: Text,
         title: Text,
+        items: Vec<RawInline>,
+        coalesce: LinkCoalesce,
+    },
+    Dir {
+        dir: &'static str,
         items: Vec<RawInline>,
     },
     FldBegin,
@@ -59,6 +71,22 @@ pub(super) struct RunMode {
 }
 
 impl<'a, 'b> Converter<'a, 'b> {
+    pub(super) fn charge_expanded_link_bytes(&mut self, bytes: usize) -> Result<()> {
+        self.expanded_link_bytes_used = self.expanded_link_bytes_used.saturating_add(bytes as u64);
+        if self.expanded_link_bytes_used > self.max_expanded_text_bytes {
+            return Err(Error::Parse(
+                weavon_data::wrap_u64(
+                    "DOCX hyperlink target expansion exceeded limit of ",
+                    self.max_expanded_text_bytes,
+                    " bytes",
+                )
+                .into_text(),
+            )
+            .into());
+        }
+        Ok(())
+    }
+
     pub(super) fn parse_inline_element(
         &mut self,
         el: ElemRef<'_>,
@@ -131,7 +159,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     }
                 }
                 KnownTag::Sdt => self.parse_sdt_inline(el, scope, mode, out, extra)?,
-                // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> drops a break outside a run. Word shows it.
+                // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> drops a break outside a run. Word shows it.
                 KnownTag::Br | KnownTag::Cr if self.context.compat_mode().is_native() => {
                     push_run_atom(
                         &mut self.run_atoms,
@@ -143,7 +171,21 @@ impl<'a, 'b> Converter<'a, 'b> {
                 KnownTag::SmartTag | KnownTag::CustomXml => {
                     self.parse_inline_children(el, scope, mode, out, extra)?;
                 }
-                _ => {}
+                KnownTag::Other if matches!(el.local(), "dir" | "bdo") => {
+                    let dir = match ns.w_attr(el, "val") {
+                        Some("rtl") => Some("rtl"),
+                        Some("ltr") => Some("ltr"),
+                        _ => None,
+                    };
+                    if let Some(dir) = dir {
+                        let mut inner = Vec::new();
+                        self.parse_inline_children(el, scope, mode, &mut inner, extra)?;
+                        out.push(RawInline::Dir { dir, items: inner });
+                    } else {
+                        self.parse_inline_children(el, scope, mode, out, extra)?;
+                    }
+                }
+                _ => self.report_skipped_element(el, ns),
             }
         } else if el.known_tag() == KnownTag::OMath && ns.in_m(el) {
             let tex = omml_to_tex(el, ns, self.context.limits.max_nesting_depth);
@@ -160,6 +202,8 @@ impl<'a, 'b> Converter<'a, 'b> {
             && let Some(chosen) = choose_alternate_content(el, ns)
         {
             self.parse_inline_children(chosen, scope, mode, out, extra)?;
+        } else {
+            self.report_skipped_element(el, ns);
         }
         Ok(())
     }
@@ -192,7 +236,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         let native = self.context.compat_mode().is_native();
         let rid = ns.r_attr(el, "id");
         let anchor = ns.w_attr(el, "anchor");
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> drops a hyperlink with neither attribute.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> drops a hyperlink with neither attribute.
         if !native && rid.is_none() && anchor.is_none() {
             return Ok(());
         }
@@ -203,6 +247,40 @@ impl<'a, 'b> Converter<'a, 'b> {
                 .map(|r| r.target),
             None => None,
         };
+        let tooltip = ns.w_attr(el, "tooltip").unwrap_or("");
+        let mut inner = Vec::with_capacity(1);
+        let mode = RunMode { link: true, ..mode };
+        self.parse_inline_children(el, scope, mode, &mut inner, extra)?;
+        let can_coalesce = !native && !has_any_field(&inner);
+        if can_coalesce
+            && let Some(RawInline::Link {
+                target: prev_target,
+                title: prev_title,
+                items: prev_items,
+                coalesce: prev_coalesce,
+            }) = out.last_mut()
+            && *prev_coalesce != LinkCoalesce::Off
+            && prev_title.as_str() == tooltip
+            && compat_link_target_matches(prev_target.as_str(), base_url, anchor, rid.is_some())
+        {
+            if *prev_coalesce == LinkCoalesce::Ready {
+                let first = std::mem::take(prev_items);
+                prev_items.push(RawInline::Group(first));
+                *prev_coalesce = LinkCoalesce::Grouped;
+            }
+            prev_items.push(RawInline::Group(inner));
+            return Ok(());
+        }
+        let target_len = match (base_url, anchor) {
+            (Some(u), Some(a)) if !a.is_empty() => u.len() + 1 + a.len(),
+            (Some(u), _) => u.len(),
+            (None, _) if !native && rid.is_some() => 0,
+            (None, Some(a)) if !native || !a.is_empty() => 1 + a.len(),
+            _ => 0,
+        };
+        if target_len > 0 {
+            self.charge_expanded_link_bytes(target_len)?;
+        }
         let target = match (base_url, anchor) {
             (Some(u), Some(a)) if !a.is_empty() => {
                 let mut out = text_from(u);
@@ -211,7 +289,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 out
             }
             (Some(u), _) => text_from(u),
-            // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps a link with an empty target when
+            // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps a link with an empty target when
             // the relationship is missing, and ignores the anchor.
             (None, _) if !native && rid.is_some() => Text::default(),
             (None, Some(a)) if !native || !a.is_empty() => {
@@ -222,10 +300,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
             _ => Text::default(),
         };
-        let title = text_from(ns.w_attr(el, "tooltip").unwrap_or(""));
-        let mut inner = Vec::with_capacity(1);
-        let mode = RunMode { link: true, ..mode };
-        self.parse_inline_children(el, scope, mode, &mut inner, extra)?;
+        let title = text_from(tooltip);
         if native && target.is_empty() {
             out.extend(inner);
         } else {
@@ -236,6 +311,11 @@ impl<'a, 'b> Converter<'a, 'b> {
                 target,
                 title,
                 items: inner,
+                coalesce: if can_coalesce {
+                    LinkCoalesce::Ready
+                } else {
+                    LinkCoalesce::Off
+                },
             });
         }
         Ok(())
@@ -257,6 +337,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             TrackChanges::RejectChanges
         };
         if self.options.track_changes == drop_when {
+            self.report_skipped_element(el, scope.ns);
             self.push_removed(out);
             return Ok(());
         }
@@ -436,6 +517,11 @@ impl<'a, 'b> Converter<'a, 'b> {
 
         for child in el.elements() {
             if !ns.in_w(child) {
+                if !(child.known_tag() == KnownTag::AlternateContent
+                    && ns.is_mc(child, "AlternateContent"))
+                {
+                    self.report_skipped_element(child, ns);
+                }
                 continue;
             }
             let tag = child.known_tag();
@@ -445,7 +531,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             if self.in_expanded_note_or_comment() {
                 self.charge_expanded_node()?;
             }
-            // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads `w:delText` in each run.
+            // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads `w:delText` in each run.
             if tag == KnownTag::T || (tag == KnownTag::DelText && (mode.deleted || !native)) {
                 let raw_text = self.run_text(child)?;
                 if !raw_text.is_empty() {
@@ -485,7 +571,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         }
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses only the fonts of
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses only the fonts of
     /// the run itself. Word also uses the font of the character style.
     fn symbols(&self, r_pr: Option<ElemRef<'_>>, ns: &DocxNs, props: &RunProps) -> SymbolDecoder {
         if self.context.compat_mode().is_native() {
@@ -526,11 +612,34 @@ impl<'a, 'b> Converter<'a, 'b> {
             {
                 push_run_atom(&mut self.run_atoms, out, props, RunAtom::Tab);
             }
-            KnownTag::Other
-                if child.local() == "ruby" && self.context.compat_mode().is_native() =>
-            {
-                if let Some(base) = ns.w_child(child, "rubyBase") {
-                    self.parse_inline_children(base, scope, mode, out, extra)?;
+            KnownTag::Other if child.local() == "ruby" => {
+                if self.context.compat_mode().is_native() {
+                    if let Some(base) = ns.w_child(child, "rubyBase") {
+                        self.parse_inline_children(base, scope, mode, out, extra)?;
+                    }
+                } else {
+                    let mut combined = String::new();
+                    if let Some(base) = ns.w_child(child, "rubyBase") {
+                        self.collect_ruby_text(base, ns, &mut combined)?;
+                    }
+                    if let Some(rt) = ns.w_child(child, "rt") {
+                        let mut rt_text = String::new();
+                        self.collect_ruby_text(rt, ns, &mut rt_text)?;
+                        if !rt_text.is_empty() {
+                            combined.push('(');
+                            combined.push_str(&rt_text);
+                            combined.push(')');
+                        }
+                    }
+                    if !combined.is_empty() {
+                        push_run_plain_str(
+                            &mut self.run_atoms,
+                            &mut self.run_text_buf,
+                            out,
+                            props,
+                            &combined,
+                        );
+                    }
                 }
             }
             KnownTag::Br | KnownTag::Cr => {
@@ -615,10 +724,94 @@ impl<'a, 'b> Converter<'a, 'b> {
                     push_run_atom(&mut self.run_atoms, out, props, atom);
                 }
             }
-            _ => {}
+            _ => self.report_skipped_element(child, ns),
         }
         Ok(())
     }
+
+    pub(super) fn report_skipped_element(&mut self, el: ElemRef<'_>, ns: &DocxNs) {
+        if !self.context.records_info() {
+            return;
+        }
+        let Some(preview) = collect_skipped_text(el, ns) else {
+            return;
+        };
+        let content = if let Some(prefix) = el.prefix() {
+            weavon_data::concat_slices(&[
+                "<",
+                prefix,
+                ":",
+                el.local(),
+                "> containing \"",
+                &preview,
+                "\"",
+            ])
+        } else {
+            weavon_data::concat_slices(&["<", el.local(), "> containing \"", &preview, "\""])
+        };
+        self.context.report(weavon_core::LogMessage::SkippedContent(
+            content.into_text(),
+            weavon_core::SourcePos::new("word/document.xml", 1, 1),
+        ));
+    }
+
+    fn collect_ruby_text(
+        &mut self,
+        root: ElemRef<'_>,
+        ns: &DocxNs,
+        out: &mut String,
+    ) -> Result<()> {
+        let mut stack = vec![root];
+        while let Some(el) = stack.pop() {
+            if ns.is_w_tag(el, KnownTag::T) {
+                out.push_str(&self.run_text(el)?);
+                continue;
+            }
+            let start = stack.len();
+            stack.extend(el.elements());
+            stack[start..].reverse();
+        }
+        Ok(())
+    }
+}
+
+fn collect_skipped_text(root: ElemRef<'_>, ns: &DocxNs) -> Option<String> {
+    let mut stack = vec![root];
+    let mut preview = String::new();
+    let mut chars_collected = 0usize;
+    let mut truncated = false;
+    let mut has_non_ws = false;
+    while let Some(el) = stack.pop() {
+        if ns.is_w_tag(el, KnownTag::T) {
+            let text = el.text_cow();
+            for ch in text.chars() {
+                if !ch.is_whitespace() {
+                    has_non_ws = true;
+                }
+                if chars_collected < 40 {
+                    preview.push(ch);
+                    chars_collected += 1;
+                } else {
+                    truncated = true;
+                    if has_non_ws {
+                        preview.push_str("...");
+                        return Some(preview);
+                    }
+                }
+            }
+            continue;
+        }
+        let start = stack.len();
+        stack.extend(el.elements());
+        stack[start..].reverse();
+    }
+    if !has_non_ws {
+        return None;
+    }
+    if truncated {
+        preview.push_str("...");
+    }
+    Some(preview)
 }
 
 fn push_run_atom(
@@ -679,7 +872,7 @@ pub(super) fn strip_hyperlink_underline(mut items: Vec<RawInline>) -> Vec<RawInl
             RawInline::Run { props, .. } if props.is_hyperlink() => {
                 props.set(RunFlag::Underline, None);
             }
-            RawInline::Group(inner) => {
+            RawInline::Group(inner) | RawInline::Dir { items: inner, .. } => {
                 *inner = strip_hyperlink_underline(std::mem::take(inner));
             }
             _ => {}
@@ -704,4 +897,24 @@ pub(super) fn make_change_span(class: &str, info: &ChangeInfo, inner: Vec<Inline
         kvs.push(("date".into_text(), info.date.clone()));
     }
     Inline::span(Attr::new("", vec![class.into_text()], kvs), inner)
+}
+
+fn compat_link_target_matches(
+    prev: &str,
+    base_url: Option<&str>,
+    anchor: Option<&str>,
+    has_rid: bool,
+) -> bool {
+    match (base_url, anchor) {
+        (Some(u), Some(a)) if !a.is_empty() => {
+            prev.len() == u.len() + 1 + a.len()
+                && prev.starts_with(u)
+                && prev.as_bytes()[u.len()] == b'#'
+                && prev.ends_with(a)
+        }
+        (Some(u), _) => prev == u,
+        (None, _) if has_rid => prev.is_empty(),
+        (None, Some(a)) => prev.len() == 1 + a.len() && prev.starts_with('#') && prev.ends_with(a),
+        _ => prev.is_empty(),
+    }
 }

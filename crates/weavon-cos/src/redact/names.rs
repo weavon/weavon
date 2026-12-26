@@ -166,7 +166,9 @@ impl<'p> Names<'p> {
         let clean = match object {
             Object::Name(name) => self.escaped(name)?.map(Object::Name),
             Object::String(string) => {
-                let clean = pattern::scrub(self.patterns, &text::decode(&string.bytes));
+                let decoded = text::decode(&string.bytes);
+                let clean = pattern::scrub(self.patterns, &decoded)
+                    .or_else(|| pattern::scrub_xml(self.patterns, &decoded));
                 let clean = clean.map(|clean| text::text_string(&clean));
                 let bytes = &clean.as_ref().unwrap_or(string).bytes;
                 let mut patterns = self.patterns.iter();

@@ -63,11 +63,20 @@ impl<'a, 'b> Converter<'a, 'b> {
                     target,
                     title,
                     mut items,
+                    ..
                 } => {
                     let inner = self.render_items(&mut items, atoms, joiner.inside(1));
                     let target = Target::new(target, title);
                     let link = Inline::link(Attr::default(), Vec::new(), target);
                     joiner.join(&mut out, joiner.wrap(link, inner));
+                }
+                RawInline::Dir { dir, mut items } => {
+                    let inner = self.render_items(&mut items, atoms, joiner.inside(1));
+                    let span = Inline::span(
+                        Attr::new("", vec![], vec![("dir".into_text(), dir.into_text())]),
+                        Vec::new(),
+                    );
+                    joiner.join(&mut out, joiner.wrap(span, inner));
                 }
                 RawInline::Group(mut items) => {
                     let inner = self.render_items(&mut items, atoms, joiner);
@@ -97,7 +106,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             || self.kept_char_style(props).is_some()
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> ignores a style that the style sheet does not have.
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> ignores a style that the style sheet does not have.
     pub(super) fn kept_char_style<'p>(&self, props: &'p RunProps) -> Option<&'p str> {
         let is_kept = self.context.compat_mode().is_native() || !props.has_undefined_style();
         props
@@ -105,7 +114,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             .filter(|name| is_kept && self.keep_styles() && !is_default_char_style(name))
     }
 
-    /// Wraps the inlines of a run in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->'s nesting order (innermost -> outermost).
+    /// Wraps the inlines of a run in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->'s nesting order (innermost -> outermost).
     fn render_formatted_run(
         &self,
         props: &RunProps,
@@ -357,6 +366,7 @@ pub(super) fn flatten_code_inlines(
                 }
                 RawInline::Tracked { items, .. }
                 | RawInline::Link { items, .. }
+                | RawInline::Dir { items, .. }
                 | RawInline::Group(items) => {
                     collect(items, atoms, text_buf, out);
                 }

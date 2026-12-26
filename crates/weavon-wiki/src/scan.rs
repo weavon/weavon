@@ -101,7 +101,8 @@ pub(crate) struct Scan<'a> {
     pub(crate) tables: PosMap<usize>,
     pub(crate) ref_definition_lines: PosMap<(usize, usize)>,
     regions: PosMap<Region>,
-    /// Opening code block and blockquote tags, which end the text of a table cell.
+    /// Opening code block and blockquote tags and closing `ref` and `nowiki`
+    /// tags, which end the text of a table cell when they have no partner.
     cell_breaks: Vec<usize>,
     /// Region starts that repeated calls of `skip` reach from the start of the text.
     top_regions: Vec<usize>,
@@ -181,9 +182,12 @@ impl<'a> Scan<'a> {
                 .iter()
                 .zip(&scan.tags.values)
                 .filter(|(_, tag)| {
-                    !tag.close
-                        && (is_code_block_tag(tag.name)
-                            || tag.name.eq_ignore_ascii_case("blockquote"))
+                    if tag.close {
+                        tag.name.eq_ignore_ascii_case("ref")
+                            || tag.name.eq_ignore_ascii_case("nowiki")
+                    } else {
+                        is_code_block_tag(tag.name) || tag.name.eq_ignore_ascii_case("blockquote")
+                    }
                 })
                 .map(|(at, _)| *at)
                 .collect();
@@ -224,7 +228,7 @@ impl<'a> Scan<'a> {
             .map_or(end, |&line| line.min(end))
     }
 
-    /// Returns the first opening code block or blockquote tag at or after `at`.
+    /// Returns the first tag of `cell_breaks` at or after `at`.
     pub(crate) fn next_cell_break(&self, at: usize) -> Option<usize> {
         self.cell_breaks
             .get(self.cell_breaks.partition_point(|&tag| tag < at))
@@ -672,6 +676,7 @@ impl<'a> Scan<'a> {
 
     fn table_pairs(&mut self) {
         let mut opens = Vec::new();
+        let mut row_open = false;
         let mut line = 0;
         while line < self.text.len() {
             let next = line_end(self.text, line);
@@ -685,14 +690,27 @@ impl<'a> Scan<'a> {
             {
                 self.tables.push_raw(open, at);
             }
+            let row_line = trimmed.starts_with("|-");
+            // A comment hides table marks on a `|-` line and before the first cell of its row.
+            let mut hides_marks = row_open || row_line;
+            row_open = row_line || row_open && trimmed.trim().is_empty();
             let mut at = line;
             let mut end = next;
             loop {
+                let from = at;
                 at = find_byte(self.text, at, end, opens_region);
                 if at >= end {
                     break;
                 }
-                let after = if !opens.is_empty() {
+                hides_marks = hides_marks
+                    && (row_line
+                        || !weavon_core::shared::str_range(self.text, from, at)
+                            .contains(['|', '!']));
+                let after = if hides_marks
+                    && let Some(comment) = self.comment_region(at, self.text.len())
+                {
+                    comment.end
+                } else if !opens.is_empty() {
                     self.table_skip(at, self.text.len())
                 } else if let Some(tag) = self.tags.get(&at)
                     && weavon_ast::is_name!(
@@ -712,6 +730,12 @@ impl<'a> Scan<'a> {
             line = end.saturating_add(1);
         }
         self.tables.finish();
+    }
+
+    pub(crate) fn comment_region(&self, at: usize, end: usize) -> Option<Region> {
+        weavon_core::shared::str_from(self.text, at)
+            .starts_with("<!--")
+            .then(|| self.region(at, end))?
     }
 
     pub(crate) fn table_skip(&self, at: usize, end: usize) -> usize {

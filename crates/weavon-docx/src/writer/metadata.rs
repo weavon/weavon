@@ -16,7 +16,7 @@ use super::Renderer;
 use super::blocks::Flow;
 use super::inlines::Run;
 use super::styles::Kind;
-use super::xml::{Arg, Budget, size_error};
+use super::xml::{Arg, Budget, Xml, size_error};
 
 impl Renderer<'_> {
     pub(super) fn document(&mut self, doc: &Pandoc, section: &str) -> Result<String> {
@@ -29,7 +29,7 @@ impl Renderer<'_> {
             .is_some_and(|value| stringify_meta(value) == "rtl");
         let run = Run::default()
             .with_language(lang.as_deref())
-            .with_inherited_rtl(self.native && bidi)
+            .with_inherited_rtl(bidi)
             .with_native_lang(self.native);
         let flow = Flow {
             run,
@@ -39,17 +39,29 @@ impl Renderer<'_> {
         let mut body = self.budget.lines();
         self.blocks(&mut body, &doc.blocks, flow, 0)?;
         let abstract_meta = doc.meta.0.get("abstract");
+        let skip_abstract = self.options.variables.0.contains_key("abstract")
+            || matches!(
+                abstract_meta,
+                Some(MetaValue::MetaList(_) | MetaValue::MetaMap(_) | MetaValue::MetaBool(_))
+            );
+        let filtered_meta = skip_abstract.then(|| {
+            let mut meta = doc.meta.clone();
+            meta.0.remove("abstract");
+            meta
+        });
+        let meta_for_context = filtered_meta.as_ref().unwrap_or(&doc.meta);
+        let context_abstract = meta_for_context.0.get("abstract");
         let options = self.options;
         let renderer = RefCell::new(&mut *self);
         let mut fields = meta_to_context(
-            &doc.meta,
+            meta_for_context,
             &options.variables,
             max_depth,
             &mut |blocks: &[Block]| {
                 let mut renderer = renderer.write_ref();
-                let is_abstract = matches!(abstract_meta, Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks));
+                let is_abstract = matches!(context_abstract, Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks));
                 let is_title = ["title", "subtitle", "author", "date"].iter().any(|name| {
-                    matches!(doc.meta.0.get(*name), Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks))
+                    matches!(meta_for_context.0.get(name), Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks))
                 });
                 let mut out;
                 if is_title && let [Block::Plain(inlines) | Block::Para(inlines)] = blocks {
@@ -110,22 +122,35 @@ impl Renderer<'_> {
         flow: Flow<'_>,
     ) -> Result<()> {
         let first = self.first;
-        if !self.options.variables.0.contains_key("abstract")
-            && matches!(
-                doc.meta.0.get("abstract"),
-                Some(MetaValue::MetaInlines(_) | MetaValue::MetaString(_))
-            )
-            && let Some(Val::Simple(value)) = fields.0.remove("abstract")
-        {
-            let mut abstract_xml = self.budget.xml();
-            self.open_paragraph(&mut abstract_xml, &mut { flow }, Some("Abstract"));
-            abstract_xml.raw(
-                &value
-                    .render_limited(self.budget.remaining())
-                    .ok_or_else(size_error)?,
-            );
-            abstract_xml.raw("</w:p>");
-            fields.insert("abstract", Val::text(abstract_xml.into_string()?));
+        if !self.options.variables.0.contains_key("abstract") {
+            match doc.meta.0.get("abstract") {
+                Some(MetaValue::MetaInlines(_) | MetaValue::MetaString(_)) => {
+                    if let Some(Val::Simple(value)) = fields.0.remove("abstract") {
+                        let mut abstract_xml = self.budget.xml();
+                        self.open_paragraph(&mut abstract_xml, &mut { flow }, Some("Abstract"));
+                        abstract_xml.raw(
+                            &value
+                                .render_limited(self.budget.remaining())
+                                .ok_or_else(size_error)?,
+                        );
+                        abstract_xml.raw("</w:p>");
+                        fields.insert("abstract", Val::text(abstract_xml.into_string()?));
+                    }
+                }
+                Some(MetaValue::MetaBlocks(_)) | None => {}
+                Some(MetaValue::MetaList(items)) if self.native => {
+                    fields.0.remove("abstract");
+                    let mut abstract_xml = self.budget.lines();
+                    self.render_abstract_list(&mut abstract_xml, items, flow, 0)?;
+                    let xml = abstract_xml.into_string()?;
+                    if !xml.is_empty() {
+                        fields.insert("abstract", Val::text(xml));
+                    }
+                }
+                Some(_) => {
+                    fields.0.remove("abstract");
+                }
+            }
         }
         self.first = first;
         if !self.options.variables.0.contains_key("abstract-title") {
@@ -137,6 +162,46 @@ impl Renderer<'_> {
             let mut encoded = self.budget.xml();
             encoded.escaped(&label);
             fields.insert("abstract-title", Val::text(encoded.into_string()?));
+        }
+        Ok(())
+    }
+
+    fn render_abstract_list(
+        &mut self,
+        out: &mut Xml,
+        items: &[MetaValue],
+        flow: Flow<'_>,
+        depth: usize,
+    ) -> Result<()> {
+        self.depth(depth)?;
+        for item in items {
+            match item {
+                MetaValue::MetaBlocks(blocks) => {
+                    self.blocks(
+                        out,
+                        blocks,
+                        Flow {
+                            style: Some("Abstract"),
+                            ..flow
+                        },
+                        depth + 1,
+                    )?;
+                }
+                MetaValue::MetaInlines(inlines) => {
+                    self.open_paragraph(out, &mut { flow }, Some("Abstract"));
+                    self.inlines(out, inlines, flow.run, depth + 1)?;
+                    out.raw("</w:p>");
+                }
+                MetaValue::MetaString(text) => {
+                    self.open_paragraph(out, &mut { flow }, Some("Abstract"));
+                    self.inlines(out, &[Inline::Str(text.clone())], flow.run, depth + 1)?;
+                    out.raw("</w:p>");
+                }
+                MetaValue::MetaList(nested) => {
+                    self.render_abstract_list(out, nested, flow, depth + 1)?;
+                }
+                MetaValue::MetaMap(_) | MetaValue::MetaBool(_) => {}
+            }
         }
         Ok(())
     }
@@ -308,24 +373,26 @@ pub(crate) fn core_value(value: &MetaValue, separator: &str) -> String {
 pub(super) fn core(budget: &Budget, meta: &Meta, timestamp: i64) -> Result<String> {
     let mut out = budget.xml();
     out.raw_cold(crate::cold::CORE_OPEN);
-    for (name, tag, optional, separator) in [
-        ("title", "dc:title", false, ""),
-        ("author", "dc:creator", false, "; "),
-        ("description", "dc:description", true, ""),
-        ("lang", "dc:language", true, ""),
-        ("subject", "dc:subject", true, ""),
-        ("keywords", "cp:keywords", false, ", "),
-    ] {
-        let value = meta.0.get(name);
-        if value.is_none() && optional {
-            continue;
-        }
+    let mut field = |tag: &str, value: Option<&MetaValue>, separator: &str| {
         out.fill("<\0>", &[Arg::Raw(tag)]);
         if let Some(value) = value {
             out.escaped(&core_value(value, separator));
         }
         out.fill("</\0>", &[Arg::Raw(tag)]);
+    };
+    field("dc:title", meta.0.get("title"), "");
+    field("dc:creator", meta.0.get("author"), "; ");
+    for (name, value) in &meta.0 {
+        let tag = match name.as_str() {
+            "category" => "cp:category",
+            "description" => "dc:description",
+            "lang" => "dc:language",
+            "subject" => "dc:subject",
+            _ => continue,
+        };
+        field(tag, Some(value), "");
     }
+    field("cp:keywords", meta.0.get("keywords"), ", ");
     let iso = iso_time(timestamp);
     for tag in ["created", "modified"] {
         out.fill_cold(
@@ -346,7 +413,7 @@ pub(super) fn custom(budget: &Budget, meta: &Meta) -> Result<String> {
         .filter(|(name, _)| {
             !weavon_ast::is_name!(
                 name.as_str(),
-                "title" | "author" | "description" | "lang" | "subject" | "keywords"
+                "title" | "author" | "category" | "description" | "lang" | "subject" | "keywords"
             )
         })
         .peekable();

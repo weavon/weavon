@@ -2,10 +2,10 @@
 
 use super::*;
 
-use std::hash::{BuildHasher, RandomState};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::SystemTime;
+use crate::staged::{StagedFile, TEMPORARY, replaced_permissions};
+
+/// The start of the message for an output that is a link, a folder or a device.
+pub(super) const OUTPUT_NEEDS: &str = "An output needs";
 
 /// Pandoc writes the log after the conversion (so it reads its inputs first)
 /// and before the output; a failure for warnings writes no output. In
@@ -13,8 +13,7 @@ use std::time::SystemTime;
 /// `W_PDF_GLYPH_MISSING`, also fails `--fail-if-warnings`.
 pub(super) fn finalize_log_and_warnings(settings: &Settings, context: &Context) -> Result<()> {
     if let Some(path) = &settings.log_file {
-        write_log(path, context.log())
-            .map_err(|error| Error::from(error).uncaught_io(settings.native.mode))?;
+        write_log(path, context.log())?;
     }
     let logged_warning = context
         .log()
@@ -78,7 +77,11 @@ fn create_dir_if_missing(dir: &str) -> Result<()> {
 }
 
 /// Writes the output to a file or to standard output.
-pub(super) fn write_output(output: Option<&str>, bytes: &[u8]) -> Result<()> {
+pub(super) fn write_output(
+    mode: weavon::CompatMode,
+    output: Option<&str>,
+    bytes: &[u8],
+) -> Result<()> {
     match output {
         // The output file is written also in sandbox mode, so it bypasses the host.
         Some(path) => {
@@ -87,7 +90,33 @@ pub(super) fn write_output(output: Option<&str>, bytes: &[u8]) -> Result<()> {
             create_parent_dirs(path)?;
             std::fs::write(path, bytes).map_err(|error| write_error(path, "withFile", &error))
         }
-        None => Ok(crate::write_stdout(bytes)?),
+        None => {
+            crate::memory::end_watch_before_output();
+            let mut stdout = std::io::stdout().lock();
+            let written = stdout.write_all(bytes).and_then(|()| stdout.flush());
+            stdout_result(mode, written, bytes.len())
+        }
+    }
+}
+
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps a shorter output in a buffer, and does not report a failed
+/// write of that buffer at its end.
+const PANDOC_BUFFER_BYTES: usize = 8 << 10;
+
+/// The result of a write of `len` bytes of output to standard output. Only
+/// compat mode reports a closed pipe.
+fn stdout_result(mode: weavon::CompatMode, written: std::io::Result<()>, len: usize) -> Result<()> {
+    match written {
+        Err(error)
+            if error.kind() == std::io::ErrorKind::BrokenPipe
+                && !mode.is_native()
+                && len >= PANDOC_BUFFER_BYTES =>
+        {
+            Err(crate::io_err(
+                "<stdout>: hPutBuf: resource vanished (Broken pipe)",
+            ))
+        }
+        written => crate::stdout_result(written),
     }
 }
 
@@ -96,6 +125,15 @@ pub(super) fn is_zip_path(path: &str) -> bool {
     Path::new(path)
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+}
+
+/// The error for an output folder that the program could not make.
+fn new_folder_error(dir: &str, error: &std::io::Error) -> BoxError {
+    if error.kind() == std::io::ErrorKind::AlreadyExists && Path::new(dir).is_dir() {
+        app_err!("Output directory '{}' already exists.", dir)
+    } else {
+        io_error(dir, "createDirectory", error).into()
+    }
 }
 
 /// Writes the files of the `chunkedhtml` archive `zip` into the new folder
@@ -108,7 +146,7 @@ pub(super) fn write_chunked_html_dir(dir: &str, zip: &[u8]) -> Result<()> {
     crate::memory::end_watch_before_output();
     crate::memory::child::record_output(Path::new(dir));
     create_parent_dirs(dir)?;
-    std::fs::create_dir(dir).map_err(|error| io_error(dir, "createDirectory", &error))?;
+    std::fs::create_dir(dir).map_err(|error| new_folder_error(dir, &error))?;
     let archive_error = |error: weavon_archive::zip::ArchiveError| {
         crate::io_err(&weavon_data::concat3(dir, ": ", &error.to_string()))
     };
@@ -173,6 +211,7 @@ fn stdout_stream() -> std::io::Result<std::io::StdoutLock<'static>> {
 /// Streams Pandoc JSON directly into a 64 KiB buffered writer without
 /// materializing the full JSON string while the `Pandoc` AST is still live.
 pub(super) fn stream_json_output(
+    mode: weavon::CompatMode,
     doc: &Pandoc,
     output: Option<&str>,
     standalone: bool,
@@ -194,9 +233,40 @@ pub(super) fn stream_json_output(
                 .map_err(|error| write_error(path, "withFile", &error))?;
             stream_json(doc, trailer, file).map_err(|error| write_error(path, "withFile", &error))
         }
-        None => crate::stdout_result(
-            stdout_stream().and_then(|stdout| stream_json(doc, trailer, stdout)),
-        ),
+        None => {
+            let output = match stdout_stream() {
+                Ok(output) => output,
+                Err(error) => return crate::stdout_result(Err(error)),
+            };
+            let mut stdout = Counted {
+                output,
+                accepted: 0,
+                offered: 0,
+            };
+            let written = stream_json(doc, trailer, &mut stdout);
+            stdout_result(mode, written, stdout.offered)
+        }
+    }
+}
+
+/// Counts the bytes that `output` accepted. `offered` also has the bytes of the
+/// last write, which can fail.
+struct Counted<W> {
+    output: W,
+    accepted: usize,
+    offered: usize,
+}
+
+impl<W: std::io::Write> std::io::Write for Counted<W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.offered = self.accepted.saturating_add(bytes.len());
+        let taken = self.output.write(bytes)?;
+        self.accepted = self.accepted.saturating_add(taken);
+        Ok(taken)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.output.flush()
     }
 }
 
@@ -243,59 +313,13 @@ impl OutputWriter {
     }
 }
 
-/// The temporary file stays in the output folder because a rename cannot
-/// move a file to another file system.
-fn temporary_path(output: &str) -> PathBuf {
-    static COUNT: AtomicU64 = AtomicU64::new(0);
-    let path = Path::new(output);
-    let name = path
-        .file_name()
-        .map_or_else(|| "output".into(), |name| name.to_string_lossy());
-    let count = COUNT.fetch_add(1, Ordering::Relaxed);
-    let random = RandomState::new().hash_one((std::process::id(), count, SystemTime::now()));
-    path.with_file_name(format!(".{name}.weavon-{random:016x}.tmp"))
+pub(crate) fn replace_atomically(output: &Path, bytes: &[u8]) -> Result<()> {
+    stage(output, bytes)?.publish()
 }
 
-pub(crate) fn replace_atomically(output: &str, bytes: &[u8]) -> Result<()> {
-    let temporary = stage(output, bytes)?;
-    std::fs::rename(&temporary, output).map_err(|error| {
-        let _ = std::fs::remove_file(&temporary);
-        crate::io_error(output, "withFile", &error)
-    })
-}
-
-fn stage(output: &str, bytes: &[u8]) -> Result<PathBuf> {
-    let path = Path::new(output);
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent).map_err(|error| {
-            crate::io_error(&parent.to_string_lossy(), "createDirectory", &error)
-        })?;
-    }
-    // `create_new` fails on each existing name, also on a symbolic link, so
-    // the write cannot follow a link that another user made.
-    let mut attempts = 0;
-    let (temporary, mut file) = loop {
-        let temporary = temporary_path(output);
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-        {
-            Ok(file) => break (temporary, file),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && attempts < 8 => {
-                attempts += 1;
-            }
-            Err(error) => return Err(crate::io_error(output, "withFile", &error)),
-        }
-    };
-    if let Err(error) = file.write_all(bytes) {
-        drop(file);
-        let _ = std::fs::remove_file(&temporary);
-        return Err(crate::io_error(output, "withFile", &error));
-    }
-    Ok(temporary)
+fn stage(output: &Path, bytes: &[u8]) -> Result<StagedFile> {
+    let replaced = replaced_permissions(output, OUTPUT_NEEDS)?;
+    StagedFile::write(TEMPORARY, output, replaced, bytes)
 }
 
 pub(super) struct StagedMedia {
@@ -365,45 +389,35 @@ pub(super) fn commit(
 ) -> Result<()> {
     crate::memory::end_watch_before_output();
     let mut staged = Vec::with_capacity(outputs.len());
-    let write = || -> Result<()> {
-        let mut folders = Vec::new();
-        for (path, converted) in outputs {
-            crate::memory::child::record_output(Path::new(&path));
-            match converted {
-                Converted::ChunkedHtml(zip) if !is_zip_path(&path) => folders.push((path, zip)),
-                Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes) => {
-                    staged.push((stage(&path, &bytes)?, path));
-                }
-                Converted::Streamed | Converted::Targets { .. } => {}
+    let mut folders = Vec::new();
+    for (path, converted) in outputs {
+        crate::memory::child::record_output(Path::new(&path));
+        match converted {
+            Converted::ChunkedHtml(zip) if !is_zip_path(&path) => folders.push((path, zip)),
+            Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes) => {
+                staged.push(stage(Path::new(&path), &bytes)?);
             }
-        }
-        if let Some((dir, _)) = folders
-            .iter()
-            .find(|(dir, _)| std::fs::symlink_metadata(dir).is_ok())
-        {
-            let exists = std::io::ErrorKind::AlreadyExists.into();
-            return Err(io_error(dir, "createDirectory", &exists).into());
-        }
-        for StagedMedia { dir, path, bytes } in media {
-            write_media(None, &dir, &path, bytes, context)
-                .map_err(|error| write_error(&path, "withBinaryFile", &error))?;
-        }
-        for (dir, zip) in &folders {
-            write_chunked_html_dir(dir, zip)?;
-        }
-        for (temporary, path) in &staged {
-            std::fs::rename(temporary, path)
-                .map_err(|error| write_error(path, "withFile", &error))?;
-        }
-        Ok(())
-    };
-    let result = write();
-    if result.is_err() {
-        for (temporary, _) in &staged {
-            let _ = std::fs::remove_file(temporary);
+            Converted::Streamed | Converted::Targets { .. } => {}
         }
     }
-    result
+    if let Some((dir, _)) = folders
+        .iter()
+        .find(|(dir, _)| std::fs::symlink_metadata(dir).is_ok())
+    {
+        let exists = std::io::ErrorKind::AlreadyExists.into();
+        return Err(new_folder_error(dir, &exists));
+    }
+    for StagedMedia { dir, path, bytes } in media {
+        write_media(None, &dir, &path, bytes, context)
+            .map_err(|error| write_error(&path, "withBinaryFile", &error))?;
+    }
+    for (dir, zip) in &folders {
+        write_chunked_html_dir(dir, zip)?;
+    }
+    for mut file in staged {
+        file.publish()?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -414,24 +428,15 @@ mod tests {
     fn the_output_is_replaced_by_a_rename() {
         let dir = std::env::temp_dir().join(format!("weavon-replace-{}", std::process::id()));
         let output = dir.join("sub/out.html");
-        let output = output.to_string_lossy();
         replace_atomically(&output, b"one").unwrap();
         replace_atomically(&output, b"two").unwrap();
-        assert_eq!(std::fs::read(&*output).unwrap(), b"two");
+        assert_eq!(std::fs::read(&output).unwrap(), b"two");
         let names: Vec<_> = std::fs::read_dir(dir.join("sub"))
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .filter(|name| !name.starts_with("._"))
             .collect();
         assert_eq!(names, ["out.html"]);
-        assert_ne!(temporary_path(&output), temporary_path(&output));
-        let temp = temporary_path("x/out.html");
-        assert_eq!(temp.parent(), Some(std::path::Path::new("x")));
-        assert!(
-            temp.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with(".out.html.weavon-"))
-        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,4 +1,4 @@
-//! Tables. The grammar was found with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> as a black box.
+//! Tables. The grammar was found with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> as a black box.
 //! Cold grid construction and normalization live in `weavon-html-reader-cold::table`.
 
 use weavon_ast::slicing::EditExt as _;
@@ -115,11 +115,7 @@ pub(crate) fn table(parser: &mut Parser<'_>, out: &mut Vec<Block>) -> Parse<()> 
         } else if parser.at_open(Tag::Tr) {
             let mut first = Section::default();
             row(parser, &mut first)?;
-            if first
-                .kinds
-                .iter()
-                .any(|kind| !kind.is_header || kind.spans_to_group_end)
-            {
+            if first.kinds.iter().any(|kind| !kind.is_header) {
                 pending = Some(first);
             } else if !first.kinds.is_empty() {
                 head = first;
@@ -383,7 +379,7 @@ fn row(parser: &mut Parser<'_>, section: &mut Section) -> Parse<()> {
             section.has_spans |= (cell.row_span, cell.col_span) != (1, 1);
             section.kinds.push(CellKind {
                 is_header: tag == Tag::Th,
-                spans_to_group_end: parser.native && cell.row_span == 0,
+                spans_to_group_end: cell.row_span == 0,
             });
             cells.push(cell);
         }

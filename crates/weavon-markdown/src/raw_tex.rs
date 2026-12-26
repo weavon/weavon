@@ -108,15 +108,15 @@ mod tests {
         for (input, expected) in [
             (
                 "a \\bar{L} b\n",
-                r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"RawInline","c":["tex","\\bar"]},{"t":"Str","c":"{L}"},{"t":"Space"},{"t":"Str","c":"b"}]}]}"#,
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"RawInline","c":["tex","\\bar"]},{"t":"Str","c":"{L}"},{"t":"Space"},{"t":"Str","c":"b"}]}]}"#,
             ),
             (
                 "a \\bar[a]{L} \\bar*{L} \\bar {L} \\bar{}{L} \\bar{\\hat{L}} b\n",
-                r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"RawInline","c":["tex","\\bar"]},{"t":"Str","c":"[a]{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\bar*"]},{"t":"Str","c":"{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\bar "]},{"t":"Str","c":"{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\bar{}"]},{"t":"Str","c":"{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\bar"]},{"t":"Str","c":"{"},{"t":"RawInline","c":["tex","\\hat{L}"]},{"t":"Str","c":"}"},{"t":"Space"},{"t":"Str","c":"b"}]}]}"#,
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"RawInline","c":["tex","\\bar"]},{"t":"Str","c":"[a]{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\bar*"]},{"t":"Str","c":"{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\bar "]},{"t":"Str","c":"{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\bar{}"]},{"t":"Str","c":"{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\bar"]},{"t":"Str","c":"{"},{"t":"RawInline","c":["tex","\\hat{L}"]},{"t":"Str","c":"}"},{"t":"Space"},{"t":"Str","c":"b"}]}]}"#,
             ),
             (
                 "a \\ss{L} \\l[a]{L} \\LaTeX[a]{L} \\tiny[a]{L} \\footnotemark[1]{L} \\hat{L} b\n",
-                r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"RawInline","c":["tex","\\ss"]},{"t":"Str","c":"{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\l"]},{"t":"Str","c":"[a]{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\LaTeX"]},{"t":"Str","c":"[a]{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\tiny"]},{"t":"Str","c":"[a]{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\footnotemark[1]"]},{"t":"Str","c":"{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\hat{L}"]},{"t":"Space"},{"t":"Str","c":"b"}]}]}"#,
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"RawInline","c":["tex","\\ss"]},{"t":"Str","c":"{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\l"]},{"t":"Str","c":"[a]{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\LaTeX"]},{"t":"Str","c":"[a]{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\tiny"]},{"t":"Str","c":"[a]{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\footnotemark[1]"]},{"t":"Str","c":"{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\hat{L}"]},{"t":"Space"},{"t":"Str","c":"b"}]}]}"#,
             ),
         ] {
             let actual = weavon_ast::json::to_json(&read_with(input, "markdown"));

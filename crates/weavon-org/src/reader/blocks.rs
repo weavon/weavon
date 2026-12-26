@@ -6,7 +6,7 @@ use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
-use weavon_ast::{Attr, Block, Format, Inline, MetaValue};
+use weavon_ast::{Attr, Block, Format, Inline};
 use weavon_core::Extension;
 
 use super::Parser;
@@ -707,10 +707,8 @@ impl Parser<'_> {
                 };
                 for line in properties {
                     if let Some((key, value)) = property(line) {
-                        self.meta.insert(
-                            key.to_ascii_lowercase(),
-                            MetaValue::MetaString(weavon_core::shared::text_from(value)),
-                        );
+                        self.properties
+                            .push((key.to_ascii_lowercase(), value.to_owned()));
                     }
                 }
             } else if settings == "t"

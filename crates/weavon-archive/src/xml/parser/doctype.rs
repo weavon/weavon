@@ -35,6 +35,10 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                 _ => i += 1,
             }
         }
+        let external_id = raw.at(..subset_start.unwrap_or(raw.len()));
+        self.partial_dtd = external_id
+            .split_ascii_whitespace()
+            .any(|word| matches!(word, "SYSTEM" | "PUBLIC"));
         let Some(start) = subset_start else {
             return Ok(());
         };
@@ -46,7 +50,9 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         let mut cur = subset;
         loop {
             let at = cur.find('<').unwrap_or(cur.len());
-            self.check_parameter_references(cur.at(..at), &span)?;
+            let between = cur.at(..at);
+            self.check_parameter_references(between, &span)?;
+            self.partial_dtd |= between.contains('%') && between.contains(';');
             if at == cur.len() {
                 break;
             }
@@ -73,9 +79,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             let (name, after_name) = xml_scan::split_name(rest);
             let after_name = after_name.trim_start();
             let Some(&quote @ (b'"' | b'\'')) = after_name.as_bytes().first() else {
-                if self.external_entities == ExternalEntities::Refuse
-                    && let Some(system_id) = system_literal(after_name)
-                {
+                if let Some(system_id) = system_literal(after_name) {
                     self.declare(name, system_id, true)?;
                 }
                 continue;

@@ -31,10 +31,10 @@ impl Renderer<'_> {
                     ));
                     (300.0, 200.0)
                 });
-                if mime == Some("image/jpeg") {
-                    jpeg_point_size(&bytes, w, h)
-                } else {
-                    (w, h)
+                match mime {
+                    Some("image/jpeg") => jpeg_point_size(&bytes, w, h),
+                    Some("image/png") => png_point_size(&bytes, w, h),
+                    _ => (w, h),
                 }
             }
             Err(error) => {
@@ -78,8 +78,8 @@ impl Renderer<'_> {
         let sy = dims("height").map(|dim| dim / h);
         let scale_x = sx.or(sy).unwrap_or(1.0);
         let scale_y = sy.or(sx).unwrap_or(1.0);
-        let points = [(-x, -y), (-x, y), (x, y), (x, -y)].map(|(x, y)| {
-            let point = weavon_data::concat3(&x.to_string(), " ", &y.to_string());
+        let points = [(-x, -y), (-x, y), (x, y), (x, -y)].map(|(px, py)| {
+            let point = weavon_data::concat3(&short_number(px), " ", &short_number(py));
             fill(
                 "\n              <PathPointType Anchor=\"{}\" LeftDirection=\"{}\" RightDirection=\"{}\" />",
                 &[&point, &point, &point],
@@ -107,7 +107,7 @@ impl Renderer<'_> {
                 ),
             )
         };
-        let (x, y) = (x.to_string(), y.to_string());
+        let (x, y) = (short_number(x), short_number(y));
         let (across, down) = (short_number(scale_x), short_number(scale_y));
         fill(
             "  <CharacterStyleRange AppliedCharacterStyle=\"{}\">\n    <Rectangle Self=\"uec\" StrokeWeight=\"0\" ItemTransform=\"{} 0 0 {} {} -{}\"{}>\n      <Properties>\n        <PathGeometry>\n          <GeometryPathType PathOpen=\"false\">\n            <PathPointArray>{}\n            </PathPointArray>\n          </GeometryPathType>\n        </PathGeometry>\n      </Properties>\n      <Image Self=\"ue6\" ItemTransform=\"{} 0 0 {} -{} -{}\">\n        <Properties>\n          <Profile type=\"string\">\n            $ID/Embedded\n          </Profile>\n          <GraphicBounds Left=\"0\" Top=\"0\" Right=\"{}\" Bottom=\"{}\" />{}\n        </Properties>{}\n      </Image>\n    </Rectangle>\n  </CharacterStyleRange>",
@@ -139,20 +139,56 @@ fn jpeg_point_size(bytes: &[u8], width: f64, height: f64) -> (f64, f64) {
     if !header.starts_with(&[0xff, 0xe0]) || header.get(4..9) != Some(b"JFIF\0") {
         return (width, height);
     }
-    let factor = match header[11] {
-        1 => 1.0,
-        2 => 2.54,
+    let (numerator, denominator) = match header[11] {
+        1 => (1u64, 1u64),
+        2 => (254, 100),
         _ => return (width, height),
     };
-    let x = u16::from_be_bytes([header[12], header[13]]);
-    let y = u16::from_be_bytes([header[14], header[15]]);
+    let x = u64::from(u16::from_be_bytes([header[12], header[13]])) * numerator / denominator;
+    let y = u64::from(u16::from_be_bytes([header[14], header[15]])) * numerator / denominator;
     if x == 0 || y == 0 {
         (width, height)
     } else {
-        (
-            width * 72.0 / (f64::from(x) * factor),
-            height * 72.0 / (f64::from(y) * factor),
-        )
+        (width * 72.0 / x as f64, height * 72.0 / y as f64)
+    }
+}
+
+fn png_point_size(bytes: &[u8], width: f64, height: f64) -> (f64, f64) {
+    let Some(mut chunks) = bytes.strip_prefix(&[137, b'P', b'N', b'G', 13, 10, 26, 10]) else {
+        return (width, height);
+    };
+    while let Some([l1, l2, l3, l4, k1, k2, k3, k4]) = chunks.get(..8) {
+        let length = u32::from_be_bytes([*l1, *l2, *l3, *l4]) as usize;
+        let kind = [*k1, *k2, *k3, *k4];
+        if &kind == b"pHYs" && length == 9 {
+            if let Some([x1, x2, x3, x4, y1, y2, y3, y4, 1]) = chunks.get(8..17) {
+                let x = png_dpi_from_ppm(u32::from_be_bytes([*x1, *x2, *x3, *x4]));
+                let y = png_dpi_from_ppm(u32::from_be_bytes([*y1, *y2, *y3, *y4]));
+                if x > 0 && y > 0 {
+                    return (width * 72.0 / x as f64, height * 72.0 / y as f64);
+                }
+            }
+            return (width, height);
+        }
+        if &kind == b"IDAT" {
+            return (width, height);
+        }
+        let Some(next) = length.checked_add(12).and_then(|step| chunks.get(step..)) else {
+            return (width, height);
+        };
+        chunks = next;
+    }
+    (width, height)
+}
+
+fn png_dpi_from_ppm(ppm: u32) -> u64 {
+    let scaled = u64::from(ppm) * 254;
+    let q = scaled / 10_000;
+    let r = scaled % 10_000;
+    if r > 5_000 || (r == 5_000 && q % 2 == 1) {
+        q + 1
+    } else {
+        q
     }
 }
 

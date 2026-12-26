@@ -502,7 +502,7 @@ fn text_tokens(text: &str, out: &mut Vec<Token>) {
 }
 
 /// Prints tokens with the escapes of
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. Text next to a word
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. Text next to a word
 /// gets its marks in braces. Styled text, and the word that it takes, do not
 /// count as the token before the next one.
 fn print_tokens(tokens: &[Token]) -> String {

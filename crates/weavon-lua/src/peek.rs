@@ -11,10 +11,8 @@ pub(crate) use crate::object::ActiveObjects;
 pub(crate) use budget::Budget;
 pub use budget::{AST_BYTE_LIMIT_MESSAGE, AST_NODE_LIMIT_MESSAGE};
 
-use std::collections::BTreeMap;
-
 use mlua::{Lua, Table, Value};
-use weavon_ast::{Block, Inline, Text};
+use weavon_ast::{Block, Inline, OrderedMap, Text};
 
 use crate::object::Node;
 use crate::push;
@@ -174,6 +172,14 @@ impl PeekError {
     #[inline(never)]
     pub(crate) fn thrown(self) -> Self {
         Self::throw(self.text())
+    }
+
+    pub(crate) fn thrown_if_failure(self) -> Self {
+        if self.is_failure() {
+            self.thrown()
+        } else {
+            self
+        }
     }
 
     /// Appends one context line to a failure.
@@ -607,19 +613,37 @@ impl Cx<'_> {
         Ok(pairs)
     }
 
-    fn map<V>(
+    /// Reads the pairs of a table in a fixed order: first each key with a
+    /// position from [`push::set_ordered`], then the other keys in the order
+    /// of `K`.
+    pub(crate) fn ordered_pairs<K: Ord, V>(
         &self,
         value: &Value,
-        item: impl FnMut(&Value) -> Peek<V>,
-    ) -> Peek<BTreeMap<Text, V>> {
-        let pairs = self.key_value_pairs(value, |key| self.text(key), item);
-        retrieving("Map", pairs).map(|pairs| {
-            let mut out = BTreeMap::new();
-            for (k, v) in pairs {
-                out.insert(k, v);
-            }
-            out
-        })
+        mut key: impl FnMut(&Value) -> Peek<K>,
+        mut item: impl FnMut(&Value) -> Peek<V>,
+    ) -> Peek<impl Iterator<Item = (K, V)>> {
+        let positions = match push::registry_table(self.lua, push::KEY_POSITIONS)?.raw_get(value)? {
+            Value::Table(positions) => Some(positions),
+            _ => None,
+        };
+        let mut entries = Vec::new();
+        self.for_each_pair(value, &mut |k, v| {
+            let position = match &positions {
+                Some(positions) => positions.raw_get::<Option<usize>>(k)?,
+                None => None,
+            };
+            let k = retrieving("key", key(k))?;
+            let v = retrieving("value", item(v))?;
+            entries.push(((position.unwrap_or(usize::MAX), k), v));
+            Ok(())
+        })?;
+        entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+        Ok(entries.into_iter().map(|((_, k), v)| (k, v)))
+    }
+
+    fn map<V>(&self, value: &Value, item: impl FnMut(&Value) -> Peek<V>) -> Peek<OrderedMap<V>> {
+        let pairs = self.ordered_pairs(value, |key| self.text(key), item);
+        retrieving("Map", pairs).map(OrderedMap::from_iter)
     }
 
     /// Reads a shared `Inline` object (`O(1)` when unmodified).
@@ -629,11 +653,6 @@ impl Cx<'_> {
             Node::Inline(inline) => Ok(inline),
             _ => Err(mismatch(self.lua, "Inline", value)),
         }
-    }
-
-    /// Reads an `Inline` object as `weavon_ast::Inline`.
-    pub(crate) fn inline(&self, value: &Value) -> Peek<Inline> {
-        self.sinline(value).map(|inline| inline.to_ast())
     }
 
     /// Reads a shared `Block` object (`O(1)` when unmodified).
@@ -733,8 +752,10 @@ impl Cx<'_> {
 
     /// Reads a value that can stand for a list of `weavon_ast::Inline`.
     pub(crate) fn inlines_fuzzy(&self, value: &Value) -> Peek<Vec<Inline>> {
-        self.sinlines_fuzzy(value)
-            .map(|items| inlines_to_ast(&items))
+        let items = self.sinlines_fuzzy(value)?;
+        let stats = crate::tree::inlines_stats(&items);
+        crate::tree::check_materialize_ast(self.lua, stats.expanded_nodes, stats.expanded_bytes)?;
+        Ok(inlines_to_ast(&items))
     }
 
     /// Reads a value that can stand for one shared block.
@@ -779,7 +800,10 @@ impl Cx<'_> {
 
     /// Reads a value that can stand for a list of `weavon_ast::Block`.
     pub(crate) fn blocks_fuzzy(&self, value: &Value) -> Peek<Vec<Block>> {
-        self.sblocks_fuzzy(value).map(|items| blocks_to_ast(&items))
+        let items = self.sblocks_fuzzy(value)?;
+        let stats = crate::tree::blocks_stats(&items);
+        crate::tree::check_materialize_ast(self.lua, stats.expanded_nodes, stats.expanded_bytes)?;
+        Ok(blocks_to_ast(&items))
     }
 
     /// Reads the list items of a bullet list or an ordered list (shared form).

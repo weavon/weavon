@@ -3,11 +3,10 @@
 
 #![cfg(test)]
 
-use std::collections::BTreeMap;
 use std::io::Read as _;
 
 use flate2::read::ZlibDecoder;
-use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc};
+use weavon_ast::{Block, Inline, Meta, MetaValue, OrderedMap, Pandoc};
 use weavon_core::{CompatMode, Context, NativeHost, PureHost, ReaderOptions};
 use weavon_pdf::{EmbeddedPdfOptions, read_pdf, write_embedded_pdf};
 
@@ -374,7 +373,7 @@ fn make_doc(
     extra_font: Option<&str>,
     body: &str,
 ) -> Pandoc {
-    let mut meta = BTreeMap::new();
+    let mut meta = OrderedMap::new();
     if let Some(lang) = lang {
         meta.insert("lang".into(), MetaValue::MetaString(lang.into()));
     }
@@ -687,7 +686,7 @@ fn matches_serif_sans_style_bold_weight_and_optical_x_height_scale() {
     //    and applies optical x-height scaling (560 / 420 = 1.333 -> clamped 1.25 -> 11 * 1.25 = 13.75).
     let mut serif_ctx = Context::new(Box::new(make_host())).with_compat(CompatMode::Native);
     let serif_doc = Pandoc {
-        meta: Meta(BTreeMap::from([(
+        meta: Meta(OrderedMap::from([(
             "mainfont".into(),
             MetaValue::MetaString("/doc/serif.ttf".into()),
         )])),
@@ -870,7 +869,7 @@ fn a_cjk_run_without_lang_keeps_one_face() {
     );
     let mut ctx = Context::new(Box::new(host)).with_compat(CompatMode::Native);
     let doc = Pandoc {
-        meta: Meta(BTreeMap::new()),
+        meta: Meta(OrderedMap::new()),
         blocks: vec![
             Block::Para(vec![Inline::Str("日本語の文章です。".into())]),
             Block::Para(vec![Inline::Str("这是一段文本。".into())]),

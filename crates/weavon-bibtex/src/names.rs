@@ -4,7 +4,7 @@ use weavon_core::Limits;
 use weavon_core::shared::stringify;
 use weavon_latex_reader::FieldOptions;
 
-use crate::{Fields, parse_field, string};
+use crate::{Fields, parse_field, sorted, string};
 
 pub(crate) fn split<'a>(text: &'a str, separator: &str) -> Vec<&'a str> {
     let (text_bytes, separator) = (text.as_bytes(), separator.as_bytes());
@@ -64,7 +64,7 @@ pub(crate) fn bib(text: &str, use_prefix: bool, limits: &Limits) -> Result<Optio
         let Some(name) = bib_name(part, use_prefix, limits)? else {
             return Ok(None);
         };
-        names.push(MetaValue::MetaMap(name));
+        names.push(sorted(name));
     }
     Ok(Some(MetaValue::MetaList(names)))
 }
@@ -224,7 +224,7 @@ pub(crate) fn ris(text: &str) -> MetaValue {
             string(&mut name, key, &value);
         }
     }
-    MetaValue::MetaMap(name)
+    sorted(name)
 }
 
 fn space_initials(text: &str) -> Text {

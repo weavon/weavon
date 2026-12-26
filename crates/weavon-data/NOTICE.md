@@ -5,8 +5,8 @@ material, its source and its licence. The full licence texts follow.
 
 | Material | Source | Licence |
 | --- | --- | --- |
-| The default templates and partials in `data/templates` | Pandoc 3.14, `data/templates`, each file equal to `pandoc --print-default-data-file templates/NAME` (dual-licensed GPL or BSD-3-Clause; Weavon uses the BSD-3-Clause option) | BSD-3-Clause |
-| The dzslides template in `data/dzslides` | Pandoc 3.14, `data/dzslides/template.html`, equal to `pandoc --print-default-data-file dzslides/template.html`, from https://github.com/paulrouget/dzslides | WTFPL |
+| The default templates and partials in `data/templates` | Pandoc 3.15, `data/templates`, each file equal to `pandoc --print-default-data-file templates/NAME` (dual-licensed GPL or BSD-3-Clause; Weavon uses the BSD-3-Clause option) | BSD-3-Clause |
+| The dzslides template in `data/dzslides` | Pandoc 3.15, `data/dzslides/template.html`, equal to `pandoc --print-default-data-file dzslides/template.html`, from https://github.com/paulrouget/dzslides | WTFPL |
 | The font subsets `data/fonts/arimo-regular.ttf` and `data/fonts/arimo-bold.ttf` | Croscore Arimo, version 1.23, Google Fonts `google/fonts@5e49edbd1875f214e0decae1e24b200066780fa8`, `apache/arimo` | Apache-2.0 |
 | The font subset `data/fonts/cousine-regular.ttf` | Croscore Cousine, version 1.21, Google Fonts `google/fonts@cd5d13b13143e7bced4f6b358a6f910b585d33bb`, `apache/cousine` | Apache-2.0 |
 | The sRGB profile `data/srgb_v2.icc` | Weavon, `tools/icc_gen.py` | MIT |
@@ -102,8 +102,8 @@ SOFTWARE.
 ```text
 Copyright (c) 2014--2024, John MacFarlane
 
-These files are equal to the files of the data/templates directory of Pandoc 3.14.
-COPYRIGHT of Pandoc 3.14 says that they are dual-licensed as GPL (v2 or
+These files are equal to the files of the data/templates directory of Pandoc 3.15.
+COPYRIGHT of Pandoc 3.15 says that they are dual-licensed as GPL (v2 or
 higher) or, at the option of the recipient, the BSD 3-clause license. Weavon
 uses the BSD 3-clause option.
 
@@ -142,9 +142,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```text
 The dzslides template of Pandoc contains JavaScript and CSS from Paul Rouget's
 dzslides template (https://github.com/paulrouget/dzslides). The template is
-equal to the file data/dzslides/template.html of Pandoc 3.14.
+equal to the file data/dzslides/template.html of Pandoc 3.15.
 
-COPYRIGHT of Pandoc 3.14 says:
+COPYRIGHT of Pandoc 3.15 says:
 "Released under the Do What the Fuck You Want To Public License." It does not
 name a version. The text below is the WTFPL version 2 text
 (http://www.wtfpl.net/).
@@ -174,12 +174,12 @@ The locale tables use the term identifiers and syntax from the
 Rows marked `linguistic` use independent linguistic knowledge and
 bibliographic conventions. An empty author label lets a style print the
 author name alone. Rows marked `observed` use targeted tests with
-<!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. The `L-<tag>` rows in the
+<!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. The `L-<tag>` rows in the
 [probe log](../../docs/csl/probe-log.tsv) record these values.
 
 The Weavon Author–Date style uses independent macros and rules from the
 [author-date behaviour specification](../../docs/csl/author-date-behaviour.md).
-The specification records <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> output for synthetic inputs.
+The specification records <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> output for synthetic inputs.
 
 ## Unicode Common Locale Data Repository (`data/csl`)
 

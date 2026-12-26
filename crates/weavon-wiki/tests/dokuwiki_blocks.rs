@@ -1,5 +1,5 @@
 //! Checks DokuWiki code tags inside a paragraph, marks next to spaces, and footnote
-//! text against <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! text against <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 #![allow(
     clippy::panic,
