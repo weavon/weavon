@@ -1038,3 +1038,33 @@ fn lsp_capabilities_formatting_keeps_a_text_that_the_writer_cannot_keep() {
         assert_eq!(formatted(&mut client, language, text), None, "{language}");
     }
 }
+
+#[test]
+fn lsp_capabilities_unknown_method_returns_method_not_found() {
+    let mut client = client();
+    for (method, params) in [
+        ("textDocument/unknownMethod", json!({})),
+        (
+            "textDocument/unknownMethod",
+            json!({"textDocument": {"uri": "untitled:missing.md"}}),
+        ),
+        ("foo/bar", json!({})),
+    ] {
+        let reply = client.response(method, params);
+        assert_eq!(reply["error"]["code"], -32601, "{method}: {reply}");
+    }
+    let missing_doc = client.response(
+        "textDocument/hover",
+        json!({
+            "textDocument": {"uri": "untitled:missing.md"},
+            "position": {"line": 0, "character": 0},
+        }),
+    );
+    assert_eq!(missing_doc["error"]["code"], -32602, "{missing_doc}");
+    client.open(URI, "markdown", "# Title\n");
+    let open_unknown = client.response(
+        "textDocument/unknownMethod",
+        json!({"textDocument": {"uri": URI}}),
+    );
+    assert_eq!(open_unknown["error"]["code"], -32601, "{open_unknown}");
+}

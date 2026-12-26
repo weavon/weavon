@@ -411,44 +411,43 @@ impl Service {
         prefix: &[u8],
         connections: &SyncSender<Connection>,
     ) -> io::Result<()> {
+        let connection = if self.shared.compat.is_native()
+            && is_healthz_probe(prefix)
+            && let Some(health) = &self.health
+            && let Ok(sender) = health.sender()
+        {
+            match sender.try_send(connection) {
+                Ok(()) => return Ok(()),
+                Err(TrySendError::Full(connection) | TrySendError::Disconnected(connection)) => {
+                    connection
+                }
+            }
+        } else {
+            connection
+        };
         match connections.try_send(connection) {
             Ok(()) => Ok(()),
             Err(TrySendError::Full(connection)) => {
-                if self.shared.compat.is_native() {
-                    if is_healthz_probe(prefix) {
-                        if let Some(health) = &self.health
-                            && let Ok(sender) = health.sender()
-                        {
-                            match sender.try_send(connection) {
-                                Ok(()) => return Ok(()),
-                                Err(TrySendError::Full(connection))
-                                | Err(TrySendError::Disconnected(connection)) => {
-                                    self.reject_503(&connection.stream);
-                                    return Ok(());
-                                }
-                            }
-                        }
-                    } else if could_be_healthz_probe(prefix)
-                        && let Some(health_probe) = &self.health_probe
-                        && let Ok(sender) = health_probe.sender()
-                    {
-                        let mut initial = [0_u8; 32];
-                        let initial_len = prefix.len().min(initial.len());
-                        initial
-                            .at_mut(..initial_len)
-                            .copy_all(&prefix[..initial_len]);
-                        let probe = HealthProbe {
-                            connection,
-                            initial,
-                            initial_len,
-                        };
-                        match sender.try_send(probe) {
-                            Ok(()) => return Ok(()),
-                            Err(TrySendError::Full(probe))
-                            | Err(TrySendError::Disconnected(probe)) => {
-                                self.reject_503(&probe.connection.stream);
-                                return Ok(());
-                            }
+                if self.shared.compat.is_native()
+                    && could_be_healthz_probe(prefix)
+                    && let Some(health_probe) = &self.health_probe
+                    && let Ok(sender) = health_probe.sender()
+                {
+                    let mut initial = [0_u8; 32];
+                    let initial_len = prefix.len().min(initial.len());
+                    initial
+                        .at_mut(..initial_len)
+                        .copy_all(&prefix[..initial_len]);
+                    let probe = HealthProbe {
+                        connection,
+                        initial,
+                        initial_len,
+                    };
+                    match sender.try_send(probe) {
+                        Ok(()) => return Ok(()),
+                        Err(TrySendError::Full(probe)) | Err(TrySendError::Disconnected(probe)) => {
+                            self.reject_503(&probe.connection.stream);
+                            return Ok(());
                         }
                     }
                 }
@@ -469,7 +468,7 @@ impl Service {
     ) -> io::Result<()> {
         let connections = self.connections.sender()?;
         let mut pending: VecDeque<PendingConnection> = VecDeque::new();
-        let mut prefix = [0_u8; 32];
+        let mut prefix = [0_u8; 4096];
         while !stop.load(Ordering::Acquire) {
             let mut made_progress = false;
             listener.set_nonblocking(!pending.is_empty())?;
@@ -512,16 +511,15 @@ impl Service {
                         if stream.set_nonblocking(true).is_err() {
                             continue;
                         }
-                        match stream.peek(&mut prefix) {
-                            Ok(0) => {}
-                            Ok(n) => {
+                        match crate::sse::peek_headers(&stream, &mut prefix) {
+                            crate::sse::HeaderPeek::Ready(n) => {
                                 self.dispatch_ready(
                                     Connection::new(stream, deadline, accepted),
-                                    prefix.at(..n),
+                                    prefix.at(..n.min(32)),
                                     connections,
                                 )?;
                             }
-                            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                            crate::sse::HeaderPeek::Waiting => {
                                 if pending.len() >= MAX_PENDING_IDLE
                                     && let Some(evicted) = pending.pop_front()
                                 {
@@ -534,7 +532,7 @@ impl Service {
                                     idle_deadline: first_byte,
                                 });
                             }
-                            Err(_) => {}
+                            crate::sse::HeaderPeek::Closed => {}
                         }
                     }
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
@@ -559,30 +557,24 @@ impl Service {
                     let Some(entry) = pending.pop_front() else {
                         break;
                     };
-                    match entry.stream.peek(&mut prefix) {
-                        Ok(0) => {
-                            made_progress = true;
-                        }
-                        Ok(n) => {
+                    match crate::sse::peek_headers(&entry.stream, &mut prefix) {
+                        crate::sse::HeaderPeek::Ready(n) => {
                             made_progress = true;
                             self.dispatch_ready(
                                 Connection::new(entry.stream, entry.deadline, entry.accepted),
-                                prefix.at(..n),
+                                prefix.at(..n.min(32)),
                                 connections,
                             )?;
                         }
-                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                            if now >= entry.idle_deadline {
-                                made_progress = true;
-                                let status = self.shared.timeout_status();
-                                self.shared.metrics.timeout();
-                                self.shared.metrics.respond(status);
-                                reject_timeout(&entry.stream, status);
-                            } else {
-                                pending.push_back(entry);
-                            }
+                        crate::sse::HeaderPeek::Waiting if now >= entry.idle_deadline => {
+                            made_progress = true;
+                            let status = self.shared.timeout_status();
+                            self.shared.metrics.timeout();
+                            self.shared.metrics.respond(status);
+                            reject_timeout(&entry.stream, status);
                         }
-                        Err(_) => {
+                        crate::sse::HeaderPeek::Waiting => pending.push_back(entry),
+                        crate::sse::HeaderPeek::Closed => {
                             made_progress = true;
                         }
                     }
@@ -1291,6 +1283,47 @@ mod tests {
         assert!(
             slow_reply.starts_with("HTTP/1.1 503 Service Unavailable\r\n"),
             "unexpected slow client reply: {slow_reply}"
+        );
+    }
+
+    #[test]
+    fn healthz_bypasses_non_full_stalled_connection_queue() {
+        let config = ServerConfig::default().with_compat(CompatMode::Native);
+        let service = Service::new(
+            ServerLimits::default(),
+            Duration::from_secs(2),
+            &config,
+            false,
+        )
+        .unwrap();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let (stalled_tx, _stalled_rx) = channel::bounded::<Connection>(4);
+        let mut health_client = TcpStream::connect(addr).unwrap();
+        health_client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let req = b"GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n";
+        health_client.write_all(req).unwrap();
+        health_client.flush().unwrap();
+        let (health_stream, _) = listener.accept().unwrap();
+        service
+            .dispatch_ready(
+                Connection::new(
+                    health_stream,
+                    Deadline::new(Duration::from_secs(2)),
+                    Instant::now(),
+                ),
+                &req[..32],
+                &stalled_tx,
+            )
+            .unwrap();
+        let mut reply = String::new();
+        health_client.read_to_string(&mut reply).unwrap();
+        assert!(
+            reply.starts_with("HTTP/1.1 200 OK\r\n"),
+            "healthz queued behind stalled connection channel: {reply:?}"
         );
     }
 }
