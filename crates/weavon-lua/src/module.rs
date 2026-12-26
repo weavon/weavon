@@ -409,14 +409,22 @@ fn list_operation(cx: &Cx, operation: &str, rest: &[Value]) -> Peek<Vec<Value>> 
         ListNode::Blocks(call.sblocks(0, "self")?)
     };
     match (operation, node) {
-        ("list_show", ListNode::Inlines(items)) => push::one(push::text(
-            lua,
-            &show_inlines(&inlines_to_ast(&items), cx.max_depth),
-        )?),
-        ("list_show", ListNode::Blocks(items)) => push::one(push::text(
-            lua,
-            &show_blocks(&blocks_to_ast(&items), cx.max_depth),
-        )?),
+        ("list_show", ListNode::Inlines(items)) => {
+            let stats = crate::tree::inlines_stats(&items);
+            crate::tree::check_materialize_ast(lua, stats.expanded_nodes, stats.expanded_bytes)?;
+            push::one(push::text(
+                lua,
+                &show_inlines(&inlines_to_ast(&items), cx.max_depth),
+            )?)
+        }
+        ("list_show", ListNode::Blocks(items)) => {
+            let stats = crate::tree::blocks_stats(&items);
+            crate::tree::check_materialize_ast(lua, stats.expanded_nodes, stats.expanded_bytes)?;
+            push::one(push::text(
+                lua,
+                &show_blocks(&blocks_to_ast(&items), cx.max_depth),
+            )?)
+        }
         ("list_clone", ListNode::Inlines(items)) => push::one(push::sinlines(lua, &items)?),
         ("list_clone", ListNode::Blocks(items)) => push::one(push::sblocks(lua, &items)?),
         (_, ListNode::Inlines(mut items)) => {
@@ -522,6 +530,13 @@ fn method(cx: &Cx, type_name: &str, name: &str, arguments: &[Value]) -> Peek<Val
         "clone" => {}
         "show" => {
             let stats = node.stats();
+            crate::tree::check_can_alloc_lua(
+                lua,
+                stats
+                    .expanded_nodes
+                    .saturating_mul(48)
+                    .saturating_add(stats.expanded_bytes.saturating_mul(2)),
+            )?;
             crate::runtime::charge_host_work(
                 lua,
                 1_000u64.saturating_add((stats.expanded_nodes as u64).saturating_mul(64)),
@@ -532,6 +547,13 @@ fn method(cx: &Cx, type_name: &str, name: &str, arguments: &[Value]) -> Peek<Val
         "normalize" => {
             if let Node::Pandoc(doc) = &mut node {
                 let stats = doc.stats();
+                crate::tree::check_can_alloc_lua(
+                    lua,
+                    stats
+                        .expanded_nodes
+                        .saturating_mul(48)
+                        .saturating_add(stats.expanded_bytes.saturating_mul(2)),
+                )?;
                 crate::runtime::charge_host_work(
                     lua,
                     1_000u64.saturating_add((stats.expanded_nodes as u64).saturating_mul(64)),
@@ -662,20 +684,7 @@ fn stringify_value(cx: &Cx, value: &Value) -> Peek<String> {
         .transpose()?;
     if let Some(ref n) = node {
         let stats = n.stats();
-        crate::runtime::charge_host_work(
-            cx.lua,
-            (stats.expanded_nodes as u64)
-                .saturating_mul(16)
-                .saturating_add(stats.expanded_bytes as u64)
-                .max(1),
-        )?;
-        crate::tree::check_can_alloc_lua(
-            cx.lua,
-            stats
-                .expanded_nodes
-                .saturating_mul(48)
-                .saturating_add(stats.expanded_bytes.saturating_mul(2)),
-        )?;
+        crate::tree::check_materialize_ast(cx.lua, stats.expanded_nodes, stats.expanded_bytes)?;
     }
     match node {
         Some(Node::Inline(inline)) => Ok((stringify(&[inline.to_ast()])).into_string()),
@@ -713,7 +722,9 @@ fn stringify_value(cx: &Cx, value: &Value) -> Peek<String> {
             Err(mismatch(cx.lua, "table", value).thrown())
         }
         None => {
-            let meta = cx.meta_value(value, 1).map_err(PeekError::thrown)?;
+            let meta = cx
+                .meta_value(value, 1)
+                .map_err(PeekError::thrown_if_failure)?;
             Ok((stringify_meta(&meta)).into_string())
         }
     }

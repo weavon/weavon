@@ -1550,3 +1550,94 @@ fn host_oom_inside_pcall_loop_stops_at_instruction_limit() {
         "expected instruction limit stop, got: {err}"
     );
 }
+
+#[test]
+fn stringify_and_json_encode_reject_plain_table_dag_before_allocating() {
+    let limits = RuntimeLimits {
+        max_instructions: Some(50_000_000),
+        max_memory: Some(16 << 20),
+    };
+    let mut env = environment();
+    env.mode = Mode::Sandboxed;
+    env.limits = limits;
+
+    let setup = "\
+local x = pandoc.Str('x')\n\
+for _ = 1, 1000 do x = pandoc.Emph{x} end\n\
+local t = {}\n\
+for i = 1, 800 do t[i] = x end\n";
+
+    let cases = [
+        ("stringify plain table", "pandoc.utils.stringify(t)"),
+        ("stringify nested map", "pandoc.utils.stringify({ a = t })"),
+        (
+            "stringify nested list",
+            "pandoc.utils.stringify({ t, 'tail' })",
+        ),
+        ("json.encode plain table", "pandoc.json.encode(t)"),
+        ("json.encode nested map", "pandoc.json.encode({ a = t })"),
+        (
+            "json.encode Inlines",
+            "local s = {} for i = 1, 100 do s[i] = x end return pandoc.json.encode(pandoc.Inlines(s))",
+        ),
+    ];
+
+    for (name, call) in cases {
+        let body = if call.contains("return ") {
+            format!("function() {call} end")
+        } else {
+            format!("function() return {call} end")
+        };
+        let script = format!(
+            "function Pandoc(doc)\n\
+               {setup}\n\
+               local ok, err = pcall({body})\n\
+               assert(not ok, {name:?} .. ': expected failure, got len=' .. tostring(#tostring(err)))\n\
+               error({name:?} .. ': ' .. tostring(err))\n\
+             end"
+        );
+        let filter = LuaFilter {
+            path: "dag_mem.lua",
+            source: script.as_bytes(),
+        };
+        let err = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(16 << 20)
+                .spawn_scoped(scope, || {
+                    let mut doc = Pandoc::default();
+                    let mut context = Context::pure();
+                    context.limits.max_nesting_depth = 16_384;
+                    apply_filter(&mut doc, &filter, &env, &mut context)
+                })
+                .unwrap()
+                .join()
+                .unwrap()
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("not enough memory"),
+            "{name}: expected 'not enough memory', got: {err}"
+        );
+    }
+
+    let ok_filter = LuaFilter {
+        path: "dag_ok.lua",
+        source: br#"
+function Pandoc(doc)
+  local t = { pandoc.Emph{ pandoc.Str('a') }, pandoc.Space(), pandoc.Str('b') }
+  assert(pandoc.utils.stringify(t) == 'a b')
+  assert(pandoc.utils.stringify({ a = { pandoc.Str('hi') } }) == 'hi')
+  local j = pandoc.json.encode({ a = { pandoc.Str('hi') } })
+  assert(j == '{"a":[{"c":"hi","t":"Str"}]}', j)
+  local empty_list = pandoc.List()
+  empty_list.extra = function() end
+  assert(pandoc.json.encode(empty_list) == '[]')
+  return doc
+end
+"#,
+    };
+    let mut doc = Pandoc::default();
+    let mut context = Context::pure();
+    apply_filter(&mut doc, &ok_filter, &env, &mut context).unwrap();
+}

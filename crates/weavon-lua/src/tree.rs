@@ -160,6 +160,26 @@ pub(crate) fn check_can_alloc_lua(lua: &Lua, extra_bytes: usize) -> Peek<()> {
     check_can_alloc(lua, &memory_tracker(lua), extra_bytes)
 }
 
+pub(crate) fn check_materialize_ast(
+    lua: &Lua,
+    expanded_nodes: usize,
+    expanded_bytes: usize,
+) -> Peek<()> {
+    check_can_alloc_lua(
+        lua,
+        expanded_nodes
+            .saturating_mul(48)
+            .saturating_add(expanded_bytes.saturating_mul(2)),
+    )?;
+    crate::runtime::charge_host_work(
+        lua,
+        (expanded_nodes as u64)
+            .saturating_mul(16)
+            .saturating_add(expanded_bytes as u64)
+            .max(1),
+    )
+}
+
 fn check_can_alloc(lua: &Lua, tracker: &AstMemory, extra_bytes: usize) -> Peek<()> {
     if let Some(limit) = tracker.limit {
         let exceeds = |used: usize| {

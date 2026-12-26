@@ -174,6 +174,14 @@ impl PeekError {
         Self::throw(self.text())
     }
 
+    pub(crate) fn thrown_if_failure(self) -> Self {
+        if self.is_failure() {
+            self.thrown()
+        } else {
+            self
+        }
+    }
+
     /// Appends one context line to a failure.
     #[cold]
     #[inline(never)]
@@ -744,8 +752,10 @@ impl Cx<'_> {
 
     /// Reads a value that can stand for a list of `weavon_ast::Inline`.
     pub(crate) fn inlines_fuzzy(&self, value: &Value) -> Peek<Vec<Inline>> {
-        self.sinlines_fuzzy(value)
-            .map(|items| inlines_to_ast(&items))
+        let items = self.sinlines_fuzzy(value)?;
+        let stats = crate::tree::inlines_stats(&items);
+        crate::tree::check_materialize_ast(self.lua, stats.expanded_nodes, stats.expanded_bytes)?;
+        Ok(inlines_to_ast(&items))
     }
 
     /// Reads a value that can stand for one shared block.
@@ -790,7 +800,10 @@ impl Cx<'_> {
 
     /// Reads a value that can stand for a list of `weavon_ast::Block`.
     pub(crate) fn blocks_fuzzy(&self, value: &Value) -> Peek<Vec<Block>> {
-        self.sblocks_fuzzy(value).map(|items| blocks_to_ast(&items))
+        let items = self.sblocks_fuzzy(value)?;
+        let stats = crate::tree::blocks_stats(&items);
+        crate::tree::check_materialize_ast(self.lua, stats.expanded_nodes, stats.expanded_bytes)?;
+        Ok(blocks_to_ast(&items))
     }
 
     /// Reads the list items of a bullet list or an ordered list (shared form).
