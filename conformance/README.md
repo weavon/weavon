@@ -1,6 +1,6 @@
 # Conformance suite
 
-The conformance suite compares Weavon with Pandoc 3.14 (the oracle).
+The conformance suite compares Weavon with Pandoc 3.15 (the oracle).
 
 ## Case files
 
