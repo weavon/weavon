@@ -764,3 +764,54 @@ fn a_pdf_uses_the_style_sheet_in_the_folder_of_the_input() {
     let pdf = String::from_utf8_lossy(&pdf);
     assert!(pdf.contains("/MediaBox [0 0 419."), "{out:?}");
 }
+
+#[test]
+fn an_empty_term_is_refused_and_writes_no_output() {
+    let work = Work::new("empty-term");
+    let files = [
+        ("empty.txt", ""),
+        ("blank.txt", "\u{feff}\n  \n\t\n"),
+        ("hidden.txt", "\u{ad}\u{200b}\n"),
+        ("names.txt", "\n  \njane@example.org\n\n"),
+    ];
+    for (name, text) in files {
+        fs::write(work.0.join(name), text).unwrap();
+    }
+    let hidden = "A redaction term needs a visible character.";
+    for (value, message) in [
+        ("", "--term needs a value."),
+        (" ", "--term needs a value."),
+        ("\t\u{a0}", "--term needs a value."),
+        ("\u{ad}\u{200b}", hidden),
+    ] {
+        let args = ["in.md", "--term", value, "--verify", "-o", "out.md"];
+        assert_eq!(work.stderr(&args, 6).trim_end(), message);
+        assert!(!work.0.join("out.md").exists(), "{value:?}");
+    }
+    let stderr = work.stderr(&["in.md", "--term=", "--term", "jane", "-o", "out.md"], 6);
+    assert_eq!(stderr.trim_end(), "--term needs a value.");
+    for (file, message) in [
+        ("empty.txt", "The terms file has no terms."),
+        ("blank.txt", "The terms file has no terms."),
+        ("hidden.txt", hidden),
+    ] {
+        let args = ["in.md", "--terms-file", file, "--verify", "-o", "out.md"];
+        assert_eq!(work.stderr(&args, 6).trim_end(), message, "{file}");
+        assert!(!work.0.join("out.md").exists(), "{file}");
+    }
+    let args = [
+        "in.md",
+        "--profile",
+        "metadata",
+        "--terms-file",
+        "names.txt",
+        "--verify",
+        "-o",
+        "out.md",
+    ];
+    work.stderr(&args, 0);
+    assert_eq!(
+        fs::read_to_string(work.0.join("out.md")).unwrap(),
+        "Write to \\[REDACTED\\] now.\n"
+    );
+}
