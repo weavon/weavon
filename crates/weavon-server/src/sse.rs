@@ -298,7 +298,6 @@ fn reject_nonblocking(stream: &mut TcpStream, status: u16) {
     let _ = stream.shutdown(Shutdown::Write);
 }
 
-/// Runs `handle` for a connection. `head` is the known start of its request.
 fn dispatch_sse(stream: TcpStream, head: &[u8], active: &Arc<AtomicUsize>, handle: &Handler) {
     let mut stream = stream;
     let reserve = if crate::server::is_healthz_probe(head) {

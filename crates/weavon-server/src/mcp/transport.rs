@@ -206,7 +206,12 @@ fn serve_http(state: &HttpState, stream: &TcpStream) {
         let response = metrics::health(&request, || true);
         let is_head = request.method == "HEAD";
         let limit = Deadline::new(Duration::from_secs(5));
-        return finish_response(stream, response, is_head, limit, false);
+        let drain = response.status == 405
+            || request.header("transfer-encoding").is_some()
+            || request
+                .headers("content-length")
+                .any(|length| length != "0");
+        return finish_response(stream, response, is_head, limit, drain);
     }
     if let Some(token) = &state.server.config.token
         && !sse::bearer_matches(request.header("authorization"), token)

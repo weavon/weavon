@@ -210,7 +210,6 @@ pub(crate) fn is_health(request: &Request) -> bool {
     path(request) == "/healthz"
 }
 
-/// Answers a request that [`is_health`] accepts.
 pub(crate) fn health(request: &Request, ready: impl FnOnce() -> bool) -> Response {
     if !is_read(request) {
         return not_a_read();
