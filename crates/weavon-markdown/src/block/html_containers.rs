@@ -9,6 +9,25 @@ fn rest_line(lines: &[Ln], at: usize, rest: &str, n: u32) -> Ln {
         .map_or_else(|| Ln::new(rest, n), |line| line.tail(rest, n))
 }
 
+fn slice_line(lines: &[Ln], at: usize, start: usize, end: usize, n: u32) -> Ln {
+    match lines.get(at) {
+        Some(line) if start <= end && end <= line.t().len() => {
+            let mut out = line.clone();
+            out.end = line.off.get() + end;
+            out.skip_to(start);
+            out.n = n;
+            out
+        }
+        _ => Ln::new(
+            lines
+                .get(at)
+                .and_then(|line| line.t().get(start..end))
+                .unwrap_or(""),
+            n,
+        ),
+    }
+}
+
 struct ElementTag<'t> {
     first: &'t Ln,
     name: &'t str,
@@ -90,12 +109,19 @@ fn element_content(
     if close_line == tag_lines {
         let before = first_line.get(first_rest_start..close_pos).unwrap_or("");
         if !blank(before) {
-            inner.push(Ln::new(content_start(before, native_div), first_n));
+            let content = content_start(before, native_div);
+            let start = close_pos - content.len();
+            inner.push(slice_line(lines, tag_lines, start, close_pos, first_n));
             closer_own_line = false;
         }
     } else {
         if !blank(first_rest) {
-            inner.push(Ln::new(content_start(first_rest, native_div), first_n));
+            inner.push(rest_line(
+                lines,
+                tag_lines,
+                content_start(first_rest, native_div),
+                first_n,
+            ));
         }
         // Spaces before the closing tag of a native div end its content
         // like text does: the last paragraph is a Plain.
@@ -116,7 +142,7 @@ fn element_content(
         if let Some(line) = lines.get(close_line) {
             let before = line.t().get(..close_pos).unwrap_or("");
             if !blank(before) {
-                inner.push(Ln::new(before, line.n));
+                inner.push(slice_line(lines, close_line, 0, close_pos, line.n));
                 closer_own_line = false;
             } else if spaced_div_closer(before) {
                 closer_own_line = false;
@@ -375,7 +401,7 @@ impl Cold<'_> {
             if native_div && closer_own_line {
                 inner.push(Ln::new("", 0));
             }
-            self.blocks(&inner)
+            self.blocks_sub(&inner, !closer_own_line)
         };
         self.in_list = saved;
         self.markdown_inside = saved_inside;

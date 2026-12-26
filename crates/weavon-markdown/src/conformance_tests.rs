@@ -440,3 +440,46 @@ fn links_handle_vertical_tabs_and_control_bytes() {
     assert_eq!(doc["blocks"][1]["c"][2]["c"][2][0], "u\u{1}v");
     assert_eq!(doc["blocks"][1]["c"][4]["c"][2][0], "u\u{7f}v");
 }
+
+#[test]
+fn lone_list_markers_inside_html_tags_stay_plain_text() {
+    for marker in ["-", "*", "+", "1.", "1)", "a.", "#", "#."] {
+        let input = format!("<table>\n<tr><td>a</td><td>{marker}</td></tr>\n</table>\n");
+        let (stdout, _, exit) = run_case("markdown", &input);
+        let doc: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(exit, 0);
+        assert_eq!(
+            doc["blocks"][6],
+            serde_json::json!({"t": "Plain", "c": [{"t": "Str", "c": marker}]}),
+            "marker {marker:?} in <td>"
+        );
+    }
+
+    for tag in ["p", "li", "th"] {
+        let input = format!("<{tag}>-</{tag}>\n");
+        let (stdout, _, exit) = run_case("markdown", &input);
+        let doc: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(exit, 0);
+        assert_eq!(
+            doc["blocks"][1],
+            serde_json::json!({"t": "Plain", "c": [{"t": "Str", "c": "-"}]}),
+            "tag <{tag}>"
+        );
+    }
+
+    let (stdout, _, exit) = run_case("markdown", "<div>-</div>\n");
+    let doc: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(exit, 0);
+    assert_eq!(
+        doc["blocks"][0]["c"][1],
+        serde_json::json!([{"t": "Plain", "c": [{"t": "Str", "c": "-"}]}])
+    );
+
+    let (stdout, _, exit) = run_case("markdown", "<div>\n-\n</div>\n");
+    let doc: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(exit, 0);
+    assert_eq!(
+        doc["blocks"][0]["c"][1],
+        serde_json::json!([{"t": "BulletList", "c": [[]]}])
+    );
+}

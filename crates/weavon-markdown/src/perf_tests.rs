@@ -1297,3 +1297,23 @@ fn a_cancelled_token_stops_the_markdown_read() {
         "{result:?}"
     );
 }
+
+#[test]
+fn nested_inline_html_blocks_on_one_line_grow_linearly() {
+    let worker = std::thread::Builder::new().stack_size(1 << 28).spawn(|| {
+        for (open, close) in [("<div>", "</div>"), ("<ul><li>", "</li></ul>")] {
+            let small = format!("{}x{}\n", open.repeat(200), close.repeat(200));
+            let large = format!("{}x{}\n", open.repeat(800), close.repeat(800));
+            let a = read_steps_in("markdown", &small, 4096);
+            let b = read_steps_in("markdown", &large, 4096);
+            assert!(
+                b <= a * 4 * 2,
+                "{open}...{close} grew faster than linear: {a} then {b} steps"
+            );
+        }
+    });
+    assert!(
+        matches!(worker.map(|handle| handle.join()), Ok(Ok(()))),
+        "the nested inline HTML block step test failed"
+    );
+}
