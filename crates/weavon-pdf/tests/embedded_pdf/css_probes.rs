@@ -267,6 +267,84 @@ fn three_pages() -> Vec<Block> {
     vec![para("One"), page("Two"), page("Three")]
 }
 
+fn div_block(class: &str, text: &str) -> Block {
+    Block::div(Attr::new("", vec![class.into()], vec![]), vec![para(text)])
+}
+
+fn div_title() -> Vec<Block> {
+    vec![div_block("title", "TitleText")]
+}
+
+fn div_centered() -> Vec<Block> {
+    vec![div_block("center", "CenteredText")]
+}
+
+fn div_line_spacing() -> Vec<Block> {
+    let long = (0..80)
+        .map(|i| format!("word{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    vec![div_block("spaced", &long)]
+}
+
+fn padding_left_only() -> Vec<Block> {
+    let plain = div_block("plain", "AlignMark");
+    let indented = Block::div(
+        Attr::new(
+            "",
+            vec!["indent".into()],
+            vec![("style".into(), "break-before: page".into())],
+        ),
+        vec![para("AlignMark")],
+    );
+    vec![plain, indented]
+}
+
+fn padding_uncapped_doc() -> Vec<Block> {
+    vec![div_block("pad", "PaddedText")]
+}
+
+fn single_side_border_doc() -> Vec<Block> {
+    vec![div_block("rule", "RuledText")]
+}
+
+fn string_literal_doc() -> Vec<Block> {
+    vec![
+        div_block("cover", "CoverText"),
+        div_block("toc", "ContentsText"),
+        Block::div(
+            Attr::new("body", vec!["body".into()], vec![]),
+            vec![para("BodyText")],
+        ),
+    ]
+}
+
+fn two_paragraphs() -> Vec<Block> {
+    vec![para("FirstPara"), para("SecondPara")]
+}
+
+fn paragraph_then_heading() -> Vec<Block> {
+    vec![para("FirstLine"), header(1, "", "HeadingLine")]
+}
+
+fn link_only() -> Vec<Block> {
+    vec![Block::Para(vec![link("https://example.com/", "Redlink")])]
+}
+
+fn named_margin_target() -> Vec<Block> {
+    vec![
+        div_block("cover", "CoverMark"),
+        Block::div(
+            Attr::new("", vec!["toc".into()], vec![]),
+            vec![Block::Para(vec![link("#body", "ToBody")])],
+        ),
+        Block::div(
+            Attr::new("body", vec!["body".into()], vec![]),
+            vec![para("BodyMark")],
+        ),
+    ]
+}
+
 // ── observations ───────────────────────────────────────────────────
 
 fn shifted_x(rendered: &Rendered) -> String {
@@ -412,6 +490,150 @@ fn page_parity(rendered: &Rendered) -> String {
         })
         .collect();
     marks.join(",")
+}
+
+fn div_font_size(rendered: &Rendered) -> String {
+    if rendered.count("30 Tf") > 0 {
+        "applied".into()
+    } else {
+        "not-applied".into()
+    }
+}
+
+fn div_line_height(rendered: &Rendered) -> String {
+    let page = rendered.page(0);
+    let (Some((_, y0)), Some((_, y1))) =
+        (find_text_xy(page, "word0"), find_text_xy(page, "word79"))
+    else {
+        return "unknown".into();
+    };
+    let delta = y0 - y1;
+    let lines = (delta / 30.0).round();
+    if page.contains("20 Tf") && lines >= 2.0 && (delta - lines * 30.0).abs() < 0.2 {
+        "applied".into()
+    } else {
+        "not-applied".into()
+    }
+}
+
+fn div_text_align(rendered: &Rendered) -> String {
+    match rendered.xy("CenteredText") {
+        Some((x, _)) if x > 150.0 => "applied".into(),
+        Some(_) => "left".into(),
+        None => "unknown".into(),
+    }
+}
+
+/// Right-aligned text keeps its x position when only the left padding is set.
+fn padding_four_side(rendered: &Rendered) -> String {
+    let Some((plain, _)) = find_text_xy(rendered.page(0), "AlignMark") else {
+        return "unknown".into();
+    };
+    let Some((indented, _)) = find_text_xy(rendered.page(1), "AlignMark") else {
+        return "unknown".into();
+    };
+    if (plain - indented).abs() < 1.0 {
+        "left-only".into()
+    } else if indented < plain {
+        "both-sides".into()
+    } else {
+        "unknown".into()
+    }
+}
+
+fn padding_uncapped(rendered: &Rendered) -> String {
+    match rendered.xy("PaddedText") {
+        Some((x, y)) if x > 115.0 && y < 620.0 => "independent".into(),
+        Some(_) => "capped".into(),
+        None => "unknown".into(),
+    }
+}
+
+fn single_side_border(rendered: &Rendered) -> String {
+    let page = rendered.page(0);
+    let red = page.contains("1 0 0 RG");
+    let strokes = page.matches(" l S").count();
+    if red && strokes == 1 {
+        "bottom-only".into()
+    } else if red {
+        "multiple-sides".into()
+    } else {
+        "ignored".into()
+    }
+}
+
+fn string_set_literal(rendered: &Rendered) -> String {
+    let first = rendered.page(0);
+    let second = rendered.page(1);
+    if second.contains("(BOOK-TITLE) Tj") && !first.contains("BOOK-TITLE") {
+        "picks-literal".into()
+    } else if !second.contains("BOOK-TITLE") {
+        "missing".into()
+    } else {
+        "starts-early".into()
+    }
+}
+
+fn paragraph_margin(rendered: &Rendered) -> String {
+    match (rendered.xy("FirstPara"), rendered.xy("SecondPara")) {
+        (Some((_, first)), Some((_, second))) if first - second > 50.0 => "applied".into(),
+        (Some(_), Some(_)) => "ignored".into(),
+        _ => "unknown".into(),
+    }
+}
+
+fn heading_margin_collapse(rendered: &Rendered) -> String {
+    match (rendered.xy("FirstLine"), rendered.xy("HeadingLine")) {
+        (Some((_, first)), Some((_, heading))) => {
+            let gap = first - heading;
+            if (70.0..100.0).contains(&gap) {
+                "collapsed".into()
+            } else if gap >= 100.0 {
+                "summed".into()
+            } else {
+                "missing-margin".into()
+            }
+        }
+        _ => "unknown".into(),
+    }
+}
+
+fn link_color(rendered: &Rendered) -> String {
+    rendered
+        .pages
+        .iter()
+        .flat_map(|page| page.lines())
+        .find(|line| line.contains("Redlink"))
+        .map_or("missing", |line| {
+            if line.contains("1 0 0 rg") {
+                "applied"
+            } else {
+                "default"
+            }
+        })
+        .into()
+}
+
+fn named_page_margin_target_counter(rendered: &Rendered) -> String {
+    let height = rendered.boxes.first().map_or(0.0, |(_, height)| *height);
+    let (Some((cover_x, cover_y)), Some((toc_x, _)), Some((body_x, _))) = (
+        find_text_xy(rendered.page(0), "CoverMark"),
+        find_text_xy(rendered.page(1), "ToBody"),
+        find_text_xy(rendered.page(2), "BodyMark"),
+    ) else {
+        return "unknown".into();
+    };
+    let cover_drop = height - 80.0 - cover_y;
+    let stable = (cover_x - 20.0).abs() < 1.0
+        && cover_drop > 0.0
+        && cover_drop < 20.0
+        && (toc_x - 100.0).abs() < 1.0
+        && (body_x - 50.0).abs() < 1.0;
+    if stable {
+        "stable".into()
+    } else {
+        "shifted".into()
+    }
 }
 
 // ── probes ─────────────────────────────────────────────────────────
@@ -583,6 +805,92 @@ fn probes() -> Vec<Probe> {
             blocks: three_pages,
             observe: page_parity,
             expected: "R,L,R",
+        },
+        Probe {
+            id: "div-font-size",
+            css: ".title { font-size: 30pt; }",
+            blocks: div_title,
+            observe: div_font_size,
+            expected: "applied",
+        },
+        Probe {
+            id: "div-line-height",
+            css: ".spaced { font-size: 20pt; line-height: 1.5; }",
+            blocks: div_line_spacing,
+            observe: div_line_height,
+            expected: "applied",
+        },
+        Probe {
+            id: "div-text-align",
+            css: ".center { text-align: center; }",
+            blocks: div_centered,
+            observe: div_text_align,
+            expected: "applied",
+        },
+        Probe {
+            id: "padding-four-side",
+            css: ".plain, .indent { text-align: right; } \
+                  .indent { break-before: page; padding-left: 8mm; }",
+            blocks: padding_left_only,
+            observe: padding_four_side,
+            expected: "left-only",
+        },
+        Probe {
+            id: "padding-uncapped",
+            css: ".pad { padding: 46mm 18mm 0; }",
+            blocks: padding_uncapped_doc,
+            observe: padding_uncapped,
+            expected: "independent",
+        },
+        Probe {
+            id: "single-side-border",
+            css: ".rule { border-bottom: 2pt solid #ff0000; }",
+            blocks: single_side_border_doc,
+            observe: single_side_border,
+            expected: "bottom-only",
+        },
+        Probe {
+            id: "string-set-literal",
+            css: "@page { margin: 72pt; @top-right { content: string(run); } } \
+                  .cover { break-after: page; } \
+                  .toc { page: toc; string-set: run \"BOOK-TITLE\"; break-after: page; }",
+            blocks: string_literal_doc,
+            observe: string_set_literal,
+            expected: "picks-literal",
+        },
+        Probe {
+            id: "paragraph-margin",
+            css: "p { margin-bottom: 60pt; }",
+            blocks: two_paragraphs,
+            observe: paragraph_margin,
+            expected: "applied",
+        },
+        Probe {
+            id: "heading-margin-collapse",
+            css: "p { margin-bottom: 60pt; } h1 { margin-top: 40pt; }",
+            blocks: paragraph_then_heading,
+            observe: heading_margin_collapse,
+            expected: "collapsed",
+        },
+        Probe {
+            id: "link-color",
+            css: "a { color: #ff0000; }",
+            blocks: link_only,
+            observe: link_color,
+            expected: "applied",
+        },
+        Probe {
+            id: "named-page-margin-target-counter",
+            css: "@page { size: 420pt 600pt; margin: 50pt; } \
+                  @page cover { size: 420pt 600pt; margin: 80pt 20pt 20pt 20pt; } \
+                  @page toc { size: 420pt 600pt; margin: 50pt 100pt 50pt 100pt; } \
+                  .cover { page: cover; break-after: page; } \
+                  .toc { page: toc; break-after: page; } \
+                  .toc a::after { content: \" \" target-counter(attr(href), page); } \
+                  .body { page: body; }",
+            blocks: named_margin_target,
+            observe: named_page_margin_target_counter,
+            expected: "stable",
         },
     ]
 }
