@@ -413,3 +413,32 @@ fn compat_docx_japanese_kana_run_splitting_matches_pandoc() {
         Some(("a = b", std::borrow::Cow::Borrowed("*")))
     );
 }
+
+#[test]
+fn compat_docx_dir_rtl_emits_rtl_on_body_and_footnote_runs() {
+    use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc};
+    use weavon_core::CompatMode;
+
+    let mut meta = Meta::default();
+    meta.0
+        .insert("dir".into(), MetaValue::MetaString("rtl".into()));
+    let doc = Pandoc {
+        meta,
+        blocks: vec![Block::Para(vec![
+            Inline::Str("x".into()),
+            Inline::Note(vec![Block::Para(vec![Inline::Str("n".into())])]),
+        ])],
+    };
+
+    let bytes = super::super::DocxWriter
+        .write(
+            &doc,
+            &WriterOptions::default(),
+            &mut Context::pure().with_compat(CompatMode::Pandoc3_14),
+        )
+        .unwrap();
+    let doc_xml = document_xml(&bytes, "word/document.xml");
+    let fn_xml = document_xml(&bytes, "word/footnotes.xml");
+    let rtl_count = doc_xml.matches("<w:rtl />").count() + fn_xml.matches("<w:rtl />").count();
+    assert_eq!(rtl_count, 3, "doc={doc_xml}\nfn={fn_xml}");
+}

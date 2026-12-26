@@ -73,6 +73,19 @@ impl<'a> Run<'a> {
         }
     }
 
+    pub(super) fn is_rtl(self) -> bool {
+        self.rtl != RtlMode::Off
+    }
+
+    pub(super) fn for_note(self) -> Self {
+        Self {
+            lang: self.lang,
+            rtl: self.rtl,
+            native_lang: self.native_lang,
+            ..Self::default()
+        }
+    }
+
     /// Returns the run with one more level of bold.
     pub(super) fn strong(self) -> Self {
         Self {
@@ -445,7 +458,7 @@ impl Renderer<'_> {
                 return self.image(out, attr, children, target, run, depth);
             }
             Inline::Math(kind, tex) => self.math(out, *kind, tex, run, depth)?,
-            Inline::Note(blocks) => return self.note(out, blocks, depth),
+            Inline::Note(blocks) => return self.note(out, blocks, run, depth),
         }
         Ok(())
     }

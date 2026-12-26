@@ -971,3 +971,103 @@ fn native_round_trip_keeps_code_blocks_inside_blockquotes_and_list_items() {
         "compat mode must not emit BlockQuoteSourceCode: {xml}"
     );
 }
+
+#[test]
+fn non_block_abstract_metadata_never_emits_bare_runs_in_body() {
+    use weavon_archive::xml::{XmlBudget, XmlOptions};
+    use weavon_ast::{Block, Inline, Meta, MetaValue};
+    use weavon_core::CompatMode;
+
+    let mut list_meta = Meta::default();
+    list_meta.0.insert(
+        "title".into(),
+        MetaValue::MetaInlines(vec![Inline::Str("T".into())]),
+    );
+    list_meta.0.insert(
+        "abstract".into(),
+        MetaValue::MetaList(vec![
+            MetaValue::MetaInlines(vec![Inline::Str("First".into())]),
+            MetaValue::MetaInlines(vec![Inline::Str("Second".into())]),
+        ]),
+    );
+    let doc = Pandoc {
+        meta: list_meta,
+        blocks: vec![Block::Para(vec![Inline::Str("body".into())])],
+    };
+
+    let compat_bytes = super::super::DocxWriter
+        .write(
+            &doc,
+            &WriterOptions::default(),
+            &mut Context::pure().with_compat(CompatMode::Pandoc3_14),
+        )
+        .unwrap();
+    let compat_xml = document_xml(&compat_bytes, "word/document.xml");
+    let compat_parsed = XmlBudget::default()
+        .parse(&compat_xml, XmlOptions::default())
+        .unwrap();
+    let compat_body = compat_parsed.root.children_local("body").next().unwrap();
+    let compat_tags: Vec<&str> = compat_body
+        .elements()
+        .map(|el| el.name.local.as_str())
+        .collect();
+    assert_eq!(compat_tags, vec!["p", "p", "sectPr"], "{compat_xml}");
+    assert!(!compat_xml.contains(">First<"), "{compat_xml}");
+
+    let native_bytes = super::super::DocxWriter
+        .write(
+            &doc,
+            &WriterOptions::default(),
+            &mut Context::pure().with_compat(CompatMode::Native),
+        )
+        .unwrap();
+    let native_xml = document_xml(&native_bytes, "word/document.xml");
+    let native_parsed = XmlBudget::default()
+        .parse(&native_xml, XmlOptions::default())
+        .unwrap();
+    let native_body = native_parsed.root.children_local("body").next().unwrap();
+    let native_tags: Vec<&str> = native_body
+        .elements()
+        .map(|el| el.name.local.as_str())
+        .collect();
+    assert!(
+        native_tags.iter().all(|tag| matches!(*tag, "p" | "sectPr")),
+        "unexpected bare elements in w:body: {native_tags:?}\n{native_xml}"
+    );
+    assert!(
+        native_xml.contains("First") && native_xml.contains("Second"),
+        "{native_xml}"
+    );
+
+    for bad_abstract in [
+        MetaValue::MetaBool(true),
+        MetaValue::MetaMap(weavon_ast::OrderedMap::new()),
+    ] {
+        let mut meta = Meta::default();
+        meta.0.insert("abstract".into(), bad_abstract);
+        let bad_doc = Pandoc {
+            meta,
+            blocks: vec![Block::Para(vec![Inline::Str("body".into())])],
+        };
+        for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+            let bytes = super::super::DocxWriter
+                .write(
+                    &bad_doc,
+                    &WriterOptions::default(),
+                    &mut Context::pure().with_compat(mode),
+                )
+                .unwrap();
+            let xml = document_xml(&bytes, "word/document.xml");
+            let parsed = XmlBudget::default()
+                .parse(&xml, XmlOptions::default())
+                .unwrap();
+            let body = parsed.root.children_local("body").next().unwrap();
+            assert!(
+                body.elements()
+                    .all(|el| matches!(el.name.local.as_str(), "p" | "sectPr")),
+                "{xml}"
+            );
+            assert!(!xml.contains("AbstractTitle"), "{xml}");
+        }
+    }
+}

@@ -12,7 +12,13 @@ pub(super) fn separators() -> &'static str {
 }
 
 impl Renderer<'_> {
-    pub(super) fn note(&mut self, out: &mut Xml, blocks: &[Block], depth: usize) -> Result<()> {
+    pub(super) fn note(
+        &mut self,
+        out: &mut Xml,
+        blocks: &[Block],
+        run: Run<'_>,
+        depth: usize,
+    ) -> Result<()> {
         let id = self.word_id();
         let mut note = self.budget.xml();
         note.fill("<w:footnote w:id=\"\0\"", &[Arg::U64(id)]);
@@ -20,9 +26,12 @@ impl Renderer<'_> {
             note.fill(" \0", &[Arg::Raw(word_namespaces())]);
         }
         note.raw(">");
+        let note_run = run.for_note();
         let mut flow = Flow {
             style: Some("FootnoteText"),
             note: true,
+            bidi: note_run.is_rtl(),
+            run: note_run,
             ..Flow::default()
         };
         if !matches!(

@@ -16,7 +16,7 @@ use super::Renderer;
 use super::blocks::Flow;
 use super::inlines::Run;
 use super::styles::Kind;
-use super::xml::{Arg, Budget, size_error};
+use super::xml::{Arg, Budget, Xml, size_error};
 
 impl Renderer<'_> {
     pub(super) fn document(&mut self, doc: &Pandoc, section: &str) -> Result<String> {
@@ -29,7 +29,7 @@ impl Renderer<'_> {
             .is_some_and(|value| stringify_meta(value) == "rtl");
         let run = Run::default()
             .with_language(lang.as_deref())
-            .with_inherited_rtl(self.native && bidi)
+            .with_inherited_rtl(bidi)
             .with_native_lang(self.native);
         let flow = Flow {
             run,
@@ -110,22 +110,35 @@ impl Renderer<'_> {
         flow: Flow<'_>,
     ) -> Result<()> {
         let first = self.first;
-        if !self.options.variables.0.contains_key("abstract")
-            && matches!(
-                doc.meta.0.get("abstract"),
-                Some(MetaValue::MetaInlines(_) | MetaValue::MetaString(_))
-            )
-            && let Some(Val::Simple(value)) = fields.0.remove("abstract")
-        {
-            let mut abstract_xml = self.budget.xml();
-            self.open_paragraph(&mut abstract_xml, &mut { flow }, Some("Abstract"));
-            abstract_xml.raw(
-                &value
-                    .render_limited(self.budget.remaining())
-                    .ok_or_else(size_error)?,
-            );
-            abstract_xml.raw("</w:p>");
-            fields.insert("abstract", Val::text(abstract_xml.into_string()?));
+        if !self.options.variables.0.contains_key("abstract") {
+            match doc.meta.0.get("abstract") {
+                Some(MetaValue::MetaInlines(_) | MetaValue::MetaString(_)) => {
+                    if let Some(Val::Simple(value)) = fields.0.remove("abstract") {
+                        let mut abstract_xml = self.budget.xml();
+                        self.open_paragraph(&mut abstract_xml, &mut { flow }, Some("Abstract"));
+                        abstract_xml.raw(
+                            &value
+                                .render_limited(self.budget.remaining())
+                                .ok_or_else(size_error)?,
+                        );
+                        abstract_xml.raw("</w:p>");
+                        fields.insert("abstract", Val::text(abstract_xml.into_string()?));
+                    }
+                }
+                Some(MetaValue::MetaBlocks(_)) | None => {}
+                Some(MetaValue::MetaList(items)) if self.native => {
+                    fields.0.remove("abstract");
+                    let mut abstract_xml = self.budget.lines();
+                    self.render_abstract_list(&mut abstract_xml, items, flow, 0)?;
+                    let xml = abstract_xml.into_string()?;
+                    if !xml.is_empty() {
+                        fields.insert("abstract", Val::text(xml));
+                    }
+                }
+                Some(_) => {
+                    fields.0.remove("abstract");
+                }
+            }
         }
         self.first = first;
         if !self.options.variables.0.contains_key("abstract-title") {
@@ -137,6 +150,46 @@ impl Renderer<'_> {
             let mut encoded = self.budget.xml();
             encoded.escaped(&label);
             fields.insert("abstract-title", Val::text(encoded.into_string()?));
+        }
+        Ok(())
+    }
+
+    fn render_abstract_list(
+        &mut self,
+        out: &mut Xml,
+        items: &[MetaValue],
+        flow: Flow<'_>,
+        depth: usize,
+    ) -> Result<()> {
+        self.depth(depth)?;
+        for item in items {
+            match item {
+                MetaValue::MetaBlocks(blocks) => {
+                    self.blocks(
+                        out,
+                        blocks,
+                        Flow {
+                            style: Some("Abstract"),
+                            ..flow
+                        },
+                        depth + 1,
+                    )?;
+                }
+                MetaValue::MetaInlines(inlines) => {
+                    self.open_paragraph(out, &mut { flow }, Some("Abstract"));
+                    self.inlines(out, inlines, flow.run, depth + 1)?;
+                    out.raw("</w:p>");
+                }
+                MetaValue::MetaString(text) => {
+                    self.open_paragraph(out, &mut { flow }, Some("Abstract"));
+                    self.inlines(out, &[Inline::Str(text.clone())], flow.run, depth + 1)?;
+                    out.raw("</w:p>");
+                }
+                MetaValue::MetaList(nested) => {
+                    self.render_abstract_list(out, nested, flow, depth + 1)?;
+                }
+                MetaValue::MetaMap(_) | MetaValue::MetaBool(_) => {}
+            }
         }
         Ok(())
     }
