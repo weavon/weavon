@@ -9,6 +9,7 @@ use crate::syntax::hex_digit;
 use crate::text;
 
 const MAX_NFC_CLUSTER: usize = 64;
+const MAX_DECODE_PASSES: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Pattern {
@@ -582,27 +583,77 @@ fn holds_chars(pattern: &Pattern, chars: &mut dyn Iterator<Item = char>) -> bool
     matcher.finish()
 }
 
-/// Matches `text` as it is, with its XML references read, and as a
-/// reader of XML shows it.
+/// Matches `text` as it is, percent-decoded, with XML references read, and as
+/// a reader of XML shows it (peeling escaped markup and nested entities up to
+/// [`MAX_DECODE_PASSES`] layers).
 #[inline(never)]
 fn holds_text_str(pattern: &Pattern, text: &str) -> bool {
     if holds_chars(pattern, &mut text.chars()) {
         return true;
     }
-    text.contains(['&', '<'])
-        && (holds_chars(pattern, &mut xml_units(text).map(|(c, _)| c))
-            || holds_chars(pattern, &mut markup::shown(text).text.chars()))
+    if text.contains('%') && holds_percent_decoded(pattern, text) {
+        return true;
+    }
+    if !text.contains(['&', '<']) {
+        return false;
+    }
+    let mut current = text.to_owned();
+    for _ in 0..MAX_DECODE_PASSES {
+        let unescaped: String = xml_units(&current).map(|(c, _)| c).collect();
+        if unescaped != current {
+            if holds_chars(pattern, &mut unescaped.chars()) {
+                return true;
+            }
+            if unescaped.contains('%') && holds_percent_decoded(pattern, &unescaped) {
+                return true;
+            }
+        }
+        let shown = markup::shown(&unescaped).text.into_owned();
+        if shown != unescaped {
+            if holds_chars(pattern, &mut shown.chars()) {
+                return true;
+            }
+            if shown.contains('%') && holds_percent_decoded(pattern, &shown) {
+                return true;
+            }
+        }
+        if shown == current {
+            break;
+        }
+        current = shown;
+    }
+    false
+}
+
+fn holds_percent_decoded(pattern: &Pattern, text: &str) -> bool {
+    let mut current = text.to_owned();
+    for _ in 0..2 {
+        let Some(units) = percent_units(&current) else {
+            break;
+        };
+        let decoded: String = units.into_iter().map(|(c, _, _)| c).collect();
+        if decoded == current {
+            break;
+        }
+        if holds_chars(pattern, &mut decoded.chars()) {
+            return true;
+        }
+        if !decoded.contains('%') {
+            break;
+        }
+        current = decoded;
+    }
+    false
 }
 
 fn holds_text(pattern: &Pattern, chars: impl Iterator<Item = char> + Clone) -> bool {
     if holds_chars(pattern, &mut chars.clone()) {
         return true;
     }
-    let is_xml = chars.clone().any(|c| matches!(c, '&' | '<'));
-    is_xml && {
+    let needs_decode = chars.clone().any(|c| matches!(c, '&' | '<' | '%'));
+    needs_decode && {
         let text: String = chars.collect();
-        holds_chars(pattern, &mut xml_units(&text).map(|(c, _)| c))
-            || holds_chars(pattern, &mut markup::shown(&text).text.chars())
+        holds_text_str(pattern, &text)
     }
 }
 
@@ -649,6 +700,7 @@ pub(crate) fn in_bytes(pattern: &Pattern, data: &[u8]) -> bool {
     let zeros = data.windows(2).any(|pair| pair == [0, 0]);
     bytes(data)
         || (data.contains(&b'#') && bytes(&unescaped(data)))
+        || (data.contains(&b'%') && bytes(&percent_unescaped(data)))
         || (0..2).any(|start| {
             utf16(from(start), u16::from_be_bytes) || utf16(from(start), u16::from_le_bytes)
         })
@@ -659,11 +711,25 @@ pub(crate) fn in_bytes(pattern: &Pattern, data: &[u8]) -> bool {
 }
 
 fn unescaped(data: &[u8]) -> Vec<u8> {
+    unescape_prefix(data, b'#')
+}
+
+fn percent_unescaped(data: &[u8]) -> Vec<u8> {
+    let once = unescape_prefix(data, b'%');
+    if once.contains(&b'%') && once != data {
+        unescape_prefix(&once, b'%')
+    } else {
+        once
+    }
+}
+
+fn unescape_prefix(data: &[u8], marker: u8) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len());
     let mut rest = data;
     while let [byte, tail @ ..] = rest {
         rest = tail;
-        if let (b'#', [high, low, after @ ..]) = (byte, tail)
+        if *byte == marker
+            && let [high, low, after @ ..] = tail
             && let (Some(high), Some(low)) = (hex_digit(*high), hex_digit(*low))
         {
             out.push(high << 4 | low);
@@ -673,6 +739,48 @@ fn unescaped(data: &[u8]) -> Vec<u8> {
         }
     }
     out
+}
+
+fn percent_units(text: &str) -> Option<Vec<(char, usize, usize)>> {
+    let raw = text.as_bytes();
+    let mut bytes = Vec::with_capacity(raw.len());
+    let mut spans = Vec::with_capacity(raw.len());
+    let mut decoded_any = false;
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == b'%'
+            && let Some(&[high, low]) = raw.get(i + 1..i + 3)
+            && let (Some(high), Some(low)) = (hex_digit(high), hex_digit(low))
+        {
+            bytes.push(high << 4 | low);
+            spans.push((i, i + 3));
+            decoded_any = true;
+            i += 3;
+        } else {
+            bytes.push(raw[i]);
+            spans.push((i, i + 1));
+            i += 1;
+        }
+    }
+    if !decoded_any {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut offset = 0;
+    for chunk in bytes.utf8_chunks() {
+        for (rel, c) in chunk.valid().char_indices() {
+            let start = spans[offset + rel].0;
+            let end = spans[offset + rel + c.len_utf8() - 1].1;
+            out.push((c, start, end));
+        }
+        offset += chunk.valid().len();
+        for _ in chunk.invalid() {
+            let (start, end) = spans[offset];
+            out.push((char::REPLACEMENT_CHARACTER, start, end));
+            offset += 1;
+        }
+    }
+    Some(out)
 }
 
 /// The encodings of XMP metadata (ISO 16684-1, 7.1).
@@ -739,41 +847,161 @@ impl Encoding {
 }
 
 pub(crate) fn scrub(patterns: &[Pattern], text: &str) -> Option<String> {
-    let mut units = Vec::new();
-    let mut rest = text;
-    while let Some(c) = rest.chars().next() {
-        let (unit, tail) = rest.split_at(c.len_utf8());
-        rest = tail;
-        units.push((c, unit));
+    let mut gone = vec![false; text.len()];
+    let mut matched = false;
+    let plain_units: Vec<(char, usize, usize)> = text
+        .char_indices()
+        .map(|(start, c)| (c, start, start + c.len_utf8()))
+        .collect();
+    matched |= mark_span_matches(patterns, &plain_units, &mut gone);
+    if text.contains('%')
+        && let Some(mut units) = percent_units(text)
+    {
+        matched |= mark_span_matches(patterns, &units, &mut gone);
+        let decoded: String = units.iter().map(|&(c, _, _)| c).collect();
+        if decoded.contains('%')
+            && let Some(inner) = percent_units(&decoded)
+        {
+            let mut byte_map = Vec::with_capacity(decoded.len());
+            for &(c, raw_start, raw_end) in &units {
+                for _ in 0..c.len_utf8() {
+                    byte_map.push((raw_start, raw_end));
+                }
+            }
+            units = inner
+                .into_iter()
+                .map(|(c, s, e)| (c, byte_map[s].0, byte_map[e - 1].1))
+                .collect();
+            matched |= mark_span_matches(patterns, &units, &mut gone);
+        }
     }
-    scrub_units(patterns, &units)
+    matched.then(|| remove_marked_bytes(text, &gone))
 }
 
 pub(crate) fn scrub_xml(patterns: &[Pattern], text: &str) -> Option<String> {
-    let units: Vec<(char, &str)> = xml_units(text).collect();
-    scrub_units(patterns, &units)
+    let mut gone = vec![false; text.len()];
+    let mut matched = false;
+    let mut units = xml_units_spanned(text);
+    for _ in 0..MAX_DECODE_PASSES {
+        matched |= mark_span_matches(patterns, &units, &mut gone);
+        let stripped = strip_inline_markup_spanned(&units);
+        if stripped.len() != units.len() {
+            matched |= mark_span_matches(patterns, &stripped, &mut gone);
+        }
+        let next = decode_xml_spanned(&stripped);
+        if next.len() == units.len()
+            && next
+                .iter()
+                .zip(&units)
+                .all(|(&(a, _, _), &(b, _, _))| a == b)
+        {
+            break;
+        }
+        units = next;
+    }
+    matched.then(|| remove_marked_bytes(text, &gone))
 }
 
-#[inline(never)]
-fn scrub_units(patterns: &[Pattern], units: &[(char, &str)]) -> Option<String> {
-    let strings: Vec<String> = units.iter().map(|&(c, _)| c.to_string()).collect();
+fn mark_span_matches(
+    patterns: &[Pattern],
+    units: &[(char, usize, usize)],
+    gone: &mut [bool],
+) -> bool {
+    if units.is_empty() {
+        return false;
+    }
+    let strings: Vec<String> = units.iter().map(|&(c, _, _)| c.to_string()).collect();
     let slices: Vec<&str> = strings.iter().map(String::as_str).collect();
     let found = find(patterns, &slices);
     if found.is_empty() {
-        return None;
+        return false;
     }
-    let mut gone = vec![false; units.len()];
     for range in found {
-        gone[range].fill(true);
+        let lo = units[range.start].1;
+        let hi = units[range.end - 1].2;
+        if let Some(slice) = gone.get_mut(lo..hi) {
+            slice.fill(true);
+        }
     }
-    Some(
-        units
-            .iter()
-            .zip(gone)
-            .filter(|(_, gone)| !gone)
-            .map(|(&(_, raw), _)| raw)
-            .collect(),
-    )
+    true
+}
+
+fn remove_marked_bytes(text: &str, gone: &[bool]) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (start, c) in text.char_indices() {
+        if !gone.get(start).copied().unwrap_or(false) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn xml_units_spanned(text: &str) -> Vec<(char, usize, usize)> {
+    let mut out = Vec::new();
+    let mut offset = 0;
+    for (c, unit) in xml_units(text) {
+        let end = offset + unit.len();
+        out.push((c, offset, end));
+        offset = end;
+    }
+    out
+}
+
+fn decode_xml_spanned(units: &[(char, usize, usize)]) -> Vec<(char, usize, usize)> {
+    let mut text = String::with_capacity(units.len());
+    let mut byte_map = Vec::with_capacity(units.len());
+    for &(c, raw_start, raw_end) in units {
+        text.push(c);
+        for _ in 0..c.len_utf8() {
+            byte_map.push((raw_start, raw_end));
+        }
+    }
+    if !text.contains('&') {
+        return units.to_vec();
+    }
+    let mut out = Vec::with_capacity(units.len());
+    let mut offset = 0;
+    for (c, unit) in xml_units(&text) {
+        let end = offset + unit.len();
+        let raw_start = byte_map[offset].0;
+        let raw_end = byte_map[end - 1].1;
+        out.push((c, raw_start, raw_end));
+        offset = end;
+    }
+    out
+}
+
+fn strip_inline_markup_spanned(units: &[(char, usize, usize)]) -> Vec<(char, usize, usize)> {
+    let mut text = String::with_capacity(units.len());
+    let mut byte_to_unit = Vec::with_capacity(units.len());
+    for (idx, &(c, _, _)) in units.iter().enumerate() {
+        text.push(c);
+        for _ in 0..c.len_utf8() {
+            byte_to_unit.push(idx);
+        }
+    }
+    if !text.contains('<') {
+        return units.to_vec();
+    }
+    let mut out = Vec::with_capacity(units.len());
+    let mut at = 0;
+    while at < text.len() {
+        let rest = &text[at..];
+        if let Some(len) = markup::inline_tag_len(rest) {
+            at += len;
+            continue;
+        }
+        if rest.starts_with("<!--")
+            && let Some(end) = rest[4..].find("-->")
+        {
+            at += 4 + end + 3;
+            continue;
+        }
+        let c = rest.chars().next().unwrap_or_default();
+        out.push(units[byte_to_unit[at]]);
+        at += c.len_utf8();
+    }
+    out
 }
 
 pub(super) struct XmlUnits<'t> {

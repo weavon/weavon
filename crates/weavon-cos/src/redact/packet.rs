@@ -13,7 +13,7 @@ const SNIFF_LEN: usize = 256;
 
 fn holds(patterns: &[Pattern], text: &str) -> bool {
     let mut patterns = patterns.iter();
-    patterns.any(|pattern| pattern::contains(pattern, text))
+    patterns.any(|pattern| pattern::in_text(pattern, text))
 }
 
 fn source_holds(patterns: &[Pattern], source: &str) -> bool {

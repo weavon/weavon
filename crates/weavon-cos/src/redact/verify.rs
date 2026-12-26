@@ -913,7 +913,7 @@ fn holds_text(pattern: &Pattern, object: &Object) -> bool {
     match object {
         Object::Name(name) => pattern::in_name(pattern, name),
         Object::String(string) => {
-            pattern::contains(pattern, &text::decode(&string.bytes))
+            pattern::in_text(pattern, &text::decode(&string.bytes))
                 || pattern::in_bytes(pattern, &string.bytes)
         }
         Object::Array(items) => items.iter().any(|item| holds_text(pattern, item)),

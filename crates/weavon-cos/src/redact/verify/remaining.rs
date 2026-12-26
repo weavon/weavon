@@ -188,9 +188,11 @@ fn read(doc: &CosDoc<'_>, targets: &[RedactTarget], audit: Option<PdfAudit>) -> 
     reader.texts.extend(reader.name_texts.into_sorted_vec());
     for text in &mut reader.texts {
         let mut patterns_of_text = patterns.iter();
-        if patterns_of_text.any(|pattern| pattern::contains(pattern, text)) {
+        if patterns_of_text.any(|pattern| pattern::in_text(pattern, text)) {
             holds_target = true;
-            *text = pattern::scrub(&patterns, text).unwrap_or_default();
+            *text = pattern::scrub(&patterns, text)
+                .or_else(|| pattern::scrub_xml(&patterns, text))
+                .unwrap_or_default();
         }
     }
     let mut seen: CosSet<String> = reader.texts.iter().cloned().collect();

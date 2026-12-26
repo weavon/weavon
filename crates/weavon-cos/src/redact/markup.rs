@@ -85,7 +85,7 @@ pub(crate) fn is_inline_element(local: &str) -> bool {
     names.any(|known| known.eq_ignore_ascii_case(local))
 }
 
-fn inline_tag_len(text: &str) -> Option<usize> {
+pub(super) fn inline_tag_len(text: &str) -> Option<usize> {
     let tag = text.strip_prefix('<')?;
     let name = tag.strip_prefix('/').unwrap_or(tag);
     let end = name.find(|c: char| matches!(c, '/' | '<' | '>') || c.is_whitespace())?;
