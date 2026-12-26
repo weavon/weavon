@@ -251,6 +251,42 @@ fn slow_header_clients_do_not_starve_healthz_or_version() {
 }
 
 #[test]
+fn incomplete_4100_byte_headers_do_not_starve_server_healthz() {
+    let server = bind_server(&config(5).with_compat(CompatMode::Native)).unwrap();
+    let pad = "A".repeat(4100);
+    let ver_bomb = format!("GET /version HTTP/1.1\r\nHost: localhost\r\nX-Pad: {pad}\r\n");
+    let hz_bomb = format!("GET /healthz HTTP/1.1\r\nHost: localhost\r\nX-Pad: {pad}\r\n");
+    let mut bombs = Vec::with_capacity(96);
+    for _ in 0..80 {
+        let mut stream = TcpStream::connect(server.local_addr()).expect("open ver bomb");
+        stream
+            .write_all(ver_bomb.as_bytes())
+            .expect("send partial /version header");
+        bombs.push(stream);
+    }
+    for _ in 0..16 {
+        let mut stream = TcpStream::connect(server.local_addr()).expect("open hz bomb");
+        stream
+            .write_all(hz_bomb.as_bytes())
+            .expect("send partial /healthz header");
+        bombs.push(stream);
+    }
+    std::thread::sleep(Duration::from_millis(80));
+    for i in 0..5 {
+        let started = std::time::Instant::now();
+        let reply = request(&server, "GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert_eq!(reply.status, 200, "probe {i}: {}", reply.body());
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "probe {i} stalled for {:?}",
+            started.elapsed()
+        );
+    }
+    drop(bombs);
+    server.shutdown().unwrap();
+}
+
+#[test]
 fn a_request_that_comes_after_the_connect_gets_its_response() {
     let server = server();
     let mut stream = connect(&server);

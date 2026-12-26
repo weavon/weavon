@@ -114,7 +114,7 @@ enum LoopbackHost {
     V6(Ipv6Addr),
 }
 
-fn parse_loopback_authority(authority: &str) -> Option<(LoopbackHost, u16)> {
+fn parse_loopback_authority(authority: &str, allow_zero_port: bool) -> Option<(LoopbackHost, u16)> {
     let (host, port) = match authority.strip_prefix('[') {
         Some(inner) => {
             let (host, port) = inner.split_once(']')?;
@@ -142,10 +142,17 @@ fn parse_loopback_authority(authority: &str) -> Option<(LoopbackHost, u16)> {
         80
     } else {
         let digits = port.strip_prefix(':')?;
-        if !(1..=5).contains(&digits.len()) || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        if !(1..=5).contains(&digits.len())
+            || !digits.bytes().all(|b| b.is_ascii_digit())
+            || (digits.starts_with('0') && !(allow_zero_port && digits == "0"))
+        {
             return None;
         }
-        digits.parse::<u16>().ok()?
+        let port = digits.parse::<u16>().ok()?;
+        if port == 0 && !allow_zero_port {
+            return None;
+        }
+        port
     };
     Some((host, port))
 }
@@ -154,17 +161,22 @@ fn parse_loopback_authority(authority: &str) -> Option<(LoopbackHost, u16)> {
 /// `localhost`, a loopback IPv4 address or a bracketed loopback IPv6
 /// address, then an optional numeric port. Other bytes give `false`.
 pub fn is_loopback_authority(authority: &str) -> bool {
-    parse_loopback_authority(authority).is_some()
+    parse_loopback_authority(authority, true).is_some()
+}
+
+pub(crate) fn is_loopback_host_header(authority: &str) -> bool {
+    parse_loopback_authority(authority, false).is_some()
 }
 
 /// Returns `true` for a browser `Origin` of a loopback server: `http://`
-/// or `https://`, then an authority that passes [`is_loopback_authority`].
-/// User information, a path, a query and a fragment give `false`.
+/// or `https://`, then an authority that passes [`is_loopback_authority`]
+/// with a non-zero port. User information, a path, a query and a fragment
+/// give `false`.
 pub fn is_loopback_origin(origin: &str) -> bool {
     origin
         .strip_prefix("http://")
         .or_else(|| origin.strip_prefix("https://"))
-        .is_some_and(is_loopback_authority)
+        .is_some_and(|authority| parse_loopback_authority(authority, false).is_some())
 }
 
 /// Checks the `Host` and `Origin` headers of a request to a loopback
@@ -179,7 +191,7 @@ pub fn local_request<'a>(host: Option<&str>, mut origins: impl Iterator<Item = &
 
 #[inline(never)]
 fn local_request_dyn(host: Option<&str>, origins: &mut dyn Iterator<Item = &str>) -> bool {
-    let Some(host) = host.and_then(parse_loopback_authority) else {
+    let Some(host) = host.and_then(|value| parse_loopback_authority(value, false)) else {
         return false;
     };
     let origin = origins.next();
@@ -189,7 +201,7 @@ fn local_request_dyn(host: Option<&str>, origins: &mut dyn Iterator<Item = &str>
     origin.is_none_or(|value| {
         value
             .strip_prefix("http://")
-            .and_then(parse_loopback_authority)
+            .and_then(|authority| parse_loopback_authority(authority, false))
             == Some(host)
     })
 }
@@ -221,13 +233,15 @@ const MAX_CONNECTIONS: usize = 64;
 const DIRECT_DISPATCH_LIMIT: usize = MAX_CONNECTIONS / 2;
 const MAX_PENDING_HEADERS: usize = 256;
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(2);
-const HEADER_PEEK_BYTES: usize = 4096;
+const HEADER_PEEK_BYTES: usize = crate::http::MAX_HEADER_BYTES;
 /// The longest time that one write to a client can wait, so that a client
 /// that stops reading cannot hold a worker.
 pub(crate) const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) enum HeaderPeek {
-    Ready(usize),
+    Complete(usize),
+    Malformed,
+    Oversized,
     Waiting,
     Closed,
 }
@@ -235,33 +249,43 @@ pub(crate) enum HeaderPeek {
 pub(crate) fn peek_headers(stream: &TcpStream, buf: &mut [u8]) -> HeaderPeek {
     match stream.peek(buf) {
         Ok(0) => HeaderPeek::Closed,
-        Ok(n) if header_block_ready(&buf[..n], buf.len()) => HeaderPeek::Ready(n),
-        Ok(_) => HeaderPeek::Waiting,
+        Ok(n) => classify_header_prefix(&buf[..n], buf.len()),
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => HeaderPeek::Waiting,
         Err(_) => HeaderPeek::Closed,
     }
 }
 
-fn header_block_ready(bytes: &[u8], cap: usize) -> bool {
-    if bytes.len() >= cap || bytes.windows(4).any(|window| window == b"\r\n\r\n") {
-        return true;
+fn classify_header_prefix(bytes: &[u8], cap: usize) -> HeaderPeek {
+    if bytes.windows(4).any(|window| window == b"\r\n\r\n") {
+        return HeaderPeek::Complete(bytes.len());
     }
-    if let Some(lf) = bytes.iter().position(|&b| b == b'\n') {
-        if lf == 0 || bytes[lf - 1] != b'\r' {
-            return true;
+    let mut first_lf = None;
+    for (index, &byte) in bytes.iter().enumerate() {
+        if byte == b'\n' {
+            if index == 0 || bytes[index - 1] != b'\r' {
+                return HeaderPeek::Malformed;
+            }
+            if first_lf.is_none() {
+                first_lf = Some(index);
+            }
         }
+    }
+    if let Some(lf) = first_lf {
         let line = &bytes[..lf - 1];
         if !(line.ends_with(b" HTTP/1.1") || line.ends_with(b" HTTP/1.0")) {
-            return true;
+            return HeaderPeek::Malformed;
         }
     }
-    false
+    if bytes.len() >= cap {
+        return HeaderPeek::Oversized;
+    }
+    HeaderPeek::Waiting
 }
 
 fn reject_nonblocking(stream: &mut TcpStream, status: u16) {
     if stream.set_nonblocking(true).is_ok() {
-        let mut discard = [0_u8; 1024];
-        for _ in 0..4 {
+        let mut discard = [0_u8; 2048];
+        for _ in 0..128 {
             if !matches!(stream.read(&mut discard), Ok(n) if n > 0) {
                 break;
             }
@@ -368,12 +392,12 @@ pub(crate) fn serve(
         None,
         Box::new(move || {
             let mut pending: VecDeque<(TcpStream, Instant)> = VecDeque::new();
-            let mut peek_buf = [0_u8; HEADER_PEEK_BYTES];
+            let mut peek_buf = vec![0_u8; HEADER_PEEK_BYTES];
             while !flag.load(Ordering::Acquire) {
                 let mut made_progress = false;
                 for _ in 0..64 {
                     match listener.accept() {
-                        Ok((stream, _)) => {
+                        Ok((mut stream, _)) => {
                             made_progress = true;
                             if active.load(Ordering::Acquire) < DIRECT_DISPATCH_LIMIT {
                                 dispatch_sse(stream, &active, &handle);
@@ -383,7 +407,9 @@ pub(crate) fn serve(
                                 continue;
                             }
                             match peek_headers(&stream, &mut peek_buf) {
-                                HeaderPeek::Ready(_) => dispatch_sse(stream, &active, &handle),
+                                HeaderPeek::Complete(_) => dispatch_sse(stream, &active, &handle),
+                                HeaderPeek::Malformed => reject_nonblocking(&mut stream, 400),
+                                HeaderPeek::Oversized => reject_nonblocking(&mut stream, 431),
                                 HeaderPeek::Waiting => queue_pending(&mut pending, stream),
                                 HeaderPeek::Closed => {}
                             }
@@ -401,9 +427,17 @@ pub(crate) fn serve(
                             break;
                         };
                         match peek_headers(&stream, &mut peek_buf) {
-                            HeaderPeek::Ready(_) => {
+                            HeaderPeek::Complete(_) => {
                                 made_progress = true;
                                 dispatch_sse(stream, &active, &handle);
+                            }
+                            HeaderPeek::Malformed => {
+                                made_progress = true;
+                                reject_nonblocking(&mut stream, 400);
+                            }
+                            HeaderPeek::Oversized => {
+                                made_progress = true;
+                                reject_nonblocking(&mut stream, 431);
                             }
                             HeaderPeek::Waiting if now >= deadline => {
                                 made_progress = true;
@@ -548,30 +582,172 @@ mod tests {
     }
 
     #[test]
+    fn incomplete_4100_byte_headers_do_not_exhaust_sse_serve() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let handle = serve(
+            listener,
+            stop,
+            Arc::new(|mut stream| {
+                let mut reader = crate::http::RequestReader::new(
+                    &stream,
+                    crate::http::Deadline::new(Duration::from_secs(5)),
+                );
+                if reader.head(false).is_ok() {
+                    let _ = write_response(&mut stream, 200, &[], b"ok");
+                }
+            }),
+        )
+        .unwrap();
+        let addr = handle.local_addr();
+        let bomb = format!(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Pad: {}\r\n",
+            "A".repeat(4100)
+        );
+        let mut slow = Vec::new();
+        for _ in 0..MAX_CONNECTIONS + 2 {
+            let mut client = TcpStream::connect(addr).unwrap();
+            client.write_all(bomb.as_bytes()).unwrap();
+            slow.push(client);
+        }
+        thread::sleep(Duration::from_millis(80));
+        let mut client = TcpStream::connect(addr).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        client
+            .write_all(b"GET /content HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut reply = String::new();
+        client.read_to_string(&mut reply).unwrap();
+        assert!(
+            reply.starts_with("HTTP/1.1 200 OK\r\n") && reply.ends_with("ok"),
+            "unexpected reply under 4100B slowloris load: {reply:?}"
+        );
+        drop(slow);
+        handle.shutdown();
+    }
+
+    #[test]
+    fn oversized_incomplete_headers_return_431_without_exhausting_workers() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let handle = serve(
+            listener,
+            stop,
+            Arc::new(|mut stream| {
+                let mut reader = crate::http::RequestReader::new(
+                    &stream,
+                    crate::http::Deadline::new(Duration::from_secs(5)),
+                );
+                match reader.head(false) {
+                    Ok(_) => {
+                        let _ = write_response(&mut stream, 200, &[], b"ok");
+                    }
+                    Err(error) => {
+                        if let Some(status) = error.status(true) {
+                            let _ = write_response(&mut stream, status, &[], b"");
+                        }
+                    }
+                }
+            }),
+        )
+        .unwrap();
+        let addr = handle.local_addr();
+        let mut hold = Vec::new();
+        for _ in 0..DIRECT_DISPATCH_LIMIT + 2 {
+            let mut client = TcpStream::connect(addr).unwrap();
+            client
+                .write_all(b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n")
+                .unwrap();
+            hold.push(client);
+        }
+        thread::sleep(Duration::from_millis(50));
+
+        let big = format!(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Pad: {}\r\n",
+            "B".repeat(HEADER_PEEK_BYTES + 4096)
+        );
+        let mut big_client = TcpStream::connect(addr).unwrap();
+        big_client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        big_client.write_all(big.as_bytes()).unwrap();
+        let mut big_reply = String::new();
+        big_client.read_to_string(&mut big_reply).unwrap();
+        assert!(
+            big_reply.starts_with("HTTP/1.1 431 "),
+            "expected 431 for oversized incomplete header: {big_reply:?}"
+        );
+
+        let mut ok_client = TcpStream::connect(addr).unwrap();
+        ok_client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        ok_client
+            .write_all(b"GET /content HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut ok_reply = String::new();
+        ok_client.read_to_string(&mut ok_reply).unwrap();
+        assert!(
+            ok_reply.starts_with("HTTP/1.1 200 OK\r\n") && ok_reply.ends_with("ok"),
+            "unexpected reply after oversized header: {ok_reply:?}"
+        );
+        drop(hold);
+        handle.shutdown();
+    }
+
+    #[test]
     fn a_loopback_host_has_no_port_or_a_numeric_port() {
         for good in [
             "localhost",
             "LocalHost:8080",
             "127.0.0.1",
-            "127.1.2.3:0",
+            "127.1.2.3:80",
             "[::1]",
             "[::1]:65535",
         ] {
             assert!(is_loopback_authority(good), "{good}");
             assert!(is_loopback_origin(&format!("http://{good}")), "{good}");
         }
+        assert!(is_loopback_authority("127.0.0.1:0"));
+        for bad_http in [
+            "localhost:0",
+            "127.0.0.1:0",
+            "127.1.2.3:0",
+            "[::1]:0",
+            "localhost:080",
+            "127.0.0.1:00080",
+            "[::1]:080",
+        ] {
+            assert!(
+                !is_loopback_origin(&format!("http://{bad_http}")),
+                "{bad_http}"
+            );
+            assert!(
+                !local_request(
+                    Some(bad_http),
+                    [format!("http://{bad_http}").as_str()].into_iter()
+                ),
+                "{bad_http}"
+            );
+        }
         for bad in [
             "",
             "localhost:",
+            "localhost:00",
+            "localhost:080",
             "localhost:evil.example",
             "localhost:80:80",
             "localhost:65536",
             "localhost:+80",
             "localhost:80@evil.example",
+            "127.0.0.1:00080",
             "127.0.0.1:80 ",
             "127.0.0.1:x",
             "[::1]evil.example",
             "[::1]:",
+            "[::1]:080",
             "[::1]:x",
             "[::1",
             "[localhost]",

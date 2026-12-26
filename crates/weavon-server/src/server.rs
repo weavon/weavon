@@ -24,7 +24,8 @@ use crate::{ServerConfig, ServerLimits, v1};
 mod connection;
 
 use connection::{
-    reject_busy, reject_timeout, run_conversion, serve_connection, serve_health_connection,
+    reject_busy, reject_status, reject_timeout, run_conversion, serve_connection,
+    serve_health_connection,
 };
 #[cfg(test)]
 use connection::{send, write_deadline};
@@ -405,13 +406,20 @@ impl Service {
         reject_busy(stream);
     }
 
+    fn reject_status(&self, stream: &TcpStream, status: u16) {
+        self.shared.metrics.respond(status);
+        reject_status(stream, status);
+    }
+
     fn dispatch_ready(
         &self,
         connection: Connection,
         prefix: &[u8],
+        headers_complete: bool,
         connections: &SyncSender<Connection>,
     ) -> io::Result<()> {
         let connection = if self.shared.compat.is_native()
+            && headers_complete
             && is_healthz_probe(prefix)
             && let Some(health) = &self.health
             && let Ok(sender) = health.sender()
@@ -468,7 +476,13 @@ impl Service {
     ) -> io::Result<()> {
         let connections = self.connections.sender()?;
         let mut pending: VecDeque<PendingConnection> = VecDeque::new();
-        let mut prefix = [0_u8; 4096];
+        let peek_cap = http::MAX_HEADER_BYTES
+            + if self.shared.allow_inline_lua {
+                http::LUA_HEADER_BYTES
+            } else {
+                0
+            };
+        let mut prefix = vec![0_u8; peek_cap];
         while !stop.load(Ordering::Acquire) {
             let mut made_progress = false;
             listener.set_nonblocking(!pending.is_empty())?;
@@ -486,6 +500,7 @@ impl Service {
                             self.dispatch_ready(
                                 Connection::new(stream, deadline, accepted),
                                 &[],
+                                false,
                                 connections,
                             )?;
                             continue;
@@ -512,12 +527,30 @@ impl Service {
                             continue;
                         }
                         match crate::sse::peek_headers(&stream, &mut prefix) {
-                            crate::sse::HeaderPeek::Ready(n) => {
+                            crate::sse::HeaderPeek::Complete(n) => {
                                 self.dispatch_ready(
                                     Connection::new(stream, deadline, accepted),
                                     prefix.at(..n.min(32)),
+                                    true,
                                     connections,
                                 )?;
+                            }
+                            crate::sse::HeaderPeek::Malformed => {
+                                self.reject_status(&stream, 400);
+                            }
+                            crate::sse::HeaderPeek::Oversized => {
+                                if self.shared.allow_inline_lua
+                                    && prefix.starts_with(b"POST /v1/convert")
+                                {
+                                    self.dispatch_ready(
+                                        Connection::new(stream, deadline, accepted),
+                                        prefix.at(..32),
+                                        false,
+                                        connections,
+                                    )?;
+                                } else {
+                                    self.reject_status(&stream, 431);
+                                }
                             }
                             crate::sse::HeaderPeek::Waiting => {
                                 if pending.len() >= MAX_PENDING_IDLE
@@ -558,13 +591,33 @@ impl Service {
                         break;
                     };
                     match crate::sse::peek_headers(&entry.stream, &mut prefix) {
-                        crate::sse::HeaderPeek::Ready(n) => {
+                        crate::sse::HeaderPeek::Complete(n) => {
                             made_progress = true;
                             self.dispatch_ready(
                                 Connection::new(entry.stream, entry.deadline, entry.accepted),
                                 prefix.at(..n.min(32)),
+                                true,
                                 connections,
                             )?;
+                        }
+                        crate::sse::HeaderPeek::Malformed => {
+                            made_progress = true;
+                            self.reject_status(&entry.stream, 400);
+                        }
+                        crate::sse::HeaderPeek::Oversized => {
+                            made_progress = true;
+                            if self.shared.allow_inline_lua
+                                && prefix.starts_with(b"POST /v1/convert")
+                            {
+                                self.dispatch_ready(
+                                    Connection::new(entry.stream, entry.deadline, entry.accepted),
+                                    prefix.at(..32),
+                                    false,
+                                    connections,
+                                )?;
+                            } else {
+                                self.reject_status(&entry.stream, 431);
+                            }
                         }
                         crate::sse::HeaderPeek::Waiting if now >= entry.idle_deadline => {
                             made_progress = true;
@@ -629,9 +682,6 @@ fn could_be_healthz_probe(prefix: &[u8]) -> bool {
 }
 
 fn probe_healthz_stream(stream: &TcpStream, initial: &[u8], stopping: &AtomicBool) -> bool {
-    if is_healthz_probe(initial) {
-        return true;
-    }
     if !could_be_healthz_probe(initial) {
         return false;
     }
@@ -639,7 +689,7 @@ fn probe_healthz_stream(stream: &TcpStream, initial: &[u8], stopping: &AtomicBoo
         return false;
     }
     let deadline = Instant::now() + HEALTHZ_PROBE_TIMEOUT;
-    let mut buf = [0_u8; 64];
+    let mut buf = [0_u8; 4096];
     loop {
         if stopping.load(Ordering::Acquire) {
             return false;
@@ -649,9 +699,13 @@ fn probe_healthz_stream(stream: &TcpStream, initial: &[u8], stopping: &AtomicBoo
             Ok(n) => {
                 let slice = buf.at(..n);
                 if is_healthz_probe(slice) {
-                    return true;
-                }
-                if !could_be_healthz_probe(slice)
+                    if slice.windows(4).any(|w| w == b"\r\n\r\n") {
+                        return true;
+                    }
+                    if n == buf.len() {
+                        return false;
+                    }
+                } else if !could_be_healthz_probe(slice)
                     || slice.windows(2).any(|w| w == b"\r\n")
                     || n == buf.len()
                 {
@@ -1209,6 +1263,7 @@ mod tests {
                     Instant::now(),
                 ),
                 b"GET /he",
+                false,
                 &full_tx,
             )
             .unwrap();
@@ -1234,6 +1289,7 @@ mod tests {
                     Instant::now(),
                 ),
                 &req[..32],
+                true,
                 &full_tx,
             )
             .unwrap();
@@ -1268,6 +1324,7 @@ mod tests {
                     Instant::now(),
                 ),
                 b"GET /he",
+                false,
                 &full_tx,
             )
             .unwrap();
@@ -1316,6 +1373,7 @@ mod tests {
                     Instant::now(),
                 ),
                 &req[..32],
+                true,
                 &stalled_tx,
             )
             .unwrap();

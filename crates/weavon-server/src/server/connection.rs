@@ -468,11 +468,21 @@ pub(super) fn reject_busy(mut stream: &TcpStream) {
     let _ = stream.shutdown(Shutdown::Write);
 }
 
-pub(super) fn reject_timeout(mut stream: &TcpStream, status: u16) {
+pub(super) fn reject_status(mut stream: &TcpStream, status: u16) {
     if stream.set_nonblocking(true).is_ok() {
+        let mut discard = [0_u8; 2048];
+        for _ in 0..128 {
+            if !matches!(stream.read(&mut discard), Ok(n) if n > 0) {
+                break;
+            }
+        }
         let _ = stream.write(Response::empty(status).head().as_bytes());
     }
     let _ = stream.shutdown(Shutdown::Write);
+}
+
+pub(super) fn reject_timeout(stream: &TcpStream, status: u16) {
+    reject_status(stream, status);
 }
 
 fn send_timeout(stream: &TcpStream, conn_deadline: Instant, status: u16) {
