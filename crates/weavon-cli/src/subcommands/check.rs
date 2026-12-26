@@ -700,6 +700,7 @@ fn scan_injection(
     }
 }
 
+#[cfg(feature = "server")]
 impl Report {
     pub(crate) fn injection(
         bytes: Vec<u8>,
