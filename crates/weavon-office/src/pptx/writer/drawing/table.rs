@@ -29,20 +29,20 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         let native = self.reference.native;
         let imported = self.reference.imported && !native;
         let start = xml.len();
-        let (area, frame) = self.table_open_xml(xml, table, area, slot, width, imported);
+        let (area, frame) = self.table_open_xml(xml, table, area, slot, width);
         let row_height = if imported {
             0
         } else {
             (frame.h / height as i64).clamp(1, 381_000)
         };
         let mut caption_xml = String::new();
-        if has_caption(table) {
+        if has_caption(table, native) {
             let bounds = Bounds {
                 y: area.y + frame.h,
                 h: (area.h - frame.h).max(1),
                 ..area
             };
-            self.table_caption(&mut caption_xml, table, depth, bounds, slot, imported)?;
+            self.table_caption(&mut caption_xml, table, depth, bounds, slot)?;
         }
         let mut grid = TableGrid {
             table,
@@ -71,10 +71,12 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         area: Bounds,
         slot: usize,
         width: usize,
-        imported: bool,
     ) -> (Bounds, Bounds) {
         const EMU_PER_POINT: i64 = 12_700;
         const CAPTION_HEIGHT: i64 = 40 * EMU_PER_POINT;
+        let native = self.reference.native;
+        let imported = self.reference.imported && !native;
+        let has_caption = has_caption(table, native);
         let area = if imported {
             let whole_points = |value| (value / EMU_PER_POINT) * EMU_PER_POINT;
             Bounds {
@@ -86,7 +88,6 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         } else {
             area
         };
-        let has_caption = has_caption(table);
         let frame = if imported && has_caption {
             Bounds {
                 h: (area.h - CAPTION_HEIGHT).max(1),
@@ -272,13 +273,26 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         depth: usize,
         bounds: Bounds,
         slot: usize,
-        imported: bool,
     ) -> Result<()> {
-        let paragraphs = caption_paragraphs(
-            &table.caption.long,
-            depth + 1,
-            self.state.context.limits.max_nesting_depth,
-        )?;
+        let native = self.reference.native;
+        let imported = self.reference.imported && !native;
+        let paragraphs = if !table.caption.long.is_empty() {
+            caption_paragraphs(
+                &table.caption.long,
+                depth + 1,
+                self.state.context.limits.max_nesting_depth,
+            )?
+        } else if native
+            && let Some(short) = table
+                .caption
+                .short
+                .as_deref()
+                .filter(|short| !short.is_empty())
+        {
+            vec![Paragraph::new(short, depth + 1)]
+        } else {
+            Vec::new()
+        };
         let cap_start = xml.len();
         if imported {
             // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses the group ID 1 for each table caption.
@@ -425,21 +439,22 @@ fn caption_paragraphs<'c>(
     max_depth: usize,
 ) -> Result<Vec<Paragraph<'c>>> {
     let mut paragraphs = Vec::new();
-    let mut pending = vec![(blocks, depth)];
-    while let Some((blocks, level)) = pending.pop() {
-        let mut notes = Vec::new();
-        let items = flatten_from(blocks.iter(), level, false, max_depth, &mut notes)?;
-        for item in items {
-            match item {
-                Item::Paragraph(para) => paragraphs.push(para),
-                Item::Picture(_, _, _, Some(cap), pic_depth) if !cap.long.is_empty() => {
-                    pending.push((&cap.long, pic_depth + 1));
-                }
-                Item::Picture(_, alt, _, _, pic_depth) => {
-                    paragraphs.push(Paragraph::new(alt, pic_depth));
-                }
-                _ => {}
+    let mut notes = Vec::new();
+    let mut pending = flatten_from(blocks.iter(), depth, false, max_depth, &mut notes)?;
+    pending.reverse();
+    while let Some(item) = pending.pop() {
+        match item {
+            Item::Paragraph(para) => paragraphs.push(para),
+            Item::Picture(_, _, _, Some(cap), pic_depth) if !cap.long.is_empty() => {
+                let mut nested =
+                    flatten_from(cap.long.iter(), pic_depth + 1, false, max_depth, &mut notes)?;
+                nested.reverse();
+                pending.extend(nested);
             }
+            Item::Picture(_, alt, _, _, pic_depth) => {
+                paragraphs.push(Paragraph::new(alt, pic_depth));
+            }
+            _ => {}
         }
     }
     Ok(paragraphs)
@@ -579,8 +594,14 @@ struct TableGrid<'g, 'c> {
     start: usize,
 }
 
-fn has_caption(table: &Table) -> bool {
+fn has_caption(table: &Table, native: bool) -> bool {
     !table.caption.long.is_empty()
+        || (native
+            && table
+                .caption
+                .short
+                .as_deref()
+                .is_some_and(|short| !short.is_empty()))
 }
 
 fn table_limit() -> Error {

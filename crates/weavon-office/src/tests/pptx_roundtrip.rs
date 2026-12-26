@@ -406,3 +406,175 @@ fn pptx_mixed_header_and_body_row_spans_never_drop_later_cells() {
         }
     }
 }
+
+#[test]
+fn pptx_table_short_only_caption_preserved_in_native_and_omitted_in_compat() {
+    use weavon_ast::{Alignment, Caption, ColSpec, ColWidth, Table, TableBody, TableFoot};
+
+    let cell = |inlines: Vec<Inline>| Cell {
+        attr: Attr::default(),
+        align: Alignment::AlignDefault,
+        row_span: 1,
+        col_span: 1,
+        content: vec![Block::Plain(inlines)],
+    };
+    let doc = Pandoc {
+        blocks: vec![Block::Table(Box::new(Table {
+            attr: Attr::default(),
+            caption: Caption {
+                short: Some(vec![
+                    Inline::Str("Short".into()),
+                    Inline::Note(vec![Block::Para(vec![Inline::Str("OnlyNote".into())])]),
+                ]),
+                long: Vec::new(),
+            },
+            col_specs: vec![
+                ColSpec {
+                    align: Alignment::AlignDefault,
+                    width: ColWidth::ColWidthDefault,
+                };
+                2
+            ],
+            head: TableHead {
+                attr: Attr::default(),
+                rows: vec![Row {
+                    attr: Attr::default(),
+                    cells: vec![
+                        cell(vec![Inline::Str("Name".into())]),
+                        cell(vec![Inline::Str("Id".into())]),
+                    ],
+                }],
+            },
+            bodies: vec![TableBody {
+                attr: Attr::default(),
+                row_head_columns: 0,
+                head: Vec::new(),
+                body: vec![Row {
+                    attr: Attr::default(),
+                    cells: vec![
+                        cell(vec![
+                            Inline::Str("Red".into()),
+                            Inline::Note(vec![Block::Para(vec![Inline::Str("CellNote".into())])]),
+                        ]),
+                        cell(vec![Inline::Str("7".into())]),
+                    ],
+                }],
+            }],
+            foot: TableFoot::default(),
+        }))],
+        ..Pandoc::default()
+    };
+
+    let mut native_ctx = native();
+    let native_bytes = write(&doc, &WriterOptions::default(), &mut native_ctx).unwrap();
+    let native_parts = pptx_parts(&native_bytes);
+    let native_slide1 = pptx_xml(&native_parts, "ppt/slides/slide1.xml");
+    let native_slide2 = pptx_xml(&native_parts, "ppt/slides/slide2.xml");
+    assert!(
+        native_slide1.contains(">Short</a:t>"),
+        "native mode lost short-only table caption:\n{native_slide1}"
+    );
+    assert!(
+        native_slide2.contains("1. OnlyNote") && native_slide2.contains("2. CellNote"),
+        "native mode must number short-only caption note before cell note:\n{native_slide2}"
+    );
+
+    let mut compat_ctx = Context::pure();
+    let compat_bytes = write(&doc, &WriterOptions::default(), &mut compat_ctx).unwrap();
+    let compat_parts = pptx_parts(&compat_bytes);
+    let compat_slide1 = pptx_xml(&compat_parts, "ppt/slides/slide1.xml");
+    let compat_slide2 = pptx_xml(&compat_parts, "ppt/slides/slide2.xml");
+    assert!(
+        !compat_slide1.contains(">Short</a:t>"),
+        "compat mode must omit short-only caption like Pandoc:\n{compat_slide1}"
+    );
+    assert!(
+        compat_slide2.contains("1. CellNote") && !compat_slide2.contains("OnlyNote"),
+        "compat mode must keep only cell note when long caption is empty:\n{compat_slide2}"
+    );
+}
+
+#[test]
+fn pptx_table_caption_figure_before_paragraph_keeps_input_order() {
+    use weavon_ast::{Alignment, Caption, ColSpec, ColWidth, Table, TableBody, TableFoot};
+
+    let cell = |text: &str| Cell {
+        attr: Attr::default(),
+        align: Alignment::AlignDefault,
+        row_span: 1,
+        col_span: 1,
+        content: vec![Block::Plain(vec![Inline::Str(text.into())])],
+    };
+    let figure = |label: &str| {
+        Block::figure(
+            Attr::default(),
+            Caption {
+                short: None,
+                long: vec![Block::Para(vec![Inline::Str(label.into())])],
+            },
+            vec![Block::Plain(vec![Inline::image(
+                Attr::default(),
+                vec![Inline::Str(label.into())],
+                Target::new("dot.svg", ""),
+            )])],
+        )
+    };
+    let doc = Pandoc {
+        blocks: vec![Block::Table(Box::new(Table {
+            attr: Attr::default(),
+            caption: Caption {
+                short: None,
+                long: vec![
+                    figure("First"),
+                    figure("Second"),
+                    Block::Para(vec![Inline::Str("Third".into())]),
+                ],
+            },
+            col_specs: vec![
+                ColSpec {
+                    align: Alignment::AlignDefault,
+                    width: ColWidth::ColWidthDefault,
+                };
+                2
+            ],
+            head: TableHead {
+                attr: Attr::default(),
+                rows: vec![Row {
+                    attr: Attr::default(),
+                    cells: vec![cell("Name"), cell("Id")],
+                }],
+            },
+            bodies: vec![TableBody {
+                attr: Attr::default(),
+                row_head_columns: 0,
+                head: Vec::new(),
+                body: vec![Row {
+                    attr: Attr::default(),
+                    cells: vec![cell("Red"), cell("7")],
+                }],
+            }],
+            foot: TableFoot::default(),
+        }))],
+        ..Pandoc::default()
+    };
+
+    for mut ctx in [Context::pure(), native()] {
+        let bytes = write(&doc, &WriterOptions::default(), &mut ctx).unwrap();
+        let parts = pptx_parts(&bytes);
+        let slide1 = pptx_xml(&parts, "ppt/slides/slide1.xml");
+        let first = slide1
+            .find(">First</a:t>")
+            .unwrap_or_else(|| panic!("{:?}: missing First:\n{slide1}", ctx.compat_mode()));
+        let second = slide1
+            .find(">Second</a:t>")
+            .unwrap_or_else(|| panic!("{:?}: missing Second:\n{slide1}", ctx.compat_mode()));
+        let third = slide1
+            .find(">Third</a:t>")
+            .unwrap_or_else(|| panic!("{:?}: missing Third:\n{slide1}", ctx.compat_mode()));
+        assert!(
+            first < second && second < third,
+            "{:?}: expected First < Second < Third, got ({first}, {second}, {third}):\n{slide1}",
+            ctx.compat_mode()
+        );
+    }
+}
