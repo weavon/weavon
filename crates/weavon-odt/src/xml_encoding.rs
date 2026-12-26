@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use weavon_archive::xml::{self, XmlError};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 use weavon_core::shared::xml_scan::{Attributes, Kind, Scanner};
-use weavon_core::{Context, DecodeTextError, TextEncoding, decode_text};
+use weavon_core::{Context, DecodeTextError, Error, TextEncoding, decode_text};
 
 use crate::reader::Body;
 
@@ -16,7 +16,45 @@ pub(crate) fn decode_xml_bytes(bytes: &[u8]) -> Result<Cow<'_, str>, XmlError> {
         || bytes.starts_with(b"\xFE\xFF")
         || (bytes.len() >= 4 && (bytes[0] == 0 || bytes[1] == 0))
     {
-        return match decode_text(bytes.to_vec()) {
+        let bom_prefix = if bytes.starts_with(b"\xFF\xFE")
+            || bytes.starts_with(b"\xFE\xFF")
+            || bytes.starts_with(b"\x00\x00")
+            || (bytes.len() >= 4 && bytes[2] == 0 && bytes[3] == 0)
+        {
+            None
+        } else {
+            let mut le = 0;
+            while le + 1 < bytes.len()
+                && matches!(bytes[le], b' ' | b'\t' | b'\r' | b'\n')
+                && bytes[le + 1] == 0
+            {
+                le += 2;
+            }
+            let mut be = 0;
+            while be + 1 < bytes.len()
+                && bytes[be] == 0
+                && matches!(bytes[be + 1], b' ' | b'\t' | b'\r' | b'\n')
+            {
+                be += 2;
+            }
+            if le + 1 < bytes.len() && bytes[le] == b'<' && bytes[le + 1] == 0 {
+                Some([0xFF, 0xFE])
+            } else if be + 1 < bytes.len() && bytes[be] == 0 && bytes[be + 1] == b'<' {
+                Some([0xFE, 0xFF])
+            } else {
+                None
+            }
+        };
+        let (input, shift) = match bom_prefix {
+            Some(bom) => {
+                let mut prefixed = Vec::with_capacity(bytes.len().saturating_add(2));
+                prefixed.extend_from_slice(&bom);
+                prefixed.extend_from_slice(bytes);
+                (prefixed, 2)
+            }
+            None => (bytes.to_vec(), 0),
+        };
+        return match decode_text(input) {
             Ok(decoded)
                 if matches!(
                     decoded.encoding,
@@ -27,10 +65,13 @@ pub(crate) fn decode_xml_bytes(bytes: &[u8]) -> Result<Cow<'_, str>, XmlError> {
             }
             Err(
                 DecodeTextError::Truncated { offset, .. } | DecodeTextError::Invalid { offset, .. },
-            ) => Err(XmlError::NotUtf8 {
-                byte: bytes.get(offset).copied().unwrap_or(0),
-                offset,
-            }),
+            ) => {
+                let offset = offset.saturating_sub(shift);
+                Err(XmlError::NotUtf8 {
+                    byte: bytes.get(offset).copied().unwrap_or(0),
+                    offset,
+                })
+            }
             _ => Err(XmlError::NotUtf8 {
                 byte: bytes.first().copied().unwrap_or(0),
                 offset: 0,
@@ -96,9 +137,41 @@ pub(crate) fn decode_xml_bytes(bytes: &[u8]) -> Result<Cow<'_, str>, XmlError> {
     xml::decode_utf8(bytes).map(Cow::Borrowed)
 }
 
-pub(crate) fn transcode_package(bytes: &[u8], body: Body, context: &Context) -> Option<Vec<u8>> {
+fn part_needs_decoding(bytes: &[u8]) -> bool {
+    if bytes.starts_with(b"\xEF\xBB\xBF") {
+        return false;
+    }
+    if bytes.starts_with(b"\xFF\xFE")
+        || bytes.starts_with(b"\xFE\xFF")
+        || (bytes.len() >= 4 && (bytes[0] == 0 || bytes[1] == 0))
+    {
+        return true;
+    }
+    if bytes.starts_with(b"<?xml")
+        && let Ok(tok) = Scanner::new(bytes).read()
+        && tok.kind == Kind::Declaration
+        && let Ok(body) = std::str::from_utf8(&bytes[tok.body])
+    {
+        let mut attrs = Attributes::new(body, 3);
+        while let Ok(Some(attr)) = attrs.read() {
+            if attr.name == "encoding" {
+                return !attr.value.eq_ignore_ascii_case("utf-8")
+                    && !attr.value.eq_ignore_ascii_case("utf8");
+            }
+        }
+    }
+    false
+}
+
+pub(crate) fn transcode_package(
+    bytes: &[u8],
+    body: Body,
+    context: &Context,
+) -> weavon_core::Result<Option<Vec<u8>>> {
     let limits = ArchiveLimits::from_limits(&context.limits);
-    let mut archive = Archive::open_in_mode(bytes, limits, context.compat_mode()).ok()?;
+    let Ok(mut archive) = Archive::open_in_mode(bytes, limits, context.compat_mode()) else {
+        return Ok(None);
+    };
     let targets: Vec<String> = archive
         .entry_names()
         .into_iter()
@@ -110,25 +183,35 @@ pub(crate) fn transcode_package(bytes: &[u8], body: Body, context: &Context) -> 
         let Ok(Some(part)) = archive.read(&name) else {
             continue;
         };
-        let Cow::Owned(decoded) = decode_xml_bytes(&part).ok()? else {
+        if !part_needs_decoding(&part) {
             continue;
-        };
-        transcoded.insert(name, decoded.into_bytes());
+        }
+        let decoded = decode_xml_bytes(&part).map_err(|err| Error::Xml {
+            file: weavon_core::shared::text_owned(weavon_data::concat3("'", &name, "'")),
+            message: err.format_pandoc(),
+        })?;
+        if let Cow::Owned(text) = decoded {
+            transcoded.insert(name, text.into_bytes());
+        }
     }
     if transcoded.is_empty() {
-        return None;
+        return Ok(None);
     }
     let mut writer = ArchiveWriter::with_input_limit(context.limits.max_archive_size);
     if archive.raw_entry(0).is_ok() {
         for raw in archive.raw_entries() {
-            let raw = raw.ok()?;
+            let Ok(raw) = raw else {
+                return Ok(None);
+            };
             let replaced = std::str::from_utf8(raw.name())
                 .ok()
                 .and_then(|name| transcoded.get(name).map(|data| (name, data.as_slice())));
             if let Some((name, data)) = replaced {
-                writer.write_stored(name, data).ok()?;
-            } else {
-                writer.copy_raw(&raw).ok()?;
+                if writer.write_stored(name, data).is_err() {
+                    return Ok(None);
+                }
+            } else if writer.copy_raw(&raw).is_err() {
+                return Ok(None);
             }
         }
     } else {
@@ -143,13 +226,17 @@ pub(crate) fn transcode_package(bytes: &[u8], body: Body, context: &Context) -> 
                 continue;
             }
             if let Some(data) = transcoded.get(&name) {
-                writer.write_stored(&name, data).ok()?;
-            } else if let Ok(Some(data)) = archive.read(&name) {
-                writer.write_stored(&name, &data).ok()?;
+                if writer.write_stored(&name, data).is_err() {
+                    return Ok(None);
+                }
+            } else if let Ok(Some(data)) = archive.read(&name)
+                && writer.write_stored(&name, &data).is_err()
+            {
+                return Ok(None);
             }
         }
     }
-    writer.finish().ok()
+    Ok(writer.finish().ok())
 }
 
 fn is_package_xml(name: &str, body: Body) -> bool {

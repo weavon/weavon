@@ -258,7 +258,45 @@ pub(crate) fn decode_xml_bytes(
         || bytes.starts_with(b"\xFE\xFF")
         || (bytes.len() >= 4 && (bytes[0] == 0 || bytes[1] == 0))
     {
-        return match decode_text(bytes.to_vec()) {
+        let bom_prefix = if bytes.starts_with(b"\xFF\xFE")
+            || bytes.starts_with(b"\xFE\xFF")
+            || bytes.starts_with(b"\x00\x00")
+            || (bytes.len() >= 4 && bytes[2] == 0 && bytes[3] == 0)
+        {
+            None
+        } else {
+            let mut le = 0;
+            while le + 1 < bytes.len()
+                && matches!(bytes[le], b' ' | b'\t' | b'\r' | b'\n')
+                && bytes[le + 1] == 0
+            {
+                le += 2;
+            }
+            let mut be = 0;
+            while be + 1 < bytes.len()
+                && bytes[be] == 0
+                && matches!(bytes[be + 1], b' ' | b'\t' | b'\r' | b'\n')
+            {
+                be += 2;
+            }
+            if le + 1 < bytes.len() && bytes[le] == b'<' && bytes[le + 1] == 0 {
+                Some([0xFF, 0xFE])
+            } else if be + 1 < bytes.len() && bytes[be] == 0 && bytes[be + 1] == b'<' {
+                Some([0xFE, 0xFF])
+            } else {
+                None
+            }
+        };
+        let (input, shift) = match bom_prefix {
+            Some(bom) => {
+                let mut prefixed = Vec::with_capacity(bytes.len().saturating_add(2));
+                prefixed.extend_from_slice(&bom);
+                prefixed.extend_from_slice(bytes);
+                (prefixed, 2)
+            }
+            None => (bytes.to_vec(), 0),
+        };
+        return match decode_text(input) {
             Ok(decoded)
                 if matches!(
                     decoded.encoding,
@@ -269,10 +307,13 @@ pub(crate) fn decode_xml_bytes(
             }
             Err(
                 DecodeTextError::Truncated { offset, .. } | DecodeTextError::Invalid { offset, .. },
-            ) => Err(xml::XmlError::NotUtf8 {
-                byte: bytes.get(offset).copied().unwrap_or(0),
-                offset,
-            }),
+            ) => {
+                let offset = offset.saturating_sub(shift);
+                Err(xml::XmlError::NotUtf8 {
+                    byte: bytes.get(offset).copied().unwrap_or(0),
+                    offset,
+                })
+            }
             _ => Err(xml::XmlError::NotUtf8 {
                 byte: bytes.first().copied().unwrap_or(0),
                 offset: 0,

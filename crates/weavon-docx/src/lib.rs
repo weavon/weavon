@@ -751,6 +751,22 @@ mod tests {
         ]);
         let mut ctx = Context::pure();
         assert!(convert::read_docx(&bytes, &ReaderOptions::default(), &mut ctx).is_err());
+
+        let jp_comment = "\u{65e5}\u{672c}\u{8a9e}\u{306e}\u{6587}\u{66f8}\u{3002}".repeat(32);
+        for (big_endian, decl) in [(false, "UTF-16LE"), (true, "UTF-16BE")] {
+            let commented = format!(
+                r#"<?xml version="1.0" encoding="{decl}"?><!--{jp_comment}--><w:document xmlns:w="{NS}"><w:body><w:p><w:r><w:t>{HELLO}</w:t></w:r></w:p></w:body></w:document>"#
+            );
+            let encoded = encode_utf16(&commented, big_endian, false);
+            let bytes = build_docx(&[("_rels/.rels", ROOT_RELS), ("word/document.xml", &encoded)]);
+            let mut ctx = Context::pure();
+            let doc = convert::read_docx(&bytes, &ReaderOptions::default(), &mut ctx)
+                .unwrap_or_else(|e| panic!("DOCX {decl} comment: {e}"));
+            assert_eq!(
+                doc.blocks,
+                vec![Block::Para(vec![Inline::Str(HELLO.into())])]
+            );
+        }
     }
 }
 
