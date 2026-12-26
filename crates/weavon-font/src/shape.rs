@@ -9,7 +9,7 @@ use crate::emoji::{is_sequence_part, sequence_glyphs};
 use crate::face::{Face, GlyphId};
 use crate::facedata::FaceData;
 use crate::fallback::{
-    grapheme_clusters, is_ignorable_char, is_preserved_variation_or_tag, prefers_picture,
+    grapheme_clusters, is_ignorable_char, is_preserved_variation_or_tag, picture_form,
     resolve_cluster_in_faces,
 };
 use crate::grapheme::is_extended_pictographic;
@@ -40,12 +40,12 @@ impl FontStack {
     /// Returns the index of the preferred font that maps `c`, and its glyph.
     ///
     /// Prefers the first covering font whose picture or text presentation
-    /// matches [`prefers_picture`], falling back to the first covering font.
+    /// matches [`picture_form`], falling back to the first covering font.
     /// A font of images also maps characters that are only a part of a
     /// sequence, for example a digit of a keycap. The function ignores a glyph
     /// without an image, unless `c` is a space.
     pub fn resolve_char(&self, c: char) -> Option<(usize, GlyphId)> {
-        let wants_picture = prefers_picture(c.encode_utf8(&mut [0; 4]));
+        let picture = picture_form(c.encode_utf8(&mut [0; 4]));
         let mut fallback = None;
         for (i, f) in self.faces.iter().enumerate() {
             let face = f.face();
@@ -58,7 +58,7 @@ impl FontStack {
             if !visible {
                 continue;
             }
-            if face.has_pictures() == wants_picture {
+            if picture.is_none_or(|picture| face.has_pictures() == picture) {
                 return Some((i, glyph));
             }
             fallback.get_or_insert((i, glyph));
@@ -68,7 +68,7 @@ impl FontStack {
 
     /// Returns the index of the preferred font that covers every visible
     /// (non-ignorable) code point of the grapheme cluster `cluster`, matching
-    /// [`prefers_picture`] when possible and falling back to the first
+    /// [`picture_form`] when possible and falling back to the first
     /// covering font.
     pub fn resolve_cluster(&self, cluster: &str) -> Option<usize> {
         resolve_cluster_in_faces(self.faces.iter(), cluster)
@@ -567,7 +567,7 @@ fn itemize(
         // face in `stack` that covers every visible code point in the cluster.
         let visible_count = group.iter().filter(|(_, c)| !ignorable(*c)).count();
         let cluster_text = run.get(cluster_range.clone()).unwrap_or_default();
-        let wants_picture = prefers_picture(cluster_text);
+        let picture = picture_form(cluster_text);
         let is_emoji = group.len() > 1
             && (cluster_has_pictograph || group.iter().any(|(_, c)| is_sequence_part(*c)));
         let atomic_face = if visible_count > 1 || is_emoji {
@@ -575,7 +575,9 @@ fn itemize(
                 let mut visible = group.iter().filter(|(_, c)| !ignorable(*c));
                 visible.all(|(_, c)| face.glyph(*c).is_some())
             };
-            let preferred = |face: &Face<'_>| covers(face) && face.has_pictures() == wants_picture;
+            let preferred = |face: &Face<'_>| {
+                covers(face) && picture.is_none_or(|picture| face.has_pictures() == picture)
+            };
             faces
                 .iter()
                 .position(preferred)

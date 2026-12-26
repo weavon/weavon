@@ -182,8 +182,9 @@ fn a_variation_selector_selects_the_font_with_pictures() {
 }
 
 #[test]
-fn color_font_first_does_not_steal_text_symbols_or_fe0e() {
+fn a_color_font_first_shows_its_letters_but_not_text_symbols() {
     let chars = [
+        ('A', 5),
         ('\u{1F600}', 1),
         ('\u{2708}', 2),
         ('\u{2764}', 3),
@@ -206,6 +207,8 @@ fn color_font_first_does_not_steal_text_symbols_or_fe0e() {
     assert_eq!(face_of("\u{2708}"), 1);
     assert_eq!(face_of("\u{2764}"), 1);
     assert_eq!(face_of("\u{2764}\u{FE0E}"), 1);
+    assert_eq!(face_of("A"), 0);
+    assert_eq!(stack.resolve_cluster("A"), Some(0));
 }
 
 fn mark_to_base_gpos(

@@ -64,7 +64,7 @@ pub use face::{
 pub use facedata::FaceData;
 pub use fallback::{
     FallbackChain, FallbackEntry, FallbackTier, ScriptId, grapheme_clusters, is_cluster_visible,
-    prefers_picture,
+    picture_form, prefers_picture,
 };
 pub use math::{
     MathAssembly, MathConstants, MathConstruction, MathCorner, MathKern, MathPart, MathStretch,

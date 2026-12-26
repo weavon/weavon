@@ -239,6 +239,7 @@ fn a_font_with_pictures_comes_first_for_a_pictograph_and_last_for_text() {
     assert_eq!(shows("\u{263A}\u{FE0F}"), [true, false]);
     assert_eq!(shows("\u{263A}"), [false, true]);
     assert_eq!(shows("\u{263A}\u{FE0E}"), [false, true]);
+    assert_eq!(shows("a"), [true, true]);
 }
 
 #[test]

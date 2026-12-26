@@ -86,7 +86,8 @@ pub(crate) fn face_covers_cluster(face: &Face<'_>, cluster: &str) -> bool {
 }
 
 pub(super) fn shows_cluster(face: &Face<'_>, cluster: &str) -> bool {
-    face_covers_cluster(face, cluster) && face.has_pictures() == prefers_picture(cluster)
+    face_covers_cluster(face, cluster)
+        && picture_form(cluster).is_none_or(|picture| face.has_pictures() == picture)
 }
 
 fn usable(face: &FaceData) -> bool {
