@@ -240,11 +240,9 @@ impl<'s> State<'_, 's> {
                 cursor += 1;
                 continue;
             }
-            if let Some((attr, rest)) = attrs::parse(trimmed.text)
-                && rest.trim().is_empty()
-            {
+            if let Some((attr, used)) = self.block_attrs(lines, cursor) {
                 attrs::merge(&mut frame.pending, attr);
-                cursor += 1;
+                cursor += used;
                 continue;
             }
             let level_depth = frame.depth + frame.sections.len();
@@ -518,7 +516,10 @@ impl<'s> State<'_, 's> {
             let mut parts = vec![line];
             while let Some(next) = lines.get(cursor).copied() {
                 let next = next.trim();
-                if next.text.is_empty() || self.one_line(line.text) || self.closes_div(next.text) {
+                if next.text.is_empty()
+                    || self.stops_brace_para(line, next)
+                    || self.closes_div(next.text)
+                {
                     break;
                 }
                 parts.push(next);
@@ -559,10 +560,87 @@ impl<'s> State<'_, 's> {
         })
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> ends a paragraph
-    /// that starts with a brace at the end of its first line.
-    fn one_line(&self, text: &str) -> bool {
-        text.starts_with('{') && self.context.compat_mode().is_compat()
+    fn block_attrs(&self, lines: &[Line<'s>], cursor: usize) -> Option<(Attr, usize)> {
+        let first = lines.get(cursor)?.trim();
+        let after_brace = first.text.strip_prefix('{')?;
+        if let Some((attr, rest)) = attrs::parse(first.text)
+            && rest.trim().is_empty()
+        {
+            return Some((attr, 1));
+        }
+        let compat = self.context.compat_mode().is_compat();
+        let mut in_quote = false;
+        let mut in_comment = false;
+        let mut escaped = false;
+        let mut token_start = true;
+        let mut scan_line = |text: &str| -> bool {
+            for c in text.chars() {
+                if in_comment {
+                    if c == '%' {
+                        in_comment = false;
+                        token_start = true;
+                    } else if c == '}' {
+                        return true;
+                    }
+                    continue;
+                }
+                if in_quote {
+                    if escaped {
+                        escaped = false;
+                    } else if c == '\\' {
+                        escaped = true;
+                    } else if c == '"' {
+                        in_quote = false;
+                    }
+                    continue;
+                }
+                if c.is_whitespace() {
+                    token_start = true;
+                    continue;
+                }
+                if token_start && c == '%' {
+                    in_comment = true;
+                    token_start = false;
+                    continue;
+                }
+                token_start = false;
+                match c {
+                    '"' => in_quote = true,
+                    '}' => return true,
+                    _ => {}
+                }
+            }
+            token_start = true;
+            false
+        };
+        if scan_line(after_brace) {
+            return None;
+        }
+        let mut joined = String::from(first.text);
+        let mut used = 1;
+        while let Some(next) = lines.get(cursor + used).copied() {
+            let next = next.trim();
+            if next.text.is_empty()
+                || (compat && next.column <= first.column)
+                || self.closes_div(next.text)
+            {
+                break;
+            }
+            joined.push(' ');
+            joined.push_str(next.text);
+            used += 1;
+            if scan_line(next.text) {
+                let (attr, rest) = attrs::parse(&joined)?;
+                return rest.trim().is_empty().then_some((attr, used));
+            }
+        }
+        None
+    }
+
+    fn stops_brace_para(&self, first: Line<'_>, next: Line<'_>) -> bool {
+        first.text.starts_with('{')
+            && self.context.compat_mode().is_compat()
+            && next.column <= first.column
     }
 
     fn line_boundary(&self, line: Line<'_>) -> (usize, usize) {

@@ -279,18 +279,15 @@ impl<'s> State<'_, 's> {
                 start += 1;
                 continue;
             }
-            if !block_start(first.text) {
-                let stop = lines
-                    .get(start..)
-                    .unwrap_or_default()
-                    .iter()
-                    .position(|line| line.text.trim().is_empty())
-                    .map_or(lines.len(), |offset| start + offset);
-                let stop = if self.one_line(first.text) {
-                    start + 1
-                } else {
-                    stop
-                };
+            if !block_start(first.text) && self.block_attrs(&lines, start).is_none() {
+                let mut stop = start + 1;
+                while let Some(next) = lines.get(stop).copied() {
+                    let next = next.trim();
+                    if next.text.is_empty() || self.stops_brace_para(first, next) {
+                        break;
+                    }
+                    stop += 1;
+                }
                 for line in lines.get_mut(start..stop).unwrap_or_default() {
                     *line = line.trim();
                 }
