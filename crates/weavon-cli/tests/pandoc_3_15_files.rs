@@ -339,6 +339,22 @@ fn the_sandbox_has_the_time_of_the_run() {
     let run = |epoch| work.run_with(&[("SOURCE_DATE_EPOCH", epoch)], &args).1;
     assert_eq!(run("1700000000"), "2023\n");
     assert!(run("x").trim().parse::<u32>().is_ok_and(|year| year > 2023));
+
+    let args = [
+        "--sandbox",
+        "--pdf-engine=embedded",
+        "in.rst",
+        "-o",
+        "out.pdf",
+    ];
+    let done = (Some(0), String::new(), String::new());
+    assert_eq!(
+        work.run_with(&[("SOURCE_DATE_EPOCH", "1700000000")], &args),
+        done
+    );
+    let pdf = std::fs::read(work.0.join("out.pdf")).expect("read the PDF");
+    let date = b"/CreationDate (D:20231114221320Z)";
+    assert!(pdf.windows(date.len()).any(|bytes| bytes == date));
 }
 
 /// Pandoc 3.15 keeps up to 8191 bytes in a buffer and does not report a
