@@ -383,3 +383,158 @@ fn unicode_equivalent_forms_are_detected_and_redacted() {
         }
     }
 }
+
+fn xmp_desc_page(desc_body: &str) -> Vec<u8> {
+    let xmp = format!(
+        "<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\
+         <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\
+         <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+         <rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\
+         <dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">{desc_body}</rdf:li></rdf:Alt></dc:description>\
+         </rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>"
+    );
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R /Metadata 6 0 R>>")
+        .object(2, "<</Type /Pages /Kids [3 0 R] /Count 1>>")
+        .object(
+            3,
+            "<</Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+             /Resources <</Font <</F1 5 0 R>>>>>>",
+        )
+        .stream(4, "", b"BT /F1 12 Tf 72 700 Td (Hello world) Tj ET")
+        .object(
+            5,
+            "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding>>",
+        )
+        .stream(6, "/Type /Metadata /Subtype /XML", xmp.as_bytes());
+    pdf.xref_table("/Root 1 0 R");
+    pdf.bytes
+}
+
+fn uri_link_page(uri_obj: &str) -> Vec<u8> {
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+        .object(2, "<</Type /Pages /Kids [3 0 R] /Count 1>>")
+        .object(
+            3,
+            &format!(
+                "<</Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+                 /Resources <</Font <</F1 5 0 R>>>> \
+                 /Annots [<</Type /Annot /Subtype /Link /Rect [10 10 50 50] \
+                 /A <</S /URI /URI {uri_obj}>>>>]>>"
+            ),
+        )
+        .stream(4, "", b"BT /F1 12 Tf 72 700 Td (Hello world) Tj ET")
+        .object(
+            5,
+            "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding>>",
+        );
+    pdf.xref_table("/Root 1 0 R");
+    pdf.bytes
+}
+
+#[test]
+fn escaped_xmp_markup_and_percent_encoded_uris_are_detected_and_redacted() {
+    let xmp_cases = [
+        ("xmpbr", "Zan&lt;br/&gt;zibar"),
+        ("xmpbr2", "Zan&lt;br&gt;&lt;/br&gt;zibar"),
+        ("xmpwbr", "Zan&lt;wbr&gt;zibar"),
+        ("xmpbi", "&lt;b&gt;Zan&lt;/b&gt;zibar"),
+        ("xmpdblent", "Zan&amp;#122;ibar"),
+        ("xmpdblent_hex", "Zan&amp;#x7a;ibar"),
+        ("xmpshy", "Zan&#173;zibar"),
+        ("xmp_keep_around", "keep Zan&lt;br/&gt;zibar safe"),
+    ];
+    for (label, body) in xmp_cases {
+        let base = xmp_desc_page(body);
+        let before = report(&base, &["Zanzibar"]);
+        assert!(
+            !before.clean,
+            "{label}: verify-redaction before must fail: {before:?}"
+        );
+        let source = SliceSource(base.as_slice());
+        let doc = CosDoc::open(&source, no_repair()).unwrap();
+        let rest_before = remaining_text(&doc, &[text_target("Zanzibar")]).unwrap();
+        assert!(
+            rest_before.holds_target,
+            "{label}: remaining_text must report holds_target before redaction"
+        );
+        let (out, _) = redacted(&base, &[text_target("Zanzibar")], &RedactOptions::default());
+        let after = report(&out, &["Zanzibar"]);
+        assert!(
+            after.clean,
+            "{label}: after redaction must be clean: {after:?}"
+        );
+        let out_src = SliceSource(out.as_slice());
+        let out_doc = CosDoc::open(&out_src, no_repair()).unwrap();
+        let rest_after = remaining_text(&out_doc, &[text_target("Zanzibar")]).unwrap();
+        assert!(
+            !rest_after.holds_target,
+            "{label}: remaining_text after redaction must not hold target: {:?}",
+            rest_after.texts
+        );
+        let joined_after = rest_after.texts.join("\n").to_ascii_lowercase();
+        assert!(
+            !joined_after.contains("zibar") && !joined_after.contains("ibar"),
+            "{label}: fragment leaked in remaining text: {joined_after:?}"
+        );
+        if label == "xmp_keep_around" {
+            assert!(
+                joined_after.contains("keep") && joined_after.contains("safe"),
+                "{label}: surrounding clean XMP text should be preserved: {joined_after:?}"
+            );
+        }
+    }
+
+    let uri_cases = [
+        (
+            "annotURIpct",
+            "(https://x.example/%5A%61nzibar)",
+            "Zanzibar",
+        ),
+        (
+            "annotURIpct_utf16",
+            "<FEFF00680074007400700073003A002F002F0078002E006500780061006D0070006C0065002F002500350041002500360031006E007A0069006200610072>",
+            "Zanzibar",
+        ),
+        (
+            "annotURIpct_utf8",
+            "(https://x.example/Jos%C3%A9)",
+            "Jos\u{00E9}",
+        ),
+    ];
+    for (label, uri_obj, term) in uri_cases {
+        let base = uri_link_page(uri_obj);
+        let before = report(&base, &[term]);
+        assert!(
+            !before.clean,
+            "{label}: verify-redaction before must fail: {before:?}"
+        );
+        let source = SliceSource(base.as_slice());
+        let doc = CosDoc::open(&source, no_repair()).unwrap();
+        let rest_before = remaining_text(&doc, &[text_target(term)]).unwrap();
+        assert!(
+            rest_before.holds_target,
+            "{label}: remaining_text must report holds_target before redaction"
+        );
+        let (out, _) = redacted(&base, &[text_target(term)], &RedactOptions::default());
+        let after = report(&out, &[term]);
+        assert!(
+            after.clean,
+            "{label}: after redaction must be clean: {after:?}"
+        );
+        let out_src = SliceSource(out.as_slice());
+        let out_doc = CosDoc::open(&out_src, no_repair()).unwrap();
+        let rest_after = remaining_text(&out_doc, &[text_target(term)]).unwrap();
+        assert!(
+            !rest_after.holds_target,
+            "{label}: remaining_text after redaction must not hold target: {:?}",
+            rest_after.texts
+        );
+        let joined_after = rest_after.texts.join("\n").to_ascii_lowercase();
+        assert!(
+            !joined_after.contains("nzibar") && !joined_after.contains("%5a"),
+            "{label}: URI fragment leaked: {joined_after:?}"
+        );
+    }
+}
