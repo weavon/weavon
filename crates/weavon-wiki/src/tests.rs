@@ -1294,6 +1294,37 @@ fn mediawiki_row_can_start_with_comments_then_templates() {
 }
 
 #[test]
+fn mediawiki_comment_in_a_cell_does_not_hide_the_end_of_the_table() {
+    for (row, cells) in [
+        ("| text ", ["text <!--a", ""]),
+        ("|text", ["text<!--a", ""]),
+        ("|", ["<!--a", ""]),
+        ("! text ", ["text <!--a", ""]),
+        ("!text", ["text<!--a", ""]),
+        ("\n| text ", ["text <!--a", ""]),
+        ("| c || ", ["c", "<!--a"]),
+        ("! c !! ", ["c", "<!--a"]),
+        ("<!-- x -->|| text ", ["text <!--a", ""]),
+        ("<!-- x\n|}\ny -->!! text ", ["text <!--a", ""]),
+        ("{{t|z}}|| text ", ["{{t|z}}", "text <!--a"]),
+    ] {
+        let text = format!("{{|\n| 1 || 2\n|-\n{row}<!--a\n|}}\nb -->\n| y\n|}}\nafter\n");
+        for mut context in [Context::pure(), native()] {
+            let doc = read("mediawiki", &text, &mut context).expect(&text);
+            assert_eq!(body_cells(&doc)[1..], [cells], "{text:?}");
+            let [_, Block::Para(rest)] = doc.blocks.as_slice() else {
+                panic!("expected one paragraph after the table for {text:?}");
+            };
+            assert_eq!(
+                weavon_core::shared::stringify(rest),
+                "b --> | y |} after",
+                "{text:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn mediawiki_row_start_errors_give_the_position_of_pandoc_3_15() {
     for (row, expected) in [
         (

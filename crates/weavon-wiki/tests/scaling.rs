@@ -95,6 +95,17 @@ fn additional_readers_scan_unmatched_delimiters_once() {
 }
 
 #[test]
+fn comments_at_the_start_of_a_row_scale_with_input_size() {
+    let table = |count: usize| format!("{{|\n|-\n{}{{{{t}}}}\n|}}\n", "<!--a-->".repeat(count));
+    assert_linear(
+        "mediawiki",
+        "comments at the start of a row",
+        &table(4_000),
+        &table(16_000),
+    );
+}
+
+#[test]
 fn nested_table_cells_scale_with_input_size() {
     let nested = |depth: usize, cell: &str| {
         format!(
