@@ -279,31 +279,6 @@ pub(crate) fn read_docx(
     Ok(doc)
 }
 
-/// Removes the separator after a caption label, as in `Figure 1: Text`,
-/// in native mode. The reader drops the label, and the DOCX writer writes
-/// the label and the separator again. Empty bookmark spans before the
-/// separator stay.
-fn strip_caption_separator(inlines: &mut Vec<Inline>) {
-    let start = inlines
-        .iter()
-        .position(|inline| !matches!(inline, Inline::Span(b) if b.1.is_empty()))
-        .unwrap_or(inlines.len());
-    let Some(Inline::Str(text)) = inlines.get_mut(start) else {
-        return;
-    };
-    let Some(rest) = text.strip_prefix(':') else {
-        return;
-    };
-    if rest.is_empty() {
-        inlines.remove_at(start);
-        if matches!(inlines.get(start), Some(Inline::Space)) {
-            inlines.remove_at(start);
-        }
-    } else {
-        *text = rest.into_text();
-    }
-}
-
 fn extract_page_width_from_sect(sect: ElemRef<'_>, ns: &DocxNs) -> f64 {
     let Some(pg_sz) = ns.w_child_tag(sect, KnownTag::PgSz) else {
         return DEFAULT_PAGE_WIDTH;
@@ -914,7 +889,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         self.run_atoms.truncate(atom_start);
         self.run_text_buf.truncate_at(text_start);
         if label_end.is_some() && native {
-            strip_caption_separator(&mut inlines);
+            document::strip_caption_separator(&mut inlines);
         }
         let holds_moved_text = !native
             && !style_names.is_heading()

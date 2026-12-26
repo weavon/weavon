@@ -378,6 +378,7 @@ mod pptx_bullets;
 mod pptx_cell_alignment;
 mod pptx_cell_lists;
 mod pptx_default_deck;
+mod pptx_roundtrip;
 mod pptx_run_languages;
 mod pptx_shapes;
 mod pptx_slide_visibility;

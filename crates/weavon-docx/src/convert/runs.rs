@@ -3,7 +3,7 @@ use weavon_core::shared::{IntoText, text_from};
 
 use crate::Result;
 use weavon_ast::{Attr, Inline, MathType, Text};
-use weavon_core::TrackChanges;
+use weavon_core::{Error, TrackChanges};
 
 use super::fields::{has_any_field, has_whole_fields};
 use super::formatting::char_style_span;
@@ -71,6 +71,22 @@ pub(super) struct RunMode {
 }
 
 impl<'a, 'b> Converter<'a, 'b> {
+    pub(super) fn charge_expanded_link_bytes(&mut self, bytes: usize) -> Result<()> {
+        self.expanded_link_bytes_used = self.expanded_link_bytes_used.saturating_add(bytes as u64);
+        if self.expanded_link_bytes_used > self.max_expanded_text_bytes {
+            return Err(Error::Parse(
+                weavon_data::wrap_u64(
+                    "DOCX hyperlink target expansion exceeded limit of ",
+                    self.max_expanded_text_bytes,
+                    " bytes",
+                )
+                .into_text(),
+            )
+            .into());
+        }
+        Ok(())
+    }
+
     pub(super) fn parse_inline_element(
         &mut self,
         el: ElemRef<'_>,

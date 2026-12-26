@@ -111,209 +111,110 @@ pub(crate) const W14_NS_ID: SymId = 16;
 pub(crate) const SVG_NS_ID: SymId = 17;
 
 pub(crate) fn decode_owned_utf8(bytes: Vec<u8>) -> Result<(String, usize), XmlError> {
-    if bytes.starts_with(b"\xEF\xBB\xBF") {
-        return decode_utf8_vec(bytes, 3);
-    }
-    if bytes.starts_with(b"\xFF\xFE") {
-        return decode_utf16(&bytes[2..], false, 2).map(|s| (s, 0));
-    }
-    if bytes.starts_with(b"\xFE\xFF") {
-        return decode_utf16(&bytes[2..], true, 2).map(|s| (s, 0));
-    }
-    if let Some(big_endian) = detect_utf16_no_bom(&bytes) {
-        return decode_utf16(&bytes, big_endian, 0).map(|s| (s, 0));
-    }
-    match xml_decl_encoding(&bytes) {
-        Some(DeclaredEncoding::Latin1) => {
-            if bytes.is_ascii() {
-                return decode_utf8_vec(bytes, 0);
-            }
-            let mut out = String::with_capacity(bytes.len() + bytes.len() / 8);
-            for b in bytes {
-                out.push(char::from(b));
-            }
-            return Ok((out, 0));
-        }
-        Some(DeclaredEncoding::Ascii) => {
-            if let Some(offset) = bytes.iter().position(|&b| b >= 0x80) {
-                return Err(XmlError::NotUtf8 {
-                    byte: bytes[offset],
-                    offset,
-                });
-            }
-            return decode_utf8_vec(bytes, 0);
-        }
-        None => {}
-    }
-    decode_utf8_vec(bytes, 0)
-}
+    use weavon_core::shared::xml_scan::{Attributes, Kind, Scanner};
+    use weavon_core::{DecodeTextError, TextEncoding, decode_text};
 
-#[derive(Clone, Copy)]
-enum DeclaredEncoding {
-    Latin1,
-    Ascii,
-}
-
-fn decode_utf8_vec(bytes: Vec<u8>, bom_len: usize) -> Result<(String, usize), XmlError> {
-    match String::from_utf8(bytes) {
+    let utf8_vec = |raw: Vec<u8>, bom_len: usize| match String::from_utf8(raw) {
         Ok(s) => Ok((s, bom_len)),
         Err(err) => {
             let valid = err.utf8_error().valid_up_to();
             let raw = err.into_bytes();
-            let byte = raw.get(valid).copied().unwrap_or(0);
             Err(XmlError::NotUtf8 {
-                byte,
+                byte: raw.get(valid).copied().unwrap_or(0),
                 offset: valid,
             })
         }
-    }
-}
+    };
 
-fn detect_utf16_no_bom(bytes: &[u8]) -> Option<bool> {
-    if bytes.len() < 4 || (bytes[0] != 0 && bytes[1] != 0) {
-        return None;
+    if bytes.starts_with(b"\xEF\xBB\xBF") {
+        return utf8_vec(bytes, 3);
     }
-    let mut pos = 0usize;
-    while pos + 4 <= bytes.len() && bytes[pos + 1] == 0 && is_xml_ws_byte(bytes[pos]) {
-        pos += 2;
-    }
-    if pos + 4 <= bytes.len()
-        && bytes[pos] == b'<'
-        && bytes[pos + 1] == 0
-        && bytes[pos + 3] == 0
-        && bytes[pos + 2].is_ascii()
-    {
-        return Some(false);
-    }
-    pos = 0;
-    while pos + 4 <= bytes.len() && bytes[pos] == 0 && is_xml_ws_byte(bytes[pos + 1]) {
-        pos += 2;
-    }
-    if pos + 4 <= bytes.len()
-        && bytes[pos] == 0
-        && bytes[pos + 1] == b'<'
-        && bytes[pos + 2] == 0
-        && bytes[pos + 3].is_ascii()
-    {
-        return Some(true);
-    }
-    None
-}
-
-fn decode_utf16(slice: &[u8], big_endian: bool, base_offset: usize) -> Result<String, XmlError> {
-    let (pairs, rem) = slice.as_chunks::<2>();
-    if let Some(&byte) = rem.first() {
-        return Err(XmlError::NotUtf8 {
-            byte,
-            offset: base_offset + slice.len() - 1,
-        });
-    }
-    let iter = pairs.iter().map(|&pair| {
-        if big_endian {
-            u16::from_be_bytes(pair)
-        } else {
-            u16::from_le_bytes(pair)
-        }
-    });
-    let mut out = String::with_capacity(slice.len() / 2);
-    for (idx, decoded) in char::decode_utf16(iter).enumerate() {
-        match decoded {
-            Ok(ch) => {
-                if !(idx == 0 && ch == '\u{FEFF}') {
-                    out.push(ch);
-                }
+    let has_utf16_bom = bytes.starts_with(b"\xFF\xFE") || bytes.starts_with(b"\xFE\xFF");
+    let maybe_utf16_no_bom = bytes.len() >= 4 && (bytes[0] == 0 || bytes[1] == 0);
+    if has_utf16_bom || maybe_utf16_no_bom {
+        let first_byte = bytes.first().copied().unwrap_or(0);
+        match decode_text(bytes) {
+            Ok(decoded)
+                if matches!(
+                    decoded.encoding,
+                    TextEncoding::Utf16Le | TextEncoding::Utf16Be
+                ) =>
+            {
+                return Ok((decoded.text, 0));
             }
-            Err(_) => {
-                let offset = idx * 2;
+            Err(
+                DecodeTextError::Truncated { offset, .. } | DecodeTextError::Invalid { offset, .. },
+            ) => {
                 return Err(XmlError::NotUtf8 {
-                    byte: slice.get(offset).copied().unwrap_or(0),
-                    offset: base_offset + offset,
+                    byte: first_byte,
+                    offset,
+                });
+            }
+            _ => {
+                return Err(XmlError::NotUtf8 {
+                    byte: first_byte,
+                    offset: 0,
                 });
             }
         }
     }
-    Ok(out)
-}
-
-fn xml_decl_encoding(bytes: &[u8]) -> Option<DeclaredEncoding> {
-    if bytes.len() < 7 || !bytes.starts_with(b"<?xml") || !is_xml_ws_byte(bytes[5]) {
-        return None;
-    }
-    let scan = &bytes[..bytes.len().min(256)];
-    let end = scan.windows(2).position(|w| w == b"?>")?;
-    let mut pos = 5usize;
-    while pos < end {
-        while pos < end && is_xml_ws_byte(scan[pos]) {
-            pos += 1;
-        }
-        let name_start = pos;
-        while pos < end && (scan[pos].is_ascii_alphanumeric() || scan[pos] == b'-') {
-            pos += 1;
-        }
-        let name = &scan[name_start..pos];
-        if name.is_empty() {
-            return None;
-        }
-        while pos < end && is_xml_ws_byte(scan[pos]) {
-            pos += 1;
-        }
-        if pos >= end || scan[pos] != b'=' {
-            return None;
-        }
-        pos += 1;
-        while pos < end && is_xml_ws_byte(scan[pos]) {
-            pos += 1;
-        }
-        if pos >= end || !matches!(scan[pos], b'"' | b'\'') {
-            return None;
-        }
-        let quote = scan[pos];
-        pos += 1;
-        let val_start = pos;
-        while pos < end && scan[pos] != quote {
-            pos += 1;
-        }
-        if pos >= end {
-            return None;
-        }
-        let value = &scan[val_start..pos];
-        pos += 1;
-        if name == b"encoding" {
-            let enc = std::str::from_utf8(value).ok()?;
-            return classify_encoding(enc);
-        }
-    }
-    None
-}
-
-fn classify_encoding(enc: &str) -> Option<DeclaredEncoding> {
-    if enc.eq_ignore_ascii_case("iso-8859-1")
-        || enc.eq_ignore_ascii_case("iso_8859-1")
-        || enc.eq_ignore_ascii_case("iso8859-1")
-        || enc.eq_ignore_ascii_case("iso88591")
-        || enc.eq_ignore_ascii_case("iso_8859-1:1987")
-        || enc.eq_ignore_ascii_case("iso-ir-100")
-        || enc.eq_ignore_ascii_case("latin1")
-        || enc.eq_ignore_ascii_case("latin-1")
-        || enc.eq_ignore_ascii_case("l1")
-        || enc.eq_ignore_ascii_case("ibm819")
-        || enc.eq_ignore_ascii_case("cp819")
-        || enc.eq_ignore_ascii_case("csisolatin1")
+    if bytes.starts_with(b"<?xml")
+        && let Ok(tok) = Scanner::new(&bytes).read()
+        && tok.kind == Kind::Declaration
+        && let Ok(body) = std::str::from_utf8(&bytes[tok.body])
     {
-        Some(DeclaredEncoding::Latin1)
-    } else if enc.eq_ignore_ascii_case("us-ascii")
-        || enc.eq_ignore_ascii_case("ascii")
-        || enc.eq_ignore_ascii_case("ansi_x3.4-1968")
-        || enc.eq_ignore_ascii_case("iso-ir-6")
-        || enc.eq_ignore_ascii_case("us")
-        || enc.eq_ignore_ascii_case("ibm367")
-        || enc.eq_ignore_ascii_case("cp367")
-        || enc.eq_ignore_ascii_case("csascii")
-    {
-        Some(DeclaredEncoding::Ascii)
-    } else {
-        None
+        let mut attrs = Attributes::new(body, 3);
+        while let Ok(Some(attr)) = attrs.read() {
+            if attr.name == "encoding" {
+                let enc = attr.value.to_ascii_lowercase();
+                if matches!(
+                    enc.as_str(),
+                    "iso-8859-1"
+                        | "iso_8859-1"
+                        | "iso8859-1"
+                        | "iso88591"
+                        | "iso_8859-1:1987"
+                        | "iso-ir-100"
+                        | "latin1"
+                        | "latin-1"
+                        | "l1"
+                        | "ibm819"
+                        | "cp819"
+                        | "csisolatin1"
+                ) {
+                    if bytes.is_ascii() {
+                        return utf8_vec(bytes, 0);
+                    }
+                    let mut out = String::with_capacity(bytes.len() + bytes.len() / 8);
+                    for b in bytes {
+                        out.push(char::from(b));
+                    }
+                    return Ok((out, 0));
+                }
+                if matches!(
+                    enc.as_str(),
+                    "us-ascii"
+                        | "ascii"
+                        | "ansi_x3.4-1968"
+                        | "iso-ir-6"
+                        | "us"
+                        | "ibm367"
+                        | "cp367"
+                        | "csascii"
+                ) {
+                    if let Some(offset) = bytes.iter().position(|&b| b >= 0x80) {
+                        return Err(XmlError::NotUtf8 {
+                            byte: bytes[offset],
+                            offset,
+                        });
+                    }
+                    return utf8_vec(bytes, 0);
+                }
+                break;
+            }
+        }
     }
+    utf8_vec(bytes, 0)
 }
 
 struct ParserState {

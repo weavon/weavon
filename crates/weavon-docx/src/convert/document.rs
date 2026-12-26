@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
-use weavon_core::shared::text_from;
+use weavon_ast::slicing::EditExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Table, Text};
 use weavon_core::shared::auto_identifier;
@@ -527,5 +528,26 @@ fn prune_unreferenced_anchors(blocks: &mut [Block], referenced: &HashSet<Text>) 
     }
     for block in blocks.iter_mut() {
         weavon_ast::walk::walk_mut(block, &mut Pruner(referenced));
+    }
+}
+
+pub(super) fn strip_caption_separator(inlines: &mut Vec<Inline>) {
+    let start = inlines
+        .iter()
+        .position(|inline| !matches!(inline, Inline::Span(b) if b.1.is_empty()))
+        .unwrap_or(inlines.len());
+    let Some(Inline::Str(text)) = inlines.get_mut(start) else {
+        return;
+    };
+    let Some(rest) = text.strip_prefix(':') else {
+        return;
+    };
+    if rest.is_empty() {
+        inlines.remove_at(start);
+        if matches!(inlines.get(start), Some(Inline::Space)) {
+            inlines.remove_at(start);
+        }
+    } else {
+        *text = rest.into_text();
     }
 }
