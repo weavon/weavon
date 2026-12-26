@@ -16,6 +16,13 @@ const MAX_SIGNATURE_CHECKS: usize = 100;
 #[derive(Debug, Clone, Default)]
 pub struct TrustAnchors(Vec<Certificate>);
 
+/// What a certificate path is checked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Purpose {
+    Document,
+    Timestamp,
+}
+
 /// Why no path of certificates leads from a signer to a trusted
 /// certificate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -36,6 +43,8 @@ pub enum PathError {
     NotAnIssuer,
     /// A certificate has a critical extension that this crate does not know.
     UnknownCriticalExtension,
+    /// The `extKeyUsage` of a certificate does not permit this use.
+    WrongPurpose,
 }
 
 impl fmt::Display for PathError {
@@ -52,6 +61,9 @@ impl fmt::Display for PathError {
             PathError::NotAnIssuer => "a certificate cannot issue the certificate below it",
             PathError::UnknownCriticalExtension => {
                 "a certificate has a critical extension that is not supported"
+            }
+            PathError::WrongPurpose => {
+                "the extended key usage of a certificate does not permit this use"
             }
         })
     }
@@ -70,9 +82,9 @@ impl TrustAnchors {
     /// seconds after 1970-01-01T00:00:00Z.
     ///
     /// The check covers the signatures, the names, the times,
-    /// `basicConstraints` and `keyUsage` (RFC 5280, 6.1). It does not cover
-    /// revocation. A certificate with a different critical extension, such as
-    /// `nameConstraints`, does not pass.
+    /// `basicConstraints`, `keyUsage`, and `extKeyUsage` (RFC 5280, 6.1). It
+    /// does not cover revocation. A certificate with a different critical
+    /// extension, such as `nameConstraints`, does not pass.
     ///
     /// Returns the path with the signer first and the trusted certificate
     /// last.
@@ -87,17 +99,36 @@ impl TrustAnchors {
         time: i64,
         verifier: &dyn SignatureVerifier,
     ) -> Result<Vec<&'c Certificate>, PathError> {
+        self.path_for(signer, others, time, verifier, Purpose::Document)
+    }
+
+    pub(crate) fn path_for<'c>(
+        &'c self,
+        signer: &'c Certificate,
+        others: &'c [Certificate],
+        time: i64,
+        verifier: &dyn SignatureVerifier,
+        purpose: Purpose,
+    ) -> Result<Vec<&'c Certificate>, PathError> {
         let permits_signatures = signer.key_usage.is_none_or(|usage| {
             usage.allows(DIGITAL_SIGNATURE) || usage.allows(CONTENT_COMMITMENT)
         });
         if !permits_signatures {
             return Err(PathError::NotASigner);
         }
+        let permits_purpose = match purpose {
+            Purpose::Document => signer.permits_document_signing(),
+            Purpose::Timestamp => signer.stamps_time(),
+        };
+        if !permits_purpose {
+            return Err(PathError::WrongPurpose);
+        }
         let mut search = Search {
             anchors: &self.0,
             others,
             time,
             verifier,
+            purpose,
             checks: 0,
             failure: (0, PathError::NoTrustedIssuer),
         };
@@ -114,6 +145,7 @@ struct Search<'c, 'v> {
     others: &'c [Certificate],
     time: i64,
     verifier: &'v dyn SignatureVerifier,
+    purpose: Purpose,
     checks: usize,
     failure: (usize, PathError),
 }
@@ -169,6 +201,15 @@ impl<'c> Search<'c, '_> {
             .is_none_or(|usage| usage.allows(SIGNS_CERTIFICATES));
         if !constraints.is_issuer || !is_long_enough || !signs_certificates {
             return Err(PathError::NotAnIssuer);
+        }
+        if !self.anchors.contains(issuer) {
+            let permits_purpose = match self.purpose {
+                Purpose::Document => issuer.permits_document_signing(),
+                Purpose::Timestamp => issuer.permits_timestamp_issuer(),
+            };
+            if !permits_purpose {
+                return Err(PathError::WrongPurpose);
+            }
         }
         let algorithm = subject
             .algorithm

@@ -600,13 +600,31 @@ fn path(signer: &str, others: &[&str], time: i64) -> std::result::Result<usize, 
 
 #[test]
 fn a_path_leads_through_the_issuers_to_a_trusted_certificate() {
-    for signer in ["rsa", "rsa2049", "p256", "p384", "p521", "signer", "tsa"] {
+    for signer in ["rsa", "rsa2049", "p256", "p384", "p521", "signer"] {
         assert_eq!(
             path(signer, &["rsa", "issuing"], IN_2026),
             Ok(3),
             "{signer}"
         );
     }
+    assert_eq!(
+        path("tsa", &["rsa", "issuing"], IN_2026),
+        Err(PathError::WrongPurpose)
+    );
+    let anchors = TrustAnchors::new([certificate("root")]);
+    let others = vec![certificate("rsa"), certificate("issuing")];
+    assert_eq!(
+        anchors
+            .path_for(
+                &certificate("tsa"),
+                &others,
+                IN_2026,
+                &BuiltinVerifier,
+                crate::x509::Purpose::Timestamp,
+            )
+            .map(|p| p.len()),
+        Ok(3)
+    );
 }
 
 #[test]
