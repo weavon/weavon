@@ -6,6 +6,7 @@ mod arguments;
 mod attempts;
 mod auto_id;
 mod block_probe;
+mod cell_urls;
 mod conditionals;
 mod definitions;
 mod document_commands;

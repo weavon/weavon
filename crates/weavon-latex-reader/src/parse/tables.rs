@@ -288,8 +288,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn row_tokens(&mut self, name: &str, cell_limit: usize) -> R<Vec<Vec<Tok>>> {
         let mut cells = vec![Vec::new()];
         let mut open: Vec<Text> = Vec::new();
-        let mut cur_cell_pct_url = false;
-        let mut pct_leaks: Vec<(usize, Tok)> = Vec::new();
+        let mut has_url = false;
+        let mut nesting = 0isize;
+        let mut tab = None;
         while let Some(&tok) = self.peek_raw() {
             let is_row_end = open.is_empty()
                 && ((tok.tag() == KindTag::Symbol && tok.is_symbol('\\'))
@@ -330,33 +331,19 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         }
                         continue;
                     }
-                    Some("url" | "href" | "nolinkurl")
-                        if open.is_empty() && !self.native_features =>
+                    Some("url" | "href" | "nolinkurl" | "verb")
+                        if open.is_empty() && (self.next_depth() == 0 || nesting > 0) =>
                     {
-                        let mut look = self.ahead_from(1);
-                        while look.next_if(|t| t.tag() == KindTag::Space).is_some() {}
-                        if look.next().is_some_and(|t| t.tag() == KindTag::Open)
-                            && let Some(body) = look.next()
-                            && matches!(body.kind(), Kind::Verb { .. })
-                            && self.tok_text(body).contains('%')
-                        {
-                            cur_cell_pct_url = true;
-                        }
+                        has_url = true;
                     }
                     _ => {}
                 },
-                KindTag::Newline | KindTag::Par if open.is_empty() => {
-                    cur_cell_pct_url = false;
-                }
                 KindTag::Tab if open.is_empty() => {
                     if cells.len() == cell_limit {
                         return Err(Stop::TableLimit);
                     }
-                    if !self.native_features && cur_cell_pct_url {
-                        pct_leaks.push((cells.len() - 1, tok));
-                    }
-                    cur_cell_pct_url = false;
-                    self.bump();
+                    tab = self.bump();
+                    nesting = 0;
                     cells.push(Vec::new());
                     continue;
                 }
@@ -366,22 +353,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 cell.push(tok);
             }
         }
-        // Compat mode replicates upstream tabular comment-token spill when `%`
-        // appears inside `\url`, `\href`, or `\nolinkurl`.
-        if !pct_leaks.is_empty() {
-            for (cell_idx, tab_tok) in pct_leaks {
-                let mut extra = Vec::new();
-                'cells: for cell in &cells[cell_idx + 1..] {
-                    extra.push(tab_tok);
-                    for &tok in cell {
-                        if matches!(tok.tag(), KindTag::Newline | KindTag::Par) {
-                            break 'cells;
-                        }
-                        extra.push(tok);
-                    }
-                }
-                cells[cell_idx].extend(extra);
-            }
+        if has_url
+            && !self.native_features
+            && let Some(tab) = tab
+        {
+            self.repeat_cells_after_urls(&mut cells, tab);
         }
         Ok(cells)
     }
