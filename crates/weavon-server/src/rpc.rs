@@ -32,6 +32,8 @@ pub const METHOD_NOT_FOUND: i64 = -32601;
 pub const INVALID_PARAMS: i64 = -32602;
 /// The JSON-RPC error code for a failure in the server.
 pub const INTERNAL_ERROR: i64 = -32603;
+/// The LSP error code for a request received before `initialize`.
+pub const SERVER_NOT_INITIALIZED: i64 = -32002;
 /// The LSP error code for a cancelled request.
 pub const REQUEST_CANCELLED: i64 = -32800;
 

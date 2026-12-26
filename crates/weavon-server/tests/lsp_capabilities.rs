@@ -1068,3 +1068,84 @@ fn lsp_capabilities_unknown_method_returns_method_not_found() {
     );
     assert_eq!(open_unknown["error"]["code"], -32601, "{open_unknown}");
 }
+
+#[test]
+fn lsp_capabilities_enforces_initialization_lifecycle() {
+    let mut client = Client::start_uninitialized();
+    client.open(URI, "markdown", "# Title\n");
+    for (method, params) in [
+        ("foo/bar", json!({})),
+        (
+            "textDocument/hover",
+            json!({"textDocument": {"uri": URI}, "position": {"line": 0, "character": 2}}),
+        ),
+        ("workspace/symbol", json!({"query": ""})),
+        (
+            "textDocument/documentSymbol",
+            json!({"textDocument": {"uri": URI}}),
+        ),
+    ] {
+        let reply = client.response(method, params);
+        assert_eq!(reply["error"]["code"], -32002, "{method}: {reply}");
+    }
+    assert_eq!(
+        client.diagnostics,
+        Value::Null,
+        "pre-initialize notifications must not publish diagnostics"
+    );
+
+    let init = client.request("initialize", json!({"capabilities": {}}));
+    assert!(init["capabilities"].is_object(), "{init}");
+    client.notify("initialized", json!({}));
+
+    let missing = client.response(
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": URI}}),
+    );
+    assert_eq!(
+        missing["error"]["code"], -32602,
+        "pre-initialize didOpen must not open documents: {missing}"
+    );
+
+    let dup_init = client.response("initialize", json!({"capabilities": {}}));
+    assert_eq!(dup_init["error"]["code"], -32600, "{dup_init}");
+}
+
+#[test]
+fn lsp_capabilities_rejects_malformed_position_and_range_params() {
+    let mut client = client();
+    client.open(URI, "markdown", "# Title\n\nBody.\n");
+    let doc = json!({"uri": URI});
+    for method in [
+        "textDocument/hover",
+        "textDocument/definition",
+        "textDocument/completion",
+        "textDocument/references",
+        "textDocument/prepareRename",
+        "textDocument/rename",
+    ] {
+        for params in [
+            json!({"textDocument": doc}),
+            json!({"textDocument": doc, "position": false}),
+            json!({"textDocument": doc, "position": null}),
+            json!({"textDocument": doc, "position": {"line": -1, "character": 0}}),
+            json!({"textDocument": doc, "position": {"line": 0, "character": "bad"}}),
+            json!({"textDocument": doc, "position": {"line": 1.5, "character": 0}}),
+            json!({"textDocument": doc, "position": {"line": 0}}),
+        ] {
+            let reply = client.response(method, params.clone());
+            assert_eq!(reply["error"]["code"], -32602, "{method} {params}: {reply}");
+        }
+    }
+    for method in ["textDocument/inlayHint", "textDocument/codeAction"] {
+        for params in [
+            json!({"textDocument": doc}),
+            json!({"textDocument": doc, "range": false}),
+            json!({"textDocument": doc, "range": {"start": {"line": -1, "character": 0}, "end": {"line": 0, "character": 0}}}),
+            json!({"textDocument": doc, "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": "x"}}}),
+        ] {
+            let reply = client.response(method, params.clone());
+            assert_eq!(reply["error"]["code"], -32602, "{method} {params}: {reply}");
+        }
+    }
+}

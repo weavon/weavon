@@ -32,7 +32,8 @@ use weavon::{
 
 use crate::preview::PreviewHandle;
 use crate::rpc::{
-    self, Call, FrameReader, Framing, INVALID_REQUEST, REQUEST_CANCELLED, quote as json_str,
+    self, Call, FrameReader, Framing, INVALID_REQUEST, REQUEST_CANCELLED, SERVER_NOT_INITIALIZED,
+    quote as json_str,
 };
 
 mod attributes;
@@ -119,6 +120,13 @@ enum Roots {
     Workspace(Vec<Named>),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lifecycle {
+    Uninitialized,
+    Initialized,
+    Shutdown,
+}
+
 struct Lsp<'p> {
     /// The documents that the client opened.
     docs: Vec<Doc>,
@@ -127,7 +135,7 @@ struct Lsp<'p> {
     /// Why the last refresh of `files` left out a file.
     partial: Option<String>,
     utf8: bool,
-    shutdown: bool,
+    lifecycle: Lifecycle,
     preview: Option<&'p PreviewHandle>,
     roots: Roots,
 }
@@ -188,7 +196,7 @@ pub fn serve_lsp(
         files: Vec::new(),
         partial: None,
         utf8: false,
-        shutdown: false,
+        lifecycle: Lifecycle::Uninitialized,
         preview,
         roots: Roots::PerDocument,
     };
@@ -214,7 +222,9 @@ pub fn serve_lsp(
                 return None;
             }
             let Some(_) = call.id else {
-                lsp.notify(call, &mut notices);
+                if lsp.lifecycle == Lifecycle::Initialized {
+                    lsp.notify(call, &mut notices);
+                }
                 return None;
             };
             let id = call.id_json();
@@ -227,10 +237,13 @@ pub fn serve_lsp(
                 }
                 state.current = Some((id.clone(), token.clone()));
             }
-            let result = if lsp.shutdown {
-                Err((INVALID_REQUEST, "the server is shut down".to_owned()))
-            } else {
-                lsp.request(call, &token)
+            let result = match lsp.lifecycle {
+                Lifecycle::Uninitialized if call.method != "initialize" => Err((
+                    SERVER_NOT_INITIALIZED,
+                    "the server is not initialized".to_owned(),
+                )),
+                Lifecycle::Shutdown => Err((INVALID_REQUEST, "the server is shut down".to_owned())),
+                _ => lsp.request(call, &token),
             };
             lock(state).current = None;
             Some(match result {
@@ -254,7 +267,11 @@ pub fn serve_lsp(
             break;
         }
     }
-    Ok(if lsp.shutdown { 0 } else { 1 })
+    Ok(if lsp.lifecycle == Lifecycle::Shutdown {
+        0
+    } else {
+        1
+    })
 }
 
 /// Serves LSP on standard input and standard output.
@@ -571,7 +588,7 @@ mod tests {
             files: Vec::new(),
             partial: None,
             utf8: false,
-            shutdown: false,
+            lifecycle: Lifecycle::Initialized,
             preview: None,
             roots: Roots::PerDocument,
         };
@@ -667,8 +684,8 @@ mod tests {
     #[test]
     fn a_cancel_for_a_request_that_is_not_queued_is_dropped() {
         let frame = |message: &str| format!("Content-Length: {}\r\n\r\n{message}", message.len());
-        let mut input = String::new();
-        for id in 0..2000 {
+        let mut input = frame(r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#);
+        for id in 1..2001 {
             input.push_str(&frame(&format!(
                 r#"{{"jsonrpc":"2.0","method":"$/cancelRequest","params":{{"id":{id}}}}}"#
             )));
@@ -714,7 +731,17 @@ mod tests {
     /// Runs the server on messages and returns its output.
     fn session(messages: &[String]) -> String {
         let frame = |message: &str| format!("Content-Length: {}\r\n\r\n{message}", message.len());
-        let mut input: String = messages.iter().map(|m| frame(m)).collect();
+        let mut input = if messages
+            .iter()
+            .any(|m| m.contains(r#""method":"initialize""#))
+        {
+            String::new()
+        } else {
+            frame(r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#)
+        };
+        for message in messages {
+            input.push_str(&frame(message));
+        }
         input.push_str(&frame(r#"{"jsonrpc":"2.0","id":99,"method":"shutdown"}"#));
         input.push_str(&frame(r#"{"jsonrpc":"2.0","method":"exit"}"#));
         let mut out = Vec::new();
@@ -753,7 +780,7 @@ mod tests {
     #[test]
     fn a_notification_for_a_document_that_is_not_open_writes_nothing() {
         let silent = session(&[]);
-        assert_eq!(silent.matches("Content-Length").count(), 1);
+        assert_eq!(silent.matches("Content-Length").count(), 2);
         let uri = "file:///tmp/a.md";
         let notify = |method: &str| {
             format!(

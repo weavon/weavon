@@ -2,8 +2,9 @@ use std::path::PathBuf;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon::CancelToken;
+use weavon::ast::json::JsonValue;
 
-use crate::rpc::{self, Call, METHOD_NOT_FOUND, quote as json_str};
+use crate::rpc::{self, Call, INVALID_REQUEST, METHOD_NOT_FOUND, quote as json_str};
 
 use super::document::{Lines, key_char, line_start, token, uri_path};
 use super::features::{folding, semantic_tokens, token_types};
@@ -11,7 +12,9 @@ use super::format::format;
 use super::references::{Heading, section_end};
 use super::scan::Kind;
 use super::workspace::Named;
-use super::{CROSSREF_PREFIXES, Fail, Lsp, Roots, diagnostic, num_at, str_at, value_at, x_options};
+use super::{
+    CROSSREF_PREFIXES, Fail, Lifecycle, Lsp, Roots, diagnostic, str_at, value_at, x_options,
+};
 
 const DIV_CLASSES: &[&str] = &[
     ".callout-note",
@@ -74,6 +77,31 @@ impl DocumentMethod {
     }
 }
 
+fn parse_uint(value: Option<JsonValue<'_>>, path: &[&str], field: &str) -> Result<usize, Fail> {
+    value_at(value, path)
+        .and_then(|v| v.as_u64())
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| (rpc::INVALID_PARAMS, weavon_data::concat2("invalid ", field)))
+}
+
+fn parse_position(
+    value: Option<JsonValue<'_>>,
+    key: &str,
+    lines: &Lines<'_>,
+) -> Result<usize, Fail> {
+    let line = parse_uint(value, &[key, "line"], key)?;
+    let character = parse_uint(value, &[key, "character"], key)?;
+    Ok(lines.offset(line, character))
+}
+
+fn parse_range(params: Option<JsonValue<'_>>, lines: &Lines<'_>) -> Result<(usize, usize), Fail> {
+    let range = value_at(params, &["range"]);
+    Ok((
+        parse_position(range, "start", lines)?,
+        parse_position(range, "end", lines)?,
+    ))
+}
+
 impl Lsp<'_> {
     #[inline(never)]
     fn handle_initialize(&mut self, call: Call<'_>) -> String {
@@ -101,10 +129,17 @@ impl Lsp<'_> {
     #[inline(never)]
     pub(super) fn request(&mut self, call: Call<'_>, cancel: &CancelToken) -> Result<String, Fail> {
         if call.method == "initialize" {
+            if self.lifecycle != Lifecycle::Uninitialized {
+                return Err((
+                    INVALID_REQUEST,
+                    "the server is already initialized".to_owned(),
+                ));
+            }
+            self.lifecycle = Lifecycle::Initialized;
             return Ok(self.handle_initialize(call));
         }
         if call.method == "shutdown" {
-            self.shutdown = true;
+            self.lifecycle = Lifecycle::Shutdown;
             return Ok("null".to_owned());
         }
         let uri = str_at(call.params, &["textDocument", "uri"]).unwrap_or_default();
@@ -126,37 +161,33 @@ impl Lsp<'_> {
         ))?;
         let lines = doc.lines(self.utf8);
         let text = lines.text;
-        let at = lines.offset(
-            num_at(call.params, &["position", "line"]),
-            num_at(call.params, &["position", "character"]),
-        );
-        let range = call.param("range");
-        let point = |key| {
-            lines.offset(
-                num_at(range, &[key, "line"]),
-                num_at(range, &[key, "character"]),
-            )
-        };
         let items: Vec<String> = match method {
             DocumentMethod::DocumentSymbol => {
                 return Ok(symbols(&doc.parsed.outline, &lines, text.len()));
             }
-            DocumentMethod::Completion => return Ok(self.completion(uri, &lines, at, cancel)),
+            DocumentMethod::Completion => {
+                let at = parse_position(call.params, "position", &lines)?;
+                return Ok(self.completion(uri, &lines, at, cancel));
+            }
             DocumentMethod::Definition => {
+                let at = parse_position(call.params, "position", &lines)?;
                 self.refresh(uri, cancel);
                 self.definition(uri, at)
             }
             DocumentMethod::References => {
+                let at = parse_position(call.params, "position", &lines)?;
                 let declaration = value_at(call.params, &["context", "includeDeclaration"]);
                 let declaration = declaration.and_then(|value| value.as_bool());
                 self.refresh(uri, cancel);
                 self.references(uri, at, declaration == Some(true))
             }
             DocumentMethod::PrepareRename => {
+                let at = parse_position(call.params, "position", &lines)?;
                 self.refresh(uri, cancel);
                 return self.rename(uri, at, None).or(Ok("null".to_owned()));
             }
             DocumentMethod::Rename => {
+                let at = parse_position(call.params, "position", &lines)?;
                 let name = str_at(call.params, &["newName"]).unwrap_or_default();
                 self.refresh(uri, cancel);
                 return self.rename(uri, at, Some(name));
@@ -164,11 +195,13 @@ impl Lsp<'_> {
             DocumentMethod::FoldingRange => folding(doc, &lines),
             DocumentMethod::SemanticTokensFull => return Ok(semantic_tokens(doc, &lines)),
             DocumentMethod::InlayHint => {
-                let range = point("start")..point("end").saturating_add(1);
+                let (start, end) = parse_range(call.params, &lines)?;
+                let range = start..end.saturating_add(1);
                 self.refresh(uri, cancel);
                 self.inlay_hints(uri, range, cancel)
             }
             DocumentMethod::Hover => {
+                let at = parse_position(call.params, "position", &lines)?;
                 let (start, end) = token(text, at);
                 let range = lines.range(start, end);
                 let word = text.at(start..end).trim_start_matches(['+', '-']);
@@ -202,7 +235,7 @@ impl Lsp<'_> {
                     .collect()
             }
             DocumentMethod::CodeAction => {
-                let (from, to) = (point("start"), point("end"));
+                let (from, to) = parse_range(call.params, &lines)?;
                 let mut out = Vec::new();
                 for d in &doc.diagnostics {
                     let (Some(span), Some(fix)) = (d.primary, d.suggestion.as_deref()) else {
