@@ -81,6 +81,14 @@ pub(super) fn is_windows_device_name(segment: &str) -> bool {
             .is_some_and(port_number)
 }
 
+const RESERVED_MEDIA_SEGMENTS: &[&str] = &[
+    ".git",
+    "weavon.yaml",
+    "weavon.yml",
+    ".weavon.yaml",
+    ".weavon.yml",
+];
+
 pub(super) fn validate_relative_media_path(rel_path: &str) -> io::Result<(&str, Vec<&str>)> {
     let mut segments = rel_path.rsplit('/');
     let filename = segments.next().unwrap_or_default();
@@ -89,9 +97,9 @@ pub(super) fn validate_relative_media_path(rel_path: &str) -> io::Result<(&str, 
         .chain(dirs.iter().copied())
         .all(|name| {
             is_safe_media_segment(name)
-                && !name.eq_ignore_ascii_case(".git")
-                && !name.eq_ignore_ascii_case("weavon.yaml")
-                && !name.eq_ignore_ascii_case("weavon.yml")
+                && !RESERVED_MEDIA_SEGMENTS
+                    .iter()
+                    .any(|reserved| name.eq_ignore_ascii_case(reserved))
         })
     {
         return Err(io::Error::new(

@@ -291,7 +291,6 @@ impl weavon::Host for SandboxHost {
         weavon::Host::path_kind(&mut weavon::NativeHost, path, follow_links)
     }
 
-    /// The caller selects the extraction root. Relative roots stay in the working folder.
     fn write_media_file(
         &mut self,
         root_dir: &str,
@@ -299,12 +298,7 @@ impl weavon::Host for SandboxHost {
         contents: &[u8],
     ) -> std::io::Result<()> {
         if self.extract_media.as_deref() == Some(root_dir) {
-            let root = Path::new(root_dir);
-            let base = if root.is_relative() || root.starts_with(std::env::current_dir()?) {
-                "."
-            } else {
-                root.parent().and_then(Path::to_str).unwrap_or(root_dir)
-            };
+            let base = sandbox_media_write_root(root_dir, self.current_folder_only)?;
             let policy = weavon::CapabilityPolicy::deny_all().allow_write_root(base);
             let mut host = weavon::PolicyHost::new(weavon::NativeHost, policy);
             weavon::Host::write_media_file(&mut host, root_dir, rel_path, contents)
@@ -428,6 +422,93 @@ impl weavon::Host for SandboxHost {
     ) -> std::io::Result<weavon::ProcessOutput> {
         weavon::Host::run_process_until(&mut self.filter_host, request, deadline, cancel)
     }
+}
+
+pub(super) fn sandbox_media_write_root(
+    root_dir: &str,
+    current_folder_only: bool,
+) -> std::io::Result<String> {
+    let root = Path::new(root_dir);
+    let cwd = std::env::current_dir()?.canonicalize()?;
+    if root.is_relative() || current_folder_only || ancestor_in_dir(root, &cwd) {
+        return Ok(".".to_owned());
+    }
+    verify_absolute_media_root(root)
+}
+
+fn ancestor_in_dir(root: &Path, cwd: &Path) -> bool {
+    root.ancestors().any(|ancestor| {
+        ancestor
+            .canonicalize()
+            .is_ok_and(|real| real.starts_with(cwd))
+    })
+}
+
+fn verify_absolute_media_root(root: &Path) -> std::io::Result<String> {
+    let denied = || {
+        std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            say!(
+                "{}: media extraction path is not permitted in sandbox",
+                display: root.display()
+            ),
+        )
+    };
+    let mut current = std::path::PathBuf::new();
+    let mut existing = None;
+    let mut after_root = false;
+    for component in root.components() {
+        match component {
+            Component::Prefix(prefix) => {
+                current.push(prefix.as_os_str());
+                existing = Some(current.clone());
+            }
+            Component::RootDir => {
+                current.push(component.as_os_str());
+                existing = Some(current.clone());
+                after_root = true;
+            }
+            Component::CurDir => {}
+            Component::ParentDir => return Err(denied()),
+            Component::Normal(segment) => {
+                current.push(segment);
+                let first_after_root = after_root;
+                after_root = false;
+                match std::fs::symlink_metadata(&current) {
+                    Ok(meta) if meta.file_type().is_symlink() => {
+                        if first_after_root && is_macos_system_alias(&current) {
+                            existing = Some(current.clone());
+                        } else {
+                            return Err(denied());
+                        }
+                    }
+                    Ok(meta) if meta.is_dir() => {
+                        existing = Some(current.clone());
+                    }
+                    Ok(_) => return Err(denied()),
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
+                    Err(err) => return Err(err),
+                }
+            }
+        }
+    }
+    existing
+        .and_then(|path| path.to_str().map(str::to_owned))
+        .ok_or_else(denied)
+}
+
+#[cfg(target_os = "macos")]
+fn is_macos_system_alias(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(std::ffi::OsStr::to_str) else {
+        return false;
+    };
+    matches!(name, "tmp" | "var" | "etc")
+        && std::fs::read_link(path).is_ok_and(|target| target == Path::new("private").join(name))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_macos_system_alias(_path: &Path) -> bool {
+    false
 }
 
 /// Reads `path` strictly as a regular non-symlink file (`O_NOFOLLOW | O_NONBLOCK`
