@@ -527,26 +527,34 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
                     index += 1;
                 }
                 Item::Picture(attr, alt, target, caption, depth) => {
-                    let caption = caption
+                    let alt_text = stringify(alt);
+                    let caption_text = caption
                         .map(|caption| {
-                            if let Some(short) = &caption.short {
+                            if !caption.long.is_empty() {
+                                stringify_blocks(&caption.long)
+                            } else if let Some(short) = &caption.short {
                                 stringify(short)
                             } else {
-                                stringify_blocks(&caption.long)
+                                Default::default()
                             }
                         })
                         .filter(|text| !text.is_empty())
-                        .unwrap_or_else(|| stringify(alt));
+                        .unwrap_or_else(|| alt_text.clone());
+                    let descr = if !alt_text.is_empty() {
+                        alt_text.as_str()
+                    } else {
+                        caption_text.as_str()
+                    };
                     check_depth(*depth, self.state.context.limits.max_nesting_depth)?;
-                    if !caption.is_empty() {
+                    if !caption_text.is_empty() {
                         bounds.h = (bounds.h * 4 / 5).max(1);
                     }
-                    self.picture(shapes, attr, target, &caption, bounds, slot)?;
-                    if !caption.is_empty() {
+                    self.picture(shapes, attr, target, descr, bounds, slot)?;
+                    if !caption_text.is_empty() {
                         bounds.y += bounds.h;
                         bounds.h = (bounds.h / 4).max(1);
                         let open = self.open_text_shape(shapes, None, 0, Some(bounds));
-                        self.plain_paragraph(shapes, &caption, "ctr", 1400, false);
+                        self.plain_paragraph(shapes, &caption_text, "ctr", 1400, false);
                         self.close_shape(shapes, open, &[]);
                     }
                     index += 1;

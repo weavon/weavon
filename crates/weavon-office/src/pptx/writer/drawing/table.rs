@@ -35,6 +35,15 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         } else {
             (frame.h / height as i64).clamp(1, 381_000)
         };
+        let mut caption_xml = String::new();
+        if has_caption(table) {
+            let bounds = Bounds {
+                y: area.y + frame.h,
+                h: (area.h - frame.h).max(1),
+                ..area
+            };
+            self.table_caption(&mut caption_xml, table, depth, bounds, slot, imported)?;
+        }
         let mut grid = TableGrid {
             table,
             depth,
@@ -51,14 +60,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         }
         xml.push_str("</a:tbl></a:graphicData></a:graphic></p:graphicFrame>");
         self.wrap_math(xml, start);
-        if has_caption(table) {
-            let bounds = Bounds {
-                y: area.y + frame.h,
-                h: (area.h - frame.h).max(1),
-                ..area
-            };
-            self.table_caption(xml, table, depth, bounds, slot, imported)?;
-        }
+        xml.push_str(&caption_xml);
         Ok(())
     }
 
@@ -157,7 +159,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
     ) -> Result<()> {
         weavon_data::push_wrap_i64(xml, "<a:tr h=\"", grid.row_height, "\">");
         let mut col = 0;
-        for cell in &row.cells {
+        for (cell_index, cell) in row.cells.iter().enumerate() {
             while col < grid.width && grid.covering.at(col).end > row_index {
                 self.merge_cell(xml, grid.covering.copy_at(col), true, grid.native)?;
                 col += 1;
@@ -165,7 +167,13 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             if col == grid.width {
                 break;
             }
-            col += self.table_cell(grid, xml, row_index, section_end, col, cell)?;
+            let rest = row.cells.get(cell_index + 1..).unwrap_or_default();
+            let pos = RowPos {
+                row_index,
+                section_end,
+                col,
+            };
+            col += self.table_cell(grid, xml, pos, cell, rest)?;
         }
         for &merge in grid.covering.get(col..).unwrap_or_default() {
             if grid.native && merge.end > row_index {
@@ -187,21 +195,13 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         &mut self,
         grid: &mut TableGrid<'_, 'c>,
         xml: &mut String,
-        row_index: usize,
-        section_end: usize,
-        col: usize,
+        pos: RowPos,
         cell: &'c Cell,
+        remaining_cells: &'c [Cell],
     ) -> Result<usize> {
+        let RowPos { row_index, col, .. } = pos;
         let span = (cell.col_span.max(1) as usize).min(grid.width - col);
-        let max_rows = allowed_row_span(
-            grid.native,
-            row_index,
-            section_end,
-            grid.rows,
-            &grid.covering,
-            span,
-            cell.row_span,
-        );
+        let max_rows = allowed_row_span(grid, pos, span, cell.row_span, remaining_cells);
         let rowspan = (cell.row_span.max(1) as usize).min(max_rows);
         for (offset, merge) in grid
             .covering
@@ -274,24 +274,11 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         slot: usize,
         imported: bool,
     ) -> Result<()> {
-        let mut notes = Vec::new();
-        let paragraphs: Vec<Paragraph<'c>> = if let Some(short) = &table.caption.short {
-            vec![Paragraph::new(short, depth + 1)]
-        } else {
-            flatten_from(
-                table.caption.long.iter(),
-                depth + 1,
-                false,
-                self.state.context.limits.max_nesting_depth,
-                &mut notes,
-            )?
-            .into_iter()
-            .filter_map(|item| match item {
-                Item::Paragraph(para) => Some(para),
-                _ => None,
-            })
-            .collect()
-        };
+        let paragraphs = caption_paragraphs(
+            &table.caption.long,
+            depth + 1,
+            self.state.context.limits.max_nesting_depth,
+        )?;
         let cap_start = xml.len();
         if imported {
             // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses the group ID 1 for each table caption.
@@ -432,44 +419,152 @@ fn table_extent(table: &Table) -> Result<TableExtent<'_>> {
     Ok((rows, width, real_cells))
 }
 
-fn allowed_row_span(
-    native: bool,
+fn caption_paragraphs<'c>(
+    blocks: &'c [Block],
+    depth: usize,
+    max_depth: usize,
+) -> Result<Vec<Paragraph<'c>>> {
+    let mut paragraphs = Vec::new();
+    let mut pending = vec![(blocks, depth)];
+    while let Some((blocks, level)) = pending.pop() {
+        let mut notes = Vec::new();
+        let items = flatten_from(blocks.iter(), level, false, max_depth, &mut notes)?;
+        for item in items {
+            match item {
+                Item::Paragraph(para) => paragraphs.push(para),
+                Item::Picture(_, _, _, Some(cap), pic_depth) if !cap.long.is_empty() => {
+                    pending.push((&cap.long, pic_depth + 1));
+                }
+                Item::Picture(_, alt, _, _, pic_depth) => {
+                    paragraphs.push(Paragraph::new(alt, pic_depth));
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(paragraphs)
+}
+
+#[derive(Clone, Copy)]
+struct RowPos {
     row_index: usize,
     section_end: usize,
-    rows: &[(&Row, usize)],
-    covering: &[Merge],
+    col: usize,
+}
+
+fn allowed_row_span(
+    grid: &TableGrid<'_, '_>,
+    pos: RowPos,
     col_span: usize,
     requested: i64,
+    remaining_cells: &[Cell],
 ) -> usize {
-    let section_left = section_end - row_index;
+    let section_left = pos.section_end - pos.row_index;
     let wanted = usize::try_from(requested.max(1))
         .unwrap_or(usize::MAX)
-        .min(rows.len() - row_index);
-    if !native || wanted <= section_left {
+        .min(grid.rows.len() - pos.row_index);
+    if !grid.native {
         return section_left;
     }
-    let table_cols = covering.len();
-    let mut allowed = section_left;
-    for (target, &(row, _)) in rows
-        .iter()
-        .enumerate()
-        .take(row_index + wanted)
-        .skip(section_end)
-    {
-        let already_covered = covering.iter().filter(|m| m.end > target).count();
-        let explicit_cols = row.cells.iter().fold(0usize, |acc, c| {
-            acc.saturating_add(usize::try_from(c.col_span.max(1)).unwrap_or(table_cols))
-        });
-        if already_covered
-            .saturating_add(col_span)
-            .saturating_add(explicit_cols)
-            > table_cols
-        {
+    if wanted <= 1 {
+        return 1;
+    }
+    let mut allowed = 1;
+    for candidate in 2..=wanted {
+        if !span_fits(
+            grid.rows,
+            pos,
+            col_span,
+            pos.row_index + candidate,
+            remaining_cells,
+            &grid.covering,
+        ) {
             break;
         }
-        allowed += 1;
+        allowed = candidate;
     }
     allowed
+}
+
+fn span_fits(
+    rows: &[(&Row, usize)],
+    pos: RowPos,
+    col_span: usize,
+    candidate_end: usize,
+    remaining_cells: &[Cell],
+    covering: &[Merge],
+) -> bool {
+    let mut ends: Vec<usize> = covering.iter().map(|m| m.end).collect();
+    ends[pos.col..pos.col + col_span].fill(candidate_end);
+    let mut max_end = candidate_end;
+    let row_section_end = rows[pos.row_index].1;
+    if !place_cells(
+        &mut ends,
+        &mut max_end,
+        pos.row_index,
+        row_section_end,
+        rows.len(),
+        pos.col + col_span,
+        remaining_cells,
+    ) {
+        return false;
+    }
+    let mut r = pos.row_index + 1;
+    while r < rows.len() && r < max_end {
+        let (row, section_end) = rows[r];
+        if !place_cells(
+            &mut ends,
+            &mut max_end,
+            r,
+            section_end,
+            rows.len(),
+            0,
+            &row.cells,
+        ) {
+            return false;
+        }
+        r += 1;
+    }
+    true
+}
+
+fn place_cells(
+    ends: &mut [usize],
+    max_end: &mut usize,
+    row_index: usize,
+    section_end: usize,
+    total_rows: usize,
+    start_col: usize,
+    cells: &[Cell],
+) -> bool {
+    let width = ends.len();
+    let mut col = start_col;
+    for cell in cells {
+        while col < width && ends[col] > row_index {
+            col += 1;
+        }
+        if col >= width {
+            return false;
+        }
+        let span = usize::try_from(cell.col_span.max(1))
+            .unwrap_or(width)
+            .min(width - col);
+        let avail = ends[col..col + span]
+            .iter()
+            .take_while(|&&end| end <= row_index)
+            .count();
+        if avail == 0 {
+            return false;
+        }
+        let rs = usize::try_from(cell.row_span.max(1))
+            .unwrap_or(usize::MAX)
+            .min(section_end - row_index);
+        let end = (row_index + rs).min(total_rows);
+        ends[col..col + avail].fill(end);
+        *max_end = (*max_end).max(end);
+        col += avail;
+    }
+    true
 }
 
 struct TableGrid<'g, 'c> {
@@ -485,7 +580,7 @@ struct TableGrid<'g, 'c> {
 }
 
 fn has_caption(table: &Table) -> bool {
-    !table.caption.long.is_empty() || table.caption.short.is_some()
+    !table.caption.long.is_empty()
 }
 
 fn table_limit() -> Error {
