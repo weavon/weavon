@@ -29,7 +29,13 @@ impl Fonts {
     /// Returns the width, the ascent and the descent of a text at size 1.
     /// The call records no glyph use.
     pub(crate) fn extent(&self, text: &str, font: Font) -> Extent {
-        let (placed, _, _) = self.place(text, font, Direction::Ltr);
+        self.extent_with_dir(text, font, Direction::Ltr)
+    }
+
+    /// Returns the width, the ascent and the descent of a text at size 1 shaped
+    /// in the given direction. The call records no glyph use.
+    pub(crate) fn extent_with_dir(&self, text: &str, font: Font, dir: Direction) -> Extent {
+        let (placed, _, _) = self.place(text, font, dir);
         let mut extent = Extent::default();
         for glyph in &placed {
             extent.width += glyph.advance + glyph.kern;

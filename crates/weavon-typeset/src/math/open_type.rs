@@ -270,6 +270,9 @@ impl<'a> Engine<'a> {
     }
 
     fn word(&self, text: &str, style: Style) -> Option<MathBox> {
+        if crate::layout::has_rtl(text) {
+            return Some(self.body_text(text, style));
+        }
         let mut out = MathBox::default();
         let mut run = Vec::new();
         let size = self.size(style);
@@ -347,6 +350,14 @@ impl<'a> Engine<'a> {
     }
 
     fn row(&self, nodes: &[Node], style: Style) -> Option<MathBox> {
+        fn rtl_ident_text(node: &Node) -> Option<&str> {
+            match node {
+                Node::Identifier { text, .. } if crate::layout::has_rtl(text) => {
+                    Some(text.as_str())
+                }
+                _ => None,
+            }
+        }
         let is_fence = |node: &Node| {
             matches!(
                 node,
@@ -356,28 +367,49 @@ impl<'a> Engine<'a> {
                 })
             )
         };
-        let mut boxes = Vec::with_capacity(nodes.len());
+        let mut parts: Vec<(Option<Class>, Option<MathBox>, Option<&Operator>)> =
+            Vec::with_capacity(nodes.len());
         let axis = self.axis(style);
         let mut half = 0.0f64;
-        for node in nodes {
-            let part = if is_fence(node) {
-                None
+        let mut i = 0;
+        while i < nodes.len() {
+            if let Some(first) = rtl_ident_text(&nodes[i])
+                && nodes.get(i + 1).and_then(rtl_ident_text).is_some()
+            {
+                let mut merged = String::from(first);
+                i += 1;
+                while let Some(next) = nodes.get(i).and_then(rtl_ident_text) {
+                    merged.push_str(next);
+                    i += 1;
+                }
+                let part = self.body_text(&merged, style);
+                half = half.max(part.ascent - axis).max(part.descent + axis);
+                parts.push((Some(Class::Ordinary), Some(part), None));
+                continue;
+            }
+            let node = &nodes[i];
+            i += 1;
+            if is_fence(node) {
+                let op = match node {
+                    Node::Operator(op) => Some(op),
+                    _ => None,
+                };
+                parts.push((node_class(node), None, op));
             } else {
                 let part = self.node(node, style)?;
                 half = half.max(part.ascent - axis).max(part.descent + axis);
-                Some(part)
-            };
-            boxes.push(part);
+                parts.push((node_class(node), Some(part), None));
+            }
         }
         let mut out = MathBox::default();
         let mut before: Option<Class> = None;
-        for (node, part) in nodes.iter().zip(boxes) {
-            let part = match (part, node) {
+        for (class, part, op) in parts {
+            let part = match (part, op) {
                 (Some(part), _) => part,
-                (None, Node::Operator(operator)) => self.operator(operator, Some(half), style)?,
-                (None, _) => continue,
+                (None, Some(operator)) => self.operator(operator, Some(half), style)?,
+                (None, None) => continue,
             };
-            if let Some(class) = node_class(node) {
+            if let Some(class) = class {
                 if let Some(before) = before {
                     out.width += space(before, class, style.level > 0) * self.size(style);
                 }

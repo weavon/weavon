@@ -24,10 +24,22 @@ fn join(
     lead: Option<Atom>,
     ctx: Ctx,
 ) -> LayoutBox {
+    let atoms = items
+        .iter()
+        .zip(classes)
+        .zip(boxes)
+        .map(|((exp, class), b)| (atom(exp, *class), b));
+    join_atoms(atoms, lead, ctx)
+}
+
+fn join_atoms(
+    atoms: impl IntoIterator<Item = (Option<Atom>, LayoutBox)>,
+    lead: Option<Atom>,
+    ctx: Ctx,
+) -> LayoutBox {
     let mut out = LayoutBox::default();
     let mut prev = lead;
-    for ((exp, class), b) in items.iter().zip(classes).zip(boxes) {
-        let atom = atom(exp, *class);
+    for (atom, b) in atoms {
         if let (Some(left), Some(right)) = (prev, atom) {
             out.width += gap(left, right, ctx);
         }
@@ -35,6 +47,28 @@ fn join(
         append(&mut out, b);
     }
     out
+}
+
+fn is_rtl_char(c: char) -> bool {
+    matches!(
+        u32::from(c),
+        0x0590..=0x08FF
+            | 0xFB1D..=0xFDFF
+            | 0xFE70..=0xFEFF
+            | 0x10800..=0x10FFF
+            | 0x1E800..=0x1EFFF
+    )
+}
+
+fn rtl_sym_text(exp: &Exp) -> Option<&str> {
+    match exp {
+        Exp::Sym(Class::Ident | Class::Ord | Class::IdentUpright, text)
+            if !text.is_ascii() && text.chars().any(is_rtl_char) =>
+        {
+            Some(text.as_str())
+        }
+        _ => None,
+    }
 }
 
 /// Appends `b` at the end of `out` with no space.
@@ -195,11 +229,28 @@ impl<'a> Layout<'a> {
         ctx: Ctx,
     ) -> Result<LayoutBox, Unsupported> {
         let classes = render::classes(items);
-        let mut boxes = Vec::with_capacity(items.len());
-        for (exp, class) in items.iter().zip(&classes) {
-            boxes.push(self.exp(exp, *class, ctx)?);
+        let mut parts = Vec::with_capacity(items.len());
+        let mut i = 0;
+        while i < items.len() {
+            if let Some(first) = rtl_sym_text(&items[i])
+                && items.get(i + 1).and_then(rtl_sym_text).is_some()
+            {
+                let mut merged = String::from(first);
+                i += 1;
+                while let Some(next) = items.get(i).and_then(rtl_sym_text) {
+                    merged.push_str(next);
+                    i += 1;
+                }
+                let other = ctx.alphabet.map(|a| a.other);
+                let b = self.glyph(&merged, other, false, ctx.s())?;
+                parts.push((Some(Atom::Ord), b));
+                continue;
+            }
+            let b = self.exp(&items[i], classes[i], ctx)?;
+            parts.push((atom(&items[i], classes[i]), b));
+            i += 1;
         }
-        Ok(join(items, &classes, boxes, lead, ctx))
+        Ok(join_atoms(parts, lead, ctx))
     }
 
     /// Lays out one item. `class` is its class in the list around it.
