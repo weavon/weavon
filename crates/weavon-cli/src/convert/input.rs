@@ -87,7 +87,7 @@ pub(super) fn guess_output_format(path: Option<&str>, context: &mut Context) -> 
     let Some(path) = path.filter(|p| *p != "-") else {
         return "html".to_owned();
     };
-    if let Some(format) = format_from_extension(path) {
+    if let Some(format) = formats::format_from_extension_with_mode(path, context.compat_mode()) {
         return format.to_owned();
     }
     let message =
@@ -122,7 +122,7 @@ pub(super) fn format_spec(spec: &str) -> Result<FormatSpec> {
     Ok(FormatSpec::parse(spec))
 }
 
-/// Parses a format specification in a mode. A native format name has a
+/// Parses a format specification in a mode. A native format name can have a
 /// `-` (`llm-markdown`), so native mode reads such a name before the
 /// extension changes.
 pub(crate) fn format_spec_with_mode(spec: &str, mode: weavon::CompatMode) -> Result<FormatSpec> {

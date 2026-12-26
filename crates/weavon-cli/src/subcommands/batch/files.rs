@@ -57,8 +57,14 @@ pub(super) fn join(base: &str, relative: &str) -> String {
 }
 
 pub(super) fn has_document_extension(relative: &str) -> bool {
-    file_extension(relative)
-        .is_some_and(|extension| is_document_extension(&extension.to_ascii_lowercase()))
+    file_extension(relative).is_some_and(|extension| {
+        let ext = extension.to_ascii_lowercase();
+        is_document_extension(&ext)
+            || weavon::ast::is_name!(
+                ext.as_str(),
+                "ics" | "vcf" | "vtt" | "webvtt" | "srt" | "ods" | "odp" | "fods" | "fodp"
+            )
+    })
 }
 
 pub(super) fn file_extension(relative: &str) -> Option<&str> {

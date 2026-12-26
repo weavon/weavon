@@ -22,7 +22,10 @@ pub(super) fn check(settings: &Settings, inputs: &[String]) -> Result<()> {
             cold!("is a folder. Give a file name.")
         } else if output.ends_with(std::path::is_separator) {
             cold!("ends with a path separator. Give a file name.")
-        } else if settings.to.is_none() && format_from_extension(output).is_none() {
+        } else if settings.to.is_none()
+            && weavon::formats::format_from_extension_with_mode(output, settings.native.mode)
+                .is_none()
+        {
             cold!(
                 "has an extension that names no format. Give a known extension, or give the format with -t."
             )

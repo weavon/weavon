@@ -46,7 +46,7 @@ mod terminal;
 
 use std::io::{IsTerminal, Write};
 
-use weavon::{CompatMode, Error, FormatId, search_path::Platform};
+use weavon::{CompatMode, Error, FormatId, formats, search_path::Platform};
 
 use crate::cli::{Environment, Step};
 use crate::settings::Settings;
@@ -852,7 +852,7 @@ fn native_settings_with_origin(
             .map(|output| &output.path)
             .chain(&settings.output_file)
             .filter(|path| *path != "-")
-            .filter_map(|path| convert::format_from_extension(path))
+            .filter_map(|p| formats::format_from_extension_with_mode(p, settings.native.mode))
             .collect_vec();
         let output_format = formats
             .iter()

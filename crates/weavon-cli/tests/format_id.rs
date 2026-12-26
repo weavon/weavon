@@ -1,5 +1,4 @@
-//! Each name of `--list-input-formats` and `--list-output-formats` has one
-//! `FormatId` variant, and each variant is in one of the two lists.
+//! Check the CLI lists against the public format IDs and native format names.
 
 #![allow(
     clippy::expect_used,
@@ -9,7 +8,7 @@
 use std::collections::BTreeSet;
 use std::process::Command;
 
-use weavon::FormatId;
+use weavon::{FormatId, formats};
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
@@ -35,21 +34,31 @@ fn each_listed_name_round_trips() {
     let names = listed_names();
     assert!(!names.is_empty());
     for name in &names {
-        let id: FormatId = name
-            .parse()
-            .unwrap_or_else(|_| panic!("no FormatId variant for `{name}`"));
-        assert_eq!(id.as_str(), name);
-        assert_eq!(id.to_string(), *name);
+        if let Ok(id) = name.parse::<FormatId>() {
+            assert_eq!(id.as_str(), name);
+            assert_eq!(id.to_string(), *name);
+        } else {
+            let spec = formats::native_format_spec(name)
+                .unwrap_or_else(|| panic!("unknown format `{name}`"));
+            assert_eq!(spec.name.as_str(), name);
+        }
     }
 }
 
 #[test]
 fn each_variant_is_listed() {
     let names = listed_names();
-    for id in FormatId::ALL {
-        assert!(names.contains(id.as_str()), "`{id}` is in no list");
-    }
-    assert_eq!(FormatId::ALL.len(), names.len());
+    let expected: BTreeSet<_> = FormatId::ALL
+        .iter()
+        .copied()
+        .map(FormatId::as_str)
+        .chain(formats::native_reader_names().iter().copied())
+        .chain(formats::native_writer_names().iter().copied())
+        .collect();
+    assert_eq!(
+        names.iter().map(String::as_str).collect::<BTreeSet<_>>(),
+        expected
+    );
 }
 
 #[test]
