@@ -463,7 +463,7 @@ impl XmlError {
     /// Formats the error with Pandoc-style positions.
     pub fn format_pandoc(&self) -> Text {
         match self {
-            // An error at one position has the form of Pandoc 3.15.
+            // An error at one position has the form of Pandoc.
             XmlError::Syntax { start, end, detail } if start == end => {
                 format!("{}:{}: {detail}", end.line, end.column).into_text()
             }

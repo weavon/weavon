@@ -45,7 +45,7 @@ pub(crate) struct TocEntry {
 
 impl Html<'_> {
     /// Records metadata blocks or inlines as a document for a template.
-    /// Pandoc 3.15 keeps a trailing line break in HTML metadata values after
+    /// Pandoc keeps a trailing line break in HTML metadata values after
     /// template interpolation removes one final newline.
     fn record_meta_doc(&mut self, write: impl FnOnce(&mut Self) -> Result<()>) -> Result<Doc> {
         let mut tape = self.record(write)?;

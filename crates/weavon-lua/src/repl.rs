@@ -16,7 +16,7 @@ use mlua::Lua;
 /// Lua 5.4.8 sources), which Pandoc writes at the start of `pandoc.cli.repl()`.
 pub(crate) const BANNER: &str = "Lua 5.4.8  Copyright (C) 1994-2025 Lua.org, PUC-Rio\n";
 
-/// The banner of `pandoc lua -v` and `pandoc lua -i` (Pandoc 3.15).
+/// The banner of `pandoc lua -v` and `pandoc lua -i`.
 pub(crate) const PANDOC_BANNER: &str = "Lua 5.4.8  Copyright (C) 1994-2025 Lua.org, PUC-Rio\n\
      Embedded in pandoc 3.15  Copyright (C) 2006-2024 John MacFarlane\n";
 

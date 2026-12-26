@@ -27,7 +27,7 @@ pub(crate) fn math_element_to_tex(
 }
 
 /// Makes the element tree of the tokens. A close tag must match the
-/// innermost open element, matching Pandoc 3.15 strict XML parsing.
+/// innermost open element, as in Pandoc.
 fn element_tree(
     input: &str,
     tokens: &CompactTokens,

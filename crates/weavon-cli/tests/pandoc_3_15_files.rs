@@ -1,4 +1,4 @@
-//! The file rules of Pandoc 3.15 in the `weavon` program: `file:` URIs, the
+//! The file rules of Pandoc in the `weavon` program: `file:` URIs, the
 //! user data folder, the output folder of `chunkedhtml`, the cover image, the
 //! title prefix and the messages of failed file operations.
 
