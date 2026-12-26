@@ -5,7 +5,7 @@ use crate::Result;
 use weavon_ast::{Attr, Inline, MathType, Text};
 use weavon_core::TrackChanges;
 
-use super::fields::has_whole_fields;
+use super::fields::{has_any_field, has_whole_fields};
 use super::formatting::char_style_span;
 use super::join::Parts;
 use super::parts::{NoteKind, PartScope, choose_alternate_content};
@@ -15,6 +15,13 @@ use crate::omml::omml_to_tex;
 use crate::styles::{RunFlag, RunProps, first_fonts};
 use crate::symbol::SymbolDecoder;
 use crate::xml::{ElemRef, KnownTag};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LinkCoalesce {
+    Off,
+    Ready,
+    Grouped,
+}
 
 #[derive(Debug)]
 #[cfg_attr(test, derive(Clone))]
@@ -34,6 +41,7 @@ pub(super) enum RawInline {
         target: Text,
         title: Text,
         items: Vec<RawInline>,
+        coalesce: LinkCoalesce,
     },
     Dir {
         dir: &'static str,
@@ -223,6 +231,40 @@ impl<'a, 'b> Converter<'a, 'b> {
                 .map(|r| r.target),
             None => None,
         };
+        let tooltip = ns.w_attr(el, "tooltip").unwrap_or("");
+        let mut inner = Vec::with_capacity(1);
+        let mode = RunMode { link: true, ..mode };
+        self.parse_inline_children(el, scope, mode, &mut inner, extra)?;
+        let can_coalesce = !native && !has_any_field(&inner);
+        if can_coalesce
+            && let Some(RawInline::Link {
+                target: prev_target,
+                title: prev_title,
+                items: prev_items,
+                coalesce: prev_coalesce,
+            }) = out.last_mut()
+            && *prev_coalesce != LinkCoalesce::Off
+            && prev_title.as_str() == tooltip
+            && compat_link_target_matches(prev_target.as_str(), base_url, anchor, rid.is_some())
+        {
+            if *prev_coalesce == LinkCoalesce::Ready {
+                let first = std::mem::take(prev_items);
+                prev_items.push(RawInline::Group(first));
+                *prev_coalesce = LinkCoalesce::Grouped;
+            }
+            prev_items.push(RawInline::Group(inner));
+            return Ok(());
+        }
+        let target_len = match (base_url, anchor) {
+            (Some(u), Some(a)) if !a.is_empty() => u.len() + 1 + a.len(),
+            (Some(u), _) => u.len(),
+            (None, _) if !native && rid.is_some() => 0,
+            (None, Some(a)) if !native || !a.is_empty() => 1 + a.len(),
+            _ => 0,
+        };
+        if target_len > 0 {
+            self.charge_expanded_link_bytes(target_len)?;
+        }
         let target = match (base_url, anchor) {
             (Some(u), Some(a)) if !a.is_empty() => {
                 let mut out = text_from(u);
@@ -242,10 +284,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
             _ => Text::default(),
         };
-        let title = text_from(ns.w_attr(el, "tooltip").unwrap_or(""));
-        let mut inner = Vec::with_capacity(1);
-        let mode = RunMode { link: true, ..mode };
-        self.parse_inline_children(el, scope, mode, &mut inner, extra)?;
+        let title = text_from(tooltip);
         if native && target.is_empty() {
             out.extend(inner);
         } else {
@@ -256,6 +295,11 @@ impl<'a, 'b> Converter<'a, 'b> {
                 target,
                 title,
                 items: inner,
+                coalesce: if can_coalesce {
+                    LinkCoalesce::Ready
+                } else {
+                    LinkCoalesce::Off
+                },
             });
         }
         Ok(())
@@ -837,4 +881,24 @@ pub(super) fn make_change_span(class: &str, info: &ChangeInfo, inner: Vec<Inline
         kvs.push(("date".into_text(), info.date.clone()));
     }
     Inline::span(Attr::new("", vec![class.into_text()], kvs), inner)
+}
+
+fn compat_link_target_matches(
+    prev: &str,
+    base_url: Option<&str>,
+    anchor: Option<&str>,
+    has_rid: bool,
+) -> bool {
+    match (base_url, anchor) {
+        (Some(u), Some(a)) if !a.is_empty() => {
+            prev.len() == u.len() + 1 + a.len()
+                && prev.starts_with(u)
+                && prev.as_bytes()[u.len()] == b'#'
+                && prev.ends_with(a)
+        }
+        (Some(u), _) => prev == u,
+        (None, _) if has_rid => prev.is_empty(),
+        (None, Some(a)) => prev.len() == 1 + a.len() && prev.starts_with('#') && prev.ends_with(a),
+        _ => prev.is_empty(),
+    }
 }

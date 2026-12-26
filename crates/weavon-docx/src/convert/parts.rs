@@ -216,6 +216,20 @@ fn expand_limit_err(limit: u64, unit: &str) -> weavon_core::error::BoxError {
     .into()
 }
 
+#[cold]
+#[inline(never)]
+fn link_expand_limit_err(limit: u64) -> weavon_core::error::BoxError {
+    Error::Parse(
+        weavon_data::wrap_u64(
+            "DOCX hyperlink target expansion exceeded limit of ",
+            limit,
+            " bytes",
+        )
+        .into_text(),
+    )
+    .into()
+}
+
 pub(super) fn load_notes_part(
     archive: &mut PartSource<'_>,
     path: Option<String>,
@@ -379,6 +393,14 @@ impl<'a, 'b> Converter<'a, 'b> {
         self.expanded_nodes_used = self.expanded_nodes_used.saturating_add(1);
         if self.expanded_nodes_used > self.max_expanded_nodes {
             return Err(expand_limit_err(self.max_expanded_nodes as u64, " nodes"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn charge_expanded_link_bytes(&mut self, bytes: usize) -> Result<()> {
+        self.expanded_link_bytes_used = self.expanded_link_bytes_used.saturating_add(bytes as u64);
+        if self.expanded_link_bytes_used > self.max_expanded_text_bytes {
+            return Err(link_expand_limit_err(self.max_expanded_text_bytes));
         }
         Ok(())
     }

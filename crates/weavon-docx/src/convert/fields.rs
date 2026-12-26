@@ -10,10 +10,10 @@ use weavon_core::Error;
 use super::Converter;
 use super::formatting::tokenize_text_preserving_edges;
 use super::join::Parts;
-use super::runs::{RawInline, strip_hyperlink_underline};
+use super::runs::{LinkCoalesce, RawInline, strip_hyperlink_underline};
 use crate::csl;
 
-fn has_any_field(items: &[RawInline]) -> bool {
+pub(super) fn has_any_field(items: &[RawInline]) -> bool {
     items.iter().any(|item| match item {
         RawInline::FldBegin
         | RawInline::FldSeparate
@@ -167,6 +167,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     target,
                     title,
                     items,
+                    ..
                 } => {
                     let inner =
                         self.resolve_fields_inner(items, seq, field_depth + stack.len() + 1)?;
@@ -174,6 +175,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                         target,
                         title,
                         items: inner,
+                        coalesce: LinkCoalesce::Off,
                     };
                     push_field_item(&mut stack, &mut out, wrapped);
                 }
@@ -230,6 +232,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     target: weavon_data::concat2("#", &anchor).into_text(),
                     title: Text::default(),
                     items: result,
+                    coalesce: LinkCoalesce::Off,
                 }]
             } else {
                 result
@@ -268,6 +271,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     target,
                     title,
                     items: stripped,
+                    coalesce: LinkCoalesce::Off,
                 }]);
             }
             return Ok(result);
@@ -284,6 +288,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 target,
                 title: Text::default(),
                 items: result,
+                coalesce: LinkCoalesce::Off,
             }]);
         }
 

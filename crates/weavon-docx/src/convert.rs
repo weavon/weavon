@@ -237,6 +237,11 @@ pub(crate) fn read_docx(
     if !references.is_empty() {
         meta.insert("references", MetaValue::MetaList(references));
     }
+    if meta.0.len() > 1 {
+        let mut entries: Vec<_> = meta.0.into_iter().collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        meta.0 = entries.into_iter().collect();
+    }
     if native && facts.has_tracked_changes {
         join_change_spans(&mut blocks);
     }
@@ -492,6 +497,7 @@ struct Converter<'a, 'b> {
     expanded_nodes_used: usize,
     max_expanded_nodes: usize,
     expanded_text_bytes_used: u64,
+    expanded_link_bytes_used: u64,
     max_expanded_text_bytes: u64,
     media_index: HashMap<String, usize>,
     media_cache: Vec<Option<Text>>,
@@ -553,8 +559,13 @@ impl<'a, 'b> Converter<'a, 'b> {
         parts: &'a DocParts,
         native_features: bool,
     ) -> Self {
+        const DEFAULT_MAX_EXPANDED_BYTES: u64 = 32 * 1024 * 1024;
         let max_expanded_nodes = context.limits.max_table_cells.saturating_mul(2).max(50_000);
-        let max_expanded_text_bytes = context.limits.max_archive_size;
+        let max_expanded_text_bytes = context
+            .limits
+            .max_archive_size
+            .min(context.conversion_limits().max_xml_memory)
+            .min(DEFAULT_MAX_EXPANDED_BYTES);
         Converter {
             archive,
             shadow,
@@ -570,6 +581,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             expanded_nodes_used: 0,
             max_expanded_nodes,
             expanded_text_bytes_used: 0,
+            expanded_link_bytes_used: 0,
             max_expanded_text_bytes,
             media_index: HashMap::new(),
             media_cache: Vec::new(),

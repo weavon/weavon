@@ -541,6 +541,125 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn default_note_expansion_limit_caps_amplification_well_below_four_gib() {
+        const NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        let rels = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>
+        </Relationships>"#;
+        let refs = r#"<w:footnoteReference w:id="1"/>"#.repeat(500);
+        let document = format!(
+            r#"<w:document xmlns:w="{NS}"><w:body><w:p><w:r>{refs}</w:r></w:p></w:body></w:document>"#
+        );
+        let body = format!("<w:t>{}</w:t>", "a".repeat(100_000));
+        let notes = format!(
+            r#"<w:footnotes xmlns:w="{NS}"><w:footnote w:id="1"><w:p><w:r>{body}</w:r></w:p></w:footnote></w:footnotes>"#
+        );
+        let bytes = build_docx(&[
+            ("_rels/.rels", ROOT_RELS),
+            ("word/_rels/document.xml.rels", rels),
+            ("word/document.xml", document.as_bytes()),
+            ("word/footnotes.xml", notes.as_bytes()),
+        ]);
+        let mut ctx = Context::pure();
+        let result = convert::read_docx(&bytes, &ReaderOptions::default(), &mut ctx);
+        assert!(
+            matches!(result, Err(Error::Parse(ref msg)) if msg.contains("DOCX note/comment expansion") && msg.ends_with("text bytes")),
+            "expected default note expansion cap, got: {result:?}"
+        );
+    }
+
+    #[test]
+    fn hyperlink_target_amplification_coalesces_in_compat_and_caps_expansion() {
+        const NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        let target = format!("https://example.invalid/{}", "a".repeat(200_000));
+        let rels = format!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="rId5" Type="{R}/hyperlink" Target="{target}" TargetMode="External"/>
+            </Relationships>"#
+        );
+        let adjacent_links =
+            r#"<w:hyperlink r:id="rId5"><w:r><w:t>x</w:t></w:r></w:hyperlink>"#.repeat(500);
+        let adj_doc = format!(
+            r#"<w:document xmlns:w="{NS}" xmlns:r="{R}"><w:body><w:p>{adjacent_links}</w:p></w:body></w:document>"#
+        );
+        let adj_bytes = build_docx(&[
+            ("_rels/.rels", ROOT_RELS),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/document.xml", adj_doc.as_bytes()),
+        ]);
+
+        let mut compat_ctx = Context::pure().with_compat(weavon_core::CompatMode::Pandoc3_14);
+        let compat_doc = convert::read_docx(&adj_bytes, &ReaderOptions::default(), &mut compat_ctx)
+            .expect("compat adjacent identical hyperlinks should coalesce");
+        assert_eq!(compat_doc.blocks.len(), 1);
+        let Block::Para(inlines) = &compat_doc.blocks[0] else {
+            panic!("expected paragraph");
+        };
+        assert_eq!(inlines.len(), 1);
+
+        let mut native_ctx = Context::pure().with_compat(weavon_core::CompatMode::Native);
+        let native_res = convert::read_docx(&adj_bytes, &ReaderOptions::default(), &mut native_ctx);
+        assert!(
+            matches!(native_res, Err(Error::Parse(ref msg)) if msg.contains("hyperlink target expansion")),
+            "expected native hyperlink expansion limit, got: {native_res:?}"
+        );
+
+        let separated_links =
+            r#"<w:p><w:hyperlink r:id="rId5"><w:r><w:t>x</w:t></w:r></w:hyperlink></w:p>"#
+                .repeat(500);
+        let sep_doc = format!(
+            r#"<w:document xmlns:w="{NS}" xmlns:r="{R}"><w:body>{separated_links}</w:body></w:document>"#
+        );
+        let sep_bytes = build_docx(&[
+            ("_rels/.rels", ROOT_RELS),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/document.xml", sep_doc.as_bytes()),
+        ]);
+        let mut sep_ctx = Context::pure().with_compat(weavon_core::CompatMode::Pandoc3_14);
+        let sep_res = convert::read_docx(&sep_bytes, &ReaderOptions::default(), &mut sep_ctx);
+        assert!(
+            matches!(sep_res, Err(Error::Parse(ref msg)) if msg.contains("hyperlink target expansion")),
+            "expected separated hyperlink expansion limit, got: {sep_res:?}"
+        );
+    }
+
+    #[test]
+    fn docx_reader_orders_metadata_keys_alphabetically_like_pandoc() {
+        const NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        let styles = format!(
+            r#"<w:styles xmlns:w="{NS}">
+              <w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/></w:style>
+              <w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/></w:style>
+              <w:style w:type="paragraph" w:styleId="Author"><w:name w:val="Author"/></w:style>
+              <w:style w:type="paragraph" w:styleId="Date"><w:name w:val="Date"/></w:style>
+            </w:styles>"#
+        );
+        let document = format!(
+            r#"<w:document xmlns:w="{NS}"><w:body>
+              <w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>My Title</w:t></w:r></w:p>
+              <w:p><w:pPr><w:pStyle w:val="Subtitle"/></w:pPr><w:r><w:t>My Sub</w:t></w:r></w:p>
+              <w:p><w:pPr><w:pStyle w:val="Author"/></w:pPr><w:r><w:t>Alice</w:t></w:r></w:p>
+              <w:p><w:pPr><w:pStyle w:val="Date"/></w:pPr><w:r><w:t>2026-01-01</w:t></w:r></w:p>
+              <w:p><w:r><w:t>Body</w:t></w:r></w:p>
+            </w:body></w:document>"#
+        );
+        let rels = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+        </Relationships>"#;
+        let bytes = build_docx(&[
+            ("_rels/.rels", ROOT_RELS),
+            ("word/_rels/document.xml.rels", rels),
+            ("word/styles.xml", styles.as_bytes()),
+            ("word/document.xml", document.as_bytes()),
+        ]);
+        let mut ctx = Context::pure().with_compat(weavon_core::CompatMode::Pandoc3_14);
+        let doc = convert::read_docx(&bytes, &ReaderOptions::default(), &mut ctx).expect("read");
+        let keys: Vec<&str> = doc.meta.0.keys().map(weavon_ast::Text::as_str).collect();
+        assert_eq!(keys, vec!["author", "date", "subtitle", "title"]);
+    }
 }
 
 #[cfg(test)]

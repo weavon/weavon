@@ -63,6 +63,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     target,
                     title,
                     mut items,
+                    ..
                 } => {
                     let inner = self.render_items(&mut items, atoms, joiner.inside(1));
                     let target = Target::new(target, title);
