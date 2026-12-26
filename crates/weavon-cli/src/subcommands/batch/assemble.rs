@@ -4,30 +4,47 @@ use super::*;
 use crate::Result;
 use weavon::shared::IntoText;
 
+/// What a book build lets its documents reach.
+#[derive(Clone, Copy)]
+pub(super) struct BookAccess {
+    sandboxed: bool,
+    offline: bool,
+    source_date_epoch: Option<i64>,
+}
+
+impl BookAccess {
+    /// A project with no trust record gets a sandbox. It keeps the date, because
+    /// the date comes from the person who starts the build.
+    pub(super) fn new(is_sandbox: bool, is_offline: bool, is_trusted: bool) -> Self {
+        let epoch = std::env::var("SOURCE_DATE_EPOCH").ok();
+        Self {
+            sandboxed: is_sandbox || !is_trusted,
+            offline: is_offline || crate::native::offline_from_env(),
+            source_date_epoch: epoch
+                .filter(|_| !is_sandbox)
+                .and_then(|value| value.trim().parse().ok()),
+        }
+    }
+}
+
 pub(super) fn book_context_with_user_data(
     project_dir: &str,
     canonical_project_root: &Path,
     user_data_dir: String,
-    sandboxed: bool,
-    offline: bool,
+    access: BookAccess,
 ) -> Context {
-    let network = weavon::NetworkPolicy::for_mode(CompatMode::Native, offline);
+    let network = weavon::NetworkPolicy::for_mode(CompatMode::Native, access.offline);
     let mut policy = weavon::CapabilityPolicy::deny_all()
         .allow_read_root(canonical_project_root.to_string_lossy().as_ref());
-    policy.sandboxed = sandboxed;
-    let allow_user_data = !sandboxed && Path::new(&user_data_dir).is_dir();
+    policy.sandboxed = access.sandboxed;
+    let allow_user_data = !access.sandboxed && Path::new(&user_data_dir).is_dir();
     if allow_user_data {
         policy = policy.allow_read_root(user_data_dir.as_str());
     }
     let jailed = weavon::PolicyHost::new(weavon::ConfiguredNativeHost::new(network), policy);
     let mut ctx = Context::new(Box::new(jailed));
     ctx.set_compat_mode(CompatMode::Native);
-    if !sandboxed {
-        let epoch = std::env::var("SOURCE_DATE_EPOCH")
-            .ok()
-            .and_then(|value| value.trim().parse().ok());
-        ctx.set_source_date_epoch(epoch);
-    }
+    ctx.set_source_date_epoch(access.source_date_epoch);
     ctx.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
     if allow_user_data {
         ctx.state.user_data_dir = Some(user_data_dir.into_text());
@@ -39,15 +56,13 @@ pub(super) fn book_context_with_user_data(
 pub(super) fn book_context(
     project_dir: &str,
     canonical_project_root: &Path,
-    sandboxed: bool,
-    offline: bool,
+    access: BookAccess,
 ) -> Context {
     book_context_with_user_data(
         project_dir,
         canonical_project_root,
         crate::default_user_data_dir(),
-        sandboxed,
-        offline,
+        access,
     )
 }
 
@@ -65,7 +80,7 @@ type AssembledBook = (Pandoc, Extensions, weavon::MediaBag, Vec<ChapterAnchor>);
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "book assembly takes config, roots, chapter list, trust/sandbox/offline flags, and caches"
+    reason = "book assembly takes config, roots, chapter list, trust and access, and caches"
 )]
 pub(super) fn assemble_book(
     config: &ResolvedConfig,
@@ -73,13 +88,12 @@ pub(super) fn assemble_book(
     canonical_project_root: &Path,
     chapters: &[String],
     trusted: bool,
-    sandboxed: bool,
-    offline: bool,
+    access: BookAccess,
     cache: &Arc<BatchCache>,
     persistent_cache: Option<&PersistentCache>,
     book_dep_hash: &str,
 ) -> Result<AssembledBook> {
-    let mut context = book_context(project_dir, canonical_project_root, sandboxed, offline);
+    let mut context = book_context(project_dir, canonical_project_root, access);
     let (from_spec, extensions) = book_extensions(config, trusted)?;
 
     let mut assembled = Pandoc::default();

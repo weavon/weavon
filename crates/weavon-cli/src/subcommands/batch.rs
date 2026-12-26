@@ -66,7 +66,7 @@ use super::output_record::{
     Existing, MARKER_FILE, MARKER_TEXT, OutputRecord, Prune, recover_interrupted_build,
 };
 use crate::settings::Settings;
-use assemble::{ChapterAnchor, assemble_book, book_context, strip_speaker_notes};
+use assemble::{BookAccess, ChapterAnchor, assemble_book, book_context, strip_speaker_notes};
 use book_args::{
     BookCli, apply_book_cli_overrides, apply_book_trust_policy, check_book_settings,
     load_raw_book_config, resolve_book_pdf_css_paths, resolve_targets, scan_build_args,
@@ -413,7 +413,6 @@ fn run_multi_target_book(
     )?;
     let reservations = Mutex::new(planner);
 
-    let offline = cli.offline || crate::native::offline_from_env();
     let persistent_cache = book_persistent_cache(cli, &project_dir);
     let book_dep_hash = if persistent_cache.is_some() {
         build_dep_hash_for_book(&config, &project_dir, &targets, trusted, cli)
@@ -421,15 +420,14 @@ fn run_multi_target_book(
         String::new()
     };
     let cache = BatchCache::new();
-    let sandboxed = cli.sandbox || !trusted;
+    let access = BookAccess::new(cli.sandbox, cli.offline, trusted);
     let (mut assembled, book_extensions, mut book_media, chapter_anchors) = assemble_book(
         &config,
         &project_dir,
         &canonical_project_root,
         &chapters,
         trusted,
-        sandboxed,
-        offline,
+        access,
         &cache,
         persistent_cache.as_deref(),
         &book_dep_hash,
@@ -463,7 +461,7 @@ fn run_multi_target_book(
 
     let optimize_assets = cli.optimize_assets || config.optimize_assets.unwrap_or(false);
     let (emitted_asset_urls, asset_summary) = if optimize_assets {
-        let mut opt_ctx = book_context(&project_dir, &canonical_project_root, sandboxed, offline);
+        let mut opt_ctx = book_context(&project_dir, &canonical_project_root, access);
         opt_ctx.media = std::mem::take(&mut book_media);
         let optimized = optimize_book_assets(
             cli,
@@ -516,8 +514,7 @@ fn run_multi_target_book(
                 &project_dir,
                 &canonical_project_root,
                 &reservations,
-                sandboxed,
-                offline,
+                access,
                 !optimize_assets && !cli.sandbox,
                 &cache,
                 &book_media,
@@ -800,8 +797,7 @@ fn emit_book_target(
     project_dir: &str,
     canonical_project_root: &Path,
     reservations: &Mutex<OutputPlanner>,
-    sandboxed: bool,
-    offline: bool,
+    access: BookAccess,
     copy_assets: bool,
     cache: &Arc<BatchCache>,
     book_media: &weavon::MediaBag,
@@ -810,7 +806,7 @@ fn emit_book_target(
 ) -> Result<BookHashes> {
     let target = &plan.target;
     let out_path = &plan.output_path;
-    let mut ctx = book_context(project_dir, canonical_project_root, sandboxed, offline);
+    let mut ctx = book_context(project_dir, canonical_project_root, access);
     for (k, v) in book_media.iter() {
         ctx.media.insert(k.clone(), v.clone());
     }
@@ -991,7 +987,7 @@ fn resolve_book_dir(meta: &weavon::ast::Meta, lang: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::assemble::book_context_with_user_data;
+    use super::assemble::{BookAccess, book_context_with_user_data};
     use super::files::segment_match;
     use super::folder::output_path;
     use super::html_book::{build_search_index, escape_css_for_style_tag, escape_js_single_quoted};
@@ -1620,8 +1616,7 @@ mod tests {
             &dir.to_string_lossy(),
             &canonical,
             missing.to_string_lossy().into_owned(),
-            false,
-            true,
+            BookAccess::new(false, true, true),
         );
         assert!(
             ctx.state.user_data_dir.is_none(),
