@@ -753,6 +753,43 @@ fn redact_reports_mixed_case_parts_and_checks_the_scrubbed_archive() {
 }
 
 #[test]
+fn cli_redact_verifies_the_odt_manifest() {
+    let w = Work::new("verify-odt");
+    w.write("clean.md", b"Clean report.\n");
+    let result = w.run(&[
+        "redact",
+        "clean.md",
+        "--profile",
+        "all",
+        "--term",
+        "Project Falcon",
+        "--verify",
+        "-o",
+        "clean_out.odt",
+    ]);
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    let output = w.read("clean_out.odt");
+    let mut archive = Archive::open(&output, ArchiveLimits::default()).unwrap();
+    assert!(archive.read("manifest.rdf").unwrap().is_some());
+
+    let mut zip = ArchiveWriter::new();
+    zip.write_stored("manifest.rdf", br#"<entry title="Project Falcon"/>"#)
+        .unwrap();
+    let options = RedactOptions {
+        terms: vec!["Project Falcon".into()],
+        ..RedactOptions::default()
+    };
+    let report = verify_redacted_output(&zip.finish().unwrap(), "odt", &options, &[], &[]).unwrap();
+    assert!(
+        report
+            .leaks
+            .iter()
+            .any(|leak| leak.location == "odt:manifest.rdf" && leak.category == "TERM"),
+        "{report:?}"
+    );
+}
+
+#[test]
 fn verification_reports_each_uninspected_archive_entry() {
     let parts = [
         "word/item.bin",

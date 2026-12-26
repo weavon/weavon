@@ -436,6 +436,27 @@ mod tests {
     }
 
     #[test]
+    fn deep_scrub_only_parses_xml_headers_and_footers() {
+        let mut zip = ArchiveWriter::new();
+        let image = b"\x89PNG\r\n\x1a\n";
+        zip.write_stored("word/header_logo.png", image).unwrap();
+        zip.write_stored("word/header/", b"").unwrap();
+        zip.write_stored(
+            "word/Footer1.XML",
+            br#"<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:del><w:delText>Earlier</w:delText></w:del></w:ftr>"#,
+        )
+        .unwrap();
+        let clean = deep_scrub_docx(&zip.finish().unwrap(), true).unwrap();
+        let mut archive = Archive::open(&clean, ArchiveLimits::default()).unwrap();
+        assert_eq!(
+            archive.read("word/header_logo.png").unwrap().unwrap(),
+            image
+        );
+        let footer = archive.read("word/Footer1.XML").unwrap().unwrap();
+        assert!(!String::from_utf8(footer).unwrap().contains("Earlier"));
+    }
+
+    #[test]
     fn the_title_and_the_custom_properties_are_sensitive_metadata() {
         let (tokens, metadata) = harvest_input_sensitive_artifacts(&package());
         assert!(tokens.is_empty(), "{tokens:?}");

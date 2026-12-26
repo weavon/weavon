@@ -115,9 +115,7 @@ impl Redline {
     }
 }
 
-/// Runs `weavon diff old.docx new.docx` with `options` and returns stdout,
-/// or the file `output` when it is not empty.
-fn diff(label: &str, old: &[u8], new: &[u8], options: &[&str], output: &str) -> Vec<u8> {
+fn diff(label: &str, old: &[u8], new: &[u8], options: &[&str], output: &str) -> (Vec<u8>, String) {
     let dir =
         std::env::temp_dir().join(format!("weavon-diff-media-{label}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -143,16 +141,16 @@ fn diff(label: &str, old: &[u8], new: &[u8], options: &[&str], output: &str) -> 
         fs::read(dir.join(output)).unwrap()
     };
     let _ = fs::remove_dir_all(&dir);
-    bytes
+    (bytes, stderr)
 }
 
 fn criticmarkup(label: &str, old: &[u8], new: &[u8]) -> String {
-    let bytes = diff(label, old, new, &["-t", "criticmarkup"], "");
+    let (bytes, _) = diff(label, old, new, &["-t", "criticmarkup"], "");
     String::from_utf8(bytes).unwrap()
 }
 
 fn redline(label: &str, old: &[u8], new: &[u8]) -> Redline {
-    let bytes = diff(label, old, new, &["-o", "redline.docx"], "redline.docx");
+    let (bytes, _) = diff(label, old, new, &["-o", "redline.docx"], "redline.docx");
     let mut archive = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
     let names: Vec<String> = archive
         .entry_names()
@@ -292,12 +290,96 @@ fn a_text_diff_renames_only_the_second_of_two_images_with_one_name() {
 fn a_pdf_redline_draws_the_images_of_both_inputs() {
     let old = docx("Old text.", &[("a.gif", &one_pixel_gif([9, 0, 0]))]);
     let new = docx("New text.", &[("a.gif", &one_pixel_gif([0, 9, 0]))]);
-    let pdf = diff("pdf", &old, &new, &["-o", "redline.pdf"], "redline.pdf");
+    let (pdf, _) = diff("pdf", &old, &new, &["-o", "redline.pdf"], "redline.pdf");
     let images = pdf
         .windows(b"/Subtype /Image".len())
         .filter(|window| *window == b"/Subtype /Image")
         .count();
     assert_eq!(images, 2);
+}
+
+fn finish_docx(mut zip: ArchiveWriter, runs: &str) -> Vec<u8> {
+    zip.write_deflated("_rels/.rels", br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#).unwrap();
+    let xml = format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Body</w:t></w:r>{runs}</w:p></w:body></w:document>"#
+    );
+    zip.write_deflated("word/document.xml", xml.as_bytes())
+        .unwrap();
+    zip.finish().unwrap()
+}
+
+#[test]
+fn diff_counts_a_word_text_box_once() {
+    for kind in ["alternate", "anchor", "inline", "pict", "choice", "group"] {
+        let make = |word: &str| {
+            let content = format!(
+                "<w:txbxContent><w:p><w:r><w:t>{word} box</w:t></w:r></w:p></w:txbxContent>"
+            );
+            let container = if kind == "inline" { "inline" } else { "anchor" };
+            let drawing = format!(
+                "<w:drawing><wp:{container}><wps:txbx>{content}</wps:txbx></wp:{container}></w:drawing>"
+            );
+            let pict =
+                format!("<w:pict><v:shape><v:textbox>{content}</v:textbox></v:shape></w:pict>");
+            let run = match kind {
+                "alternate" => format!(
+                    r#"<mc:AlternateContent><mc:Choice Requires="wps">{drawing}</mc:Choice><mc:Fallback>{pict}</mc:Fallback></mc:AlternateContent>"#
+                ),
+                "choice" => format!(
+                    r#"<mc:AlternateContent><mc:Choice Requires="wps">{drawing}</mc:Choice></mc:AlternateContent>"#
+                ),
+                "group" => drawing.replace("<wp:anchor>", "<wp:anchor><wps:txbx><w:txbxContent><w:p><w:r><w:t>Fixed</w:t></w:r></w:p></w:txbxContent></wps:txbx>"),
+                "pict" => pict,
+                _ => drawing,
+            };
+            let xml = format!(
+                r#"<w:r xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:v="urn:schemas-microsoft-com:vml">{run}</w:r>"#
+            );
+            finish_docx(ArchiveWriter::new(), &xml)
+        };
+        let (bytes, stats) = diff(
+            kind,
+            &make("Earlier"),
+            &make("Later"),
+            &["--stats", "-t", "criticmarkup"],
+            "",
+        );
+        assert!(
+            stats.contains("1 modified. Words: 1 added, 1 removed."),
+            "{kind}: {stats}"
+        );
+        let markup = String::from_utf8(bytes).unwrap();
+        assert_eq!(
+            markup.matches("{~~Earlier~>Later~~} box").count(),
+            1,
+            "{markup}"
+        );
+    }
+}
+
+#[test]
+fn diff_marks_only_the_changed_word_in_a_multiline_header() {
+    let make = |word: &str| {
+        let mut zip = ArchiveWriter::new();
+        let header = format!(
+            r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>First</w:t></w:r></w:p><w:p><w:r><w:t>{word}</w:t><w:tab/><w:t>last</w:t></w:r></w:p></w:hdr>"#
+        );
+        zip.write_deflated("word/header1.xml", header.as_bytes())
+            .unwrap();
+        finish_docx(zip, "")
+    };
+    let (bytes, stats) = diff(
+        "header",
+        &make("Earlier"),
+        &make("Later"),
+        &["--stats", "-o", "redline.docx"],
+        "redline.docx",
+    );
+    assert!(stats.contains("Words: 1 added, 1 removed."), "{stats}");
+    let mut archive = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
+    let xml = String::from_utf8(archive.read("word/document.xml").unwrap().unwrap()).unwrap();
+    assert_eq!(xml.matches("<w:delText").count(), 1, "{xml}");
+    assert!(xml.contains(">Earlier</w:delText>"), "{xml}");
 }
 
 #[test]
@@ -316,7 +398,18 @@ fn diff_shows_changes_outside_the_document_body() {
             assert_eq!(output.status.code(), Some(1), "{label}: {stats} {text}");
             assert!(stats.contains(label), "{stats}");
             assert!(stats.contains("1 added, 1 removed"), "{stats}");
-            for expected in [label, "Earlier", "Later"] {
+            if format == "json" && label == "text box" {
+                let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+                let inlines = &doc["blocks"].as_array().unwrap().last().unwrap()["c"];
+                assert_eq!(inlines[0]["c"], "word/document.xml");
+                assert_eq!(inlines[1]["t"], "Space");
+                assert_eq!(inlines[2]["c"], "text");
+                assert_eq!(inlines[3]["t"], "Space");
+                assert_eq!(inlines[4]["c"], "box");
+            } else {
+                assert!(text.contains(label), "{text}");
+            }
+            for expected in ["Earlier", "Later"] {
                 assert!(text.contains(expected), "{text}");
             }
         }
@@ -331,7 +424,6 @@ fn diff_shows_changes_outside_the_document_body() {
         for (name, text) in [("old.docx", "Earlier"), ("new.docx", "Later")] {
             let para = format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>");
             let mut zip = ArchiveWriter::new();
-            zip.write_deflated("_rels/.rels", br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#).unwrap();
             let mut body = String::new();
             if root == "document" {
                 body = format!(
@@ -349,8 +441,7 @@ fn diff_shows_changes_outside_the_document_body() {
                 )
                 .unwrap();
             }
-            zip.write_deflated("word/document.xml", format!(r#"<w:document xmlns:w="{namespace}"><w:body><w:p><w:r><w:t>Body</w:t></w:r>{body}</w:p></w:body></w:document>"#).as_bytes()).unwrap();
-            fs::write(dir.join(name), zip.finish().unwrap()).unwrap();
+            fs::write(dir.join(name), finish_docx(zip, &body)).unwrap();
         }
         compare(
             "old.docx",
