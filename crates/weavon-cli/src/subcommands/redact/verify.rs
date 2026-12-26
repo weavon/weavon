@@ -272,7 +272,10 @@ fn verify_zip_container(
     let failure = say!("Cannot re-open written {} archive", format);
     let mut archive = open_package(bytes, &failure)?;
     let names = part_names(&archive);
-    let is_docx = format == FormatId::Docx || names.iter().any(|n| n == "word/document.xml");
+    let is_docx = format == FormatId::Docx
+        || names
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case("word/document.xml"));
     if is_docx {
         push_check(checks, "docx", ".revisions_and_comments");
         push_check(checks, "docx", ".docprops_metadata");
@@ -286,6 +289,9 @@ fn verify_zip_container(
     };
 
     for name in names {
+        if name.ends_with('/') {
+            continue;
+        }
         let Some(data) = read_part(&mut archive, format, &name)? else {
             continue;
         };
@@ -308,10 +314,16 @@ fn verify_zip_container(
             || is_html_part
             || weavon::ast::is_name!(extension, ".txt" | ".css" | ".json")
             || name == "mimetype";
+        let loc = weavon_data::concat3(format, ":", &name);
         if !is_text_part {
+            push_leak(
+                leaks,
+                &loc,
+                "AUDIT_INCOMPLETE",
+                cold!("Cannot check the contents of this archive entry.").to_owned(),
+            );
             continue;
         }
-        let loc = weavon_data::concat3(format, ":", &name);
         let Some(text) = decode_xml_bytes(&data) else {
             push_leak(
                 leaks,
@@ -323,7 +335,7 @@ fn verify_zip_container(
         };
         let decoded = decode_html_and_xml_entities(&unwrap_cdata_markers(&text));
         data_image_leaks(&decoded, &loc, 0, Some(verifier), leaks);
-        let is_meta_part = name.starts_with("docProps/") || name == "meta.xml";
+        let is_meta_part = lower.starts_with("docprops/") || name == "meta.xml";
         let scan_surface = |verifier: &mut RedactionVerifier,
                             loc: &str,
                             content: &str,
@@ -349,7 +361,7 @@ fn verify_zip_container(
             match xml::parse(&text, &xml_limits, xml_options) {
                 Ok(doc) => {
                     if is_docx {
-                        docx_part_leaks(&doc.root, &name, &loc, verifier.scrubs_metadata(), leaks);
+                        docx_part_leaks(&doc.root, &lower, &loc, verifier.scrubs_metadata(), leaks);
                     }
                     let plain = collect_xml_dom_text_and_attrs(&doc.root);
                     scan_surface(verifier, &loc, &plain, leaks);
@@ -394,8 +406,8 @@ fn docx_part_leaks(
         } else if is_wml_element(elem, WML_FORBIDDEN_COMMENTS) {
             ("DOCX_COMMENT", "Word comment element <", "DOCX XML")
         } else if scrubs_metadata
-            && (name == "docProps/core.xml" && is_core_metadata(elem)
-                || name == "docProps/app.xml" && is_app_metadata(elem))
+            && (name == "docprops/core.xml" && is_core_metadata(elem)
+                || name == "docprops/app.xml" && is_app_metadata(elem))
             && !elem.all_text().trim().is_empty()
         {
             ("DOCX_METADATA", "Non-empty <", name)

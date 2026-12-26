@@ -39,12 +39,12 @@ use super::document::{
     LoadOptions, check_output_file, load_bytes, note, note_diagnostics, note_diagnostics_from,
     read_bytes, refuse_output_over_input, write_regular_output,
 };
+use super::docx_parts::{decode_xml_bytes, is_wml_element};
 pub use docx::deep_scrub_docx;
 use docx::{
     DC_NS, OmittedKind, OmittedParts, WML_FORBIDDEN_COMMENTS, WML_FORBIDDEN_REVISIONS,
-    decode_xml_bytes, harvest_input_sensitive_artifacts, has_jpeg_png_or_gif_signature,
-    is_app_metadata, is_core_metadata, is_ns_element, is_wml_element, open_package, part_names,
-    read_part,
+    harvest_input_sensitive_artifacts, has_jpeg_png_or_gif_signature, is_app_metadata,
+    is_core_metadata, is_ns_element, open_package, part_names, read_part,
 };
 pub use verify::{VerificationReport, verify_redacted_output};
 
@@ -53,12 +53,12 @@ const OPTIONS: MessageId = text_id!(
 );
 
 #[inline(never)]
-pub(super) fn run(arguments: &[String]) -> Result<i32> {
+pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let mut args = Args::new("redact", OPTIONS, arguments);
     let mut rule = RedactOptions::default();
     let mut read = LoadOptions::default();
     let (mut input, mut output, mut to) = (None, None, None);
-    let mut report_format = None;
+    let mut report_format = (json == crate::JsonMode::Output).then_some(true);
     let mut dry_run = false;
     let mut verify = false;
     let mut context = Context::new(ConfiguredNativeHost::new(NetworkPolicy::Disabled).boxed());
@@ -143,8 +143,10 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         (Vec::new(), Vec::new())
     };
     let loaded = load_bytes(&input_bytes, input_name, &read, &mut context)?;
+    let scrubs_metadata =
+        rule.scrub_metadata || matches!(rule.profile, RedactProfile::Metadata | RedactProfile::All);
     let omitted = (loaded.format == FormatId::Docx.as_str())
-        .then(|| OmittedParts::of(&input_bytes, &context))
+        .then(|| OmittedParts::of(&input_bytes, &context, scrubs_metadata))
         .transpose()?;
     let mut doc = loaded.doc;
     let json_on_stderr =
@@ -165,7 +167,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     outcome.redacted_tokens.extend(extra_tokens);
     outcome.removed_metadata_values.extend(extra_metadata);
     if let Some(parts) = &omitted {
-        outcome.report.comments += parts.comments;
+        outcome.report.comments += parts
+            .kinds
+            .iter()
+            .find(|part| part.key == "comments")
+            .map_or(0, |part| part.count);
         if report_format != Some(true) {
             parts.warn();
         }
@@ -189,8 +195,6 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         crate::write_stdout(text.as_bytes())?;
         return Ok(0);
     }
-    let scrubs_metadata =
-        rule.scrub_metadata || matches!(rule.profile, RedactProfile::Metadata | RedactProfile::All);
     let mut reads = CapabilityPolicy::deny_all();
     if let Some(folder) = input_folder(input) {
         reads = reads.allow_read_root(folder.to_string_lossy());
@@ -670,7 +674,7 @@ fn report_text(
         ] {
             let _ = writeln!(text, "{name} {count}");
         }
-        let _ = write!(text, "Comments and change markers {}", report.comments);
+        let _ = write!(text, "Comments {}", report.comments);
         if let Some(parts) = omitted {
             for OmittedKind { name, count, .. } in &parts.kinds {
                 let _ = write!(text, "\nOmitted {name}s {count}");

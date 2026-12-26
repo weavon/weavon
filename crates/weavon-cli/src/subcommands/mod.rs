@@ -13,6 +13,7 @@ mod completions;
 mod diff;
 mod doctor;
 pub(crate) mod document;
+mod docx_parts;
 #[cfg(feature = "office-edit")]
 mod edit;
 #[cfg(not(feature = "office-edit"))]
@@ -339,7 +340,7 @@ pub(crate) fn run_with_mode(
         Subcommand::Lsp => lsp::run(arguments),
         Subcommand::Preview => preview::run(arguments),
         Subcommand::Extract => extract::run(arguments, json),
-        Subcommand::Redact => redact::run(arguments),
+        Subcommand::Redact => redact::run(arguments, json),
         Subcommand::GitSetup => git_setup::run(arguments),
         Subcommand::Merge => merge::run(arguments, json),
         Subcommand::Audit => audit::run(arguments),

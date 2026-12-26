@@ -1,14 +1,12 @@
 //! The deep scrub of a DOCX package and of the XML of its parts.
 
+use super::super::docx_parts::{open_docx, read_xml_part};
 use super::markup::walk_xml_elements;
 use super::*;
 use crate::lists::CollectVec as _;
 use weavon::ast::slicing::EditExt as _;
 use weavon::shared::IntoText;
-
-const WML_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-
-const WML_STRICT_NS: &str = "http://purl.oclc.org/ooxml/wordprocessingml/main";
+use weavon_archive::xml::XmlBudget;
 
 pub(super) const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
 
@@ -27,19 +25,6 @@ pub(super) const WML_FORBIDDEN_REVISIONS: &str = "ins del delText moveFrom moveT
 
 pub(super) const WML_FORBIDDEN_COMMENTS: &str =
     "comment commentRangeStart commentRangeEnd commentReference";
-
-pub(super) fn is_wml_element(elem: &XmlElement, locals: &str) -> bool {
-    if !locals
-        .split_ascii_whitespace()
-        .any(|n| n == elem.name.local)
-    {
-        return false;
-    }
-    match elem.name.ns.as_deref() {
-        Some(ns) => ns == WML_NS || ns == WML_STRICT_NS,
-        None => elem.name.prefix.as_deref() == Some("w"),
-    }
-}
 
 pub(super) fn is_ns_element(
     elem: &XmlElement,
@@ -99,48 +84,6 @@ pub(super) fn part_names(archive: &Archive) -> Vec<String> {
         .collect_vec()
 }
 
-/// Decodes XML/HTML/text bytes supporting UTF-8 (with optional BOM) and
-/// UTF-16LE / UTF-16BE (with BOM or standard XML declaration byte patterns).
-pub(super) fn decode_xml_bytes(bytes: &[u8]) -> Option<String> {
-    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        return std::str::from_utf8(rest).ok().map(str::to_owned);
-    }
-    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
-        return decode_utf16_bytes(rest, true);
-    }
-    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
-        return decode_utf16_bytes(rest, false);
-    }
-    if bytes.len() >= 4 && bytes.len().is_multiple_of(2) {
-        if bytes.starts_with(b"<\0?\0") || bytes.starts_with(b"<\0") {
-            return decode_utf16_bytes(bytes, true);
-        }
-        if bytes.starts_with(b"\0<\0?") || bytes.starts_with(b"\0<") {
-            return decode_utf16_bytes(bytes, false);
-        }
-    }
-    std::str::from_utf8(bytes).ok().map(str::to_owned)
-}
-
-fn decode_utf16_bytes(bytes: &[u8], little_endian: bool) -> Option<String> {
-    let (chunks, remainder) = bytes.as_chunks::<2>();
-    if !remainder.is_empty() {
-        return None;
-    }
-    let units = chunks.iter().map(|&pair| {
-        if little_endian {
-            u16::from_le_bytes(pair)
-        } else {
-            u16::from_be_bytes(pair)
-        }
-    });
-    let mut out = String::with_capacity(chunks.len());
-    for ch in char::decode_utf16(units) {
-        out.push(ch.ok()?);
-    }
-    Some(out)
-}
-
 /// The Open Packaging Conventions ignore the letter case of a part name.
 const OMITTED_KINDS: &str = "\
 headers|header|word/header
@@ -163,16 +106,41 @@ pub(super) struct OmittedKind {
 /// because the output is rebuilt from the document body.
 pub(super) struct OmittedParts {
     pub(super) kinds: Vec<OmittedKind>,
-    /// The comments and tracked changes that the DOCX reader drops.
-    pub(super) comments: usize,
 }
 
 impl OmittedParts {
-    pub(super) fn of(bytes: &[u8], context: &Context) -> Result<Self> {
-        let archive = Archive::open(bytes, ArchiveLimits::from_limits(&context.limits)).ok();
-        let mut names = archive.as_ref().map(part_names).unwrap_or_default();
+    pub(super) fn of(bytes: &[u8], context: &Context, scrubs_metadata: bool) -> Result<Self> {
+        let mut archive = open_docx(bytes, context)?;
+        let mut names = part_names(&archive);
+        let budget = XmlBudget::for_document(context);
+        let mut comments = 0;
+        let mut changes = 0;
+        let mut properties = 0;
         for name in &mut names {
-            name.make_ascii_lowercase();
+            let part = name.to_ascii_lowercase();
+            if part == "word/comments.xml"
+                || part == "docprops/core.xml"
+                || is_body_part(&part) && part.ends_with(".xml")
+            {
+                context.check_deadline()?;
+                let doc = read_xml_part(&mut archive, name, &budget)?;
+                walk_xml_elements(&doc.root, |elem| {
+                    if part == "word/comments.xml" && is_wml_element(elem, "comment") {
+                        comments += 1;
+                    } else if part == "docprops/core.xml"
+                        && scrubs_metadata
+                        && is_core_metadata(elem)
+                        && !elem.text().trim().is_empty()
+                    {
+                        properties += 1;
+                    } else if elem.name.local != "delText"
+                        && is_wml_element(elem, WML_FORBIDDEN_REVISIONS)
+                    {
+                        changes += 1;
+                    }
+                });
+            }
+            *name = part;
         }
         names.retain(|part| !part.ends_with('/') && !part.contains("/_rels/"));
         let media: HashSet<String> = (context.media.iter())
@@ -193,23 +161,16 @@ impl OmittedParts {
             let count = names.iter().filter(omits).count();
             kinds.push(OmittedKind { key, name, count });
         }
-        let events = weavon::audit::scan_office_package(
-            bytes,
-            FormatId::Docx.as_str(),
-            &ReaderOptions::default(),
-            context,
-        )?;
-        let comments = events
-            .iter()
-            .filter(|event| {
-                weavon::ast::is_name!(
-                    event.code.as_str(),
-                    "office-comment-dropped" | "office-tracked-change-dropped"
-                )
-            })
-            .map(|event| event.count as usize)
-            .sum();
-        Ok(OmittedParts { kinds, comments })
+        for (key, name, count) in [
+            ("comments", "comment", comments),
+            ("tracked_changes", "tracked change", changes),
+            ("core_properties", "core metadata field", properties),
+        ] {
+            if count > 0 {
+                kinds.push(OmittedKind { key, name, count });
+            }
+        }
+        Ok(OmittedParts { kinds })
     }
 
     pub(super) fn warn(&self) {
@@ -252,16 +213,17 @@ pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, V
             let Ok(doc) = xml::parse(&xml_text, &limits, XmlOptions::default()) else {
                 continue;
             };
-            let part = name.as_str();
+            let lower = name.to_ascii_lowercase();
+            let part = lower.as_str();
             let is_body = is_body_part(part);
             walk_xml_elements(&doc.root, |elem| {
                 let values = if is_body && is_wml_element(elem, "delText")
                     || part == "word/comments.xml" && is_wml_element(elem, "comment")
                 {
                     &mut tokens
-                } else if part == "docProps/core.xml" && is_core_metadata(elem)
-                    || part == "docProps/app.xml" && is_app_metadata(elem)
-                    || part == "docProps/custom.xml" && elem.name.local == "property"
+                } else if part == "docprops/core.xml" && is_core_metadata(elem)
+                    || part == "docprops/app.xml" && is_app_metadata(elem)
+                    || part == "docprops/custom.xml" && elem.name.local == "property"
                 {
                     &mut meta_vals
                 } else {
@@ -306,40 +268,41 @@ pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> weavon::Result<Ve
     let names = part_names(&archive);
     let mut writer = ArchiveWriter::new();
     for name in names {
+        let part = name.to_ascii_lowercase();
         if weavon::ast::is_name!(
-            name.as_str(),
-            "word/commentsExtended.xml" | "word/commentsIds.xml" | "word/commentsExtensible.xml"
+            part.as_str(),
+            "word/commentsextended.xml" | "word/commentsids.xml" | "word/commentsextensible.xml"
         ) {
             continue;
         }
         let Some(data) = read_part(&mut archive, "DOCX", &name)? else {
             continue;
         };
-        let out_bytes = if name == "word/comments.xml" {
+        let out_bytes = if part == "word/comments.xml" {
             cold!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:comments xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" />")
             .as_bytes()
             .to_vec()
-        } else if scrubs_metadata && name == "docProps/core.xml" {
+        } else if scrubs_metadata && part == "docprops/core.xml" {
             cold!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:dcterms=\"http://purl.org/dc/terms/\" xmlns:dcmitype=\"http://purl.org/dc/dcmitype/\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><dc:title></dc:title><dc:creator></dc:creator><cp:keywords></cp:keywords></cp:coreProperties>")
             .as_bytes()
             .to_vec()
-        } else if scrubs_metadata && name == "docProps/app.xml" {
+        } else if scrubs_metadata && part == "docprops/app.xml" {
             cold!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\" />")
             .as_bytes()
             .to_vec()
-        } else if scrubs_metadata && name == "docProps/custom.xml" {
+        } else if scrubs_metadata && part == "docprops/custom.xml" {
             cold!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/custom-properties\" xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\" />")
             .as_bytes()
             .to_vec()
-        } else if is_body_part(&name) {
+        } else if is_body_part(&part) {
             let xml_text = decode_xml_bytes(&data)
                 .ok_or_else(|| app_err!("DOCX XML part {} is not valid UTF-8 or UTF-16.", name))?;
             scrub_docx_body_xml(&xml_text)?.into_bytes()
-        } else if name.starts_with("word/media/") {
+        } else if part.starts_with("word/media/") {
             match scrub_image_metadata(&data) {
                 Some(clean) => clean,
                 None if has_jpeg_png_or_gif_signature(&data)
-                    || mime_from_extension(&name).is_some_and(|mime| {
+                    || mime_from_extension(&part).is_some_and(|mime| {
                         weavon::ast::is_name!(mime, "image/jpeg" | "image/png" | "image/gif")
                     }) =>
                 {

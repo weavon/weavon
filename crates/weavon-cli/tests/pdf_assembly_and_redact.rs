@@ -735,6 +735,7 @@ fn redact_reports_mixed_case_parts_and_checks_the_scrubbed_archive() {
     assert_eq!(report["comments"], 1, "{report}");
     assert_eq!(report["omitted_parts"]["comments"], 1);
     assert_eq!(report["omitted_parts"]["tracked_changes"], 2);
+    assert_eq!(report["omitted_parts"]["core_properties"], 1);
     let options = RedactOptions {
         scrub_metadata: true,
         ..Default::default()
