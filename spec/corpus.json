@@ -2,7 +2,7 @@
  "program": "pandoc 3.15",
  "oracle": "pandoc 3.15",
  "program_path": "target/release/weavon",
- "program_sha256": "05801b81f67f4f43aca584f548741640bdf45789c15243f5b97ef546b861085c",
+ "program_sha256": "84ff6d6e64176df860b1d35c6e660212c06d7bc7b015fef96c20fac57369c08b",
  "oracle_sha256": "f48e0a4eff608fd644858765e49a397d9c581190075b5c249e8bf1a600247a94",
  "targets": [
   "json",
