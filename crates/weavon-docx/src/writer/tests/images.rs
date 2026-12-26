@@ -161,6 +161,57 @@ fn native_mode_keeps_svg_with_a_2x_png_copy_and_compat_mode_needs_rsvg_convert()
     );
 }
 
+#[test]
+fn sandboxed_compat_docx_never_spawns_rsvg_convert_for_svg_images() {
+    use weavon_archive::zip::{Archive, ArchiveLimits};
+    use weavon_ast::{Attr, Block, Inline, Target};
+    use weavon_core::{CompatMode, Host, MediaItem, ProcessOutput, ProcessRequest};
+
+    struct SandboxedNoProcessHost;
+    impl Host for SandboxedNoProcessHost {
+        fn is_sandboxed(&self) -> bool {
+            true
+        }
+        fn run_process_with(
+            &mut self,
+            request: &ProcessRequest<'_>,
+        ) -> std::io::Result<ProcessOutput> {
+            panic!("sandboxed DOCX writer spawned process: {}", request.program);
+        }
+    }
+
+    let svg =
+        br##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><text>OK</text></svg>"##;
+    let doc = Pandoc {
+        blocks: vec![Block::Para(vec![Inline::image(
+            Attr::default(),
+            vec![Inline::Str("a".into())],
+            Target::new("media/diagram.svg", ""),
+        )])],
+        ..Pandoc::default()
+    };
+    let mut ctx = Context::new(Box::new(SandboxedNoProcessHost));
+    ctx.set_compat_mode(CompatMode::Pandoc3_14);
+    ctx.media.insert(
+        "media/diagram.svg",
+        MediaItem {
+            mime_type: "image/svg+xml".into(),
+            contents: svg.to_vec(),
+        },
+    );
+    let bytes = super::super::DocxWriter
+        .write(&doc, &WriterOptions::default(), &mut ctx)
+        .expect("sandboxed compat DOCX should succeed without spawning rsvg-convert");
+    assert!(
+        ctx.log().is_empty(),
+        "expected no conversion warning in sandbox mode, got {:?}",
+        ctx.log()
+    );
+    let mut archive = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
+    let document = String::from_utf8(archive.read("word/document.xml").unwrap().unwrap()).unwrap();
+    assert!(document.contains("<asvg:svgBlip"), "{document}");
+}
+
 /// Each case gives an image, its attributes and the `cx` and `cy` values of
 /// `pandoc -t docx` of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> with the default reference document (a text width
 /// of 420 points). Pandoc truncates; a percentage has priority over an

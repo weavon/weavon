@@ -33,6 +33,27 @@ impl BookXml {
         Ok(doc?.root)
     }
 
+    pub(crate) fn charge_chapter(&mut self, text: &str) -> Result<(), XmlParseError> {
+        const ELEMENT_DOM_BYTES: u64 =
+            2 * std::mem::size_of::<weavon_archive::xml::XmlNode>() as u64;
+        let mut open_tags = 0u64;
+        let mut prev_lt = false;
+        for &byte in text.as_bytes() {
+            if prev_lt && (byte.is_ascii_alphabetic() || byte == b'_') {
+                open_tags += 1;
+            }
+            prev_lt = byte == b'<';
+        }
+        let estimated =
+            (text.len() as u64).saturating_add(open_tags.saturating_mul(ELEMENT_DOM_BYTES));
+        let limit = self.limits.limits.max_dom_bytes as u64;
+        if self.limits.memory.used().saturating_add(estimated) > limit {
+            return Err(XmlError::DomBudget.into());
+        }
+        self.limits.memory.add(estimated);
+        Ok(())
+    }
+
     /// Refuses a chapter that uses an external entity or too many bytes of
     /// entities. The XML parser decides, or a scan of the text when the
     /// parser cannot read the chapter, because the HTML reader still can.

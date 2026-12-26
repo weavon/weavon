@@ -1079,3 +1079,30 @@ fn compat_links_to_nonlinear_spine_items_are_not_document_anchors() {
         ["../two.xhtml", "two.xhtml_answer", "#one.xhtml_local"]
     );
 }
+
+#[test]
+fn chapter_dom_allocation_enforces_xml_memory_budget_across_modes() {
+    use weavon_core::{CompatMode, ConversionLimits};
+    let repeated = "<p>x</p>".repeat(10_000);
+    let bytes = fixture(OPF, &repeated, "<p>ok</p>");
+    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+        let mut ctx = Context::pure().with_compat(mode);
+        let mut conv = ConversionLimits::default();
+        conv.max_xml_memory = 1 << 20;
+        ctx.set_conversion_limits(conv);
+        let err = read(&bytes, &mut ctx).expect_err("DOM-heavy chapter must hit max_xml_memory");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("XML DOM allocation exceeded limit"),
+            "unexpected error for {mode:?}: {msg}"
+        );
+    }
+
+    let plain_prose = format!("<p>{}</p>", "a".repeat(200_000));
+    let prose_bytes = fixture(OPF, &plain_prose, "<p>ok</p>");
+    let mut ctx = Context::pure().with_compat(CompatMode::Native);
+    let mut conv = ConversionLimits::default();
+    conv.max_xml_memory = 1 << 20;
+    ctx.set_conversion_limits(conv);
+    read(&prose_bytes, &mut ctx).expect("large plain paragraph should fit within 1 MiB budget");
+}

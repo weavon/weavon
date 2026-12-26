@@ -223,6 +223,8 @@ fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<
         let original = context.limits;
         let depth = original.max_nesting_depth.min(tree::STACK_DEPTH);
         let text = utf8(&bytes)?;
+        xml.charge_chapter(text)
+            .map_err(|error| xml_error(&error, &archive_path))?;
         if context.compat_mode().is_native() {
             xml.check_entities(text)
                 .map_err(|error| xml_error(&error, &archive_path))?;
