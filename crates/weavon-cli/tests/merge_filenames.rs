@@ -1,4 +1,4 @@
-//! Filename templates and field values in mail merge.
+#![doc = "Merge must reject invalid filenames before it creates the output directory."]
 
 use std::fs;
 use std::process::Command;

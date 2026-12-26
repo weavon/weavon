@@ -360,6 +360,7 @@ impl Walker<'_> {
             && let Some(relative) = path.indices().strip_prefix(table.indices())
         {
             let loss = match kind {
+                NodeKind::Table if relative.first() == Some(&0) => return true,
                 NodeKind::Table => Some(&NESTED_TABLE),
                 NodeKind::Note if relative.first() == Some(&0) => Some(&TABLE_CAPTION_NOTE),
                 _ => None,

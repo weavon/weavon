@@ -153,7 +153,10 @@ pub(in crate::subcommands) fn validate_relative_filename(
     }
 
     for segment in raw.split('/') {
-        if !weavon::is_safe_media_segment(segment) {
+        if !weavon::is_safe_media_segment(segment)
+            || segment.eq_ignore_ascii_case("CONIN$")
+            || segment.eq_ignore_ascii_case("CONOUT$")
+        {
             return Err(opt_err!(
                 "weavon merge: row {}: rendered filename '{}' contains disallowed path segment '{}'.",
                 display: row_index + 1,
@@ -163,11 +166,7 @@ pub(in crate::subcommands) fn validate_relative_filename(
         }
     }
     let name = raw.rsplit('/').next().unwrap_or_default();
-    if name.trim_start().starts_with('.')
-        || name
-            .rsplit_once('.')
-            .is_some_and(|(stem, _)| stem.ends_with(['.', ' ']))
-    {
+    if name.trim_start().starts_with('.') || name.contains("..") || name.contains(" .") {
         return Err(opt_err!(
             "weavon merge: row {}: rendered filename '{}' has a disallowed stem.",
             display: row_index + 1,

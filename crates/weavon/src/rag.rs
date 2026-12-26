@@ -216,7 +216,7 @@ fn pieces(
             let (attr, code) = &**b;
             split_code(attr, code, limit, context)?
         }
-        Block::Table(table) if !table.bodies.is_empty() => split_table(table, limit, context)?,
+        Block::Table(table) => split_table(table, limit, context)?,
         // Each part leaves room for the overlap that the next chunk takes
         // from the part before it, so the overlap also works inside one
         // long paragraph, while still keeping atomic units (such as links)

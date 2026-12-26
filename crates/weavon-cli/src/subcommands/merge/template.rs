@@ -93,8 +93,6 @@ impl Expr {
     }
 }
 
-/// How `{{field}}` escapes a value, so that the data cannot add markup to
-/// the document. `{{{field}}}` never escapes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Escape {
     #[default]
