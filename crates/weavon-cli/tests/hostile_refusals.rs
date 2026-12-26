@@ -234,7 +234,7 @@ fn an_unused_external_entity_declaration_still_converts() {
 }
 
 #[test]
-fn the_first_declaration_of_an_entity_binds_it_in_native_mode() {
+fn the_first_declaration_of_an_entity_binds_it() {
     let work = Work::new("first-binds");
     let external = r#"<!ENTITY xxe SYSTEM "file:///etc/hosts">"#;
     let internal = r#"<!ENTITY xxe "SAFE">"#;
@@ -259,19 +259,21 @@ fn the_first_declaration_of_an_entity_binds_it_in_native_mode() {
         &native,
         &["DOCX", "external entity &xxe;", "file:///etc/hosts"],
     );
-    let native = weavon(&work.0, &[&internal_first, "-t", "plain"]);
-    assert_eq!(
-        (native.code, native.stdout.as_str()),
-        (0, converted.as_str())
+    let compat = weavon(
+        &work.0,
+        &["--compat=pandoc-3.14", &external_first, "-t", "plain"],
     );
+    assert_compat(&compat, 63, "couldn't parse docx file: DocxError\n");
 
-    for input in [&external_first, &internal_first] {
-        let compat = weavon(&work.0, &["--compat=pandoc-3.14", input, "-t", "plain"]);
+    for mode in [None, Some("--compat=pandoc-3.14")] {
+        let mut args = vec![internal_first.as_str(), "-t", "plain"];
+        args.extend(mode);
+        let run = weavon(&work.0, &args);
         assert_eq!(
-            (compat.code, compat.stdout.as_str()),
+            (run.code, run.stdout.as_str()),
             (0, converted.as_str()),
-            "{input}: {}",
-            compat.stderr
+            "{mode:?}: {}",
+            run.stderr
         );
     }
 }
