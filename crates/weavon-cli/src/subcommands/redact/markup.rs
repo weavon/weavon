@@ -261,11 +261,6 @@ pub(super) fn decode_html_and_xml_entities(text: &str) -> String {
         };
         let entity = after_amp.at(..semi);
         let decoded: Option<std::borrow::Cow<'static, str>> = match entity {
-            "amp" => Some(std::borrow::Cow::Borrowed("&")),
-            "lt" => Some(std::borrow::Cow::Borrowed("<")),
-            "gt" => Some(std::borrow::Cow::Borrowed(">")),
-            "quot" => Some(std::borrow::Cow::Borrowed("\"")),
-            "apos" => Some(std::borrow::Cow::Borrowed("'")),
             _ if entity.starts_with('#') => {
                 let body = entity.at(1..);
                 let (digits, is_hex) = match body.strip_prefix(['x', 'X']) {
@@ -311,4 +306,17 @@ pub(super) fn unescape_markdown_punctuation(text: &str) -> String {
         out.push(ch);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_kind_of_entity_gives_its_character() {
+        assert_eq!(
+            decode_html_and_xml_entities("&amp;&lt;&gt;&quot;&apos;&#65;&#x42;&commat; &none; &"),
+            "&<>\"'AB@ &none; &"
+        );
+    }
 }
