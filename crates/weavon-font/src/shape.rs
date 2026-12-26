@@ -17,7 +17,9 @@ use crate::nfc::nfc_clusters;
 use crate::otl;
 use crate::text::{Direction, needs_complex_shaper};
 
-/// An ordered list of fonts. A character uses the first font that has it.
+/// An ordered list of fonts. Lookup prefers the first font matching the
+/// character's or cluster's presentation (picture or text) and falls back to
+/// the first covering font.
 #[derive(Clone, Debug, Default)]
 pub struct FontStack {
     /// The fonts in fallback order.
@@ -35,8 +37,10 @@ impl FontStack {
         self.faces.push(face);
     }
 
-    /// Returns the index of the first font that maps `c`, and its glyph.
+    /// Returns the index of the preferred font that maps `c`, and its glyph.
     ///
+    /// Prefers the first covering font whose picture or text presentation
+    /// matches [`prefers_picture`], falling back to the first covering font.
     /// A font of images also maps characters that are only a part of a
     /// sequence, for example a digit of a keycap. The function ignores a glyph
     /// without an image, unless `c` is a space.
@@ -62,8 +66,10 @@ impl FontStack {
         fallback
     }
 
-    /// Returns the index of the first font that covers every visible
-    /// (non-ignorable) code point of the grapheme cluster `cluster`.
+    /// Returns the index of the preferred font that covers every visible
+    /// (non-ignorable) code point of the grapheme cluster `cluster`, matching
+    /// [`prefers_picture`] when possible and falling back to the first
+    /// covering font.
     pub fn resolve_cluster(&self, cluster: &str) -> Option<usize> {
         resolve_cluster_in_faces(self.faces.iter(), cluster)
     }
@@ -83,14 +89,38 @@ pub struct ShapedGlyph {
     /// The kerning in font units between this glyph and the next glyph in
     /// visual order (negative moves the next glyph closer).
     pub kern: i16,
-    /// Horizontal offset from the current pen position, in font units.
-    pub x_offset: i16,
-    /// Vertical offset from the baseline, in font units.
-    pub y_offset: i16,
     /// `true` when an RTL paired bracket or symbol was mirrored to its
     /// `Bidi_Mirroring_Glyph` while [`ShapedGlyph::cluster`] keeps the
     /// logical character.
     pub mirrored: bool,
+}
+
+/// One glyph of a [`PlacedRun`], pairing [`ShapedGlyph`] with OpenType `GPOS`
+/// pen offsets in font units.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PlacedGlyph {
+    /// The shaped glyph metrics and cluster range.
+    pub glyph: ShapedGlyph,
+    /// Horizontal offset from the current pen position, in font units.
+    pub x_offset: i16,
+    /// Vertical offset from the baseline, in font units.
+    pub y_offset: i16,
+}
+
+/// The result of [`shape_placed`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PlacedRun {
+    /// The direction of the run.
+    pub direction: Direction,
+    /// The glyphs with their offsets in visual order (left to right).
+    pub glyphs: Vec<PlacedGlyph>,
+    /// The characters that no font has, each once. They use `.notdef` of
+    /// the first font.
+    pub missing_chars: Vec<char>,
+    /// The scripts in the run that need a complex shaper, each once.
+    pub complex_scripts: Vec<&'static str>,
 }
 
 /// Returns the Unicode `Bidi_Mirroring_Glyph` for common paired brackets,
@@ -450,6 +480,19 @@ fn ligature_at(
 /// Arabic joining lookups), and applies the kerning of each font. `run` is in
 /// logical order; the result is in visual order.
 pub fn shape(run: &str, stack: &FontStack, dir: Direction) -> ShapedRun {
+    let placed = shape_placed(run, stack, dir);
+    ShapedRun {
+        direction: placed.direction,
+        glyphs: placed.glyphs.into_iter().map(|g| g.glyph).collect(),
+        missing_chars: placed.missing_chars,
+        complex_scripts: placed.complex_scripts,
+    }
+}
+
+/// Shapes one run of text like [`shape`] and preserves OpenType `GPOS` glyph
+/// offsets (`x_offset`, `y_offset`) for callers that position marks or
+/// composite emoji glyphs directly.
+pub fn shape_placed(run: &str, stack: &FontStack, dir: Direction) -> PlacedRun {
     let chars = nfc_clusters(run);
     let faces: Vec<Face<'_>> = stack.faces.iter().map(|f| f.face()).collect();
     let Itemized {
@@ -476,7 +519,7 @@ pub fn shape(run: &str, stack: &FontStack, dir: Direction) -> ShapedRun {
     if dir == Direction::Rtl {
         reverse_rtl(&items, &mut glyphs);
     }
-    ShapedRun {
+    PlacedRun {
         direction: dir,
         glyphs,
         missing_chars,
@@ -754,7 +797,7 @@ fn merge_arabic_ligatures(
     merged
 }
 
-fn position_glyphs(items: &[Item], faces: &[Face<'_>]) -> Vec<ShapedGlyph> {
+fn position_glyphs(items: &[Item], faces: &[Face<'_>]) -> Vec<PlacedGlyph> {
     let kern_lookups: Vec<Vec<u16>> = faces
         .iter()
         .map(|f| {
@@ -766,7 +809,7 @@ fn position_glyphs(items: &[Item], faces: &[Face<'_>]) -> Vec<ShapedGlyph> {
             }
         })
         .collect();
-    let mut glyphs: Vec<ShapedGlyph> = Vec::with_capacity(items.len());
+    let mut glyphs: Vec<PlacedGlyph> = Vec::with_capacity(items.len());
     for (k, item) in items.iter().enumerate() {
         let Some(face) = faces.get(item.face) else {
             continue;
@@ -783,28 +826,30 @@ fn position_glyphs(items: &[Item], faces: &[Face<'_>]) -> Vec<ShapedGlyph> {
                 _ => 0,
             }
         };
-        glyphs.push(ShapedGlyph {
-            face: item.face,
-            glyph: item.glyph,
-            cluster: item.cluster.clone(),
-            advance,
-            kern,
+        glyphs.push(PlacedGlyph {
+            glyph: ShapedGlyph {
+                face: item.face,
+                glyph: item.glyph,
+                cluster: item.cluster.clone(),
+                advance,
+                kern,
+                mirrored: item.mirrored,
+            },
             x_offset: item.x_offset,
             y_offset: item.y_offset,
-            mirrored: item.mirrored,
         });
     }
     glyphs
 }
 
-fn reverse_rtl(items: &[Item], glyphs: &mut Vec<ShapedGlyph>) {
+fn reverse_rtl(items: &[Item], glyphs: &mut Vec<PlacedGlyph>) {
     if !items.iter().any(|item| item.zero_advance) || items.len() != glyphs.len() {
         glyphs.reverse();
         // The kerning of a logical pair now sits on its right glyph; move it
         // to the left glyph of the visual pair.
-        let kerns: Vec<i16> = glyphs.iter().map(|g| g.kern).collect();
+        let kerns: Vec<i16> = glyphs.iter().map(|g| g.glyph.kern).collect();
         for (j, g) in glyphs.iter_mut().enumerate() {
-            g.kern = kerns.get(j + 1).copied().unwrap_or(0);
+            g.glyph.kern = kerns.get(j + 1).copied().unwrap_or(0);
         }
         return;
     }
@@ -823,7 +868,7 @@ fn reverse_rtl(items: &[Item], glyphs: &mut Vec<ShapedGlyph>) {
         .iter()
         .map(|range| {
             if range.len() == 1 {
-                glyphs[range.start].kern
+                glyphs[range.start].glyph.kern
             } else {
                 0
             }
@@ -840,7 +885,7 @@ fn reverse_rtl(items: &[Item], glyphs: &mut Vec<ShapedGlyph>) {
         for idx in range {
             let mut glyph = glyphs[idx].clone();
             if single {
-                glyph.kern = next_kern;
+                glyph.glyph.kern = next_kern;
             }
             visual.push(glyph);
         }

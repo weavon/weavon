@@ -71,7 +71,10 @@ pub use math::{
     MathTable, MathVariant,
 };
 pub use nfc::normalize_nfc;
-pub use shape::{FontStack, ShapedGlyph, ShapedRun, mirror_bidi_char, shape};
+pub use shape::{
+    FontStack, PlacedGlyph, PlacedRun, ShapedGlyph, ShapedRun, mirror_bidi_char, shape,
+    shape_placed,
+};
 #[cfg(feature = "shaper-harfrust")]
 pub use shape_harfrust::{
     FontFeature, PositionedGlyph, PositionedRun, ShapeOptions, shape_harfrust,

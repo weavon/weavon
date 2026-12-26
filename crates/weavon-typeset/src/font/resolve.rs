@@ -244,9 +244,11 @@ impl Fonts {
         if let Some((placed, missing)) = self.place_complete(&norm, stack, order, dir) {
             return (placed, missing, norm);
         }
-        let shaped = shape(&norm, stack, dir);
+        let shaped = shape_placed(&norm, stack, dir);
         let placed = (shaped.glyphs.iter())
-            .filter_map(|glyph| self.placed(&norm, glyph, order))
+            .filter_map(|glyph| {
+                self.placed(&norm, &glyph.glyph, [glyph.x_offset, glyph.y_offset], order)
+            })
             .collect();
         (placed, shaped.missing_chars, norm)
     }
@@ -255,6 +257,7 @@ impl Fonts {
         &self,
         norm: &str,
         glyph: &ShapedGlyph,
+        offset: [i16; 2],
         order: &[usize],
     ) -> Option<Placed> {
         let primary = order.first().copied().unwrap_or(0);
@@ -303,10 +306,7 @@ impl Fonts {
             let raw_adv = f64::from(glyph.advance) / upem;
             let raw_kern = f64::from(glyph.kern) / upem;
             entry.raw_kern = raw_kern;
-            entry.offset = [
-                f64::from(glyph.x_offset) / upem,
-                f64::from(glyph.y_offset) / upem,
-            ];
+            entry.offset = [f64::from(offset[0]) / upem, f64::from(offset[1]) / upem];
             if scale == 1.0 {
                 entry.advance = raw_adv;
                 entry.kern = raw_kern;

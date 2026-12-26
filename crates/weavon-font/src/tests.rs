@@ -1440,3 +1440,16 @@ fn arabic_joining_uses_latn_script_fallback() {
 fn arabic_joining_uses_dflt_script_fallback() {
     assert_arabic_joining_under_script(b"dflt");
 }
+
+#[test]
+fn shaped_glyph_keeps_six_field_literal_compatibility() {
+    let glyph = ShapedGlyph {
+        face: 0,
+        glyph: GlyphId(1),
+        cluster: 0..1,
+        advance: 10,
+        kern: 0,
+        mirrored: false,
+    };
+    assert_eq!(glyph.advance, 10);
+}

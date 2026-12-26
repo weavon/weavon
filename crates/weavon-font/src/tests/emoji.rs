@@ -270,18 +270,22 @@ fn couple_sequence_applies_gpos_mark_to_base_offset_and_zeroes_mark_advance() {
     let stack = FontStack { faces: vec![face] };
     let text: String = [WOMAN, JOINER, LAPTOP].iter().collect();
     for dir in [Direction::Ltr, Direction::Rtl] {
-        let run = shape(&text, &stack, dir);
+        let run = shape_placed(&text, &stack, dir);
         assert_eq!(run.glyphs.len(), 2, "dir={dir:?}");
-        assert_eq!(run.glyphs[0].glyph, GlyphId(5));
-        assert_eq!(run.glyphs[1].glyph, GlyphId(6));
+        assert_eq!(run.glyphs[0].glyph.glyph, GlyphId(5));
+        assert_eq!(run.glyphs[1].glyph.glyph, GlyphId(6));
         assert_eq!(run.glyphs[0].x_offset, 0, "dir={dir:?}");
         assert_eq!(run.glyphs[1].x_offset, -(adv as i16), "dir={dir:?}");
         assert_eq!(run.glyphs[1].y_offset, 0, "dir={dir:?}");
         let total: i32 = run
             .glyphs
             .iter()
-            .map(|g| i32::from(g.advance) + i32::from(g.kern))
+            .map(|g| i32::from(g.glyph.advance) + i32::from(g.glyph.kern))
             .sum();
         assert_eq!(total, i32::from(adv), "dir={dir:?}");
+        let legacy = shape(&text, &stack, dir);
+        assert_eq!(legacy.glyphs.len(), 2, "dir={dir:?}");
+        assert_eq!(legacy.glyphs[0], run.glyphs[0].glyph);
+        assert_eq!(legacy.glyphs[1], run.glyphs[1].glyph);
     }
 }

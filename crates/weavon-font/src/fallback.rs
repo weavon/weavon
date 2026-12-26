@@ -134,8 +134,9 @@ impl FallbackChain {
         self.entries.is_empty()
     }
 
-    /// Returns the index of the first entry in the chain whose face covers
-    /// every visible code point in `cluster`.
+    /// Returns the index of the preferred entry in the chain whose face covers
+    /// every visible code point in `cluster`, matching [`prefers_picture`] when
+    /// possible and falling back to the first covering face.
     ///
     /// Returns `None` if `cluster` has no visible code points or if no single
     /// face covers all of them.

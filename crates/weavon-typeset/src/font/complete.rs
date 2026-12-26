@@ -81,11 +81,9 @@ impl Fonts {
             cluster: glyph.cluster.clone(),
             advance,
             kern: i16::try_from(kern).unwrap_or(if kern < 0 { i16::MIN } else { i16::MAX }),
-            x_offset: 0,
-            y_offset: 0,
             mirrored,
         };
-        let mut placed = self.placed(norm, &shaped, order)?;
+        let mut placed = self.placed(norm, &shaped, [0, 0], order)?;
         placed.by_harfrust = true;
         if !placed.substitute {
             let upem = f64::from(data.units_per_em().max(1));
