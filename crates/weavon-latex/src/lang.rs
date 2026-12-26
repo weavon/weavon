@@ -63,7 +63,7 @@ fn base_name(language: &str) -> Option<&'static str> {
         .map(|(_, name)| name.trim_start_matches('+'))
 }
 
-/// Reports whether <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> loads this Babel language via `provide=*`
+/// Reports whether <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> loads this Babel language via `provide=*`
 /// (setting `babeloptions` to `provide=*` when it is the main document
 /// language and omitting it from `babel-otherlangs`).
 pub(crate) fn babel_needs_provide(babel_name: &str) -> bool {
@@ -115,7 +115,7 @@ mod tests {
         }
     }
 
-    /// The names of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for tags whose subtags are not in order.
+    /// The names of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for tags whose subtags are not in order.
     #[test]
     fn a_tag_ends_at_the_first_subtag_that_is_not_in_order() {
         for (tag, name) in [

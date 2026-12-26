@@ -226,7 +226,7 @@ mod filters {
         assert_eq!(blocks.len(), 1, "the Null block goes away");
         assert_eq!(blocks[0]["t"], "Figure");
         assert_eq!(blocks[0]["c"][0][0], "fig1");
-        // Compat mode keeps the error of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+        // Compat mode keeps the error of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
         let out = run(
             &work,
             &["--compat=pandoc-3.14", "--filter", &filter, "-t", "json"],

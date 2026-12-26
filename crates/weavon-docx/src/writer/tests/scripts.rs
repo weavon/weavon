@@ -108,7 +108,7 @@ fn native_docx_emits_rtl_bidi_table_and_complex_script_styles() {
     assert!(styles.contains(r#"w:eastAsia="Calibri""#), "{styles}");
     assert!(styles.contains(r#"w:cs="Calibri""#), "{styles}");
 
-    // Compat mode must remain unchanged for <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> parity.
+    // Compat mode must remain unchanged for <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> parity.
     let compat_bytes = super::super::DocxWriter
         .write(
             &doc,
@@ -363,7 +363,7 @@ fn compat_docx_japanese_kana_run_splitting_matches_pandoc() {
     use weavon_ast::{Block, Inline, Meta, Pandoc};
     use weavon_core::CompatMode;
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> only emits `w:hint="eastAsia"` for CJK Unified Ideographs /
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> only emits `w:hint="eastAsia"` for CJK Unified Ideographs /
     // Fullwidth / Compatibility ranges, not Hiragana, Katakana, or CJK punctuation.
     let doc = Pandoc {
         meta: Meta::default(),

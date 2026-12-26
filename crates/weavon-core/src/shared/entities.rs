@@ -225,7 +225,7 @@ pub fn named_entity(name: &str) -> Option<&'static str> {
 /// [`named_entity`] whose text is the character alone. Of two names of
 /// equal length, the first in byte order without case wins, then the first
 /// in byte order: `die` for U+00A8, not `Dot`. These are the names of the
-/// Markdown writer of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. An ASCII character, and a character
+/// Markdown writer of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. An ASCII character, and a character
 /// without a name, gives `None`.
 ///
 /// ```
@@ -443,7 +443,7 @@ mod tests {
         }
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, `-f markdown`: `&#xD800;` and `&#1114112;` give U+FFFD.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, `-f markdown`: `&#xD800;` and `&#1114112;` give U+FFFD.
     #[test]
     fn invalid_code_points_give_the_replacement_character() {
         assert_eq!(numeric_entity("D800", true), Some('\u{FFFD}'));

@@ -7,7 +7,7 @@
 //! the warning `LogMessage::CouldNotConvertTexMath(tex, detail)` of
 //! `weavon-core` with [`MathError::detail`].
 //!
-//! The rules come from the output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. See `tools/probe.py` and
+//! The rules come from the output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. See `tools/probe.py` and
 //! `tests/oracle.tsv`.
 
 #![forbid(unsafe_code)]
@@ -314,7 +314,7 @@ pub fn to_inlines(_kind: MathType, tex: &str, max_depth: usize) -> Result<Vec<In
 
 // The shared parser and the renderers use the call stack of the caller.
 // They stop at 512 levels: 256 nested groups, as each group counts two
-// levels. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> converts 200 nested groups. `math_torture` checks that
+// levels. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> converts 200 nested groups. `math_torture` checks that
 // the deepest formula of each form within this limit fits in a 2 MiB thread
 // stack in a debug build, for each renderer.
 const WRITER_DEPTH_LIMIT: usize = 512;
@@ -1286,7 +1286,7 @@ mod tests {
 
     #[test]
     fn tag_star_matches_pandoc_across_renderers() -> Result<(), MathError> {
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> treats both `\tag{...}` and `\tag*{...}` as ignored whitespace
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> treats both `\tag{...}` and `\tag*{...}` as ignored whitespace
         // in MathML, OMML, and inline HTML output.
         for expr in [
             r"a = b \tag{1}",
@@ -1314,7 +1314,7 @@ mod tests {
         }
 
         // Nested braces inside `\tag*`, `\tag`, and `\label` stop at the first `}`
-        // and fail like <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> / texmath.
+        // and fail like <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> / texmath.
         for bad in [
             r"a = b \tag*{\text{foo}}",
             r"a = b \tag{\text{foo}}",
@@ -1346,7 +1346,7 @@ mod tests {
         );
         assert!(to_mathml(MathType::InlineMath, r"\text{$\tag*{1} x$}", DEFAULT_DEPTH).is_err());
 
-        // Whitespace between `*` and `{`, or missing `{`, is rejected like <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+        // Whitespace between `*` and `{`, or missing `{`, is rejected like <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
         assert!(to_mathml(MathType::DisplayMath, r"a = b \tag* {1}", DEFAULT_DEPTH).is_err());
         assert!(to_mathml(MathType::DisplayMath, r"a = b \tag*1", DEFAULT_DEPTH).is_err());
         Ok(())

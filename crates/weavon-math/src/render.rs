@@ -222,7 +222,7 @@ pub(crate) fn mathml_into(
                 "annotation",
                 &[("encoding", "StarMath 5.0")],
                 None,
-                // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> starts each line of the TeX with the comment mark.
+                // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> starts each line of the TeX with the comment mark.
                 &format!("{star}\n%% TeX: {commented}"),
             );
         } else {

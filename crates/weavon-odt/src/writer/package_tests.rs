@@ -977,7 +977,7 @@ fn image_frame_sizes_match_pandoc() -> Result<()> {
 
 #[test]
 fn svg_frames_use_the_writer_dots_per_inch() -> Result<()> {
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> measures an SVG image at `--dpi`: a 100px image at 150
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> measures an SVG image at `--dpi`: a 100px image at 150
     // dots per inch is 48pt wide, and a 1in image stays 72pt wide.
     let cases: &[(&str, &[(&str, &str)])] = &[("px.svg", &[]), ("in.svg", &[])];
     assert_eq!(
@@ -1143,7 +1143,7 @@ fn empty_span_with_an_id_is_a_point_bookmark() -> Result<()> {
         ..Pandoc::default()
     };
     let xml = write_fodt(&doc, &WriterOptions::default(), &mut Context::pure())?;
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> output.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> output.
     assert!(xml.contains(
         r#"<text:p text:style-name="Text_20_body"><text:bookmark text:name="x" /></text:p>"#
     ));

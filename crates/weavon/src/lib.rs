@@ -1,4 +1,4 @@
-//! Weavon: a document converter that is compatible with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! Weavon: a document converter that is compatible with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 //!
 //! ```
 //! # #[cfg(all(feature = "format-markdown", feature = "format-html"))]

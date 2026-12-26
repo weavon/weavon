@@ -1,7 +1,7 @@
 //! The Lua entrances of the program: `pandoc.read` and `pandoc.write` in a
 //! filter, a custom reader (`-f FILE.lua`), a custom writer
 //! (`-t FILE.lua`) and the interpreter (`pandoc lua`). In compat mode each
-//! expected result is the output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for the same command line
+//! expected result is the output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the same command line
 //! (`tools/oracle_tests.py lua_scripts`). The tests of the native mode and of
 //! the Weavon limits have no Pandoc result.
 
@@ -117,7 +117,7 @@ fn run_in(
         .args(args)
         .current_dir(folder)
         .env_clear()
-        // ADR 28: the expected results are the results of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+        // ADR 28: the expected results are the results of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
         .env("WEAVON_COMPAT", "pandoc-3.14")
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", folder)

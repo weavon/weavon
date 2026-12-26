@@ -32,7 +32,7 @@ fn identifier(record: &str) -> String {
     id.to_string()
 }
 
-// Each value is the identifier that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives.
+// Each value is the identifier that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives.
 #[test]
 fn the_key_of_the_library_comes_before_the_record_number() {
     let key = r#"<foreign-keys><key app="EN"> 7 </key><key app="X">8</key></foreign-keys>"#;

@@ -162,7 +162,7 @@ fn native_mode_reads_pdf_input_and_compat_mode_rejects_it() {
     let native_list = work.run(&["--list-input-formats"], "");
     assert!(native_list.stdout.lines().any(|line| line == "pdf"));
 
-    // Compat mode keeps the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> error for each way to name PDF input.
+    // Compat mode keeps the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> error for each way to name PDF input.
     for args in [
         &["paper.pdf", "-t", "markdown"][..],
         &["-f", "pdf", "paper.pdf"],
@@ -209,7 +209,7 @@ fn native_docx_and_pdf_flags_work_and_compat_mode_rejects_them() {
 
     let work = Work::new("docx-pdf-flags");
 
-    // 1. Compat mode (--compat=pandoc-<!-- fact:pandoc_version_num -->3.14<!-- /fact -->, WEAVON_COMPAT=pandoc-<!-- fact:pandoc_version_num -->3.14<!-- /fact -->, argv[0]="pandoc")
+    // 1. Compat mode (--compat=pandoc-<!-- fact:pandoc_version_num -->3.15<!-- /fact -->, WEAVON_COMPAT=pandoc-<!-- fact:pandoc_version_num -->3.15<!-- /fact -->, argv[0]="pandoc")
     //    must reject all 4 flags with Pandoc's exact unknown-option error (exit code 6).
     for option in [
         "--docx-live-fields",

@@ -1,4 +1,4 @@
-//! Regression cases checked against <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! Regression cases checked against <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use weavon_ast::{
     Alignment, Attr, Block, Caption, Cell, Citation, CitationMode, ColSpec, ColWidth, Format,

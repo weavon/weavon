@@ -41,7 +41,7 @@ weavon paper.md --citeproc --bibliography=references.bib --csl=journal.csl -o pa
 ```
 
 To use byte-exact copies of the upstream `default.csl` and the 60 locale
-XML files used with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, run the
+XML files used with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, run the
 [CSL download script](../tools/fetch-csl-locales.sh) from the Weavon
 repository. These files use Creative Commons Attribution-ShareAlike 3.0
 (CC BY-SA 3.0), which is a copyleft licence. For that reason, choose a data

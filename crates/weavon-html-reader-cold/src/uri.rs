@@ -360,7 +360,7 @@ mod tests {
         assert_eq!(resolve("mailto:a@b").as_deref(), Some("mailto:a@b"));
         assert_eq!(resolve("./d/../e").as_deref(), Some("http://e.com/a/b/e"));
         assert_eq!(resolve("z z.html"), None);
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: an empty segment before `..` is the segment that goes.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: an empty segment before `..` is the segment that goes.
         assert_eq!(resolve("/a//../b").as_deref(), Some("http://e.com/a/b"));
     }
 

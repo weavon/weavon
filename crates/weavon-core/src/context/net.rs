@@ -69,7 +69,7 @@ pub enum AddressPolicy {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum NetworkGuard {
     /// Permit any address unless a caller requests a stricter [`AddressPolicy`]
-    /// (compatibility mode, matching <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->).
+    /// (compatibility mode, matching <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->).
     #[default]
     AllowAny,
     /// Native-mode SSRF guard: permit only public addresses on every hop,
@@ -295,7 +295,7 @@ impl LocalResource {
     ///
     /// For a plain local reference (`a%2epng`), extension inference reads the
     /// decoded name (`a.png`). For a `file:` URI in compat mode
-    /// (`file:///w/a%20b.png?q#f`), <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->
+    /// (`file:///w/a%20b.png?q#f`), <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->
     /// inspects the raw URI including any query or fragment, while native mode
     /// inspects the decoded path.
     pub fn mime_source<'a>(&'a self, raw: &'a str, mode: CompatMode) -> &'a str {
@@ -323,7 +323,7 @@ pub fn invalid_scheme_message(url: &str) -> String {
 }
 
 /// Classifies a non-web resource reference for local filesystem lookup, as
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> and RFC 8089 specify.
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> and RFC 8089 specify.
 ///
 /// A plain reference has each `%XX` escape decoded so `a%20b/1.png` names
 /// `a b/1.png` and `a%2epng` names `a.png`. Single-letter prefixes such as

@@ -1,6 +1,6 @@
 //! Automatic identifiers of headings, and the sets that make them unique.
 //!
-//! The rules come from the oracle. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses the Unicode 15.1 tables
+//! The rules come from the oracle. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses the Unicode 15.1 tables
 //! of GHC for the character classes, so a character that Unicode 16.0 or
 //! later added is not a letter here.
 //!
@@ -54,7 +54,7 @@ fn class(c: char) -> Option<Class> {
     class_of_category(ucd::general_category_15_1(c))
 }
 
-/// The class of a general category of Unicode 15.1, the version of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// The class of a general category of Unicode 15.1, the version of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 fn class_of_category(category: GeneralCategory) -> Option<Class> {
     if category.is_letter() {
         Some(Class::Letter)
@@ -807,7 +807,7 @@ impl IdentifierSet {
 /// ```
 /// use weavon_core::shared::CommonmarkIdentifierSet;
 ///
-/// // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, `-f commonmark_x`: `# x`, `# x`, `# y {#x}`, `# z {#x-1}`, `# x`
+/// // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, `-f commonmark_x`: `# x`, `# x`, `# y {#x}`, `# z {#x-1}`, `# x`
 /// // gives `x-1`, `x-2`, `x`, `x-1`, `x-3`.
 /// let mut ids = CommonmarkIdentifierSet::with_explicit(["x", "x-1"]);
 /// assert_eq!(ids.unique("x"), "x-1");
@@ -915,7 +915,7 @@ mod tests {
         }
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, `-f markdown`: U+1C89 is new in Unicode 16.0 and goes; U+0131 gives `i`.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, `-f markdown`: U+1C89 is new in Unicode 16.0 and goes; U+0131 gives `i`.
     #[test]
     fn classes_follow_unicode_15_1() {
         let plain = Extensions::default();
@@ -964,7 +964,7 @@ mod tests {
         )
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, `-f gfm`: `# :satisfied:` gives `satisfied`, `# :thumbsup: z` gives
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, `-f gfm`: `# :satisfied:` gives `satisfied`, `# :thumbsup: z` gives
     // `thumbsup-z`, and `# 👍 r` gives `1-r`. `-f markdown+emoji` gives `z`.
     #[test]
     fn an_emoji_span_gives_the_alias_of_the_source() {
@@ -991,7 +991,7 @@ mod tests {
         assert_eq!(commonmark_auto_identifier(&raw, gfm), "1-r");
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: "# Use `👍` $👍$ r👍" and "# [x]{.emoji data-emoji=😆} f".
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: "# Use `👍` $👍$ r👍" and "# [x]{.emoji data-emoji=😆} f".
     #[test]
     fn the_pandoc_rules_change_emoji_only_in_str() {
         let gfm = Extensions::from_list(&[Extension::GfmAutoIdentifiers]);
@@ -1016,7 +1016,7 @@ mod tests {
         assert_eq!(auto_identifier(&span, gfm), "-f");
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, `-f markdown`: `# x`, `# x`, `# y {#x}` warns `Duplicate identifier 'x'`.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, `-f markdown`: `# x`, `# x`, `# y {#x}` warns `Duplicate identifier 'x'`.
     #[test]
     fn register_reports_a_duplicate() {
         let mut ids = IdentifierSet::new();

@@ -210,7 +210,7 @@ pub fn dimension(direction: Direction, attr: &Attr) -> Option<Dimension> {
 
 /// Parses a dimension such as `50%`, `3cm` or `300`.
 ///
-/// The grammar is the one of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: digits, an optional fraction (`.`
+/// The grammar is the one of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: digits, an optional fraction (`.`
 /// and digits), optional spaces and a unit. Pixels keep the integer part only.
 pub fn parse_dimension(text: &str) -> Option<Dimension> {
     let integer_end = text

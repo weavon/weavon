@@ -181,7 +181,7 @@ fn convert_with_formats(
     context.report_progress(&ProgressEvent::new(Stage::Read));
     context.check_deadline()?;
     // The error names the format without extensions and in lowercase, as
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does. So `-f PDF` and `-f pdf+smart` both give `pdf`.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does. So `-f PDF` and `-f pdf+smart` both give `pdf`.
     let reader = formats::reader_with_mode(&from, mode)
         .ok_or_else(|| Error::UnknownReader(weavon_core::shared::text_from(&from)))?;
     let mut reader_options = options.reader_options.clone();

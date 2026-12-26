@@ -5,7 +5,7 @@
 //! The writer gives the items of the `references` field as CSL JSON.
 //!
 //! The mapping between references and metadata is Pandoc code under the GPL.
-//! These rules come from the oracle only (<!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, `-f csljson` and
+//! These rules come from the oracle only (<!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, `-f csljson` and
 //! `-t csljson`). `docs/ISSUES.md` lists the forms that the oracle matrix
 //! does not cover.
 

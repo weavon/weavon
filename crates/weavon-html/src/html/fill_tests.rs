@@ -174,7 +174,7 @@ fn many_items_go_to_the_output_in_batches() {
 }
 
 /// The expected text is the output of
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 #[test]
 fn an_indented_body_has_shorter_lines() {
     let cell = r#"[["",[],[]],{"t":"AlignLeft"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"aaaaaaaaaa"},{"t":"Space"},{"t":"Str","c":"bbbbbbbbbb"},{"t":"Space"},{"t":"Str","c":"cc"}]}]]"#;
@@ -207,7 +207,7 @@ fn an_indented_body_has_shorter_lines() {
 }
 
 /// The expected text is the output of
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 #[test]
 fn a_line_break_at_the_end_of_an_item_text_stays() {
     let list = r#"{"t":"BulletList","c":[[{"t":"Plain","c":[{"t":"Str","c":"a\n"}]},{"t":"BulletList","c":[[{"t":"Plain","c":[{"t":"Str","c":"b"}]}]]}]]}"#;

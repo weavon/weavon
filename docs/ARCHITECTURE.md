@@ -189,7 +189,7 @@ shipped in <!-- fact:release_binary_version_v -->v0.3.2<!-- /fact --> or an earl
 
 - **Dual conversion modes (ADR 28, shipped).** `--compat=pandoc` and `pandoc` symlink
   invocations preserve strict
-  <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compatibility, while default native mode delivers DOCX styles,
+  <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compatibility, while default native mode delivers DOCX styles,
   comments, tracked changes, merged table cells, PPTX writing, and source spans
   across readers.
 - **Typed AST and native filters (ADR 29, shipped).** Rust, Python, Node, and

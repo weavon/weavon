@@ -69,7 +69,7 @@ fn doc_error() -> &'static str {
 const DEFAULT_PAGE_WIDTH: f64 = 9360.0;
 
 fn relationship_base(main_part: &str, native: bool) -> String {
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> takes the relationships of the main part from `word/_rels/`
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> takes the relationships of the main part from `word/_rels/`
     // and resolves their targets against `word/`, wherever the main part is.
     if native {
         main_part.to_owned()
@@ -641,7 +641,7 @@ impl<'a, 'b> Converter<'a, 'b> {
     /// Returns true when the reader keeps the spaces and line breaks at the
     /// start and end of a heading and of a leading metadata paragraph
     /// (`Title`, `Author` and so on), and keeps such a paragraph when it has
-    /// nothing else. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does this; it trims only body paragraphs.
+    /// nothing else. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does this; it trims only body paragraphs.
     /// Native mode trims all of them.
     fn keep_heading_edges(&self) -> bool {
         !self.context.compat_mode().is_native()

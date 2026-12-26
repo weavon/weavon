@@ -1,4 +1,4 @@
-//! Differential checks against an external <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> installation.
+//! Differential checks against an external <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> installation.
 
 #![allow(
     clippy::expect_used,

@@ -559,7 +559,7 @@ impl<'s> State<'_, 's> {
         })
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> ends a paragraph
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> ends a paragraph
     /// that starts with a brace at the end of its first line.
     fn one_line(&self, text: &str) -> bool {
         text.starts_with('{') && self.context.compat_mode().is_compat()

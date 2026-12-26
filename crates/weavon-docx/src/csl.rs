@@ -32,7 +32,7 @@ const SCHEMA: &str =
 /// The rules that the reader applies to a citation field.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Rules {
-    /// The rules of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. The keywords are case-sensitive. A value
+    /// The rules of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. The keywords are case-sensitive. A value
     /// of the wrong JSON type makes the field plain text.
     Pandoc,
     /// The rules of native mode. The keywords are not case-sensitive, a
@@ -119,7 +119,7 @@ pub(crate) fn parse(instruction: &str, max_depth: usize, rules: Rules) -> Option
             None => return None,
         }
     }
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives a `Cite` with no citations for an empty list.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives a `Cite` with no citations for an empty list.
     // Native mode keeps the field text.
     (rules == Rules::Pandoc || !out.is_empty()).then_some(out)
 }
@@ -193,7 +193,7 @@ fn item(value: JsonValue<'_>, max_depth: usize, rules: Rules) -> Option<Item> {
     })
 }
 
-/// Reads the strings of a `uris` array. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does not read it.
+/// Reads the strings of a `uris` array. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does not read it.
 fn uris(value: Option<JsonValue<'_>>, rules: Rules) -> Vec<String> {
     match value {
         Some(array) if rules == Rules::Native && array.is_array() => array
@@ -225,7 +225,7 @@ fn flag(value: Option<JsonValue<'_>>, rules: Rules) -> Option<bool> {
     }
 }
 
-/// Shows a JSON number as text, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> shows an `id` or a
+/// Shows a JSON number as text, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> shows an `id` or a
 /// `locator` number. An integer value, such as `5.0` or `1e3`, gives the
 /// integer (`5`, `1000`). Pandoc keeps the integer in a 64-bit `Int`, so a
 /// larger integer wraps (`2^64 + 1` gives `1`). Native mode shows an
@@ -855,7 +855,7 @@ mod tests {
     #[test]
     fn integer_ids_stay_exact() {
         let pandoc = |number: &str| number_text(number, Rules::Pandoc).unwrap().into_string();
-        // The values that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives (oracle): an integer wraps in a 64-bit
+        // The values that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives (oracle): an integer wraps in a 64-bit
         // `Int`, and another number is a `Double`.
         let cases = [
             ("9007199254740993", "9007199254740993"),
@@ -941,7 +941,7 @@ mod tests {
             ["http://zotero.org/users/local/weavon/items/b%20c"]
         );
         assert!(items[0].item_data.is_some());
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> rules do not read the URIs.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> rules do not read the URIs.
         let items = parse(&instruction, 64, Rules::Pandoc).unwrap();
         assert!(items[0].uris.is_empty());
     }

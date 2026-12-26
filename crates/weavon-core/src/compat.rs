@@ -1,4 +1,4 @@
-//! The conversion mode: strict <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compatibility or native Weavon
+//! The conversion mode: strict <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compatibility or native Weavon
 //! behaviour (ADR 28 and ADR 34 item 1).
 
 use weavon_ast::slicing::SliceExt as _;
@@ -9,7 +9,7 @@ use weavon_ast::slicing::SliceExt as _;
 /// file. Readers and writers get plain options and do not read the mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum CompatMode {
-    /// Byte-identical output and messages with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. A library caller
+    /// Byte-identical output and messages with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. A library caller
     /// gets this mode by default, so that no behaviour changes without a
     /// request.
     #[default]
@@ -31,7 +31,7 @@ impl CompatMode {
 }
 
 impl CompatMode {
-    /// Returns the mode for a `--compat` value: `pandoc-<!-- fact:pandoc_version_num -->3.14<!-- /fact -->`, `pandoc-3.14`
+    /// Returns the mode for a `--compat` value: `pandoc-<!-- fact:pandoc_version_num -->3.15<!-- /fact -->`, `pandoc-3.14`
     /// or `pandoc-3.13` (compatibility aliases), or `pandoc` for compat
     /// mode, `native` or `weavon` for native mode.
     pub fn parse(value: &str) -> Option<Self> {
@@ -65,7 +65,7 @@ impl CompatMode {
         }
     }
 
-    /// Returns the canonical `--compat` value: `pandoc-<!-- fact:pandoc_version_num -->3.14<!-- /fact -->` or `native`.
+    /// Returns the canonical `--compat` value: `pandoc-<!-- fact:pandoc_version_num -->3.15<!-- /fact -->` or `native`.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Pandoc3_14 => "pandoc-3.15",

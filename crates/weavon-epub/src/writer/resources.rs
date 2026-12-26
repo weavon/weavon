@@ -97,7 +97,7 @@ impl Resources {
 
     pub(super) fn add_media(&mut self, source: &str, fetched: Fetched) -> Result<()> {
         self.charge(fetched.contents.len())?;
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> names the file from the type alone, for example
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> names the file from the type alone, for example
         // `file0.so` for `application/octet-stream`, and from the source
         // when the fetch found no type.
         let extension = match &fetched.mime {
@@ -227,7 +227,7 @@ pub(super) fn fetch(source: &str, context: &mut Context) -> Result<Fetched> {
             .or_else(|| mime_from_extension(inferred).map(str::to_owned))
             .or_else(|| Some(OCTET_STREAM.to_owned()))
     } else {
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> names the type of a local file from its extension.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> names the type of a local file from its extension.
         declared.or_else(|| {
             let clean = inferred.split(['?', '#']).next().unwrap_or(inferred);
             let (_, ext) = path::basename(clean).rsplit_once('.')?;

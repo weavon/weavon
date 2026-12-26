@@ -1,5 +1,5 @@
 //! Spaces and breaks at the edges of a caption and of a line of a line block.
-//! Each compat result is the output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! Each compat result is the output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 //! Native mode writes a caption as one title line, because Asciidoctor reads
 //! a line after the title as a paragraph and `. x` as a list item.
 

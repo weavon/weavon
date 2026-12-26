@@ -1023,7 +1023,7 @@ fn compat_reader_joins_change_parts_as_pandoc_does() {
     let markdown = writer
         .write(&doc, &writer_options, &mut Context::pure())
         .unwrap();
-    // The oracle output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for the same document.
+    // The oracle output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the same document.
     assert_eq!(
         markdown.as_str(),
         concat!(
@@ -1290,7 +1290,7 @@ fn compat_docx_output_has_no_native_fields_or_revisions() {
     )]));
     let compat = write(&doc, &WriterOptions::default(), &mut Context::pure());
     let xml = document_xml(&compat);
-    // Compat mode writes the change spans as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does, and the
+    // Compat mode writes the change spans as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does, and the
     // comment spans stay text.
     for marker in ["ZOTERO", "REF ", "SEQ ", "commentRangeStart"] {
         assert!(!xml.contains(marker), "{marker}: {xml}");

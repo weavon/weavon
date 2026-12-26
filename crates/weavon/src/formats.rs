@@ -490,7 +490,7 @@ pub fn is_http_url(input: &str) -> bool {
     })
 }
 
-/// The file extensions that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> maps to a format, checked with the
+/// The file extensions that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> maps to a format, checked with the
 /// oracle. A digit extension from `.1` to `.9` is `man`.
 /// An entry without `=` uses the extension as the format name.
 const EXTENSION_FORMATS: &str = "\

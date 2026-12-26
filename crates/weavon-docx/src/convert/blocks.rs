@@ -161,7 +161,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 continue;
             }
 
-            // `trim_para_edges` gives an empty list. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps such
+            // `trim_para_edges` gives an empty list. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps such
             // a heading (it counts for the identifiers of later headings)
             // and such a leading metadata paragraph, also with a bottom
             // border: neither gives a horizontal rule.

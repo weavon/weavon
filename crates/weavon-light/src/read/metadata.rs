@@ -155,7 +155,7 @@ impl State<'_> {
         Ok(start)
     }
 
-    /// Reads the directives at the start of a Muse document, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->
+    /// Reads the directives at the start of a Muse document, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->
     /// does: `#`, a name of letters and `-` (it can be empty), a space or a
     /// tab, and a value that runs to a blank line or to the next `#` line.
     /// Blank lines can come between directives, but not before the first.

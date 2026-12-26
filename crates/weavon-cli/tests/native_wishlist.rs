@@ -163,7 +163,7 @@ const PANDOC_BAD_ENGINE: &str = concat!(
     "\tlualatex-dev\n\tgroff\n\tpdfroff\n\ttypst\n\tcontext\n\n",
 );
 
-/// The error of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for PDF input.
+/// The error of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for PDF input.
 const PANDOC_PDF_INPUT: &str =
     "Unknown input format 'pdf'\nPandoc can convert to PDF, but not from PDF.\n";
 

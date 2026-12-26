@@ -1,4 +1,4 @@
-//! Replays the resource matrix of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> (`tests/data/resources.json`,
+//! Replays the resource matrix of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> (`tests/data/resources.json`,
 //! made by `tools/resource_matrix.py`): include files, templates, the
 //! resource path as a list, the search for a defaults file, named files that
 //! are missing, the order of the reads, `--sandbox` and the log.
@@ -278,7 +278,7 @@ fn difference(
         .args(&args)
         .current_dir(root)
         .env_clear()
-        // ADR 28: the expected results are the results of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+        // ADR 28: the expected results are the results of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
         .env("WEAVON_COMPAT", "pandoc-3.14")
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", home)

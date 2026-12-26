@@ -1,5 +1,5 @@
 //! Tests of the globals `Extensions` and `Template` of a custom writer. Each
-//! expected value is what <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> shows for the same
+//! expected value is what <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> shows for the same
 //! script.
 
 use std::time::{Duration, Instant};

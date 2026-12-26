@@ -1,6 +1,6 @@
 //! Where the reader finds the parts of a package, and the target of a
 //! `w:hyperlink`. Each compat expectation is the output of
-//! `pandoc -f docx -t native` of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for the same package.
+//! `pandoc -f docx -t native` of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the same package.
 
 use weavon_archive::zip::ArchiveWriter;
 use weavon_ast::{Attr, Block, Inline, Target};

@@ -227,7 +227,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             placeholder.open(xml, bounds, kind.is_empty());
             OpenShape {
                 start,
-                // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reuses the layout ID for each text shape in the slot.
+                // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reuses the layout ID for each text shape in the slot.
                 id: placeholder.id,
                 slot: Some(slot),
             }

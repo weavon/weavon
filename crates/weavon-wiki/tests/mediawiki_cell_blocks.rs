@@ -1,4 +1,4 @@
-//! Checks block tags inside MediaWiki table cells against <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! Checks block tags inside MediaWiki table cells against <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 #![allow(
     clippy::panic,

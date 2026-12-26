@@ -1,6 +1,6 @@
 # weavon
 
-Rust document conversion library compatible with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> across Markdown,
+Rust document conversion library compatible with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> across Markdown,
 HTML, LaTeX, DOCX, EPUB, Typst, and embedded PDF.
 
 - [Website](https://weavon.org/)

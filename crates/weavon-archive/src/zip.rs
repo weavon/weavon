@@ -175,8 +175,8 @@ pub enum ArchiveError {
     },
 }
 
-/// A fault in the layout that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads. Each display text is the
-/// text of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// A fault in the layout that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads. Each display text is the
+/// text of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Malformed {
@@ -277,7 +277,7 @@ pub enum ArchiveOpenError {
     /// Input is an OLE compound file, not a ZIP archive (`Did not find end of
     /// central directory signature` in Pandoc).
     CompoundFile(CompoundFile),
-    /// The archive breaks a rule of the layout that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads. Only
+    /// The archive breaks a rule of the layout that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads. Only
     /// compat mode returns it.
     Malformed(Malformed),
 }

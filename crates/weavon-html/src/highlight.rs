@@ -1,5 +1,5 @@
 //! Syntax highlighting of `CodeBlock` and `Code` elements with
-//! `weavon-highlight`, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does with skylighting.
+//! `weavon-highlight`, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does with skylighting.
 
 use crate::Result;
 use crate::Version;

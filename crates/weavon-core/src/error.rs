@@ -74,7 +74,7 @@ fn io_detail(error: &std::io::Error) -> String {
 ///
 /// The messages of `UnknownReader`, `UnknownWriter`, `UnsupportedExtension`,
 /// `Parse`, `CouldNotFindDataFile`, `CouldNotFindMetadataFile` and `Filter` are
-/// verified against <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. Verify each other message
+/// verified against <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. Verify each other message
 /// against the oracle when a workstream first produces it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -89,7 +89,7 @@ pub enum Error {
     /// A command-line option or a defaults file is not valid.
     Option(Text),
     /// A format specification has a syntax error. The text is the full message.
-    /// The Pandoc manual does not list this error. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> exits with 20.
+    /// The Pandoc manual does not list this error. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> exits with 20.
     Format(Text),
     /// The input format is not known.
     UnknownReader(Text),
@@ -196,7 +196,7 @@ pub enum Error {
 /// An exception that the Haskell program of Pandoc does not catch, by the
 /// place that raises it.
 ///
-/// The call stack is the text of the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> release binary. Its file names,
+/// The call stack is the text of the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> release binary. Its file names,
 /// line numbers and package names come from the GHC and library builds of
 /// that binary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

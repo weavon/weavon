@@ -321,7 +321,7 @@ fn compat_mode_starts_a_wasm_filter_as_a_program() {
         }),
     ];
     for run in runs {
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> cannot run the module as a program: a filter error.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> cannot run the module as a program: a filter error.
         assert_eq!(run.code, 83, "{run:?}");
         assert!(run.stderr.contains("Error running filter"), "{run:?}");
         assert!(!run.stderr.contains("WebAssembly"), "{run:?}");

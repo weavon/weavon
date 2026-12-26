@@ -38,7 +38,7 @@ pub(super) fn name(index: usize) -> String {
 
 /// Splits the blocks into chapters at the headings of the split level.
 /// When the blocks do not start with such a heading, compat mode inserts a
-/// heading with the title, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does. Native mode starts the first
+/// heading with the title, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does. Native mode starts the first
 /// chapter with the blocks as they are and lists it with the title.
 pub(super) fn split(
     blocks: Vec<Block>,

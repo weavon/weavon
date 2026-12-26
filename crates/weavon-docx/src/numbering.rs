@@ -784,7 +784,7 @@ fn parse_lvl(el: ElemRef<'_>, ns: &DocxNs) -> Option<(i64, LevelDef)> {
     ))
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> finds only a checkbox that is not in a symbol font.
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> finds only a checkbox that is not in a symbol font.
 fn detect_checkbox(lvl_text: &str, font: Option<&str>, native: bool) -> Option<&'static str> {
     let ch = lvl_text.chars().next()?;
     let decoded = if native {

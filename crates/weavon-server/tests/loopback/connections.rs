@@ -7,7 +7,7 @@ fn http_10_accepts_requests_without_host() {
     assert_eq!((reply.status, reply.body()), (200, "3.15"));
 }
 
-/// `I-SERVER-02`: <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> `pandoc-server` keeps an `HTTP/1.1` connection
+/// `I-SERVER-02`: <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> `pandoc-server` keeps an `HTTP/1.1` connection
 /// open. Each request on one socket gets its response; `Connection: close`
 /// ends the connection after its response.
 #[test]

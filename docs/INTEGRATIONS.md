@@ -1,6 +1,6 @@
 # Integrations
 
-Weavon fits into the tools you already use. Each section below takes one step, and most of them work with no change to your scripts, because Weavon answers to the name `pandoc` and writes the same output as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+Weavon fits into the tools you already use. Each section below takes one step, and most of them work with no change to your scripts, because Weavon answers to the name `pandoc` and writes the same output as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 ## GitHub Actions
 
@@ -121,7 +121,7 @@ ln -s /path/to/weavon/plugins/vim-weavon ~/.vim/pack/weavon/start/vim-weavon
 
 ## Quarto, R Markdown and Make
 
-These tools run a program named `pandoc`. Weavon runs in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> mode when you start it with that name, so a link is all you need.
+These tools run a program named `pandoc`. Weavon runs in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> mode when you start it with that name, so a link is all you need.
 
 ```sh
 ln -s "$(command -v weavon)" ~/.local/bin/pandoc
@@ -148,7 +148,7 @@ pypandoc.convert_file("report.md", "docx", outputfile="report.docx")
 pypandoc.convert_file("report.md", "pdf", outputfile="report.pdf")
 ```
 
-`weavon.compat` provides `convert_text`, `convert_file`, `get_pandoc_version`, `get_pandoc_formats`, and `get_pandoc_path`, and writes output that matches <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. A PDF comes from the built-in engine, so it needs no TeX. With the native extension, `extra_args` and `filters` take the conversion options of Pandoc, for example `--citeproc`, `--template`, `--lua-filter` and `--reference-doc`. Without the extension, `weavon.compat` takes only the options of the C library, and each other option raises `CompatError` (a `RuntimeError` subclass). Use the `weavon` CLI for an option that writes files, or use `weavon.parse`, `weavon.walk`, and `weavon.render` for in-process Python AST filters. The [Python README](../bindings/python/README.md) shows how to install the package.
+`weavon.compat` provides `convert_text`, `convert_file`, `get_pandoc_version`, `get_pandoc_formats`, and `get_pandoc_path`, and writes output that matches <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. A PDF comes from the built-in engine, so it needs no TeX. With the native extension, `extra_args` and `filters` take the conversion options of Pandoc, for example `--citeproc`, `--template`, `--lua-filter` and `--reference-doc`. Without the extension, `weavon.compat` takes only the options of the C library, and each other option raises `CompatError` (a `RuntimeError` subclass). Use the `weavon` CLI for an option that writes files, or use `weavon.parse`, `weavon.walk`, and `weavon.render` for in-process Python AST filters. The [Python README](../bindings/python/README.md) shows how to install the package.
 
 The prebuilt Linux wheels are `manylinux_2_28` wheels (needing glibc 2.28 or newer, such as Ubuntu 20.04, Debian 10, or RHEL 8 and newer), alongside a source distribution (`sdist`) for older or non-glibc systems. You can also build the C library from source as the Python README shows.
 

@@ -217,7 +217,7 @@ impl Renderer<'_> {
                     content = span(&style_name(style), content);
                 }
                 if content.is_empty() && !attr.id.is_empty() {
-                    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes one point bookmark for a span without content.
+                    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes one point bookmark for a span without content.
                     text(weavon_data::concat3(
                         "<text:bookmark text:name=\"",
                         &escaped(&attr.id),

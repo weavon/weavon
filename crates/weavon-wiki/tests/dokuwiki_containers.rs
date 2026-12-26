@@ -1,5 +1,5 @@
 //! Checks DokuWiki headings, rules, and lists inside quotes, list items, and
-//! divs against <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! divs against <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use weavon_ast::{
     Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Meta, Pandoc,

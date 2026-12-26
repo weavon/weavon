@@ -1,4 +1,4 @@
-//! The language of a code block, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> chooses it.
+//! The language of a code block, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> chooses it.
 //!
 //! Each class gives a language: a highlighting language name stays as
 //! written, and a file extension gives the lower-case name of its language.

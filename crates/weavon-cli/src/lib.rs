@@ -1,13 +1,13 @@
 //! The command-line program of Weavon.
 //!
-//! The program accepts the options of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. The steps are: resolve
+//! The program accepts the options of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. The steps are: resolve
 //! the conversion mode ([`native::resolve_mode`]), parse the arguments
 //! ([`opts`]), apply them to the [`settings::Settings`] ([`cli`],
 //! [`defaults`]), then run an information command ([`info`]) or the
 //! conversion ([`convert`]).
 //!
 //! Compat mode (ADR 28) keeps each option, message, exit code and output of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. Native mode adds the native options ([`native`]),
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. Native mode adds the native options ([`native`]),
 //! `weavon.yaml`, "did you mean?" hints and the subcommands of
 //! [`subcommands`].
 
@@ -462,7 +462,7 @@ pub fn pandoc_data_dirs_raw() -> Option<String> {
 }
 
 /// Returns the absolute directories listed in `PANDOC_DATA_DIRS`, in order.
-/// Empty entries and relative paths are ignored, matching <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// Empty entries and relative paths are ignored, matching <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 pub fn pandoc_data_dirs() -> Vec<String> {
     let Some(raw) = std::env::var_os("PANDOC_DATA_DIRS") else {
         return Vec::new();

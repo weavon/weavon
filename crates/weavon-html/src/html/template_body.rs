@@ -89,7 +89,7 @@ pub(super) fn join_template(
     (output.len() <= limit).then_some(output)
 }
 
-/// Tests with expected texts from <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// Tests with expected texts from <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 #[cfg(test)]
 mod tests {
     use super::*;

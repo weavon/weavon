@@ -607,7 +607,7 @@ fn eol(arg: &str) -> Result<Eol> {
 
 fn pdf_engine(arg: &str, native: bool) -> Result<String> {
     // Native mode also accepts the built-in engine. Compat mode
-    // gives the error of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for it.
+    // gives the error of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for it.
     let embedded = native && arg == weavon_pdf::EMBEDDED_ENGINE;
     if !embedded {
         weavon_pdf::validate_pdf_engine(arg).map_err(|err| {

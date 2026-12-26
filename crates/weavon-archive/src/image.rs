@@ -188,7 +188,7 @@ fn jpeg_size(bytes: &[u8]) -> Option<ImageSize> {
                 let segment = rest.get(..length)?.get(2..)?;
                 if marker == 0xe0 && segment.starts_with(b"JFIF\0") {
                     // The unit is dots per inch (1) or dots per centimeter
-                    // (2). <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> divides integers, so 59 dots per
+                    // (2). <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> divides integers, so 59 dots per
                     // centimeter is 149 dpi.
                     let factor = match segment.get(7) {
                         Some(1) => Some((1, 1)),

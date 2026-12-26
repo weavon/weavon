@@ -1,6 +1,6 @@
 //! The plain text of a document tree, as the Pandoc function `stringify` gives it.
 //!
-//! The rules come from the oracle (`pandoc.utils.stringify` of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->):
+//! The rules come from the oracle (`pandoc.utils.stringify` of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->):
 //!
 //! - `Str`, `Code` and `Math` give their text.
 //! - `Space`, `SoftBreak` and `LineBreak` give one space.
@@ -403,7 +403,7 @@ mod tests {
 
     use super::*;
 
-    // pandoc.utils.stringify of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+    // pandoc.utils.stringify of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
     #[test]
     fn a_raw_html_line_break_gives_a_space() {
         let raw = |format: &str, text: &str| {
@@ -420,7 +420,7 @@ mod tests {
         assert_eq!(stringify(&raw("html", " <br>")), "ab");
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, `-f markdown+gfm_auto_identifiers`: `[x]{.emoji data-emoji=foo}` gives `foo`,
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, `-f markdown+gfm_auto_identifiers`: `[x]{.emoji data-emoji=foo}` gives `foo`,
     // and a second class or attribute keeps the text `x`.
     #[test]
     fn only_an_exact_emoji_span_gives_its_alias() {

@@ -528,7 +528,7 @@ mod tests {
     }
 
     /// I-LAYOUT-04 and I-LAYOUT-05. Expected values from `pandoc.layout` in
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
     #[test]
     fn columns_wrap_and_wide_blocks_have_no_padding() -> mlua::Result<()> {
         let lua = Lua::new();
@@ -566,7 +566,7 @@ mod tests {
     }
 
     /// I-LAYOUT-01 and I-LAYOUT-02. The module of
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> has no `link`
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> has no `link`
     /// function and no wide context, so an ambiguous character has width 1
     /// also after East Asian text. Expected values from that module.
     #[test]

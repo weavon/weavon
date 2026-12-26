@@ -805,7 +805,7 @@ mod tests {
 
     #[test]
     fn decimals_follow_the_scientific_rules() {
-        // Each expected text is from a <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> error message for a Header level.
+        // Each expected text is from a <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> error message for a Header level.
         let shown = [
             ("1.5", "1.5"),
             ("9223372036854775808", "9.223372036854775808e18"),

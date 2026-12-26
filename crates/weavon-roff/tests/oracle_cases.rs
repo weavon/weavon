@@ -1,4 +1,4 @@
-//! Compare small documents with the recorded output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! Compare small documents with the recorded output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 #![allow(
     clippy::unwrap_used,

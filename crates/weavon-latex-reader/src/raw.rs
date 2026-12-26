@@ -1,5 +1,5 @@
 //! Raw TeX in the text of another format, as the Markdown reader of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads it: the extent of a command or an environment, the
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads it: the extent of a command or an environment, the
 //! commands that make a raw block, and the macros of `latex_macros`. The
 //! rules were found with Pandoc as a black box.
 

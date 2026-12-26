@@ -556,7 +556,7 @@ fn settings_have_an_empty_rsids_element_when_the_reference_has_none() {
     );
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> adds the `SourceCode` paragraph style that a reference lacks
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> adds the `SourceCode` paragraph style that a reference lacks
 /// when highlighting is on, based on `Normal` and linked to the verbatim
 /// character style.
 #[test]
@@ -610,7 +610,7 @@ fn highlighting_adds_a_linked_source_code_style() {
     }
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes the section of its default reference document with
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes the section of its default reference document with
 /// the indentation of the text nodes inside the footnote properties.
 #[test]
 fn the_default_section_keeps_the_reference_indentation() {
@@ -626,7 +626,7 @@ fn the_default_section_keeps_the_reference_indentation() {
     assert!(xml.contains(expected), "{xml}");
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> sizes table columns for a text width of 7920 twips and
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> sizes table columns for a text width of 7920 twips and
 /// truncates. When one width is 0 or missing, all columns get the same
 /// width, and the table width is `auto`.
 #[test]
@@ -779,7 +779,7 @@ fn yaml_toc_lof_lot_match_pandoc_3_14_truthiness_and_var_precedence() {
         ..Pandoc::default()
     };
 
-    // YAML `toc: true` + `-V toc=false` still emits TOC in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+    // YAML `toc: true` + `-V toc=false` still emits TOC in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
     let mut doc = base_doc();
     doc.meta.insert("toc", MetaValue::MetaBool(true));
     let mut opts = WriterOptions::default();
@@ -795,7 +795,7 @@ fn yaml_toc_lof_lot_match_pandoc_3_14_truthiness_and_var_precedence() {
     );
     assert!(xml.contains("Table of Contents"), "{xml}");
 
-    // Quoted `"false"` (both MetaString and MetaInlines) is truthy in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+    // Quoted `"false"` (both MetaString and MetaInlines) is truthy in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
     for (field, gallery) in [
         ("toc", "Table of Contents"),
         ("lof", "List of Figures"),
@@ -955,7 +955,7 @@ fn native_round_trip_keeps_code_blocks_inside_blockquotes_and_list_items() {
         .unwrap();
     assert_eq!(round_tripped.blocks, doc.blocks);
 
-    // Compat mode continues to emit <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->'s `SourceCode` style.
+    // Compat mode continues to emit <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->'s `SourceCode` style.
     let mut compat_ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
     let compat_bytes = super::super::DocxWriter
         .write(&doc, &WriterOptions::default(), &mut compat_ctx)

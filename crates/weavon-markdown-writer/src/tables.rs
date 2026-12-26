@@ -400,7 +400,7 @@ impl W<'_> {
         } else {
             None
         };
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes the caption before the cells, so the notes of
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes the caption before the cells, so the notes of
         // the caption come first. An HTML table also writes the caption in
         // Markdown first: its notes stay in the note list.
         let caption = self.tape(&mut |w| w.table_caption(table))?;

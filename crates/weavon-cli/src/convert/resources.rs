@@ -98,7 +98,7 @@ fn fetch_media_url(
 }
 
 /// Extracts media into `dir` and rewrites matching `Image` URLs in `doc` to
-/// match <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->'s `--extract-media` output.
+/// match <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->'s `--extract-media` output.
 ///
 /// Outside `--sandbox`, also fetches referenced local images (and `data:` URIs)
 /// into `context.media` within `context.limits`, replacing missing local images

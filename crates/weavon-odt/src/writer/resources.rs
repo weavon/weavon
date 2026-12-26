@@ -146,7 +146,7 @@ impl Renderer<'_> {
                     };
                     let size = size.filter(|&(w, h)| w > 0 && h > 0);
                     let native = self.context.compat_mode().is_native();
-                    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> takes the stored type, or the extension of
+                    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> takes the stored type, or the extension of
                     // a local file, and never the bytes.
                     let mime = if native { detected } else { None }
                         .map(str::to_owned)
@@ -159,7 +159,7 @@ impl Renderer<'_> {
                         })
                         .unwrap_or_else(|| OCTET_STREAM.into());
                     if let Some((w, h)) = size {
-                        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> measures an SVG image at `--dpi`.
+                        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> measures an SVG image at `--dpi`.
                         let (x_dpi, y_dpi) = if svg {
                             (dpi as f64, dpi as f64)
                         } else {
@@ -302,7 +302,7 @@ enum Length {
 }
 
 impl Length {
-    /// Parses a length as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does. A number without a unit counts
+    /// Parses a length as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does. A number without a unit counts
     /// whole pixels. Returns None for other text, for example `.5in`,
     /// `1e8in` or `5ex`, and for a length that is not a finite number of
     /// inches.
@@ -338,11 +338,11 @@ impl Length {
 pub(super) const DEFAULT_TEXT_WIDTH: f64 = 6.5;
 
 /// The text width of a reference `styles.xml` without a valid page width:
-/// 420 points, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives.
+/// 420 points, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives.
 const FALLBACK_TEXT_WIDTH: f64 = 420.0 / 72.0;
 
 /// The text width in inches of the first page layout of a reference
-/// `styles.xml`, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> computes it: `fo:page-width` less
+/// `styles.xml`, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> computes it: `fo:page-width` less
 /// `fo:margin-left` and `fo:margin-right`. A missing margin counts as 0.
 pub(super) fn text_width(styles: &[u8], context: &Context) -> f64 {
     let inches = |element: &xml::XmlElement, name: &str| {
@@ -388,7 +388,7 @@ pub(super) fn text_width(styles: &[u8], context: &Context) -> f64 {
 
 /// Computes the `svg:width`, `svg:height` and the optional `style:rel-width`
 /// and `style:rel-height` of an image frame from the `width` and `height`
-/// attributes and the natural size of the image in points, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does.
+/// attributes and the natural size of the image in points, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does.
 /// A given length shows at most 5 decimals; a length that the other dimension
 /// and the aspect ratio give shows in full precision.
 fn frame_size(
@@ -432,7 +432,7 @@ fn frame_size(
         ),
         (Some(Length::Inches(w)), Some(Length::Inches(h))) => (given(w), given(h), None),
         (Some(w), _) => {
-            // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes the height for a percentage width with at
+            // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes the height for a percentage width with at
             // most 5 decimals too.
             let percent = matches!(w, Length::Percent(_));
             let w = w.inches(text_width);

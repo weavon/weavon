@@ -1318,7 +1318,7 @@ fn ansi_code_joins_its_words_with_one_space() {
         }
         text
     };
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> splits the code at the characters of GHC `isSpace`.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> splits the code at the characters of GHC `isSpace`.
     assert_eq!(visible("a "), "x a y");
     assert_eq!(visible("  a \t\n b  "), "x a b y");
     assert_eq!(visible("   "), "x  y");

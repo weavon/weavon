@@ -125,7 +125,7 @@ pub(super) fn load_part_rels(
 
 /// Returns the path of the part of type `kind` (for example `/styles`) of
 /// the main part. Native mode follows the relationship. Compat mode takes the
-/// fixed path in `word/` that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads, whatever the
+/// fixed path in `word/` that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads, whatever the
 /// relationships say.
 pub(super) fn main_child_part(
     main_part: &str,
@@ -622,7 +622,7 @@ impl<'a, 'b> Converter<'a, 'b> {
     /// the rules of [`Converter::comment_start`].
     pub(super) fn comment_end(&self, el: ElemRef<'_>, ns: &DocxNs) -> Option<Inline> {
         let id = ns.w_attr(el, "id")?;
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps the end of a comment that has no definition.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps the end of a comment that has no definition.
         (self.options.track_changes == TrackChanges::AllChanges
             && (!self.context.compat_mode().is_native() || self.comments.contains(id)))
         .then(|| {
@@ -898,7 +898,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 return Err(map_read_error(err).into());
             }
         };
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> names the type from the extension of the part.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> names the type from the extension of the part.
         let mime = if self.context.compat_mode().is_native() {
             image_size_and_mime(&bytes, Some(&part)).1
         } else {

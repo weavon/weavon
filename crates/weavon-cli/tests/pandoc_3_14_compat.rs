@@ -1,4 +1,4 @@
-//! Integration tests for <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compatibility features.
+//! Integration tests for <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compatibility features.
 
 #![allow(
     clippy::expect_used,

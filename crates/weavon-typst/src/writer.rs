@@ -702,7 +702,7 @@ impl Renderer<'_> {
             Start::Markup
         };
         // A zero-width space keeps the label on the span and not on the
-        // element before it. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes it only for the first
+        // element before it. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes it only for the first
         // inline of a list.
         if !attr.id.is_empty() && (start.is_some() || self.options.native_features) {
             out.text("\u{200b}");

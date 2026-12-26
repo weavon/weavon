@@ -1,6 +1,6 @@
 //! The page title of standalone output (I-HTML-35). When the template names
 //! `pagetitle` and the page has no usable title, `pandoc.write` of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> sets `pagetitle` to the base name of the first
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> sets `pagetitle` to the base name of the first
 //! `sourcefile`, else to `Untitled`, and logs `NoTitleElement`. Each expected
 //! value is the result of `pandoc lua` with the same document, template and
 //! variables.

@@ -1022,7 +1022,7 @@ mod tests {
         );
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for `--request-header` with `A:1 B:2 A:3 user-agent:x`:
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for `--request-header` with `A:1 B:2 A:3 user-agent:x`:
     /// `A=1;B=2;user-agent=x;User-Agent=pandoc/3.15`.
     #[test]
     fn the_first_value_of_each_exact_name_stays() {

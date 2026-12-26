@@ -222,7 +222,7 @@ fn format_specifications_must_start_with_a_letter() {
     );
     assert_eq!(format_spec("-t").unwrap_err().exit_code(), 20);
     assert_eq!(format_spec("+x").unwrap_err().exit_code(), 20);
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads each other first character as part of a format name.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads each other first character as part of a format name.
     assert_eq!(format_spec("#x").map(|s| s.name).ok(), Some("#x".into()));
     assert_eq!(
         format_spec("\u{fffd}").map(|s| s.name).ok(),
@@ -369,7 +369,7 @@ fn assert_grows_linearly(run: impl Fn(usize) -> std::time::Duration, small: usiz
 
 #[test]
 fn extreme_shifts_wrap_around_as_in_haskell() {
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives a paragraph for both limits of a 64-bit integer.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives a paragraph for both limits of a 64-bit integer.
     for by in [i64::MAX, i64::MIN, i64::MIN + 1] {
         let mut doc = Pandoc {
             blocks: vec![Block::header(1, Default::default(), Vec::new())],
@@ -725,7 +725,7 @@ fn a_csl_value_gets_the_csl_extension_only_when_it_has_no_dot() {
     }
 }
 
-// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, template `$header-includes$|$include-before$|$include-after$`
+// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, template `$header-includes$|$include-before$|$include-after$`
 // with each include file: `EF BB BF x` gives `x`, `a CR b` gives `ab`,
 // `a CR LF b` gives `a LF b`, `x EF BB BF y` keeps the inner mark.
 #[test]
@@ -876,7 +876,7 @@ fn the_log_has_the_form_of_pandoc() {
 
 #[test]
 fn utf8_errors_name_the_byte_that_pandoc_names() {
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: `ab\xe2\x82(` offset 4, `ab\xc3(` offset 3, `ab\xe2` offset 2, `a\x80b` offset 1.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: `ab\xe2\x82(` offset 4, `ab\xc3(` offset 3, `ab\xe2` offset 2, `a\x80b` offset 1.
     let offset = |bytes: &[u8]| {
         let valid = std::str::from_utf8(bytes)
             .err()
@@ -1064,7 +1064,7 @@ fn not_rendered_contents_are_pandoc_json_with_sorted_keys() {
         LogMessage::InlineNotRendered(weavon_native::show_inline(&raw_inline, 64)),
         LogMessage::CouldNotConvertTexMath("\\foo".into(), "bad".into()),
     ]);
-    // The text of `--log` of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for the same messages.
+    // The text of `--log` of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the same messages.
     assert_eq!(
         text,
         r#"[
@@ -1154,7 +1154,7 @@ fn log_fields_have_the_names_and_the_key_order_of_pandoc() {
         LogMessage::MissingCharacter("x".into()),
         LogMessage::AtxHeadingInLhs(2, "H".into()),
     ]);
-    // `encodeLogMessages` of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> puts type, verbosity, contents,
+    // `encodeLogMessages` of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> puts type, verbosity, contents,
     // message, path, source, line and column first, then the other keys in
     // code point order.
     let expected: [&[&str]; 10] = [

@@ -3,7 +3,7 @@
 //!
 //! The program resolves the [`CompatMode`] one time, before `--version`,
 //! `--help`, a subcommand or a defaults file ([`resolve_mode`]). Compat mode
-//! keeps each message, exit code and output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. Native mode
+//! keeps each message, exit code and output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. Native mode
 //! adds the options of [`native_options`], `weavon.yaml` ([`config`]) and
 //! "did you mean?" hints ([`hints`]).
 

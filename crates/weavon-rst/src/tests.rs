@@ -1376,7 +1376,7 @@ fn rst_writer_matches_pandoc_on_block_edge_spaces_and_breaks() {
 
 #[test]
 fn math_directive_blocks_drop_the_indent_of_their_first_line() {
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives these values.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives these values.
     let doc = read(
         ".. math::\n\n   x\n\n     a\n     b\n",
         &mut Context::pure(),

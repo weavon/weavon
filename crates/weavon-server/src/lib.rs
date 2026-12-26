@@ -58,7 +58,7 @@ pub struct ServerConfig {
     /// Directory for the optional native web interface.
     pub ui: Option<std::path::PathBuf>,
     /// The server mode. [`CompatMode::Pandoc3_14`], the default, serves only
-    /// the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> routes. [`CompatMode::Native`] also serves `/healthz`,
+    /// the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> routes. [`CompatMode::Native`] also serves `/healthz`,
     /// `/metrics` and the `/v1/` routes.
     pub compat: CompatMode,
     /// Lua source by filter name. Native `/v1/convert` selects a filter

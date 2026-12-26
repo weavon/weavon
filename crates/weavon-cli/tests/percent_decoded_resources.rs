@@ -780,7 +780,7 @@ fn compat_file_uri_suffixes_and_missing_absolute_pptx_exit_code() {
     assert_eq!(sandboxed.code, Some(99), "{}", sandboxed.stderr);
 }
 
-/// Outside `--sandbox` <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads `../secret.png`. An encoded
+/// Outside `--sandbox` <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads `../secret.png`. An encoded
 /// name reads exactly the file of its literal form and no other file.
 #[test]
 fn an_encoded_traversal_reads_only_what_its_literal_form_reads() {

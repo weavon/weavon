@@ -159,7 +159,7 @@ impl Children {
 impl Converter<'_> {
     /// Gives each heading without an identifier a unique identifier using
     /// first-pass inlines (without implicit heading references, matching
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> / I-SHARED-05), and then registers implicit heading
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> / I-SHARED-05), and then registers implicit heading
     /// references for the final inline conversion pass.
     fn assign_heading_ids(&mut self) {
         let headings = heading_order(self.nodes);

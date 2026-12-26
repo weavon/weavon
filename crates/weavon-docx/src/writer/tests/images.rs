@@ -122,7 +122,7 @@ fn native_mode_keeps_svg_with_a_2x_png_copy_and_compat_mode_needs_rsvg_convert()
         native_ctx.diagnostics()
     );
 
-    // The pure host runs no `rsvg-convert`. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> then writes no PNG
+    // The pure host runs no `rsvg-convert`. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> then writes no PNG
     // copy and gives a warning.
     let mut compat_ctx = Context::pure();
     compat_ctx.set_compat_mode(CompatMode::Pandoc3_14);
@@ -162,7 +162,7 @@ fn native_mode_keeps_svg_with_a_2x_png_copy_and_compat_mode_needs_rsvg_convert()
 }
 
 /// Each case gives an image, its attributes and the `cx` and `cy` values of
-/// `pandoc -t docx` of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> with the default reference document (a text width
+/// `pandoc -t docx` of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> with the default reference document (a text width
 /// of 420 points). Pandoc truncates; a percentage has priority over an
 /// absolute size; one em is 11/64 inch; a number must have digits on both
 /// sides of a point; spaces can come between the number and the unit.
@@ -272,7 +272,7 @@ fn compat_image_pixels_follow_the_dpi_option() {
     }
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> takes the text width for images from the first `w:sectPr` of
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> takes the text width for images from the first `w:sectPr` of
 /// the reference document, in document order: the page width less the left
 /// and right margins, divided by 20 and rounded down. Without all three
 /// integers, the width is 420 points. Table grids do not change.
@@ -341,7 +341,7 @@ fn compat_image_text_width_follows_the_first_section_of_the_reference() {
     }
 }
 
-/// In a figure with `n` blocks, <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> scales each image by `1 / n`: a
+/// In a figure with `n` blocks, <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> scales each image by `1 / n`: a
 /// missing width becomes `100 / n` percent. Pandoc writes the scaled length
 /// with 5 decimals (rounded half to even) and reads it again, and it rounds
 /// pixels half to even. The grid columns are `7920 / n` twips, rounded down.

@@ -1,8 +1,8 @@
 # Native features guide
 
-Weavon starts in native mode when you run the `weavon` program. Native mode accepts the full <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> command line and adds native formats, `x_` Markdown extensions, an embedded PDF engine, project configuration, and workflow subcommands. Running the binary as `pandoc` or passing `--compat=pandoc` turns all native features off.
+Weavon starts in native mode when you run the `weavon` program. Native mode accepts the full <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> command line and adds native formats, `x_` Markdown extensions, an embedded PDF engine, project configuration, and workflow subcommands. Running the binary as `pandoc` or passing `--compat=pandoc` turns all native features off.
 
-In native mode, Weavon reads <!-- fact:native_inputs -->56<!-- /fact --> input formats and writes <!-- fact:native_outputs -->83<!-- /fact --> output formats. In <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compatibility mode, it reads <!-- fact:compat_inputs -->52<!-- /fact --> input formats and writes <!-- fact:compat_outputs -->77<!-- /fact --> output formats.
+In native mode, Weavon reads <!-- fact:native_inputs -->56<!-- /fact --> input formats and writes <!-- fact:native_outputs -->83<!-- /fact --> output formats. In <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compatibility mode, it reads <!-- fact:compat_inputs -->52<!-- /fact --> input formats and writes <!-- fact:compat_outputs -->77<!-- /fact --> output formats.
 
 ## Data charts with `x_charts`
 
@@ -406,7 +406,7 @@ weavon -f confluence storage-page.xml -t markdown -o page.md
 
 ### Google Docs HTML with `-f html`
 
-In native mode, `-f html` automatically detects Google Docs HTML exports and Google Docs clipboard HTML (such as `.doc-content` and `docs-internal-guid-*` wrappers). It unwraps `google.com/url?q=` redirect links, converts inline CSS bold, italic, strikethrough, and monospace spans into semantic document markup, and rewrites generated heading anchors. Compatibility mode leaves the HTML untouched to match <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+In native mode, `-f html` automatically detects Google Docs HTML exports and Google Docs clipboard HTML (such as `.doc-content` and `docs-internal-guid-*` wrappers). It unwraps `google.com/url?q=` redirect links, converts inline CSS bold, italic, strikethrough, and monospace spans into semantic document markup, and rewrites generated heading anchors. Compatibility mode leaves the HTML untouched to match <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 ```sh
 weavon -f html google-doc-export.html -t markdown -o clean.md
@@ -627,7 +627,7 @@ In native mode, external JSON filters, WebAssembly filters, and `pandoc.utils.ru
 weavon report.md --filter-api=1.22 --filter old-pandoc2-filter -o report.html
 ```
 
-When `--filter-api=1.22` is active, Weavon writes `pandoc-api-version` 1.22.2.1 JSON, sets `PANDOC_API_VERSION=1.22.2.1` and `PANDOC_VERSION=2.19.2` for the filter process, and accepts 1.22, 1.23 and 1.24 filter output without emitting `I_FILTER_API`. Because Pandoc API 1.22 has no `Figure` block type, simple single-image `Figure` blocks downgrade losslessly into Pandoc 2 implicit figures and complex figures (multi-block figures, figure classes or extra attributes, separate figure and image identifiers, rich image descriptions, or short captions) downgrade one-way into `Div` containers with the `figure` class and caption blocks after the body, omitting short captions. Compatibility mode (`--compat=pandoc` or running as `pandoc`) rejects `--filter-api` as an unknown option to preserve <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> parity.
+When `--filter-api=1.22` is active, Weavon writes `pandoc-api-version` 1.22.2.1 JSON, sets `PANDOC_API_VERSION=1.22.2.1` and `PANDOC_VERSION=2.19.2` for the filter process, and accepts 1.22, 1.23 and 1.24 filter output without emitting `I_FILTER_API`. Because Pandoc API 1.22 has no `Figure` block type, simple single-image `Figure` blocks downgrade losslessly into Pandoc 2 implicit figures and complex figures (multi-block figures, figure classes or extra attributes, separate figure and image identifiers, rich image descriptions, or short captions) downgrade one-way into `Div` containers with the `figure` class and caption blocks after the body, omitting short captions. Compatibility mode (`--compat=pandoc` or running as `pandoc`) rejects `--filter-api` as an unknown option to preserve <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> parity.
 
 ## More than one output with one read of the input
 
@@ -652,7 +652,7 @@ Weavon refuses these lists of outputs before it reads the input:
 - an output with an extension that names no format, when you do not give `-t`
 - a defaults file that sets `output-file` after the last `-o`
 
-On macOS and Windows, Weavon treats two names that differ only in case as one file. In native mode, Weavon also refuses a `--log` file that is an output file. Compat mode keeps the rule of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. The last `-o` is the output.
+On macOS and Windows, Weavon treats two names that differ only in case as one file. In native mode, Weavon also refuses a `--log` file that is an output file. Compat mode keeps the rule of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. The last `-o` is the output.
 
 ## The parts of the input for each output with `--map`
 

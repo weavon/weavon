@@ -1,5 +1,5 @@
 //! Horizontal rules from paragraph borders. Each expected value is the
-//! output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use weavon_ast::{Block, Inline};
 use weavon_core::{Extension, ReaderOptions};

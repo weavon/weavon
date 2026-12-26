@@ -1,7 +1,7 @@
 //! The native subcommands (ADR 34 items 5 to 9).
 //!
 //! Only native mode dispatches them. In compat mode, a word such as `lint`
-//! is an input file name, as in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! is an input file name, as in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 mod args;
 mod assets;

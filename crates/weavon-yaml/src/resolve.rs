@@ -1,5 +1,5 @@
 //! Scalar resolution: the YAML 1.2 core schema, the standard tags and the
-//! text form of numbers that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> prints.
+//! text form of numbers that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> prints.
 
 use crate::radix::to_decimal;
 use crate::{Node, Style};

@@ -280,7 +280,7 @@ fn parity_i_cli_54_gfm_lua_writer_options_includes_auto_identifiers() {
     );
     assert_eq!(run.code, 0, "stderr={}", run.stderr);
 
-    // --list-extensions=gfm still must NOT show auto_identifiers (matches <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->).
+    // --list-extensions=gfm still must NOT show auto_identifiers (matches <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->).
     let list = work.run_compat(&["--list-extensions=gfm"], "");
     assert_eq!(list.code, 0, "stderr={}", list.stderr);
     assert!(
@@ -381,7 +381,7 @@ end
     assert_eq!(native.code, 0, "stderr={}", native.stderr);
     assert_eq!(native.stdout.trim(), "SANDBOXED");
 
-    // Compat mode with --sandbox keeps Mode::Full (matching <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->).
+    // Compat mode with --sandbox keeps Mode::Full (matching <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->).
     let compat = work.run_compat(
         &["--sandbox", "doc.md", "-L", "probe.lua", "-t", "plain"],
         "",
@@ -523,8 +523,8 @@ fn url_clipper_converts_to_epub_pdf_and_markdown_and_respects_offline_and_compat
         "offline mode must not touch the network"
     );
 
-    // 2. Compat mode (--compat=pandoc-<!-- fact:pandoc_version_num -->3.14<!-- /fact --> and argv[0] == "pandoc") fetches the
-    //    URL like <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> and must NEVER invoke the native clipper.
+    // 2. Compat mode (--compat=pandoc-<!-- fact:pandoc_version_num -->3.15<!-- /fact --> and argv[0] == "pandoc") fetches the
+    //    URL like <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> and must NEVER invoke the native clipper.
     const EXPECTED_COMPAT_STDERR: &str =
         "[WARNING] Could not deduce format from file extension \n  Defaulting to markdown\n";
     const EXPECTED_COMPAT_MD: &str = "\\<!doctype html\\>\n\

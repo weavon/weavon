@@ -465,7 +465,7 @@ impl<'a, 'b> Converter<'a, 'b> {
     }
 }
 
-/// The suffix of a citation item as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> makes it: a comma, the
+/// The suffix of a citation item as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> makes it: a comma, the
 /// label, the locator and a space before the `suffix` text, for example
 /// `, page 42 ` for the locator `42` with the label `page`.
 fn pandoc_suffix(item: &csl::Item) -> Vec<Inline> {

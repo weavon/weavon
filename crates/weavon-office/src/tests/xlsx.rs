@@ -204,7 +204,7 @@ fn xlsx_native_reads_inline_strings_and_rich_text_runs() {
             plain(&["Big", "Data"]),
         ]
     );
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compat mode also reads inline strings and rich text runs.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compat mode also reads inline strings and rich text runs.
     let doc = read("xlsx", &bytes, &mut Context::pure()).unwrap();
     assert_eq!(
         first_row(&doc),
@@ -284,7 +284,7 @@ fn xlsx_native_charges_inline_strings_to_the_text_budget() {
 }
 
 /// Regression: native mode read a boolean cell as `1.0` or `0.0` and an
-/// integral number as `10.0`. Compat mode keeps the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> text.
+/// integral number as `10.0`. Compat mode keeps the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> text.
 #[test]
 fn xlsx_native_reads_booleans_and_integral_numbers() {
     let cells = concat!(

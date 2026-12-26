@@ -518,7 +518,7 @@ fn show_open<'a>(name: &str, attributes: impl IntoIterator<Item = (&'a str, &'a 
 mod tests {
     use super::*;
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> prints this text for `<dfn><button rowspan="2" data-k="v"></button></dfn>`.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> prints this text for `<dfn><button rowspan="2" data-k="v"></button></dfn>`.
     #[test]
     fn shows_a_token_as_haskell_does() {
         let token = open("button", &[("rowspan", "2"), ("data-k", "v")]);

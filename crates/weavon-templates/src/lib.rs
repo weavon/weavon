@@ -1,7 +1,7 @@
 //! The Pandoc template language for Weavon.
 //!
 //! This crate is a port of the Haskell library `doctemplates` 0.11.1, which
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses for standalone output. [`Template::compile`] parses a
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses for standalone output. [`Template::compile`] parses a
 //! template, and [`Template::render`] fills it with the values of a
 //! [`Context`]. The result is a [`Doc`], which the writer renders at its
 //! line width.

@@ -172,7 +172,7 @@ fn writer_fields(options: &WriterOptions) -> Vec<(&'static str, Field<'_>)> {
             "email_obfuscation",
             text(name_of(&OBFUSCATION_METHODS, &options.email_obfuscation)),
         ),
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps one value for both names.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps one value for both names.
         (EPUB_CHAPTER_LEVEL, Integer(options.split_level)),
         ("epub_fonts", Texts(&options.epub_fonts)),
         ("epub_metadata", optional_text(&options.epub_metadata)),
@@ -390,7 +390,7 @@ pub(crate) fn set_globals(
 
 /// The Lua names of the values of each option type with fixed names. The
 /// first row of a value gives the name that Lua reads. Each later row is a
-/// name that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> also accepts as input.
+/// name that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> also accepts as input.
 const TRACK_CHANGES: [(TrackChanges, &str); 9] = [
     (TrackChanges::AcceptChanges, "accept-changes"),
     (TrackChanges::RejectChanges, "reject-changes"),

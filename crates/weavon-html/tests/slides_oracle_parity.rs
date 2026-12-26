@@ -1,4 +1,4 @@
-//! Compares HTML slide decks with the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> executable.
+//! Compares HTML slide decks with the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> executable.
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

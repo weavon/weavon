@@ -1,4 +1,4 @@
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compatible DOCX reader and writer built on `weavon-archive`.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compatible DOCX reader and writer built on `weavon-archive`.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]

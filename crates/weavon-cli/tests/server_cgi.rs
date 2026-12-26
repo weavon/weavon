@@ -109,7 +109,7 @@ fn cgi_head_response_bytes() -> io::Result<()> {
 }
 
 /// Review Opus L7. A web server decodes `PATH_INFO` before the program
-/// starts, and <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> `pandoc-server.cgi` decodes it once more. The
+/// starts, and <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> `pandoc-server.cgi` decodes it once more. The
 /// statuses are from the oracle. A malformed `CONTENT_LENGTH` reads no body,
 /// so `GET /version` still succeeds.
 #[test]

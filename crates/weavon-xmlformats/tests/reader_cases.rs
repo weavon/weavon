@@ -1,4 +1,4 @@
-//! Compare small inputs with the recorded reader output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! Compare small inputs with the recorded reader output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use serde_json::Value;
 use weavon_ast::json;

@@ -3,7 +3,7 @@
 //! Text layout with line wrapping for Weavon writers.
 //!
 //! This crate is a port of the Haskell library `doclayout` 0.6, which
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses to lay out plain-text output. A [`Doc`] holds text with
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses to lay out plain-text output. A [`Doc`] holds text with
 //! breakable spaces, line breaks, blank lines, indentation, prefixes and
 //! fixed-width blocks. [`Doc::render`] lays the document out at a line width
 //! and gives the same bytes as Pandoc.

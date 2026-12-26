@@ -85,7 +85,7 @@ pub(super) struct Reference {
     relations: Vec<Relationship>,
     types: StringMap,
     width: i64,
-    /// The text width in points that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses for images, from the
+    /// The text width in points that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses for images, from the
     /// first `w:sectPr` of the document.
     page_points: Option<i64>,
     used: usize,
@@ -399,7 +399,7 @@ impl Reference {
         self.width
     }
 
-    /// Returns the text width in points that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses for images.
+    /// Returns the text width in points that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses for images.
     pub(super) fn page_points(&self) -> i64 {
         self.page_points.unwrap_or(super::media::PANDOC_PAGE_POINTS)
     }
@@ -470,7 +470,7 @@ impl Reference {
     }
 }
 
-/// Returns the text width in points as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads it: from the first
+/// Returns the text width in points as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads it: from the first
 /// `w:sectPr` in document order, also one in a paragraph, the page width
 /// less the left and right margins, in twips divided by 20 and rounded down.
 /// The result is `None` when an attribute is missing or is not an integer.
@@ -693,7 +693,7 @@ impl Renderer<'_> {
                 key(a).cmp(&key(b)).then_with(|| a.target.cmp(&b.target))
             });
         let budget = &self.budget;
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes the media parts in the order of their sources.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes the media parts in the order of their sources.
         let mut images = self.media;
         images.sort_cold_by(|a, b| a.0.cmp(&b.0));
         let mut media: Vec<(String, Vec<u8>)> = Vec::with_capacity(images.len());

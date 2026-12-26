@@ -137,7 +137,7 @@ impl State<'_> {
         self.regular_block(lines, i, path, scope, attributes, output)
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads a fence
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads a fence
     /// without its end as text, except the fences of literal text.
     fn block_fence(
         &self,
@@ -807,7 +807,7 @@ fn heading_text(title: &[Inline]) -> Text {
     shared::stringify(&title)
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads an anchor line
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads an anchor line
 /// that ends in a space as text.
 fn pending<'a>(lines: &[&'a str], i: &mut usize, mode: CompatMode) -> attrs::Attributes<'a> {
     let mut attributes = attrs::Attributes {

@@ -1,7 +1,7 @@
 use super::*;
 use weavon_core::shared::{IntoText, text_from};
 
-/// Macros handled directly by the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> LaTeX reader whose template
+/// Macros handled directly by the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> LaTeX reader whose template
 /// definitions must not be expanded.
 pub(super) fn is_ignored_macro_def(name: &str) -> bool {
     weavon_ast::is_name!(

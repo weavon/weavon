@@ -1,4 +1,4 @@
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compatible ODT, FODT, and OpenDocument readers and writers, and
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compatible ODT, FODT, and OpenDocument readers and writers, and
 //! readers of OpenDocument spreadsheets and presentations.
 
 #![forbid(unsafe_code)]

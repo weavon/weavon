@@ -1,5 +1,5 @@
 //! Compares the LaTeX and Beamer writers with exact
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> output.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> output.
 //!
 //! Each line of `oracle_cases.jsonl` is one case. `row` names the entry of
 //! `docs/ISSUES.md` that the case is about.

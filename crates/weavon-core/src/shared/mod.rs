@@ -1,4 +1,4 @@
-//! Utilities that two or more format crates need, with the results of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! Utilities that two or more format crates need, with the results of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 //!
 //! - The plain text of a tree: [`stringify()`], [`stringify_blocks`], [`stringify_meta`].
 //! - Blocks as inline text: [`blocks_to_inlines`].
@@ -185,7 +185,7 @@ pub fn str_to(s: &str, end: usize) -> &str {
 static HTML5_ATTRIBUTES_FC: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/html_attrs.fc"));
 
 /// Returns `true` when HTML5 permits the attribute name without a `data-`
-/// prefix, as in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: a name of the HTML5 attribute list, or a name
+/// prefix, as in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: a name of the HTML5 attribute list, or a name
 /// that starts with `data-` or `aria-` or that contains a `:`.
 pub fn is_html5_attribute(key: &str) -> bool {
     key.starts_with("data-")

@@ -81,7 +81,7 @@ fn small_constructors() {
 }
 
 /// Expected values from `pandoc.template` with the `uppercase` and
-/// `lowercase` pipes in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// `lowercase` pipes in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 #[test]
 fn map_text_keeps_stored_widths() {
     let upper = |d: &Doc| d.map_text(&|s| s.to_uppercase());
@@ -118,7 +118,7 @@ fn map_text_keeps_stored_widths() {
     );
 }
 
-/// Expected values from `pandoc.template` (`$x$|`) in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// Expected values from `pandoc.template` (`$x$|`) in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 #[test]
 fn remove_final_newline_drops_one_break() {
     let apply = |d: Doc| (remove_final_newline(d) + literal("|")).render(None);
@@ -276,7 +276,7 @@ fn nesting_empty_does_not_allocate_the_indent() {
     assert!(hang(usize::MAX, empty(), empty()).is_empty());
 }
 
-/// Expected values from `pandoc.layout` in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// Expected values from `pandoc.layout` in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 #[test]
 fn zero_width_blocks_align_at_the_requested_width() {
     for block in [lblock, cblock, rblock] {
@@ -293,7 +293,7 @@ fn zero_width_blocks_align_at_the_requested_width() {
     }
 }
 
-/// Expected values match `pandoc.layout` in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for the same 10000
+/// Expected values match `pandoc.layout` in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the same 10000
 /// levels without overflowing the call stack.
 #[test]
 fn deep_nesting_uses_no_call_stack() {
@@ -431,7 +431,7 @@ fn offset_ignores_before_non_blank_at_end_of_nested_content() {
 }
 
 /// I-LAYOUT-04. Expected values from `pandoc.layout` in
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 #[test]
 fn columns_wrap_as_in_pandoc() {
     let max = isize::MAX.unsigned_abs();
@@ -458,7 +458,7 @@ fn columns_wrap_as_in_pandoc() {
 }
 
 /// I-LAYOUT-05. Rendered lengths from `pandoc.layout` in
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 #[test]
 fn blocks_pad_their_lines_when_rendered() {
     let wide = 100_000;
@@ -472,7 +472,7 @@ fn blocks_pad_their_lines_when_rendered() {
     }
 }
 
-/// Expected values from `pandoc.layout` in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// Expected values from `pandoc.layout` in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 #[test]
 fn before_non_blank_looks_at_blocks_and_fills() {
     let after = |d: Doc| (before_non_blank(literal("x")) + d).render(None);

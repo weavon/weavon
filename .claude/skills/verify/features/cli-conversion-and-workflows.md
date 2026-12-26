@@ -1,11 +1,11 @@
 # CLI conversion and workflows
 
-Weavon's command line converts documents between formats, runs as a drop-in `pandoc` <!-- fact:pandoc_version_num -->3.14<!-- /fact --> executable, checks and formats Markdown, extracts and chunks text for retrieval, redacts PII, builds multi-target projects, and merges CSV datasets into documents.
+Weavon's command line converts documents between formats, runs as a drop-in `pandoc` <!-- fact:pandoc_version_num -->3.15<!-- /fact --> executable, checks and formats Markdown, extracts and chunks text for retrieval, redacts PII, builds multi-target projects, and merges CSV datasets into documents.
 
 ## Sub-features
 
 - `cli-convert` writes standalone HTML with MathML from Markdown with YAML front matter.
-- `cli-compat` speaks <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> when invoked through a `pandoc` symlink or `--compat=pandoc`.
+- `cli-compat` speaks <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> when invoked through a `pandoc` symlink or `--compat=pandoc`.
 - `cli-lint` passes clean Markdown with exit code 0 and reports structured JSON findings with exit code 1 on heading skips and missing alt text.
 - `cli-check` passes a clean document with exit code 0 and exits 1 on a finding that `--fail-on` names.
 - `cli-fmt` rewrites Markdown into canonical form.
@@ -31,7 +31,7 @@ Preconditions:
 
 - **Run full CLI suite.** Execute `.claude/skills/verify/scripts/verify-weavon drive cli`. All 11 checks report `PASS` and exit code is 0.
 - **Standalone HTML conversion.** `weavon sample.md -s -o sample.html` exits 0 and writes `<title>Verification Sample</title>`, `<em>Markdown</em>`, and `<math` tags into `<evidence-dir>/cli/sample.html`.
-- **Pandoc drop-in mode.** Symlinking the binary as `pandoc` and running `pandoc --version` prints `pandoc <!-- fact:pandoc_version_num -->3.14<!-- /fact -->` on line 1, and converting `*compat*` writes `<p><em>compat</em></p>`.
+- **Pandoc drop-in mode.** Symlinking the binary as `pandoc` and running `pandoc --version` prints `pandoc <!-- fact:pandoc_version_num -->3.15<!-- /fact -->` on line 1, and converting `*compat*` writes `<p><em>compat</em></p>`.
 - **Lint positive and negative paths.** Clean input exits 0 with `[]`. Input with an H1-to-H3 jump and empty image alt text exits 1 and emits JSON findings containing `W001` and `W002`.
 - **Check positive and negative paths.** `weavon check sample.md --checks lint,injection --fail-on any` exits 0. `weavon check skipped.md --checks lint --fail-on any --format json` exits 1 on an H1-to-H3 jump and reports `W001`.
 - **Format, audit, chunk, and extract.** `weavon fmt` normalizes spacing and list markers, `weavon audit sample.md -t plain` reports `math-degraded`, `weavon chunk --max-tokens 64` emits 2 JSONL chunks with nested `heading_path`, and `weavon extract sample.html --clean` recovers title and table content.

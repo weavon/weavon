@@ -1,4 +1,4 @@
-//! Compare DOCX output with the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> executable.
+//! Compare DOCX output with the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> executable.
 
 #![allow(
     clippy::expect_used,
@@ -239,7 +239,7 @@ fn uses_reference_from_host_and_checks_response_size() {
     let mut archive = Archive::open(&output, ArchiveLimits::default()).unwrap();
     assert!(archive.contains("word/header1.xml"));
     let styles = String::from_utf8(read_part(&mut archive, "word/styles.xml")).unwrap();
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps the `SourceCode` style of the reference unchanged and
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps the `SourceCode` style of the reference unchanged and
     // adds the token styles of the theme.
     assert!(styles.contains(
         r#"<w:style w:type="paragraph" w:styleId="SourceCode"><w:name w:val="Source Code" /></w:style>"#

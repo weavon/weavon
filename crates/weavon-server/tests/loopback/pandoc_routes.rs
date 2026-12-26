@@ -496,7 +496,7 @@ fn aggregate_batch_response_limit() {
 
 #[test]
 fn zero_and_stalled_requests_timeout_without_cors() {
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> answers a request past its time limit with 503, and the native
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> answers a request past its time limit with 503, and the native
     // interface answers 504.
     for (compat, status) in [(CompatMode::Pandoc3_14, 503), (CompatMode::Native, 504)] {
         let zero = bind_server(&config(0).with_compat(compat)).unwrap();
@@ -626,7 +626,7 @@ fn early_body_limit_response_arrives_with_body_in_flight() {
 
 #[test]
 fn a_stalled_request_times_out_at_the_request_deadline() {
-    // Review Neon 1.3.1: <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> `pandoc-server --timeout 10` accepts a
+    // Review Neon 1.3.1: <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> `pandoc-server --timeout 10` accepts a
     // pause of 3.5 seconds in a request. Only the request deadline ends the wait.
     let server = bind_server(&config(2)).unwrap();
     let start = std::time::Instant::now();

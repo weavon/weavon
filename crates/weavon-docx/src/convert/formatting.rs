@@ -105,7 +105,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             || self.kept_char_style(props).is_some()
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> ignores a style that the style sheet does not have.
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> ignores a style that the style sheet does not have.
     pub(super) fn kept_char_style<'p>(&self, props: &'p RunProps) -> Option<&'p str> {
         let is_kept = self.context.compat_mode().is_native() || !props.has_undefined_style();
         props
@@ -113,7 +113,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             .filter(|name| is_kept && self.keep_styles() && !is_default_char_style(name))
     }
 
-    /// Wraps the inlines of a run in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->'s nesting order (innermost -> outermost).
+    /// Wraps the inlines of a run in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->'s nesting order (innermost -> outermost).
     fn render_formatted_run(
         &self,
         props: &RunProps,

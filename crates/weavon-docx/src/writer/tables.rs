@@ -94,7 +94,7 @@ impl Renderer<'_> {
             .col_specs
             .iter()
             .any(|spec| matches!(spec.width, ColWidth::ColWidth(_)));
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives all columns the same width when one width is 0
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives all columns the same width when one width is 0
         // or missing. A negative or infinite width counts as 0 here: Pandoc
         // writes a negative width, which Word cannot read.
         let equal = !self.native
@@ -716,7 +716,7 @@ fn span_width(value: i64, available: usize, minimum: i64) -> usize {
         .min(available)
 }
 
-/// Returns the width in twips of a grid column as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes it: a
+/// Returns the width in twips of a grid column as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes it: a
 /// fraction of a fixed text width of 7920 twips, rounded down. The page of
 /// the reference document changes only images.
 fn pandoc_grid_width(fraction: f64) -> f64 {

@@ -53,7 +53,7 @@ impl Default for FormatOptions {
 }
 
 impl FormatOptions {
-    /// The options that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives to skylighting for a highlighted
+    /// The options that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives to skylighting for a highlighted
     /// `CodeBlock` or `Code` element, found by experiments with the oracle.
     ///
     /// - `id` is the identifier that the writer puts on the element. For a

@@ -622,7 +622,7 @@ fn list_output_formats_matches_registry_per_mode() {
     let compat_text = take(weavon_list_output_formats(WEAVON_MODE_COMPAT_PANDOC_3_13)).text();
     assert!(compat_text.ends_with('\n'));
     let compat: Vec<&str> = compat_text.lines().collect();
-    // 77 <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> CLI output formats minus "pdf" (C ABI sandbox has no external PDF engine).
+    // 77 <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> CLI output formats minus "pdf" (C ABI sandbox has no external PDF engine).
     assert_eq!(compat.len(), 76, "{compat:?}");
     assert!(compat.windows(2).all(|pair| pair[0] < pair[1]));
     assert!(compat.contains(&"html"));

@@ -1,4 +1,4 @@
-//! Compare roff conversions with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> and the recorded baseline.
+//! Compare roff conversions with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> and the recorded baseline.
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

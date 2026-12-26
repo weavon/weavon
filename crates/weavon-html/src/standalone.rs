@@ -411,7 +411,7 @@ pub(crate) fn set_default(fields: &mut TemplateContext, name: &str, value: Val) 
     fields.0.entry(name.to_owned()).or_insert(value);
 }
 
-/// Default values of the Reveal.js configuration fields in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// Default values of the Reveal.js configuration fields in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 fn reveal_defaults() -> impl Iterator<Item = (&'static str, &'static str)> {
     use weavon_data::cold;
     cold::get(cold::REVEAL_DEFAULTS)
@@ -420,7 +420,7 @@ fn reveal_defaults() -> impl Iterator<Item = (&'static str, &'static str)> {
 }
 
 /// The body of the KaTeX loader script element for `--katex`, observed in
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> output. Written inside a flush region so template indentation
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> output. Written inside a flush region so template indentation
 /// applies to the `<script>` and `</script>` tags without indenting inner
 /// script lines (I-CLI-51). Fixed output script literals are permitted by
 /// ADR 37 (`docs/ADR.md`, decision D7; `docs/ISSUES.md`, I-HTML-36).
@@ -796,7 +796,7 @@ mod tests {
         );
     }
 
-    /// Replays `src/standalone.jsonl` (`tools/standalone.py`): <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->
+    /// Replays `src/standalone.jsonl` (`tools/standalone.py`): <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->
     /// `pandoc.write` with a template, for metadata forms, bodies, options and
     /// both formats.
     #[test]

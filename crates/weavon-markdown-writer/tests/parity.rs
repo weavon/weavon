@@ -1,5 +1,5 @@
 //! Replays `tests/parity_cases.jsonl` (`tools/parity_cases.py`): original
-//! inputs with the output and the warnings of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! inputs with the output and the warnings of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 #![allow(
     clippy::unwrap_used,
     reason = "a failed step stops the test with a panic"

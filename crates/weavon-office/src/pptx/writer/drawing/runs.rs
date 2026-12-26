@@ -230,7 +230,7 @@ impl<'c> Builder<'_, '_, 'c> {
             Ok(math) => {
                 self.has_math = true;
                 out.xml("<a14:m>");
-                // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> declares the math namespace on the outer math element.
+                // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> declares the math namespace on the outer math element.
                 let namespace =
                     r#" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">"#;
                 if kind == MathType::DisplayMath {

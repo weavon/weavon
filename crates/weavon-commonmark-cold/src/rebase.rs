@@ -150,7 +150,7 @@ mod tests {
         rebase_path(Some("sub"), path.to_owned())
     }
 
-    /// The expected values come from <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> (`conformance/cases/commonmark/rebase.toml`,
+    /// The expected values come from <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> (`conformance/cases/commonmark/rebase.toml`,
     /// case `target-forms`).
     #[test]
     fn only_relative_targets_get_the_directory() {

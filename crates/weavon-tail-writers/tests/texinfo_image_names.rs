@@ -1,5 +1,5 @@
 //! Checks the file name of a Texinfo image. The expected text is the output of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use weavon_ast::{Attr, Block, Inline, Pandoc, Target};
 use weavon_core::{Context, WriterOptions};

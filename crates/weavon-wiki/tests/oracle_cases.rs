@@ -1,5 +1,5 @@
 //! Compares the wiki writers and the TikiWiki reader with exact
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> output.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> output.
 //!
 //! Each line of `oracle_cases.jsonl` is one case. A case with `output` holds
 //! the result of `pandoc.write` in Lua. A case with `input` holds the blocks

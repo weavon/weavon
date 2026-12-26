@@ -772,7 +772,7 @@ mod tests {
     fn word(text: &str) -> Inline {
         Inline::Str(weavon_ast::Text::new(text))
     }
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> with `html+raw_tex`: the raw TeX part of `\ref` with a
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> with `html+raw_tex`: the raw TeX part of `\ref` with a
     // number argument, and of `\refname`, which takes no argument.
     #[test]
     fn a_reference_takes_a_number_that_is_a_whole_word() {
@@ -808,7 +808,7 @@ mod tests {
         );
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: an apostrophe inside a nested quotation does not close the
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: an apostrophe inside a nested quotation does not close the
     // quotation around it. In the second input the nested single quotation
     // ends at the last mark, after the double quotation, so the double marks
     // are plain marks.
@@ -853,7 +853,7 @@ mod tests {
     }
 
     // Each dollar starts a search that the digit after the last dollar
-    // rejects. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives one `Str` for each count.
+    // rejects. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives one `Str` for each count.
     #[test]
     fn a_rejected_math_search_is_not_scanned_again() {
         let text = rejected_groups(3);
@@ -877,7 +877,7 @@ mod tests {
         );
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives one `Str` for `nested` and
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives one `Str` for `nested` and
     // a `Math` at the end of `unclosed`.
     #[test]
     fn a_math_search_skips_each_brace_group_once() {
@@ -1072,7 +1072,7 @@ mod tests {
         );
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, `<ol start="VALUE">`: the start number, or 1 for `None`.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, `<ol start="VALUE">`: the start number, or 1 for `None`.
     #[test]
     fn reads_integers_as_the_oracle() {
         let cases: &[(&str, Option<i64>)] = &[

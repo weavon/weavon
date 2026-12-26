@@ -797,7 +797,7 @@ fn writer_puts_empty_braces_before_a_space_after_a_preserved_soft_break() {
 
 #[test]
 fn writer_puts_the_spaces_of_headings_and_line_blocks_like_pandoc() {
-    // Each output is from <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+    // Each output is from <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
     let s = |text: &str| Inline::Str(text.into());
     let (space, soft) = (Inline::Space, Inline::SoftBreak);
     let heading = |inlines| vec![Block::Header(Box::new((1, Attr::default(), inlines)))];

@@ -13,7 +13,7 @@ mod heading_ids;
 pub(super) use self::heading_ids::apply_identifiers_and_bookmarks;
 
 /// Moves the leading metadata paragraphs (`Title`, `Author` and so on) into
-/// the metadata. With `keep_heading_edges` (<!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> mode), their edge
+/// the metadata. With `keep_heading_edges` (<!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> mode), their edge
 /// spaces stay, as the edge spaces of headings do.
 pub(super) fn extract_metadata(blocks: &mut Vec<Block>, keep_heading_edges: bool) -> Meta {
     let mut meta = Meta::default();
@@ -77,7 +77,7 @@ pub(super) fn extract_metadata(blocks: &mut Vec<Block>, keep_heading_edges: bool
 
 /// Removes the spaces and line breaks at the start and end of each
 /// paragraph, also in nested blocks. Headings keep them when
-/// `keep_heading_edges` is true (<!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> mode).
+/// `keep_heading_edges` is true (<!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> mode).
 pub(super) fn trim_all_block_edges(blocks: &mut [Block], keep_heading_edges: bool) {
     for block in blocks.iter_mut() {
         match block {

@@ -43,7 +43,7 @@ fn lua_filters_see_the_options_of_pandoc() {
             .args(&args)
             .current_dir(&base)
             .env_clear()
-            // ADR 28: the expected results are the results of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+            // ADR 28: the expected results are the results of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
             .env("WEAVON_COMPAT", "pandoc-3.14")
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", &base)

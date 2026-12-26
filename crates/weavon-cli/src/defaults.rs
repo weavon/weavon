@@ -611,7 +611,7 @@ mod tests {
         );
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> puts the mark of an empty value after the `:` that ends
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> puts the mark of an empty value after the `:` that ends
     // the key, also when the quoted key holds a `:` or an escape.
     #[test]
     fn the_mark_of_an_empty_value_follows_a_quoted_key() {

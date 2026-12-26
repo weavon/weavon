@@ -1111,7 +1111,7 @@ fn native_server_listens_on_loopback_unless_host_is_given() {
 }
 
 /// Regression: `-t chunkedhtml -o DIR` wrote the ZIP archive to the file
-/// `DIR`. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> makes the folder `DIR` with the files, and writes a
+/// `DIR`. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> makes the folder `DIR` with the files, and writes a
 /// ZIP archive only for an output path with the extension `.zip`.
 #[test]
 fn chunkedhtml_output_without_zip_extension_is_a_folder() {

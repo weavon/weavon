@@ -27,7 +27,7 @@ fn heading(level: i64, text: &str) -> Block {
     Block::header(level, Attr::default(), label)
 }
 
-// The expected blocks are the output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+// The expected blocks are the output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 #[test]
 fn outlines_are_read_at_any_place() -> Result<()> {
     let cases: &[(&str, &[(i64, &str)])] = &[
@@ -68,7 +68,7 @@ fn outlines_are_read_at_any_place() -> Result<()> {
     Ok(())
 }
 
-// The expected metadata is the output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+// The expected metadata is the output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 #[test]
 fn metadata_is_read_at_any_place_and_the_last_value_wins() -> Result<()> {
     let text = |text: &str| {

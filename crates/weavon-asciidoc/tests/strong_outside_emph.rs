@@ -1,4 +1,4 @@
-//! Strong goes outside emphasis, as in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. Asciidoctor does not
+//! Strong goes outside emphasis, as in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. Asciidoctor does not
 //! parse `_*y*_` as bold, because a constrained `*` cannot follow `_`.
 
 mod support;

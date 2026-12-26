@@ -1,6 +1,6 @@
 //! Tests of `pandoc.write_classic`, `pandoc.utils.documentation` and
 //! `pandoc.cli.repl`. Each expected text is the output of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for the same script with `pandoc lua`. For
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the same script with `pandoc lua`. For
 //! the REPL, it is the output of `pandoc lua` with the same lines on standard
 //! input. The one exception is the text of a documentation entry, which is
 //! Weavon's own wording.

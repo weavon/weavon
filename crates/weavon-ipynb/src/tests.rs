@@ -27,7 +27,7 @@ fn write(doc: &Pandoc, context: &mut Context) -> weavon_core::Result<String> {
 
 #[test]
 fn exact_numbers_in_metadata_and_outputs() {
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives these number strings for the same JSON tokens.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives these number strings for the same JSON tokens.
     let expanded_400 = format!("1{}", "0".repeat(400));
     let expanded_1024 = format!("1{}", "0".repeat(1024));
     let expanded_1025 = format!("1{}", "0".repeat(1025));

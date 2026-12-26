@@ -278,7 +278,7 @@ pub(crate) fn run(
         variables.push(("PANDOC_API_VERSION", api_version));
     }
     // Native mode runs a WebAssembly filter in the sandboxed interpreter.
-    // Compat mode starts it as a program, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does.
+    // Compat mode starts it as a program, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does.
     let output = if context.compat_mode().is_native() && is_wasm(path) {
         wasm::run(&found, args, &input, &variables, context)?
     } else {
@@ -1033,7 +1033,7 @@ mod tests {
              \"abbreviations\":[\"Dr.\",\"Mr.\"],\"default-image-extension\":\"\",\
              \"track-changes\":\"accept-changes\",\"strip-comments\":false,\"typst-inputs\":[]}"
         );
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for `--typst-input=b=1 --typst-input=a=2 --typst-input=b=3`.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for `--typst-input=b=1 --typst-input=a=2 --typst-input=b=3`.
         let pairs = [("b", "1"), ("a", "2"), ("b", "3")].map(|(k, v)| (k.into(), v.into()));
         assert!(
             reader_options_json(&options, &pairs)

@@ -770,7 +770,7 @@ fn is_strongly_ltr_char(ch: char) -> bool {
 }
 
 fn is_east_asian(ch: char, native: bool) -> bool {
-    // Matches <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->'s East Asian font-hint ranges so Hiragana, Katakana,
+    // Matches <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->'s East Asian font-hint ranges so Hiragana, Katakana,
     // CJK punctuation, and Hangul runs are not split differently from Pandoc
     // when using an identical `--reference-doc`.
     let pandoc_east_asian = matches!(

@@ -109,7 +109,7 @@ fn a_space_after_a_block_anchor_keeps_the_figure_only_in_native_mode() -> weavon
 }
 
 /// Each expected value is the output of
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for the input.
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the input.
 #[test]
 fn compat_text_continues_over_anchor_title_and_block_macro_lines() -> weavon_core::Result<()> {
     let text_then = |next: Vec<Inline>| {

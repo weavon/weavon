@@ -119,7 +119,7 @@ impl<'a, 'd> State<'a, 'd> {
         use Format::*;
         if blocks.is_empty() {
             gap.write(out);
-            // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps the space after the marker of an empty
+            // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps the space after the marker of an empty
             // Textile or txt2tags item.
             out.text(if matches!(self.format, Textile | T2t) {
                 prefix
@@ -452,7 +452,7 @@ impl<'a, 'd> State<'a, 'd> {
         let html = html
             .replace("</ol></li>", "</ol>\n</li>")
             .replace("</ul></li>", "</ul>\n</li>");
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes a blank line after a nested list when another
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes a blank line after a nested list when another
         // block of the same item follows it.
         let lines: Vec<&str> = html.split('\n').collect();
         let mut spaced = String::with_capacity(html.len());
@@ -515,7 +515,7 @@ fn list_marker(attr: weavon_ast::ListAttributes, value: i64, format: Format) -> 
     }
 }
 
-/// Returns true when <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes the list as HTML and not as Textile
+/// Returns true when <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes the list as HTML and not as Textile
 /// list markup. Each item of a Textile list is empty, one paragraph, one
 /// list, or one paragraph and one list, and each nested list at any depth
 /// must be a Textile list too.

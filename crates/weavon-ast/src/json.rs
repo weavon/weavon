@@ -402,7 +402,7 @@ mod tests {
 
     #[test]
     fn version_errors_match_pandoc_messages() {
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> prints these messages after "JSON parse error: Error in $: ".
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> prints these messages after "JSON parse error: Error in $: ".
         let old = from_json(r#"{"pandoc-api-version":[1,22],"meta":{},"blocks":[]}"#).unwrap_err();
         assert_eq!(
             old.to_string(),
@@ -755,7 +755,7 @@ mod tests {
 
     #[test]
     fn each_node_type_reads_and_writes_the_oracle_bytes() {
-        // The outputs of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for the cases in conformance/cases/json/nodes.toml.
+        // The outputs of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the cases in conformance/cases/json/nodes.toml.
         let expected = include_str!("../../../conformance/expected/json/nodes.json");
         let (tree, _) = parse::parse(expected, 16).unwrap();
         let Some(units) = tree.root().lookup("units") else {

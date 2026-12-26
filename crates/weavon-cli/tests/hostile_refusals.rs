@@ -2,7 +2,7 @@
 //! uses an external entity, a ZIP archive that is cut off before its
 //! end-of-central-directory record, and a password-protected Office file (an
 //! OLE compound file). Native mode names the cause and exits with 64. Compat
-//! mode keeps the message and the exit code of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! mode keeps the message and the exit code of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 #![allow(
     clippy::expect_used,

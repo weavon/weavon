@@ -1,7 +1,7 @@
 //! Tests of the native collaboration features (ADR 34 items 7, 12 and 13):
 //! tracked changes, comment spans, callouts, table styles, reproducible
 //! archives and Google Docs comment marks. Each compat test checks the
-//! output that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives.
+//! output that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives.
 
 use std::collections::BTreeMap;
 
@@ -1010,7 +1010,7 @@ fn compat_mode_writes_change_spans_as_pandoc_does() {
         )),
         "{xml}"
     );
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does not track divs or paragraph marks, and adds no date.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does not track divs or paragraph marks, and adds no date.
     assert!(
         xml.contains(r#"<w:t xml:space="preserve">old</w:t>"#),
         "{xml}"
@@ -1135,7 +1135,7 @@ fn google_docs_comment_marks_outside_paragraphs_join_the_next_paragraph() {
         run("b"),
         end(1),
     );
-    // Compat mode drops the loose marks, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does, and keeps the
+    // Compat mode drops the loose marks, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does, and keeps the
     // end of comment 1 with no start.
     let compat = read_google(&body, CompatMode::Pandoc3_14, TrackChanges::AllChanges);
     assert!(span_texts(&compat, "comment-start").is_empty());

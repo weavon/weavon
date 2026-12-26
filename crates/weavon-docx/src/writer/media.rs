@@ -31,7 +31,7 @@ const EMU_PER_POINT: f64 = 12_700.0;
 /// value. Pandoc writes the larger value.
 const MAX_EMU: f64 = 27_273_042_316_900.0;
 
-/// The text width in points that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses for images when the
+/// The text width in points that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses for images when the
 /// reference document does not give `w:pgSz` and `w:pgMar`.
 pub(super) const PANDOC_PAGE_POINTS: i64 = 420;
 
@@ -42,7 +42,7 @@ pub(super) struct Image {
     id: u64,
     /// The size in inches for native mode.
     size: (f64, f64),
-    /// The size in pixels and the resolution that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads.
+    /// The size in pixels and the resolution that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads.
     pandoc: ImageSize,
     copy: SvgCopy,
 }
@@ -54,7 +54,7 @@ pub(super) enum SvgCopy {
     /// The conversion to PNG failed.
     Missing,
     /// The PNG bytes. Compat mode writes a new PNG part for each use of the
-    /// image, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does.
+    /// image, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does.
     Png(Vec<u8>),
     /// The relationship id of the one PNG part that native mode writes.
     Written(u64),
@@ -176,7 +176,7 @@ impl Renderer<'_> {
         self.inlines(out, alt, run, depth)
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> fetches the images of the whole document before
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> fetches the images of the whole document before
     /// it writes. It reports each image that it cannot fetch, in document
     /// order, and then makes a PNG copy of each SVG image, in path order.
     pub(super) fn prepare_media(&mut self, doc: &Pandoc) {
@@ -252,7 +252,7 @@ impl Renderer<'_> {
         }
     }
 
-    /// Converts an SVG image to PNG with `rsvg-convert`, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->
+    /// Converts an SVG image to PNG with `rsvg-convert`, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->
     /// does, and passes its standard error through.
     fn rsvg(&mut self, source: &str, svg: &[u8]) -> Option<Vec<u8>> {
         let dpi = weavon_core::shared::text_owned(self.options.dpi.to_string());
@@ -477,7 +477,7 @@ impl Renderer<'_> {
     }
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> takes the stored type of a media item, a data URI
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> takes the stored type of a media item, a data URI
 /// or a web response, and the extension of a local file.
 fn compat_type<'a>(source: &str, declared: Option<&'a str>) -> &'a str {
     declared.or(mime::by_path(source)).unwrap_or(OCTET_STREAM)
@@ -657,7 +657,7 @@ fn extent(value: f64) -> i64 {
     value.clamp(0.0, MAX_EMU) as i64
 }
 
-/// Returns the size and resolution of an image as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads them.
+/// Returns the size and resolution of an image as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads them.
 /// Pandoc uses 300 by 200 pixels at 72 dpi for an image that it cannot read.
 /// A size or a resolution of 0 would make an infinite or a NaN extent, so
 /// the writer uses 1 pixel and 72 dpi then.
@@ -678,7 +678,7 @@ fn pandoc_size(bytes: &[u8], dpi: i64) -> ImageSize {
     }
 }
 
-/// The width and height attributes of an image in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: a missing or
+/// The width and height attributes of an image in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: a missing or
 /// invalid attribute is `None`. In a figure with more than one block, Pandoc
 /// scales each image by `1 / blocks` for each enclosing figure, from the
 /// outermost one.
@@ -692,7 +692,7 @@ fn pandoc_dimensions(attr: &Attr, scales: &[f64]) -> (Option<Dimension>, Option<
     (width, height)
 }
 
-/// Returns `cx` and `cy` as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> computes them in its DOCX writer.
+/// Returns `cx` and `cy` as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> computes them in its DOCX writer.
 /// An absolute size has the image ratio in pixels. A percentage has priority
 /// over an absolute size and is relative to the text width. Pandoc truncates
 /// each value, and an image wider than the text width gets the text width.

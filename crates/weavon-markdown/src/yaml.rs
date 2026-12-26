@@ -1,7 +1,7 @@
 //! The YAML metadata block converter of the Markdown reader.
 //!
 //! `weavon-yaml` reads the text of a YAML metadata block. This module
-//! converts the node tree to metadata values with the rules of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! converts the node tree to metadata values with the rules of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 //! Each rule comes from experiments with the oracle.
 
 use crate::block::{Cold, Ln, SPACE, expand_tabs};

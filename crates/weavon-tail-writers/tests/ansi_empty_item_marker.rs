@@ -1,7 +1,7 @@
 //! Checks that the ANSI writer drops the space after the number of an empty
 //! ordered item and keeps it after the bullet of an empty bullet item. The
 //! expected values are the output of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use weavon_ast::{
     Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Meta, Pandoc,

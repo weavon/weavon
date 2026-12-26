@@ -331,7 +331,7 @@ fn check_suites(suites: &[&str], minimum: usize) {
     assert_eq!(counts.len(), suites.len());
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives a table with 201 body rows and then one paragraph for this input:
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives a table with 201 body rows and then one paragraph for this input:
 /// the table ends when the reader must add more than 200,000 cells. The oracle
 /// result has 201,000 cells, so it is not a stored case.
 #[test]

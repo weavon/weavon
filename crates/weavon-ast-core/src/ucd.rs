@@ -3,7 +3,7 @@
 //! One table holds the category of each code point in both versions, 4
 //! bytes for each run of code points with equal categories. Use the
 //! functions without a version suffix for Unicode 16.0.0. Use
-//! [`general_category_15_1`] where the output must agree with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->,
+//! [`general_category_15_1`] where the output must agree with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->,
 //! which uses the Unicode 15.1 tables of GHC.
 //!
 //! ```
@@ -300,7 +300,7 @@ pub fn general_category(c: char) -> GeneralCategory {
 }
 
 /// Returns the general category of `c` in Unicode 15.1.0, the version of
-/// the tables of GHC that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses.
+/// the tables of GHC that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses.
 pub fn general_category_15_1(c: char) -> GeneralCategory {
     if c.is_ascii() {
         return category(u32::from(ASCII_CATS[c as usize]));

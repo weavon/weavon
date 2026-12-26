@@ -135,7 +135,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     }
                 }
                 KnownTag::Sdt => self.parse_sdt_inline(el, scope, mode, out, extra)?,
-                // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> drops a break outside a run. Word shows it.
+                // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> drops a break outside a run. Word shows it.
                 KnownTag::Br | KnownTag::Cr if self.context.compat_mode().is_native() => {
                     push_run_atom(
                         &mut self.run_atoms,
@@ -212,7 +212,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         let native = self.context.compat_mode().is_native();
         let rid = ns.r_attr(el, "id");
         let anchor = ns.w_attr(el, "anchor");
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> drops a hyperlink with neither attribute.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> drops a hyperlink with neither attribute.
         if !native && rid.is_none() && anchor.is_none() {
             return Ok(());
         }
@@ -231,7 +231,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 out
             }
             (Some(u), _) => text_from(u),
-            // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps a link with an empty target when
+            // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps a link with an empty target when
             // the relationship is missing, and ignores the anchor.
             (None, _) if !native && rid.is_some() => Text::default(),
             (None, Some(a)) if !native || !a.is_empty() => {
@@ -471,7 +471,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             if self.in_expanded_note_or_comment() {
                 self.charge_expanded_node()?;
             }
-            // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads `w:delText` in each run.
+            // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads `w:delText` in each run.
             if tag == KnownTag::T || (tag == KnownTag::DelText && (mode.deleted || !native)) {
                 let raw_text = self.run_text(child)?;
                 if !raw_text.is_empty() {
@@ -511,7 +511,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         }
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses only the fonts of
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses only the fonts of
     /// the run itself. Word also uses the font of the character style.
     fn symbols(&self, r_pr: Option<ElemRef<'_>>, ns: &DocxNs, props: &RunProps) -> SymbolDecoder {
         if self.context.compat_mode().is_native() {

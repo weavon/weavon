@@ -34,7 +34,7 @@ impl Attributes<'_> {
         }
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads the short
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads the short
     /// form of an identifier, a class, and an option only in the first field.
     pub(super) fn parse(&mut self, text: &str, mode: CompatMode) {
         for (index, field) in fields(text).into_iter().enumerate() {

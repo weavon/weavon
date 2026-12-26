@@ -12,14 +12,14 @@ fn highlight_languages_text() -> &'static str {
     crate::cold_text::get(crate::cold_text::INFO_HIGHLIGHT_LANGUAGES)
 }
 
-/// Returns the input format names of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// Returns the input format names of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 pub fn input_formats() -> std::iter::Rev<std::str::Lines<'static>> {
     crate::cold_text::get(crate::cold_text::INFO_INPUT_FORMATS)
         .lines()
         .rev()
 }
 
-/// Returns the output format names of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// Returns the output format names of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 pub fn output_formats() -> std::iter::Rev<std::str::Lines<'static>> {
     crate::cold_text::get(crate::cold_text::INFO_OUTPUT_FORMATS)
         .lines()

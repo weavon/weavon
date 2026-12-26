@@ -15,7 +15,7 @@ pub(crate) mod ui;
 const JSON: &str = "application/json;charset=utf-8";
 const PLAIN: &str = "text/plain;charset=utf-8";
 const RAW: &str = "application/octet-stream";
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> `pandoc-server` sends this value, with a hyphen after
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> `pandoc-server` sends this value, with a hyphen after
 /// `charset`, for a CORS error.
 const CORS_ERROR: &str = "text/html; charset-utf-8";
 const CORS_METHODS: &str = "GET, HEAD, POST";

@@ -784,7 +784,7 @@ mod tests {
         )?))
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> `pandoc-server` ends a Markdown fragment with a line end
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> `pandoc-server` ends a Markdown fragment with a line end
     /// after an empty note.
     #[test]
     fn an_empty_note_ends_with_a_line_end() -> Result<()> {
@@ -808,7 +808,7 @@ mod tests {
         Ok(())
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> `pandoc-server` returns the raw CommonMark writer output,
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> `pandoc-server` returns the raw CommonMark writer output,
     /// which has no final line end when a reference list ends the document.
     #[test]
     fn a_commonmark_fragment_keeps_the_writer_end() -> Result<()> {
@@ -832,7 +832,7 @@ mod tests {
         Ok(())
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> `pandoc-server` gives no line end after the `@end float`
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> `pandoc-server` gives no line end after the `@end float`
     /// of a captioned table, also in a figure, and one line end after a
     /// table with no caption.
     #[test]
@@ -858,7 +858,7 @@ mod tests {
         Ok(())
     }
 
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> `pandoc-server` reads Markdown with the same result with
+    /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> `pandoc-server` reads Markdown with the same result with
     /// and without `preserve-tabs`. The flag changes only the other readers.
     #[test]
     fn preserve_tabs_does_not_change_markdown() -> Result<()> {

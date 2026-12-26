@@ -1,4 +1,4 @@
-//! Reader rules found with black-box probes of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: emoji runs,
+//! Reader rules found with black-box probes of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: emoji runs,
 //! horizontal rules, table rows, captions, list continuations, comment ends
 //! and table styles. Each input is a small document written for the test.
 
@@ -218,7 +218,7 @@ fn goback_bookmark_drops_empty_para_merges_words_and_preserves_multi_child_stron
     );
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does not end on this input. Weavon stops at the note
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does not end on this input. Weavon stops at the note
 /// cycle (I-DOCX-01).
 #[test]
 fn notes_with_the_same_id_expand_until_the_reference_cycles() {
@@ -1529,7 +1529,7 @@ fn native_positional_tabs_keep_words_separate() {
     );
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps the edge spaces of a heading and keeps an empty
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps the edge spaces of a heading and keeps an empty
 /// heading, which takes an identifier. A heading after it gets the next
 /// identifier, and a link to its bookmark follows. Native mode trims the
 /// edges and drops the empty heading.
@@ -1586,7 +1586,7 @@ fn heading_edges_and_empty_headings_follow_pandoc_in_compat_mode() {
     assert_eq!(headings[0], &heading("intro", text("Intro")));
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps an empty heading and an empty leading metadata
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps an empty heading and an empty leading metadata
 /// paragraph with a bottom border, and gives no horizontal rule for them.
 /// The next heading gets the identifier `section-1`. Native mode drops the
 /// empty heading and gives the rule.
@@ -1626,7 +1626,7 @@ fn empty_headings_with_a_bottom_border_stay_in_compat_mode() {
     assert_eq!(compat.blocks, vec![Block::Para(text("Body"))]);
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps the edge spaces of the leading metadata paragraphs and
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps the edge spaces of the leading metadata paragraphs and
 /// a metadata paragraph with only a space. Native mode trims them.
 #[test]
 fn leading_metadata_paragraphs_keep_their_edges_in_compat_mode() {

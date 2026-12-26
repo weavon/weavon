@@ -125,7 +125,7 @@ fn the_abstract_title_is_the_translated_term() {
     assert_eq!((output.as_str(), log.len()), ("Zusammenfassung", 0));
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> looks up the term for a document without an abstract and
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> looks up the term for a document without an abstract and
 /// when a variable replaces the title, so the warnings of a missing
 /// translation are the same.
 #[test]

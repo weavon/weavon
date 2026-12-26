@@ -1,4 +1,4 @@
-//! Tables. The grammar was found with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> as a black box.
+//! Tables. The grammar was found with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> as a black box.
 //! Cold grid construction and normalization live in `weavon-html-reader-cold::table`.
 
 use weavon_ast::slicing::EditExt as _;

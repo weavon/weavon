@@ -62,7 +62,7 @@ impl fmt::Display for SourcePos {
 /// Each variant matches one Pandoc log message type. [`LogMessage::text`]
 /// gives the text that Pandoc prints after the `[WARNING]` or `[INFO]` label.
 ///
-/// `DuplicateLinkReference` is verified against <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. Verify each other
+/// `DuplicateLinkReference` is verified against <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. Verify each other
 /// text against the oracle when a workstream first reports it, and send a
 /// difference to the coordinator.
 #[derive(Debug, PartialEq, Eq)]

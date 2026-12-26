@@ -1,4 +1,4 @@
-//! The program on Windows reads `--resource-path` as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does.
+//! The program on Windows reads `--resource-path` as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does.
 
 #![cfg(windows)]
 #![allow(

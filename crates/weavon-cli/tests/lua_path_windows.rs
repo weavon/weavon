@@ -1,4 +1,4 @@
-//! On Windows, the functions of `pandoc.path` in a Lua filter give the results of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! On Windows, the functions of `pandoc.path` in a Lua filter give the results of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 //! The cases normalize.p54, directory.p82 and make_relative.q03 come from `crates/weavon-lua/tests/data/path-windows.tsv`.
 
 #![cfg(all(windows, feature = "lua"))]

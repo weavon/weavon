@@ -25,7 +25,7 @@ fn filter(
                     .find(|(k, _)| k.as_str() == Some(name))
                     .map(|(_, v)| v)
             };
-            // A map without `type` is an error in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+            // A map without `type` is an error in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
             let Some(kind) = field("type")
                 .filter(|kind| kind.is_string())
                 .and_then(|kind| kind.as_str())

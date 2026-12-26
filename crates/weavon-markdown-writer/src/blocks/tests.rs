@@ -251,7 +251,7 @@ fn link_paragraphs(paragraphs: Paragraphs<'_>) -> String {
     format!("[{}]", paragraphs.join(","))
 }
 
-/// `pandoc -f json -t markdown --reference-links` (<!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->): labels
+/// `pandoc -f json -t markdown --reference-links` (<!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->): labels
 /// that differ only in white space are one label, and a target that
 /// had the numbered label `N` in an earlier block gets `xN`.
 #[test]
@@ -323,7 +323,7 @@ fn the_html_form_works_with_syntax_definitions() {
     assert_eq!(text, "<img src=\"p\" id=\"i\" alt=\"x\" /> y\n");
 }
 
-/// The cases below are what `pandoc -f json -t FORMAT ARGS` gave (<!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->).
+/// The cases below are what `pandoc -f json -t FORMAT ARGS` gave (<!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->).
 /// `tools/json_cases_probe.py` runs them again.
 type Case = (
     &'static str,

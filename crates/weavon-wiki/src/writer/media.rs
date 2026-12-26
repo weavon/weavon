@@ -791,7 +791,7 @@ fn html_attr(class: &str, attr: &Attr, extra: &[(&str, &str)]) -> String {
         push("", "class", &weavon_data::concat3(class, " ", &classes));
     }
     for (key, value) in &attr.attributes {
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> applies the HTML5 writer rule, so other names get a `data-` prefix.
+        // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> applies the HTML5 writer rule, so other names get a `data-` prefix.
         let prefix = if is_html5_attribute(key) { "" } else { "data-" };
         push(prefix, key, value);
     }

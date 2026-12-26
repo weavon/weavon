@@ -1,5 +1,5 @@
 //! A cell's own alignment is written even when its column has the same
-//! alignment, as in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! alignment, as in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 mod support;
 

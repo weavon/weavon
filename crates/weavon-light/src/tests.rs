@@ -767,7 +767,7 @@ fn s(text: &str) -> Inline {
 }
 
 /// Each case is from `pandoc -f muse -t native -s` of
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 #[test]
 fn muse_directives_match_pandoc() {
     let body = |text: &str| vec![Block::Para(vec![s(text)])];
@@ -926,7 +926,7 @@ fn muse_rows(input: &str) -> Vec<(char, Vec<String>)> {
 }
 
 /// Each case is from `pandoc -f muse -t json` of
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. A cell separator is
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. A cell separator is
 /// white space, one to three bars, then white space or the line end.
 #[test]
 fn muse_table_rows_match_pandoc() {
@@ -955,7 +955,7 @@ fn muse_table_rows_match_pandoc() {
 }
 
 /// Each case is from `pandoc -f muse -t json` of
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. A separator inside
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. A separator inside
 /// closed inline markup does not end a cell, and a line whose only separators
 /// are inside closed markup is not a table row.
 #[test]
@@ -989,7 +989,7 @@ fn muse_separators_inside_closed_markup_stay_in_the_cell() {
 }
 
 /// Each case is from `pandoc -f muse -t json` of
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. Each header row goes
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. Each header row goes
 /// to the table head, wherever it is in the table.
 #[test]
 fn muse_header_rows_go_to_the_head() {
@@ -1009,7 +1009,7 @@ fn muse_header_rows_go_to_the_head() {
 }
 
 /// Each case is from `pandoc -f muse -t native` of
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. An anchor starts at
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. An anchor starts at
 /// the first column of a source line.
 #[test]
 fn muse_anchors_start_at_the_first_column() {
@@ -1069,7 +1069,7 @@ fn muse_anchors_start_at_the_first_column() {
 }
 
 /// Each case is from `pandoc -f muse -t native` of
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. A space or a tab
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. A space or a tab
 /// follows the number of a note definition.
 #[test]
 fn muse_note_definitions_need_a_space_or_tab() {
@@ -1099,7 +1099,7 @@ fn muse_note_definitions_need_a_space_or_tab() {
 }
 
 /// Each case is from `pandoc -f muse -t native` of
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. Muse white space is
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. Muse white space is
 /// a space or a tab, so U+3000 is text.
 #[test]
 fn muse_white_space_is_a_space_or_a_tab() {
@@ -1147,7 +1147,7 @@ fn muse_white_space_is_a_space_or_a_tab() {
 }
 
 /// Each case is from `pandoc -f muse -t native -s` of
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 #[test]
 fn muse_directive_values_keep_wide_spaces() {
     let b = || vec![Block::Para(vec![s("b")])];
@@ -1200,7 +1200,7 @@ fn textile_escapes_double_quotes_in_text_and_math() {
 }
 
 /// Each case is from `pandoc -f muse -t native` of
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. A `<verbatim>`,
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. A `<verbatim>`,
 /// `<code>` or `<math>` tag without a close tag stops the reader at the end
 /// of the input, two lines after the last line. A `<class>` tag without a
 /// close tag before a blank line stops the reader at the line after that
@@ -1240,7 +1240,7 @@ fn an_unclosed_muse_element_is_the_parse_error_of_pandoc() {
 }
 
 /// An element whose close tag is in another file is named by the last file,
-/// as in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+/// as in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 #[test]
 fn an_unclosed_muse_element_names_the_last_file() {
     let Some(Reader::Text(reader)) = reader("muse") else {
@@ -1285,7 +1285,7 @@ fn native_mode_keeps_an_unclosed_muse_element_as_text() {
 }
 
 /// Each case is from `pandoc -f muse -t native` of
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. A region needs a close
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. A region needs a close
 /// tag with the same indent, a region without one is text, and a heading is
 /// a heading only outside regions and lists.
 #[test]

@@ -5,7 +5,7 @@
 //! paragraph of the note, and text from the body never moves into a note.
 //! Moved text keeps the space that joins it to an empty paragraph.
 //! Each expected shape is the output of
-//! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for the same document.
+//! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the same document.
 
 use weavon_archive::zip::ArchiveWriter;
 use weavon_ast::{Block, Inline};

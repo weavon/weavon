@@ -436,7 +436,7 @@ mod tests {
     use super::*;
 
     // `colspan=N` and N empty bodies: each empty body has no rows and makes
-    // no grid. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives an empty `TableBody` for each.
+    // no grid. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives an empty `TableBody` for each.
     #[test]
     fn an_empty_body_makes_no_grid() {
         let slots = |count: usize| {
@@ -466,7 +466,7 @@ mod tests {
         }
     }
 
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->: `<table><tr><td rowspan="3">a</td><td>b</td></tr><tr></tr>
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: `<table><tr><td rowspan="3">a</td><td>b</td></tr><tr></tr>
     // <tr><td>c</td><td>d</td><td>e</td></tr></table>` has three columns, a
     // padded first row, a second row of two empty cells and no cell `e`.
     #[test]
@@ -526,7 +526,7 @@ mod tests {
             .collect()
     }
 
-    // Each expected value is the row head that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> gives for the
+    // Each expected value is the row head that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives for the
     // same body rows (the matrix `tables rowhead-*`).
     #[test]
     fn the_row_head_counts_carried_and_leading_header_spans() {

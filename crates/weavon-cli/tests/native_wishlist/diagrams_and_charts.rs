@@ -152,7 +152,7 @@ fn x_diagrams_embeds_rasterized_png_or_svg_across_docx_pptx_epub_and_latex_witho
         .find(|name| name.starts_with("word/media/") && name.ends_with(".png"))
         .map(str::to_owned)
         .expect("DOCX should embed rasterized diagram PNG");
-    // As in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, the PNG is the image and the SVG is its `svgBlip` copy.
+    // As in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, the PNG is the image and the SVG is its `svgBlip` copy.
     let has_svg = docx_zip
         .entry_names()
         .iter()
@@ -516,7 +516,7 @@ series:
     assert_eq!(plain.code, 0, "{}", plain.stderr);
     assert!(!plain.stdout.contains("<svg"), "{}", plain.stdout);
 
-    // 5. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compat mode rejects `+x_charts` with exit code 23 and leaves blocks untouched.
+    // 5. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compat mode rejects `+x_charts` with exit code 23 and leaves blocks untouched.
     for run in compat_runs(&work, &["-f", "markdown+x_charts"], "x") {
         assert_eq!(run.code, 23);
         assert_eq!(

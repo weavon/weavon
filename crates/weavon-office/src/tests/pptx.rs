@@ -1124,7 +1124,7 @@ fn pptx_native_reads_nested_group_shapes() {
             para("after"),
         ]
     );
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compat mode also reads group shapes.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compat mode also reads group shapes.
     let doc = read("pptx", &bytes, &mut Context::pure()).unwrap();
     assert_eq!(
         doc.blocks,
@@ -1575,7 +1575,7 @@ fn pptx_native_reads_math_shapes_and_tables() {
         cells.contains(&vec![Block::Plain(vec![x_squared])]),
         "{cells:?}"
     );
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compat mode also reads mc:AlternateContent shapes and tables.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compat mode also reads mc:AlternateContent shapes and tables.
     let compat = read("pptx", &bytes, &mut Context::pure()).unwrap();
     assert_eq!(compat.blocks.len(), 6, "{:?}", compat.blocks);
 }
@@ -1629,7 +1629,7 @@ fn pptx_native_keeps_run_formatting_links_and_lists() {
     let bytes = write(&doc, &WriterOptions::default(), &mut native()).unwrap();
     let read_back = read("pptx", &bytes, &mut native()).unwrap();
     assert_eq!(read_back.blocks[1..], doc.blocks[1..]);
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compat mode also preserves run formatting, links, and lists.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compat mode also preserves run formatting, links, and lists.
     let compat = read("pptx", &bytes, &mut Context::pure()).unwrap();
     assert_eq!(compat.blocks[1..], doc.blocks[1..]);
 }
@@ -1680,7 +1680,7 @@ fn pptx_native_reads_slide_jump_links_breaks_and_fallbacks() {
 fn pptx_accepts_undeclared_a14_math_wrapper_in_table_cell() {
     use weavon_ast::MathType;
 
-    // Matches <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->'s slide XML output for `# A\n\n| H |\n|---|\n| $x$ |\n`:
+    // Matches <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->'s slide XML output for `# A\n\n| H |\n|---|\n| $x$ |\n`:
     // `<a14:m>` is emitted inside the table cell without `xmlns:a14` on `<p:sld>`.
     let slide = concat!(
         r#"<?xml version="1.0" encoding="UTF-8"?>"#,

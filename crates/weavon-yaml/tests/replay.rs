@@ -1,4 +1,4 @@
-//! Replays YAML texts against the results of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! Replays YAML texts against the results of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 //!
 //! `tools/replay.py` makes the data file. Each case is a YAML text, its
 //! entrance (a metadata block or a metadata file) and the oracle result: the

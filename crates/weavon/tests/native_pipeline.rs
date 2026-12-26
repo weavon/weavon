@@ -370,7 +370,7 @@ fn from_and_to_take_extension_changes_and_native_names() {
 
 #[test]
 fn an_unknown_reader_names_the_normalized_format() {
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> prints the format without extensions and in lowercase,
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> prints the format without extensions and in lowercase,
     // and adds a second line for PDF.
     let pdf_message = "Unknown input format 'pdf'\nPandoc can convert to PDF, but not from PDF.";
     for (from, message) in [

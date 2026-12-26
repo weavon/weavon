@@ -501,7 +501,7 @@ fn the_sandbox_confines_font_packs_to_the_font_pack_folder() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> with `--sandbox`: `SOURCE_DATE_EPOCH` gives no
+/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> with `--sandbox`: `SOURCE_DATE_EPOCH` gives no
 /// `pdf-trailer-id`.
 /// The filter search keeps `PATH`.
 #[test]
@@ -664,7 +664,7 @@ fn highlight_styles_and_theme_files_are_checked() {
             .to_string(),
         "Unknown highlight-style x"
     );
-    // Each result is the answer of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for `--syntax-highlighting=a.theme`.
+    // Each result is the answer of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for `--syntax-highlighting=a.theme`.
     let theme =
         |text: &str| check_highlight_style("a.theme", |_| Ok(text.as_bytes().to_vec())).is_ok();
     assert!(theme(r#"{"text-styles":{}}"#));
@@ -683,7 +683,7 @@ fn highlight_styles_and_theme_files_are_checked() {
     assert!(!theme(
         r##"{"text-styles":{"Keyword":{"text-color":"#fff"}}}"##
     ));
-    // The check and the writers read a theme in one way: <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->
+    // The check and the writers read a theme in one way: <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->
     // refuses `editor-colors: 1` also for `-t plain`, and it ignores
     // the alpha digits of `#zz123456`.
     assert!(!theme(r#"{"text-styles":{},"editor-colors":1}"#));
@@ -738,7 +738,7 @@ fn highlight_styles_and_theme_files_are_checked() {
     );
 }
 
-// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> with `-f markdown+east_asian_line_breaks`: `中\n中`, `*中*\n中`
+// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> with `-f markdown+east_asian_line_breaks`: `中\n中`, `*中*\n中`
 // and `中\n`中`` lose the soft break; `中\na`, `ｱ\n中` and `$x$\n中` keep it.
 #[test]
 fn extract_media_writes_files_rewrites_urls_and_sanitizes_traversal() {
@@ -754,7 +754,7 @@ fn extract_media_writes_files_rewrites_urls_and_sanitizes_traversal() {
     };
 
     let settings = Settings::default();
-    // 1. Standard dir, `./dir`, trailing slash, and `.` match <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> AST & log rules.
+    // 1. Standard dir, `./dir`, trailing slash, and `.` match <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> AST & log rules.
     for (dir, expected_ast, expected_log) in [
         ("out", "out/media/image1.png", "out/media/image1.png"),
         ("./out2", "./out2/media/image1.png", "out2/media/image1.png"),

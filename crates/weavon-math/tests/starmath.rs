@@ -59,7 +59,7 @@ fn attaches_following_scripts_to_a_pair_with_an_empty_base() {
 
 #[test]
 fn accent_operands_keep_the_annotation() {
-    // Each expected value is the StarMath annotation of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+    // Each expected value is the StarMath annotation of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
     for (tex, star) in [
         (r"\acute{\sqrt{x}}", r"\acute{\sqrt{x}}"),
         (r"\acute{\sqrt[3]{x}}", r"\acute{\sqrt[3]{x}}"),

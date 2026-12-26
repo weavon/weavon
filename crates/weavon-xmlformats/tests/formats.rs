@@ -1421,7 +1421,7 @@ fn prefixes_ids_and_numbers_jats_sections() {
     }
 }
 
-/// The output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for
+/// The output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for
 /// `--id-prefix='p<&>"-' --number-sections`.
 #[test]
 fn escapes_prefixed_ids_and_reads_unnumbered_from_the_heading() {
@@ -1706,7 +1706,7 @@ fn tei_image_lengths_are_never_infinite() {
     };
     let xml = write("tei", &doc, &mut Context::pure()).unwrap();
     assert!(!xml.contains("Infinity"), "{xml}");
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes each digit of a large finite length.
+    // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes each digit of a large finite length.
     assert!(
         xml.contains(&format!("height=\"2{}in\"", "0".repeat(300))),
         "{xml}"
@@ -1774,7 +1774,7 @@ fn fb2_nested_small_capitals_take_linear_time() {
 }
 
 /// Regression: FB2 joined the keywords with no separator
-/// (`alphabetagamma`). <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes no keywords, so compat mode now
+/// (`alphabetagamma`). <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes no keywords, so compat mode now
 /// writes none. Native mode joins the items with a comma.
 #[test]
 fn fb2_keywords_have_a_separator_in_native_mode_and_none_in_compat_mode() {
