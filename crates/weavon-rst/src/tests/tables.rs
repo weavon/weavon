@@ -49,6 +49,37 @@ fn table() -> Vec<Block> {
 }
 
 #[test]
+fn a_nested_grid_stays_in_its_cell_under_a_spanning_header() {
+    let input = "\
+.. table:: SpanCap
+
+   +-----------------------+-------------------------+-------------------------+
+   | TallMark              | WideMark                                          |
+   |                       +-------------------------+-------------------------+
+   |                       | LeftMark                | +------------+          |
+   |                       |                         | | NestedMark |          |
+   |                       |                         | +------------+          |
+   +-----------------------+-------------------------+-------------------------+
+";
+    let doc = super::read(input, &mut weavon_core::Context::pure()).unwrap();
+    let [Block::Table(outer)] = doc.blocks.as_slice() else {
+        panic!("expected a table, got {:?}", doc.blocks);
+    };
+    assert_eq!(
+        outer.caption.long,
+        [Block::Plain(vec![Inline::Str("SpanCap".into())])]
+    );
+    let rows = &outer.bodies[0].body;
+    assert_eq!(rows[0].cells[0].row_span, 2);
+    assert_eq!(rows[0].cells[1].col_span, 2);
+    assert_eq!(outer.col_specs[0].width, ColWidth::ColWidth(24.0 / 77.0));
+    let [Block::Table(inner)] = rows[1].cells[1].content.as_slice() else {
+        panic!("expected a nested table");
+    };
+    assert_eq!(inner.bodies[0].body, [row(vec![cell(&["NestedMark"])])]);
+}
+
+#[test]
 fn a_column_without_wrapping_is_as_wide_as_its_widest_line() {
     let cases = [
         (

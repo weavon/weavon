@@ -277,6 +277,49 @@ fn a_large_table_splits_between_rows_with_its_header() {
 }
 
 #[test]
+fn split_tables_keep_the_caption_its_note_and_the_footer_once() {
+    let mut input = String::from("| Item | Cost |\n|---|---|\n");
+    for n in 0..20 {
+        input.push_str(&format!("| item{n} | {n} |\n"));
+    }
+    input.push_str("\n: PriceCaption^[SourceNote]\n");
+    let mut doc = read(&input);
+    let Block::Table(table) = &mut doc.blocks[0] else {
+        panic!("expected a table");
+    };
+    table.foot.rows.push(Row {
+        cells: ["TotalDue", "190"]
+            .map(|value| weavon_ast::Cell {
+                content: vec![Block::Plain(vec![Inline::Str(value.into())])],
+                ..Default::default()
+            })
+            .into(),
+        ..Default::default()
+    });
+    for max_tokens in [16, 32, 64] {
+        let options = ChunkOptions {
+            max_tokens,
+            overlap_tokens: 0,
+            ..ChunkOptions::default()
+        };
+        let chunks = chunk_document(&doc, &options, &mut native()).unwrap();
+        assert!(chunks.len() > 1);
+        assert!(
+            chunks
+                .iter()
+                .all(|chunk| chunk.token_estimate <= max_tokens)
+        );
+        let text: String = chunks.iter().map(|chunk| chunk.markdown.as_str()).collect();
+        for mark in ["PriceCaption", "SourceNote", "TotalDue", "190"] {
+            assert_eq!(text.matches(mark).count(), 1, "{mark} at {max_tokens}");
+        }
+        assert!(chunks[0].markdown.contains("PriceCaption"));
+        assert!(chunks.last().unwrap().markdown.contains("190"));
+        assert_eq!(text.matches("item").count(), 20);
+    }
+}
+
+#[test]
 fn overlap_repeats_the_end_of_the_previous_chunk_in_a_section() {
     let mut text = String::from("# One\n\n");
     for n in 0..8 {

@@ -411,6 +411,21 @@ fn table(widths: &[ColWidth], content: Vec<Block>) -> Block {
 }
 
 #[test]
+fn native_table_cell_notes_keep_their_paragraphs() {
+    let mut native = Context::pure().with_compat(weavon_core::CompatMode::Native);
+    let block = table(
+        &[ColWidth::ColWidthDefault],
+        vec![Block::Para(vec![
+            text("x"),
+            Inline::Note(vec![para("CellNote"), para("Second")]),
+            text("y"),
+        ])],
+    );
+    let rtf = fragment(vec![block.clone()], &mut native);
+    assert_eq!(read(&rtf, &mut native).unwrap().blocks, [block]);
+}
+
+#[test]
 fn keeps_lists_beside_tables_and_checks_container_depth_on_two_mib() {
     std::thread::Builder::new()
         .stack_size(2 * 1024 * 1024)

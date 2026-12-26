@@ -474,13 +474,30 @@ mod tests {
             "./foo.pdf",
             "bad\0name.pdf",
             "bad\nname.pdf",
+            "CON.html",
+            "nUl",
+            "AUX.tar.gz",
+            "PRN/page.html",
+            "Com1.pdf",
+            "lpt9.txt",
+            "reports./page.html",
+            "reports /page.html",
+            "foo..html",
+            "foo .html",
+            "foo.html ",
         ] {
             assert!(
                 validate_relative_filename(bad, 0).is_err(),
                 "expected rejection for {bad:?}"
             );
         }
-        for good in ["invoice-1.pdf", "2026/q1/inv-001.html", "report.docx"] {
+        for good in [
+            "invoice-1.pdf",
+            "2026/q1/inv-001.html",
+            "report.docx",
+            "COM10.html",
+            "lpt0",
+        ] {
             assert_eq!(
                 validate_relative_filename(good, 0).ok().as_deref(),
                 Some(good)

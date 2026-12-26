@@ -329,6 +329,41 @@ fn sarif_file_uris_keep_a_backslash_of_a_unix_file_name() {
 }
 
 #[test]
+fn pptx_reports_nested_tables_and_caption_notes_but_keeps_cell_notes() {
+    let mut context = native(&[]);
+    let mut doc = read(
+        "| A |\n|---|\n| x^[CellNote] |\n\n: Caption^[HiddenNote]\n",
+        &mut context,
+    );
+    let nested = read("| B |\n|---|\n| NestedMark |\n", &mut context);
+    let Block::Table(table) = &mut doc.blocks[0] else {
+        panic!("expected a table");
+    };
+    table.bodies[0].body[0].cells[0]
+        .content
+        .extend(nested.blocks);
+    let mut options = AuditOptions {
+        target: "pptx".to_owned(),
+        citations_processed: false,
+        media_dirs: vec![],
+    };
+    let events = analyze_document(&doc, &options, &mut context);
+    assert_eq!(
+        codes(&events),
+        ["table-caption-note-dropped", "nested-table-dropped"]
+    );
+    assert!(
+        events
+            .iter()
+            .all(|event| event.severity == LossSeverity::Dropped)
+    );
+    assert_eq!(events[0].node_kind, Some(NodeKind::Note));
+    assert_eq!(events[1].node_kind, Some(NodeKind::Table));
+    options.target = "html".to_owned();
+    assert!(analyze_document(&doc, &options, &mut context).is_empty());
+}
+
+#[test]
 fn a_complex_table_degrades_in_gfm_but_not_in_html() {
     let cell = |span: i64, blocks: Vec<Block>| Cell {
         attr: Attr::default(),
