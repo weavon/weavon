@@ -483,3 +483,82 @@ fn lone_list_markers_inside_html_tags_stay_plain_text() {
         serde_json::json!([{"t": "BulletList", "c": [[]]}])
     );
 }
+
+#[test]
+fn same_line_html_closer_keeps_valid_lists_and_line_blocks() {
+    let (stdout, _, exit) = run_case("markdown", "<div>- one\n- two</div>\n");
+    let doc: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(exit, 0);
+    assert_eq!(
+        doc["blocks"][0]["c"][1],
+        serde_json::json!([{
+            "t": "BulletList",
+            "c": [
+                [{"t": "Plain", "c": [{"t": "Str", "c": "one"}]}],
+                [{"t": "Plain", "c": [{"t": "Str", "c": "two"}]}]
+            ]
+        }])
+    );
+
+    let (stdout, _, exit) = run_case("markdown", "<div>- item</div>\n");
+    let doc: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(exit, 0);
+    assert_eq!(doc["blocks"][0]["c"][1][0]["t"], "BulletList");
+
+    let (stdout, _, exit) = run_case("markdown", "<div>1. item</div>\n");
+    let doc: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(exit, 0);
+    assert_eq!(doc["blocks"][0]["c"][1][0]["t"], "OrderedList");
+
+    let (stdout, _, exit) = run_case("markdown", "<div>- </div>\n");
+    let doc: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(exit, 0);
+    assert_eq!(doc["blocks"][0]["c"][1][0]["t"], "BulletList");
+
+    let (stdout, _, exit) = run_case("markdown", "<div>| line</div>\n");
+    let doc: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(exit, 0);
+    assert_eq!(
+        doc["blocks"][0]["c"][1],
+        serde_json::json!([{"t": "LineBlock", "c": [[{"t": "Str", "c": "line"}]]}])
+    );
+
+    let (stdout, _, exit) = run_case("markdown", "<div>| a\n| b</div>\n");
+    let doc: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(exit, 0);
+    assert_eq!(
+        doc["blocks"][0]["c"][1],
+        serde_json::json!([{
+            "t": "LineBlock",
+            "c": [[{"t": "Str", "c": "a"}], [{"t": "Str", "c": "b"}]]
+        }])
+    );
+
+    let (stdout, _, exit) = run_case("markdown", "<div>|</div>\n");
+    let doc: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(exit, 0);
+    assert_eq!(
+        doc["blocks"][0]["c"][1],
+        serde_json::json!([{"t": "Plain", "c": [{"t": "Str", "c": "|"}]}])
+    );
+
+    let (stdout, _, exit) = run_case("markdown", "<td>- one\n- two</td>\n");
+    let doc: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(exit, 0);
+    assert_eq!(doc["blocks"][1]["t"], "BulletList");
+    assert_eq!(doc["blocks"][1]["c"].as_array().map(Vec::len), Some(2));
+
+    let (stdout, _, exit) = run_case("markdown", "<div>- a\n- </div>\n");
+    let doc: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(exit, 0);
+    assert_eq!(doc["blocks"][0]["c"][1][0]["t"], "BulletList");
+    assert_eq!(
+        doc["blocks"][0]["c"][1][0]["c"].as_array().map(Vec::len),
+        Some(2)
+    );
+
+    let (stdout, _, exit) = run_case("markdown", "<div>a\n===</div>\n");
+    let doc: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(exit, 0);
+    assert_eq!(doc["blocks"][0]["c"][1][0]["t"], "Plain");
+}
