@@ -199,9 +199,20 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         );
         if class.kind != EnvironmentKind::Math && self.theorems.contains(name) {
             Environment::new(EnvironmentKind::Theorem, EnvironmentPolicy::Semantic)
+        } else if name == "adjustbox" && !self.adjustbox_has_keys() {
+            Environment::new(EnvironmentKind::Div, EnvironmentPolicy::RawRetry)
         } else {
             class
         }
+    }
+
+    /// True when the group with the keys follows the `\begin{adjustbox}` at
+    /// the cursor. Pandoc does not know an `adjustbox` with an option first.
+    fn adjustbox_has_keys(&self) -> bool {
+        let mut look = self.ahead_from(1);
+        read_token_group(&mut look, |_| {});
+        skip_option_gap(&mut look, usize::MAX);
+        look.peek().is_some_and(|tok| tok.tag() == KindTag::Open)
     }
 
     pub(super) fn known_environment(
@@ -472,13 +483,16 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 }
             }
         } else if name == "adjustbox" {
+            let has_option = self.bracket_gap().is_some();
             self.skip_options()?;
-            self.skip_spaces();
-            if self
-                .peek_raw()
-                .is_some_and(|tok| tok.tag() == KindTag::Open)
-            {
-                self.argument_tokens();
+            if !has_option {
+                self.skip_blank();
+                if self
+                    .peek_raw()
+                    .is_some_and(|tok| tok.tag() == KindTag::Open)
+                {
+                    self.closed_argument()?;
+                }
             }
         } else if name != "center" {
             self.skip_options()?;
