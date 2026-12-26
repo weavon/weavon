@@ -6217,12 +6217,6 @@
       "reason": "the Pandoc version that the oracle proof of the data covers; it stays fixed when the oracle changes"
     },
     {
-      "path": "tools/corpus/test_corpus.py",
-      "text": "self.assertIn(\"Pandoc 3.14 rejects 15 documents\", text)",
-      "class": "record",
-      "reason": "result of the Pandoc 3.14 oracle on each corpus document, recorded in the branch notes"
-    },
-    {
       "path": "crates/weavon-cli/src/memory/rts.rs",
       "text": "/// gives the unit, `w` gives a word of 8 bytes, and each other last",
       "class": "not-a-fact",

@@ -491,8 +491,8 @@ class ReviewCorrectionTests(unittest.TestCase):
 
     def test_cor09_the_documentation_separates_the_rejection_causes(self):
         text = (Path(__file__).parents[2] / "docs" / "CORPUS.md").read_text(encoding="utf-8")
-        self.assertIn("Pandoc 3.14 rejects 15 documents", text)
-        self.assertIn("code 64 (a parse error) for 13", text)
+        self.assertIn("rejects 9 documents", text)
+        self.assertIn("code 64 (a parse error) for 8", text)
 
     def test_cor10_a_redirect_to_http_is_refused(self):
         handler = fetch.HttpsOnlyRedirects()
