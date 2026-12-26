@@ -686,7 +686,6 @@ impl<'a> Writer<'a, '_> {
             return None;
         }
         let file = url.trim_start_matches("../");
-        self.page.svg |= file.ends_with(".svg");
         self.conform.content.animation |= file.ends_with(".gif");
         Some(path::relative(&self.page.path, file))
     }

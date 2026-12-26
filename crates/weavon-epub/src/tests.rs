@@ -983,10 +983,87 @@ fn bundles_media_bag_svg_with_manifest_type_and_spine_svg_property() {
     );
     assert!(
         opf.contains(
+            "<item id=\"ch001_xhtml\" href=\"text/ch001.xhtml\" media-type=\"application/xhtml+xml\" />"
+        ),
+        "{opf}"
+    );
+    assert!(
+        !opf.contains("properties=\"svg\""),
+        "img-only svg reference must not emit properties=\"svg\": {opf}"
+    );
+}
+
+#[test]
+fn native_epub3_emits_svg_property_only_for_inline_svg() {
+    use weavon_ast::Format;
+    use weavon_core::CompatMode;
+
+    let doc = Pandoc {
+        meta: Meta::default(),
+        blocks: vec![
+            Block::header(
+                1,
+                Attr::new("ch1", Vec::new(), Vec::new()),
+                vec![Inline::Str("Inline".into())],
+            ),
+            Block::raw_block(
+                Format("html".into()),
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#.into(),
+            ),
+        ],
+    };
+    let mut ctx = Context::pure().with_compat(CompatMode::Native);
+    let epub = super::writer("epub3")
+        .unwrap()
+        .write(&doc, &WriterOptions::default(), &mut ctx)
+        .unwrap()
+        .into_bytes();
+    let mut zip = Archive::open(&epub, ArchiveLimits::default()).unwrap();
+    let opf = String::from_utf8(zip.read("EPUB/content.opf").unwrap().unwrap()).unwrap();
+    assert!(
+        opf.contains(
             "<item id=\"ch001_xhtml\" href=\"text/ch001.xhtml\" media-type=\"application/xhtml+xml\" properties=\"svg\" />"
         ),
         "{opf}"
     );
+}
+
+#[test]
+fn compat_epub2_strips_invalid_xml_attribute_names() {
+    use weavon_archive::xml::{XmlBudget, XmlOptions};
+    use weavon_core::CompatMode;
+
+    let doc = Pandoc {
+        meta: Meta::default(),
+        blocks: vec![Block::Para(vec![Inline::span(
+            Attr::new(
+                "",
+                Vec::new(),
+                vec![
+                    ("@click".into(), "f".into()),
+                    (":class".into(), "g".into()),
+                    ("v-on:click".into(), "h".into()),
+                    ("title".into(), "ok".into()),
+                ],
+            ),
+            vec![Inline::Str("x".into())],
+        )])],
+    };
+    let mut ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+    let epub = super::writer("epub2")
+        .unwrap()
+        .write(&doc, &WriterOptions::default(), &mut ctx)
+        .unwrap()
+        .into_bytes();
+    let mut zip = Archive::open(&epub, ArchiveLimits::default()).unwrap();
+    let chapter = String::from_utf8(zip.read("EPUB/text/ch001.xhtml").unwrap().unwrap()).unwrap();
+    XmlBudget::default()
+        .parse(&chapter, XmlOptions::default())
+        .unwrap_or_else(|err| panic!("EPUB2 chapter is not well-formed XML: {err}\n{chapter}"));
+    assert!(!chapter.contains("@click"), "{chapter}");
+    assert!(!chapter.contains(":class"), "{chapter}");
+    assert!(!chapter.contains("v-on:click"), "{chapter}");
+    assert!(chapter.contains("title=\"ok\""), "{chapter}");
 }
 
 #[test]

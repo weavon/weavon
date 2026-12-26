@@ -535,6 +535,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
                                 stringify_blocks(&caption.long)
                             }
                         })
+                        .filter(|text| !text.is_empty())
                         .unwrap_or_else(|| stringify(alt));
                     check_depth(*depth, self.state.context.limits.max_nesting_depth)?;
                     if !caption.is_empty() {

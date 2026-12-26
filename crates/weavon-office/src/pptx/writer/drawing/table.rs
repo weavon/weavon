@@ -52,7 +52,12 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         xml.push_str("</a:tbl></a:graphicData></a:graphic></p:graphicFrame>");
         self.wrap_math(xml, start);
         if has_caption(table) {
-            self.table_caption(xml, table, area, frame, slot, imported);
+            let bounds = Bounds {
+                y: area.y + frame.h,
+                h: (area.h - frame.h).max(1),
+                ..area
+            };
+            self.table_caption(xml, table, depth, bounds, slot, imported)?;
         }
         Ok(())
     }
@@ -263,21 +268,31 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
     fn table_caption(
         &mut self,
         xml: &mut String,
-        table: &Table,
-        area: Bounds,
-        frame: Bounds,
+        table: &'c Table,
+        depth: usize,
+        bounds: Bounds,
         slot: usize,
         imported: bool,
-    ) {
-        let caption = table.caption.short.as_ref().map_or_else(
-            || stringify_blocks(&table.caption.long),
-            |text| stringify(text),
-        );
-        let bounds = Bounds {
-            y: area.y + frame.h,
-            h: (area.h - frame.h).max(1),
-            ..area
+    ) -> Result<()> {
+        let mut notes = Vec::new();
+        let paragraphs: Vec<Paragraph<'c>> = if let Some(short) = &table.caption.short {
+            vec![Paragraph::new(short, depth + 1)]
+        } else {
+            flatten_from(
+                table.caption.long.iter(),
+                depth + 1,
+                false,
+                self.state.context.limits.max_nesting_depth,
+                &mut notes,
+            )?
+            .into_iter()
+            .filter_map(|item| match item {
+                Item::Paragraph(para) => Some(para),
+                _ => None,
+            })
+            .collect()
         };
+        let cap_start = xml.len();
         if imported {
             // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses the group ID 1 for each table caption.
             let position = bounds.transform("a");
@@ -288,18 +303,34 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
                 "\" /></p:nvPr></p:nvSpPr><p:spPr>",
             );
             xml.push_str(&position);
-            xml.push_str("<a:prstGeom prst=\"rect\"><a:avLst /></a:prstGeom><a:noFill /></p:spPr><p:txBody><a:bodyPr /><a:lstStyle /><a:p><a:pPr lvl=\"0\" indent=\"0\" marL=\"0\" algn=\"ctr\"><a:buNone /></a:pPr>");
+            xml.push_str("<a:prstGeom prst=\"rect\"><a:avLst /></a:prstGeom><a:noFill /></p:spPr><p:txBody><a:bodyPr /><a:lstStyle />");
             let style = Style {
                 compact: true,
                 ..Style::default()
             };
-            push_run(xml, &caption, style);
-            xml.push_str("</a:p></p:txBody></p:sp>");
+            if paragraphs.is_empty() {
+                xml.push_str("<a:p><a:pPr lvl=\"0\" indent=\"0\" marL=\"0\" algn=\"ctr\"><a:buNone /></a:pPr></a:p>");
+            } else {
+                for para in paragraphs {
+                    xml.push_str("<a:p><a:pPr lvl=\"0\" indent=\"0\" marL=\"0\" algn=\"ctr\"><a:buNone /></a:pPr>");
+                    self.runs(xml, para.inlines, para.depth, style, "")?;
+                    xml.push_str("</a:p>");
+                }
+            }
+            xml.push_str("</p:txBody></p:sp>");
         } else {
             let shape = self.open_text_shape(xml, None, 0, Some(bounds));
-            self.plain_paragraph(xml, &caption, "ctr", 1400, false);
+            if paragraphs.is_empty() {
+                self.plain_paragraph(xml, "", "ctr", 1400, false);
+            } else {
+                for para in paragraphs {
+                    self.paragraph(xml, para, "ctr", 1400)?;
+                }
+            }
             self.close_shape(xml, shape, &[]);
         }
+        self.wrap_math(xml, cap_start);
+        Ok(())
     }
 
     fn merge_cell(
