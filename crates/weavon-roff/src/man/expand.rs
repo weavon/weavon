@@ -176,7 +176,8 @@ impl<'a> Expander<'_, 'a> {
                 self.charge(line.text.len(), &line, level)?;
             }
             if let Some(call) = call {
-                line.text = self.substitute(&line, call, level)?.into();
+                let text = self.substitute(&line, call, level)?;
+                line.expand(text);
             }
             let (mac, rest) = line.request(true);
             match mac {
@@ -298,7 +299,8 @@ impl<'a> Expander<'_, 'a> {
                 }
                 _ => {
                     if interpolates(&line.text) {
-                        line.text = self.interpolate(&line.text, &line, level)?.into();
+                        let text = self.interpolate(&line.text, &line, level)?;
+                        line.expand(text);
                     }
                     self.out.push(line);
                 }

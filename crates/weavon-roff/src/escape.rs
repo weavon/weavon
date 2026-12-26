@@ -10,14 +10,22 @@ pub(crate) struct Line<'a> {
     pub text: Cow<'a, str>,
     pub source: Arc<str>,
     pub number: u32,
+    /// The source line has text, but its escapes give none.
+    pub vanished: bool,
 }
 
 impl Line<'_> {
+    pub(crate) fn expand(&mut self, text: String) {
+        self.vanished |= text.trim().is_empty() && !self.text.trim().is_empty();
+        self.text = Cow::Owned(text);
+    }
+
     pub(crate) fn into_owned(self) -> Line<'static> {
         Line {
             text: Cow::Owned(self.text.into_owned()),
             source: self.source,
             number: self.number,
+            vanished: self.vanished,
         }
     }
 
@@ -67,6 +75,7 @@ pub(crate) fn source_lines(sources: &Sources) -> Vec<Line<'_>> {
                 text: Cow::Borrowed(""),
                 source: last.source.clone(),
                 number: last.number,
+                vanished: false,
             });
         }
         lines.extend(scan(&source.name, &source.text));
@@ -132,6 +141,7 @@ pub(crate) fn scan<'a>(source: &str, text: &'a str) -> Vec<Line<'a>> {
                 text: std::mem::take(&mut logical),
                 source: source.clone(),
                 number: start,
+                vanished: false,
             });
         }
     }
@@ -140,6 +150,7 @@ pub(crate) fn scan<'a>(source: &str, text: &'a str) -> Vec<Line<'a>> {
             text: logical,
             source,
             number: start,
+            vanished: false,
         });
     }
     lines
@@ -375,7 +386,7 @@ pub(crate) fn strip_number_registers(lines: &mut [Line<'_>], man: bool, ctx: &mu
         }
         if changed {
             out.push_str(rest);
-            line.text = Cow::Owned(out);
+            line.expand(out);
         }
     }
 }

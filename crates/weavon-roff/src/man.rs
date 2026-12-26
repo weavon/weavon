@@ -55,11 +55,17 @@ impl<'a> Cursor<'a> {
     }
 
     fn peek(&self) -> Option<&'a Line<'a>> {
-        self.lines.get(self.index)
+        let rest = self.lines.get(self.index..)?;
+        rest.iter().find(|line| !line.vanished)
     }
 
     fn next(&mut self) -> Option<&'a Line<'a>> {
-        let line = self.peek()?;
+        std::iter::from_fn(|| self.next_row()).find(|line| !line.vanished)
+    }
+
+    /// In the data of a table, a line with no text is still a row.
+    fn next_row(&mut self) -> Option<&'a Line<'a>> {
+        let line = self.lines.get(self.index)?;
         self.index += 1;
         Some(line)
     }

@@ -169,7 +169,7 @@ impl Parser {
         let mut fmt_idx = 0usize;
         let mut items = Vec::new();
         let mut seen_te = false;
-        while let Some(line) = cursor.next() {
+        while let Some(line) = cursor.next_row() {
             let mac = line.request(true).0;
             if mac == "TE" {
                 seen_te = true;
