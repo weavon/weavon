@@ -16,7 +16,7 @@ pub(crate) struct Line<'a> {
 
 impl Line<'_> {
     pub(crate) fn expand(&mut self, text: String) {
-        self.vanished |= text.trim().is_empty() && !self.text.trim().is_empty();
+        self.vanished |= text.is_empty() && !self.text.is_empty();
         self.text = Cow::Owned(text);
     }
 

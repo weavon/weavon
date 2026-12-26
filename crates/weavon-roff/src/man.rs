@@ -107,7 +107,7 @@ impl Parser {
             match mac {
                 "" if line.text == "." || line.text == "'" => {}
                 "." => {}
-                "" if rest.trim().is_empty() => flush(&mut blocks, &mut para),
+                "" if rest.is_empty() => flush(&mut blocks, &mut para),
                 "" if !rest.contains('\\') => append_words(&mut para, rest, true),
                 "" => append(&mut para, styled(rest, Font::Roman), true),
                 "TH" => {
