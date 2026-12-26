@@ -505,6 +505,101 @@ fn mcp_http_refuses_two_origins() {
     );
 }
 
+/// Sends `text` to `addr` and returns the whole reply.
+fn exchange(addr: &str, text: &str) -> String {
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(8)))
+        .unwrap();
+    stream.write_all(text.as_bytes()).unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    reply
+}
+
+#[test]
+fn mcp_http_answers_a_health_probe() {
+    let work = Work::new("mcp-health");
+    let args = [
+        "mcp",
+        "--http",
+        "127.0.0.1:0",
+        "--sandbox",
+        "--token",
+        "secret",
+    ];
+    let (_server, line) = start(&work, &args);
+    let url = line.trim().rsplit(' ').next().unwrap();
+    let addr = url
+        .trim_start_matches("http://")
+        .trim_end_matches("/mcp")
+        .to_owned();
+    let probe = |method: &str, path: &str, headers: &str| {
+        let reply = exchange(
+            &addr,
+            &format!("{method} {path} HTTP/1.1\r\n{headers}Content-Length: 0\r\n\r\n"),
+        );
+        let (head, body) = reply.split_once("\r\n\r\n").unwrap();
+        let status: u16 = head.split(' ').nth(1).unwrap().parse().unwrap();
+        (status, head.to_owned(), body.to_owned())
+    };
+    let own = format!("Host: {addr}\r\n");
+    for path in ["/healthz", "/healthz/", "/healthz?verbose=1"] {
+        let (status, head, body) = probe("GET", path, &own);
+        assert_eq!(status, 200, "{path}: {head}");
+        assert!(head.contains("Content-Type: application/json"), "{head}");
+        let reply: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(reply["status"], "ok", "{body}");
+        assert_eq!(reply["mode"], "native", "{body}");
+        let (status, head, no_body) = probe("HEAD", path, &own);
+        assert_eq!((status, no_body.as_str()), (200, ""), "{path}: {head}");
+        assert!(
+            head.contains(&format!("Content-Length: {}\r\n", body.len())),
+            "{head}"
+        );
+    }
+    let (status, head, _) = probe("POST", "/healthz", &own);
+    assert_eq!(status, 405, "{head}");
+    assert!(head.contains("Allow: GET, HEAD"), "{head}");
+    for headers in [
+        "Host: evil.example\r\n".to_owned(),
+        String::new(),
+        format!("{own}Origin: http://evil.example\r\n"),
+    ] {
+        assert_eq!(probe("GET", "/healthz", &headers).0, 403, "{headers:?}");
+    }
+    for path in ["/healthz/x", "/health", "/"] {
+        assert_eq!(probe("GET", path, &own).0, 404, "{path}");
+    }
+    assert_eq!(probe("POST", "/mcp", &own).0, 401);
+}
+
+#[test]
+fn mcp_http_answers_a_health_probe_while_slow_clients_hold_each_connection() {
+    let work = Work::new("mcp-health-slow");
+    let (_server, line) = start(&work, &["mcp", "--http", "127.0.0.1:0", "--sandbox"]);
+    let url = line.trim().rsplit(' ').next().unwrap();
+    let addr = url.trim_start_matches("http://").trim_end_matches("/mcp");
+    let host = format!("Host: {addr}\r\n");
+    let get = format!("GET /healthz HTTP/1.1\r\n{host}\r\n");
+    let mut slow = Vec::new();
+    for text in [
+        String::new(),
+        format!("GET /healthz HTTP/1.1\r\n{host}"),
+        format!("POST /mcp HTTP/1.1\r\n{host}Content-Length: 9\r\n\r\n"),
+    ] {
+        for _ in 0..70 {
+            let mut client = TcpStream::connect(addr).unwrap();
+            client.write_all(text.as_bytes()).unwrap();
+            slow.push(client);
+        }
+        for _ in 0..3 {
+            let reply = exchange(addr, &get);
+            assert!(reply.starts_with("HTTP/1.1 200 OK"), "{text:?}: {reply:?}");
+        }
+    }
+}
+
 fn file_uri(path: &std::path::Path) -> String {
     let text = path.to_string_lossy();
     let stripped = text
