@@ -820,6 +820,94 @@ mod tests {
     }
 
     #[test]
+    fn compact_page_locator_aliases_match_pandoc_3_15() -> Result<()> {
+        let short_csl = concat!(
+            r#"<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">"#,
+            r#"<citation><layout><text variable="title"/>"#,
+            r#"<text variable="locator" prefix="{" suffix="}"/></layout></citation></style>"#
+        );
+        let label_csl = concat!(
+            r#"<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">"#,
+            r#"<citation><layout prefix="(" suffix=")"><group delimiter=", ">"#,
+            r#"<text variable="title"/><group prefix="{" suffix="}" delimiter=" ">"#,
+            r#"<label variable="locator" form="short"/><text variable="locator"/>"#,
+            r#"</group></group></layout></citation></style>"#
+        );
+        let cite_text = |csl: &str, lang: &str, suffix: &str| -> Result<String> {
+            let mut host = weavon_core::PureHost::sandboxed();
+            host.files
+                .insert(weavon_ast::Text::new("custom.csl"), csl.as_bytes().to_vec());
+            let mut context =
+                Context::new(host.boxed()).with_compat(weavon_core::CompatMode::Pandoc);
+            let mut doc = Pandoc::default();
+            doc.meta.insert("lang", MetaValue::MetaString(lang.into()));
+            doc.meta
+                .insert("csl", MetaValue::MetaString("custom.csl".into()));
+            doc.meta.insert(
+                "references",
+                MetaValue::MetaList(vec![MetaValue::MetaMap(
+                    [
+                        ("id".into(), MetaValue::MetaString("a".into())),
+                        ("type".into(), MetaValue::MetaString("book".into())),
+                        ("title".into(), MetaValue::MetaString("T".into())),
+                    ]
+                    .into(),
+                )]),
+            );
+            let citation = weavon_ast::Citation {
+                id: "a".into(),
+                prefix: Vec::new(),
+                suffix: vec![Inline::Str(suffix.into())],
+                mode: weavon_ast::CitationMode::NormalCitation,
+                note_num: 0,
+                hash: 0,
+            };
+            doc.blocks = vec![Block::Para(vec![Inline::cite(vec![citation], Vec::new())])];
+            let hooks = Hooks {
+                find_resource: &mut |ctx, name| {
+                    ctx.host().file_exists(name).then(|| name.to_owned())
+                },
+                yaml_references: &mut |_, _, _| Ok(Vec::new()),
+                bib_references: None,
+            };
+            process_citations(&mut context, &mut doc, hooks)?;
+            let Block::Para(inlines) = &doc.blocks[0] else {
+                panic!("expected citation paragraph");
+            };
+            Ok(weavon_core::shared::stringify(inlines).into_string())
+        };
+
+        for (lang, suffix, expected_short, expected_label) in [
+            ("af-ZA", ", p. 9", "T{9}", "(T, {bl. 9})"),
+            ("af-ZA", ", pp. 9", "T{9}", "(T, {bl. 9})"),
+            ("cy-GB", ", p. 9", "T{9}", "(T, {t. 9})"),
+            ("cy-GB", ", pp. 9", "T{9}", "(T, {t. 9})"),
+            ("lv-LV", ", p. 9", "T{9}", "(T, {lpp. 9})"),
+            ("lv-LV", ", pp. 9", "T, pp. 9", "(T, pp. 9)"),
+            ("de-DE", ", p. 3", "T, p. 3", "(T, p. 3)"),
+            ("de-DE", ", pp. 3", "T, pp. 3", "(T, pp. 3)"),
+            ("en-GB", ", p. 9", "T{9}", "(T, {p. 9})"),
+            ("en-GB", ", pp. 9", "T{9}", "(T, {p. 9})"),
+            ("zh-CN", ", p. 9", "T, p. 9", "(T, p. 9)"),
+            ("zh-CN", ", pp. 9", "T, pp. 9", "(T, pp. 9)"),
+            ("pt-BR", ", p. 9", "T{9}", "(T, {p. 9})"),
+            ("pt-BR", ", pp. 9", "T, pp. 9", "(T, pp. 9)"),
+        ] {
+            assert_eq!(
+                cite_text(short_csl, lang, suffix)?,
+                expected_short,
+                "short {lang} {suffix}"
+            );
+            assert_eq!(
+                cite_text(label_csl, lang, suffix)?,
+                expected_label,
+                "label {lang} {suffix}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn superscript_citations_can_follow_punctuation() {
         let cite = Inline::cite(
             vec![],

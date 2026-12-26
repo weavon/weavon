@@ -4,7 +4,7 @@ use weavon_ast::slicing::EditExt as _;
 
 use crate::types::{Locale, Term, TermForm};
 
-const TERMS: [(&str, &str, TermForm); 60] = [
+const TERMS: [(&str, &str, TermForm); 62] = [
     ("bk.", "book", TermForm::Short),
     ("bks.", "book", TermForm::Short),
     ("book", "book", TermForm::Long),
@@ -65,17 +65,19 @@ const TERMS: [(&str, &str, TermForm); 60] = [
     ("§§", "section", TermForm::Symbol),
     ("¶", "paragraph", TermForm::Symbol),
     ("¶¶", "paragraph", TermForm::Symbol),
+    ("p.", "page", TermForm::Short),
+    ("pp.", "page", TermForm::Short),
 ];
 
 const MASKS: [(&str, u64); 60] = [
-    ("af-ZA", 0x0f3d06016006a001),
+    ("af-ZA", 0x3f3d06016006a001),
     ("ar", 0x0f00000000000000),
     ("bal-PK", 0x0f00000000000000),
     ("bg-BG", 0x0f00000000000000),
     ("brh-PK", 0x0f00000000000000),
     ("ca-AD", 0x00848ae170a12200),
     ("cs-CZ", 0x0f00820120000000),
-    ("cy-GB", 0x0f00060360c00200),
+    ("cy-GB", 0x3f00060360c00200),
     ("da-DK", 0x0f00820128a62000),
     ("de-AT", 0x0c00000000020000),
     ("de-CH", 0x0c00000000020000),
@@ -106,7 +108,7 @@ const MASKS: [(&str, u64); 60] = [
     ("la", 0x0f00000161622200),
     ("lij-IT", 0x0f44868000802200),
     ("lt-LT", 0x0f00000000000000),
-    ("lv-LV", 0x0f00000020040000),
+    ("lv-LV", 0x1f00000020040000),
     ("mn-MN", 0x0f33666558ad8180),
     ("ms-MY", 0x0f00060122060001),
     ("nb-NO", 0x0f00860128062000),
