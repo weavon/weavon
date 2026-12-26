@@ -150,8 +150,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             &spec,
             cell_limit,
             self.max_depth.min(64),
-            self.input,
-            &self.pool,
+            !self.native_features,
+            (self.input, &self.pool),
         )?;
         let columns = specifications.len();
         let mut rows: Vec<Vec<Cell>> = Vec::new();
@@ -347,6 +347,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     cells.push(Vec::new());
                     continue;
                 }
+                KindTag::Open => nesting += 1,
+                KindTag::Close => nesting -= 1,
                 _ => {}
             }
             if let (Some(tok), Some(cell)) = (self.bump(), cells.last_mut()) {
@@ -445,8 +447,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     &spec,
                     self.context.limits.max_table_cells,
                     self.max_depth.min(64),
-                    self.input,
-                    &self.pool,
+                    false,
+                    (self.input, &self.pool),
                 )?
                 .first()
                 .map_or(Alignment::AlignDefault, |(spec, _)| spec.align);
@@ -671,21 +673,27 @@ fn fit_section(rows: Vec<Vec<Cell>>, columns: usize, simple: bool) -> Vec<Row> {
     out
 }
 
+/// The columns of a table, and true for a column of math. A strict list with
+/// a token that Pandoc does not take in a list, such as `&`, makes the table
+/// an environment that Pandoc does not know.
 fn column_specifications(
     spec: &[Tok],
     limit: usize,
     depth: usize,
-    input: &str,
-    pool: &TextPool,
+    is_strict: bool,
+    (input, pool): (&str, &TextPool),
 ) -> R<Vec<(ColSpec, bool)>> {
     if depth == 0 {
         return Err(Stop::TooDeep);
     }
+    let not_a_column = || Err(Stop::Unexpected("unexpected column".into_text()));
+    let mut after_column = false;
     let mut columns = Vec::new();
     let mut iter = spec.iter();
     let mut math_prefix = false;
     let mut math_suffix = false;
     while let Some(tok) = iter.next() {
+        let follows_column = std::mem::take(&mut after_column);
         match tok.kind() {
             Kind::Letters => {
                 for letter in tok.text(input, pool).chars() {
@@ -693,9 +701,12 @@ fn column_specifications(
                         'l' | 'X' | 'p' | 'm' | 'b' => Alignment::AlignLeft,
                         'c' => Alignment::AlignCenter,
                         'r' => Alignment::AlignRight,
+                        ' ' => continue,
+                        _ if is_strict => return not_a_column(),
                         _ => continue,
                     };
-                    let width = if matches!(letter, 'p' | 'm' | 'b') {
+                    after_column = !matches!(letter, 'p' | 'm' | 'b');
+                    let width = if !after_column {
                         let mut text = Text::default();
                         read_token_group(&mut iter, |tok| text.push_str(tok.text(input, pool)));
                         relative_column_width(&text)
@@ -723,8 +734,13 @@ fn column_specifications(
                     continue;
                 };
                 let available = limit - columns.len();
-                let repeating =
-                    column_specifications(&repeating, available / count, depth - 1, input, pool)?;
+                let repeating = column_specifications(
+                    &repeating,
+                    available / count,
+                    depth - 1,
+                    is_strict,
+                    (input, pool),
+                )?;
                 if !repeating.is_empty() {
                     columns.reserve(repeating.len() * count);
                     for _ in 0..count {
@@ -743,7 +759,18 @@ fn column_specifications(
                     *previous &= math_suffix;
                 }
             }
-            Kind::Other('@' | '!') => read_token_group(&mut iter, |_| {}),
+            Kind::Other('@') => read_token_group(&mut iter, |_| {}),
+            Kind::Other('!') if !is_strict => read_token_group(&mut iter, |_| {}),
+            Kind::Other('|')
+            | Kind::Space
+            | Kind::Newline
+            | Kind::Par
+            | Kind::Comment
+            | Kind::Close => {}
+            Kind::Open if is_strict && follows_column => {
+                read_token_group(&mut std::iter::once(tok).chain(&mut iter), |_| {});
+            }
+            _ if is_strict => return not_a_column(),
             _ => {}
         }
     }

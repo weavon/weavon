@@ -278,9 +278,7 @@ fn parse_fast_col_specs(
                 }
                 pos += 1;
             }
-            KindTag::Other
-                if tok.raw_payload() == u32::from(b'@') || tok.raw_payload() == u32::from(b'!') =>
-            {
+            KindTag::Other if tok.raw_payload() == u32::from(b'@') => {
                 pos += 1;
                 if !tokens
                     .get(pos)
