@@ -527,6 +527,9 @@ impl Writer {
                     Family::Sans => self.out.push_str(" font-family=\"sans-serif\""),
                     Family::Mono => self.out.push_str(" font-family=\"monospace\""),
                 }
+                if super::layout::first_strong_is_rtl(text) {
+                    self.out.push_str(" direction=\"rtl\"");
+                }
                 self.out.push('>');
                 for c in text.chars() {
                     // A space keeps its width: SVG collapses plain spaces.

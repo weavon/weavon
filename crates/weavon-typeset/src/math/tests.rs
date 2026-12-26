@@ -333,3 +333,30 @@ fn rtl_text_in_math_matches_body_visual_glyph_order() {
         "expected mixed bidi text to draw Hebrew visually {hebrew:?}, got {mixed_glyphs:?}"
     );
 }
+
+#[test]
+fn rtl_math_with_embedded_digits_and_latin_matches_text_visual_order() {
+    let mut fonts = Fonts::core().unwrap();
+    let render_glyphs = |fonts: &mut Fonts, tex: &str| {
+        let list = layout_tex(tex, false, 64, fonts).unwrap();
+        let mut out = DisplayList::new(TEST_CANVAS);
+        draw(&list, fonts, &mut out, (10.0, 100.0), 10.0, [0.0; 3], false);
+        drawn_glyphs(&out)
+    };
+    for (reference, candidate) in [
+        (r"\text{אב12גד}", r"\mathrm{אב12גד}"),
+        (r"\text{אב12גד}", r"\operatorname{אב12גד}"),
+        (r"\text{שלום123ABC}", r"\mathrm{שלום123ABC}"),
+        (r"\text{שלום123ABC}", r"\operatorname{שלום123ABC}"),
+        (r"\text{مرحبا123ABC}", r"\mathrm{مرحبا123ABC}"),
+        (r"\text{ABCאב12גדDEF}", r"\mathrm{ABCאב12גדDEF}"),
+        (r"x_{\text{אב12גד}}", r"x_{\mathrm{אב12גד}}"),
+    ] {
+        let want = render_glyphs(&mut fonts, reference);
+        let got = render_glyphs(&mut fonts, candidate);
+        assert_eq!(got, want, "{candidate} differed from {reference}");
+    }
+    let frac = render_glyphs(&mut fonts, r"\frac{\text{אב12גד}}{\mathrm{אב12גד}}");
+    let single = render_glyphs(&mut fonts, r"\text{אב12גד}");
+    assert_eq!(frac, [single.as_slice(), single.as_slice()].concat());
+}

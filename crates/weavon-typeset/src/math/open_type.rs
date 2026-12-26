@@ -350,11 +350,13 @@ impl<'a> Engine<'a> {
     }
 
     fn row(&self, nodes: &[Node], style: Style) -> Option<MathBox> {
-        fn rtl_ident_text(node: &Node) -> Option<&str> {
+        fn bidi_run_text(node: &Node) -> Option<(&str, bool)> {
             match node {
-                Node::Identifier { text, .. } if crate::layout::has_rtl(text) => {
-                    Some(text.as_str())
+                Node::Identifier { text, italic } => {
+                    let rtl = crate::layout::has_rtl(text);
+                    (rtl || !italic).then_some((text.as_str(), rtl))
                 }
+                Node::Number(text) => Some((text.as_str(), false)),
                 _ => None,
             }
         }
@@ -373,18 +375,23 @@ impl<'a> Engine<'a> {
         let mut half = 0.0f64;
         let mut i = 0;
         while i < nodes.len() {
-            if let Some(first) = rtl_ident_text(&nodes[i])
-                && nodes.get(i + 1).and_then(rtl_ident_text).is_some()
-            {
-                let mut merged = String::from(first);
-                i += 1;
-                while let Some(next) = nodes.get(i).and_then(rtl_ident_text) {
-                    merged.push_str(next);
-                    i += 1;
+            let mut end = i;
+            let mut any_rtl = false;
+            while let Some((_, rtl)) = nodes.get(end).and_then(bidi_run_text) {
+                any_rtl |= rtl;
+                end += 1;
+            }
+            if any_rtl && end - i >= 2 {
+                let mut merged = String::new();
+                for node in &nodes[i..end] {
+                    if let Some((text, _)) = bidi_run_text(node) {
+                        merged.push_str(text);
+                    }
                 }
                 let part = self.body_text(&merged, style);
                 half = half.max(part.ascent - axis).max(part.descent + axis);
                 parts.push((Some(Class::Ordinary), Some(part), None));
+                i = end;
                 continue;
             }
             let node = &nodes[i];

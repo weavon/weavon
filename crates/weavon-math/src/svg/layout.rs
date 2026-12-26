@@ -49,7 +49,7 @@ fn join_atoms(
     out
 }
 
-fn is_rtl_char(c: char) -> bool {
+pub(super) fn is_rtl_char(c: char) -> bool {
     matches!(
         u32::from(c),
         0x0590..=0x08FF
@@ -60,13 +60,25 @@ fn is_rtl_char(c: char) -> bool {
     )
 }
 
-fn rtl_sym_text(exp: &Exp) -> Option<&str> {
-    match exp {
-        Exp::Sym(Class::Ident | Class::Ord | Class::IdentUpright, text)
-            if !text.is_ascii() && text.chars().any(is_rtl_char) =>
-        {
-            Some(text.as_str())
+pub(super) fn first_strong_is_rtl(text: &str) -> bool {
+    for c in text.chars() {
+        if is_rtl_char(c) {
+            return true;
         }
+        if c.is_alphabetic() {
+            return false;
+        }
+    }
+    false
+}
+
+fn bidi_run_text(exp: &Exp, styled: bool) -> Option<(&str, bool)> {
+    match exp {
+        Exp::Sym(Class::Ident | Class::Ord | Class::IdentUpright, text) => {
+            let rtl = !text.is_ascii() && text.chars().any(is_rtl_char);
+            (rtl || styled || !single_letter(text)).then_some((text.as_str(), rtl))
+        }
+        Exp::Num(text) => Some((text.as_str(), false)),
         _ => None,
     }
 }
@@ -230,20 +242,26 @@ impl<'a> Layout<'a> {
     ) -> Result<LayoutBox, Unsupported> {
         let classes = render::classes(items);
         let mut parts = Vec::with_capacity(items.len());
+        let styled = ctx.alphabet.is_some();
         let mut i = 0;
         while i < items.len() {
-            if let Some(first) = rtl_sym_text(&items[i])
-                && items.get(i + 1).and_then(rtl_sym_text).is_some()
-            {
-                let mut merged = String::from(first);
-                i += 1;
-                while let Some(next) = items.get(i).and_then(rtl_sym_text) {
-                    merged.push_str(next);
-                    i += 1;
+            let mut end = i;
+            let mut any_rtl = false;
+            while let Some((_, rtl)) = items.get(end).and_then(|e| bidi_run_text(e, styled)) {
+                any_rtl |= rtl;
+                end += 1;
+            }
+            if any_rtl && end - i >= 2 {
+                let mut merged = String::new();
+                for item in &items[i..end] {
+                    if let Some((text, _)) = bidi_run_text(item, styled) {
+                        merged.push_str(text);
+                    }
                 }
                 let other = ctx.alphabet.map(|a| a.other);
                 let b = self.glyph(&merged, other, false, ctx.s())?;
                 parts.push((Some(Atom::Ord), b));
+                i = end;
                 continue;
             }
             let b = self.exp(&items[i], classes[i], ctx)?;
