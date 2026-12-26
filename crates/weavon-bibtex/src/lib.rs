@@ -56,7 +56,7 @@ pub fn reader(format: &str) -> Option<Reader> {
                     })
                     .collect(),
             );
-            let references = read_references(context, &text, format, &locations)?;
+            let references = read_references(context, &text, format, &locations, None)?;
             Ok(document(references, format != BibFormat::Ris, context))
         },
     )))
@@ -93,7 +93,24 @@ pub fn references(
     file: &str,
     format: BibFormat,
 ) -> weavon_core::Result<Vec<MetaValue>> {
-    let references = read_references(context, text, format, &Locations::Bibliography(file))?;
+    references_with_language(context, text, file, format, None)
+}
+
+/// Reads a bibliography using the document language for entries without a language tag.
+pub fn references_with_language(
+    context: &mut Context,
+    text: &str,
+    file: &str,
+    format: BibFormat,
+    language: Option<&weavon_citeproc::Lang>,
+) -> weavon_core::Result<Vec<MetaValue>> {
+    let references = read_references(
+        context,
+        text,
+        format,
+        &Locations::Bibliography(file),
+        language,
+    )?;
     Ok(references.into_iter().map(|(_, value)| value).collect())
 }
 
@@ -102,6 +119,7 @@ fn read_references(
     text: &str,
     format: BibFormat,
     locations: &Locations<'_>,
+    language: Option<&weavon_citeproc::Lang>,
 ) -> CrateResult<Vec<Located>> {
     let mut remaining = context.limits.max_input_size;
     charge(&mut remaining, text.len())?;
@@ -114,7 +132,7 @@ fn read_references(
                 .max_nesting_depth
                 .min(Limits::default().max_nesting_depth);
             let latex = format == BibFormat::BibLaTeX;
-            bib::read(text, &limits, latex, locations, context)
+            bib::read(text, &limits, latex, locations, context, language)
         }
     }
 }

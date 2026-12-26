@@ -13,7 +13,7 @@ use crate::locale::{
     primary_dialect,
 };
 use crate::style;
-use crate::types::{Locale, Style};
+use crate::types::{DateType, ElementType, Locale, Style, Term, TermForm};
 
 /// The folder of the locale files, relative to the data directory.
 pub const LOCALES_FOLDER: &str = "csl/locales";
@@ -273,7 +273,45 @@ pub(crate) fn builtin_locale(code: &str) -> Option<&'static Locale> {
     LOCALES
         .get_or_init(|| tags.iter().map(|_| OnceLock::new()).collect())
         .get(index)?
-        .get_or_init(|| parse_locale(&weavon_data::csl::locale_xml(code)?, 16).ok())
+        .get_or_init(|| {
+            let mut locale = parse_locale(&weavon_data::csl::locale_xml(code)?, 16).ok()?;
+            if code == "zh-CN" {
+                for (form, element) in &mut locale.dates {
+                    if *form == DateType::LocalizedNumeric
+                        && let ElementType::Date { parts, .. } = &mut element.kind
+                    {
+                        element.formatting.delimiter = Some("-".into());
+                        for part in parts {
+                            part.formatting.suffix = None;
+                        }
+                    }
+                }
+            } else if code == "ja-JP" {
+                for month in 1..=12 {
+                    let name = weavon_data::prefix_i64_padded("month-", month, 2);
+                    if let Err(index) = locale.terms.binary_search_by(|(key, _)| key.cmp(&name)) {
+                        let long = Term::named(&name);
+                        let short = Term {
+                            form: TermForm::Short,
+                            ..long.clone()
+                        };
+                        let label = weavon_data::wrap_i64("", month, "月");
+                        let forms = vec![(long, label.clone()), (short, label)];
+                        locale.terms.insert_at(index, (name, forms));
+                    }
+                }
+                let date = builtin_locale("zh-CN")?.date(DateType::LocalizedText)?;
+                locale.dates.clear();
+                for form in [DateType::LocalizedNumeric, DateType::LocalizedText] {
+                    let mut element = date.clone();
+                    if let ElementType::Date { date_type, .. } = &mut element.kind {
+                        *date_type = form;
+                    }
+                    locale.dates.push((form, element));
+                }
+            }
+            Some(locale)
+        })
         .as_ref()
 }
 
@@ -779,6 +817,23 @@ mod tests {
 
     fn plain_style() -> String {
         format!("<style {NS}><citation><layout><text value=\"x\"/></layout></citation></style>")
+    }
+
+    #[test]
+    fn japanese_month_names_use_the_month_number_in_both_forms() {
+        let mut ctx = Context::pure();
+        let style = parse_style(&mut ctx, &plain_style()).unwrap();
+        let language = crate::parse_lang("ja-JP").unwrap();
+        let locale = style_locale(&mut ctx, &style, Some(&language)).unwrap();
+        for form in [TermForm::Long, TermForm::Short] {
+            let (_, label) = locale
+                .term_list("month-02")
+                .unwrap()
+                .iter()
+                .find(|(term, _)| term.form == form)
+                .unwrap();
+            assert_eq!(label, "2月");
+        }
     }
 
     #[test]

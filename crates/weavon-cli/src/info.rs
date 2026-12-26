@@ -402,7 +402,7 @@ pub(crate) fn with_names(text: &[u8], names: &[String]) -> Vec<u8> {
 
 /// Runs an information command and returns the bytes for standard output.
 ///
-/// Compat mode gives the text of Pandoc 3.14 byte for byte. Native mode
+/// Compat mode gives the text of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> byte for byte. Native mode
 /// adds the subcommands and the native options to `--help`, the native
 /// formats to the format lists, and the native extensions to
 /// `--list-extensions`.
@@ -458,7 +458,7 @@ pub fn run(
 }
 
 /// Converts LF newlines to CRLF when `windows` is true, leaving existing CRLF
-/// sequences intact. Matches Pandoc 3.14 Windows stdout behavior for text info
+/// sequences intact. Matches Pandoc Windows stdout behavior for text info
 /// commands (`--version`, `--help`, `-D`, `--list-*`, and text default data
 /// files), which emit CRLF on Windows regardless of `--eol`.
 pub(crate) fn apply_native_eol(bytes: Vec<u8>, windows: bool) -> Vec<u8> {
@@ -480,9 +480,9 @@ pub(crate) fn apply_native_eol(bytes: Vec<u8>, windows: bool) -> Vec<u8> {
 
 /// Returns whether an info command uses OS-native line endings on stdout.
 ///
-/// Probed against Pandoc 3.14 on Windows: `--version`, `--help`, `-D`,
-/// `--list-*`, and text `--print-default-data-file` write CRLF on Windows
-/// (ignoring `--eol`), whereas `--print-highlight-style` writes LF bytes.
+/// On Windows, `--version`, `--help`, `-D`, `--list-*`, and text
+/// `--print-default-data-file` write CRLF regardless of `--eol`.
+/// `--print-highlight-style` writes LF bytes.
 pub(crate) fn command_uses_native_eol(command: &InfoCommand, bytes: &[u8]) -> bool {
     match command {
         InfoCommand::Help

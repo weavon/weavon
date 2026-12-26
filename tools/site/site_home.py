@@ -38,11 +38,11 @@ PDF_NOTE = "embedded engine · no TeX"
 V03_SPOTLIGHT_SLUGS = ["md-html", "docx-json", "md-html-nohl", "html-json", "json-html", "cm-json"]
 
 PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;"
-SAMPLE_MD = "# Hello, weavon\n\nPandoc **compatible**. Written in *Rust*.\n\n- 56 native readers\n- 83 native writers\n\n> PDF without TeX."
-# The Pandoc 3.14 HTML output of SAMPLE_MD. The preview shows it before the WebAssembly module loads.
+SAMPLE_MD = f"# Hello, weavon\n\nPandoc **compatible**. Written in *Rust*.\n\n- {D.NATIVE_INPUT_FORMATS} native readers\n- {D.NATIVE_OUTPUT_FORMATS} native writers\n\n> PDF without TeX."
+# The <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> HTML output of SAMPLE_MD. The preview shows it before the WebAssembly module loads.
 SAMPLE_HTML = (
     '<h1 id="hello-weavon">Hello, weavon</h1>\n<p>Pandoc <strong>compatible</strong>. Written in <em>Rust</em>.</p>\n'
-    "<ul>\n<li>56 native readers</li>\n<li>83 native writers</li>\n</ul>\n<blockquote>\n<p>PDF without TeX.</p>\n</blockquote>\n"
+    f"<ul>\n<li>{D.NATIVE_INPUT_FORMATS} native readers</li>\n<li>{D.NATIVE_OUTPUT_FORMATS} native writers</li>\n</ul>\n<blockquote>\n<p>PDF without TeX.</p>\n</blockquote>\n"
 )
 
 

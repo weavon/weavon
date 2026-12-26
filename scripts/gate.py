@@ -1073,7 +1073,6 @@ def check_record_labels(ctx: GateContext) -> Result:
 
 
 def check_oracle_stamps(ctx: GateContext) -> Result:
-    # Calls the entry points built on branch fix/pandoc-3.14-proof:
     # 1. `tests::the_declared_oracle_is_the_pandoc_version_that_weavon_emulates` in weavon-harness
     #    proves spec/inventory/oracle.json matches weavon_core::PANDOC_VERSION and has a SHA-256.
     # 2. `records::tests::every_stored_record_names_the_declared_oracle` in weavon-harness
@@ -1101,10 +1100,7 @@ def check_oracle_stamps(ctx: GateContext) -> Result:
         if code != 0:
             return failed(f"oracle check {harness_test} failed (exit {code})")
         if "test result: ok. 1 passed; 0 failed" not in out:
-            return failed(
-                f"oracle check test {harness_test} did not run "
-                "(merge fix/pandoc-3.14-proof before releasing)"
-            )
+            return failed(f"oracle check test {harness_test} did not run")
     code, out = run_cmd(
         ["cargo", "test", "--locked", "-p", "weavon-cli", "--test", "conformance"],
         ctx,

@@ -508,7 +508,8 @@ class TestSingleSourceFacts(unittest.TestCase):
         """A package manifest fails when it leaves the source version, a package-manager manifest when it leaves the published release."""
         self._mutate_file(
             "bindings/python/pyproject.toml",
-            lambda text: text.replace(f'version = "{D.WEAVON_VERSION}"', 'version = "0.2.0"', 1),
+            lambda text: text.replace(f'version = "{D.WEAVON_VERSION}"', 'version = "0.2.0"', 1)
+            .replace(f"Convert {D.NATIVE_INPUT_FORMATS + D.NATIVE_OUTPUT_FORMATS} formats", "Convert 1 formats"),
         )
         self._mutate_file(
             "packaging/scoop/weavon.json",
@@ -521,6 +522,7 @@ class TestSingleSourceFacts(unittest.TestCase):
         _, findings = check_facts.check_repo(self.tmp_root)
         stale = {(f.fact, f.path) for f in findings if f.status == "stale"}
         self.assertIn(("weavon_version", "bindings/python/pyproject.toml"), stale)
+        self.assertIn(("format_counts", "bindings/python/pyproject.toml"), stale)
         self.assertIn(("published_release", "packaging/scoop/weavon.json"), stale)
         self.assertIn(("published_release", "packaging/aur/PKGBUILD"), stale)
 

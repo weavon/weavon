@@ -372,7 +372,7 @@ _SKIP_EXACT_RULES: dict[str, tuple[str, str, str]] = {
     "tools/fonts/metric_widths.candidates.json": ("tools/fonts/metric_widths.candidates.json", "record", "measured font metrics result written by tools/fonts/metric_widths.py"),
 }
 _FIXTURE_RE = re.compile(
-    r"(?:/tests/(?:fixtures|replay|data)/|/data/|\.jsonl$|\.tsv$|"
+    r"(?:/tests/(?:fixtures|replay)/|/data/(?!.*\.rs$)|\.jsonl$|\.tsv$|"
     r"replay\.json$|oracle\.json$|changed\.json$|matrices\.json$|"
     r"vectors\.txt$|known-differences\.txt$|findings\.txt$)"
 )
@@ -1739,6 +1739,13 @@ def _check_structured_manifests(
         p = root / rel
         if p.is_file():
             check_val("weavon_version", rel, 1, str(key_fn(p.read_text(encoding="utf-8"))), ver)
+    python_manifest = "bindings/python/pyproject.toml"
+    if (root / python_manifest).is_file():
+        total = repo["inputFormats"]["nativeTotal"] + repo["outputFormats"]["nativeTotal"]
+        for ln, line in enumerate((root / python_manifest).read_text(encoding="utf-8").splitlines(), 1):
+            if match := re.search(r"\bConvert (\d+) formats\b", line):
+                check_val("format_counts", python_manifest, ln, match.group(1), str(total))
+                mark_checked(python_manifest, ln, re.compile(rf"\bConvert {total} formats\b"))
     dc_rel = "devcontainer-feature/weavon/devcontainer-feature.json"
     dc_path = root / dc_rel
     if dc_path.is_file():

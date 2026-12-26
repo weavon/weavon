@@ -125,7 +125,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 out.push_str(NBSP);
             }
             append_measurement_number(out, value.trim());
-            if !unit.0.is_empty() {
+            if !unit.0.is_empty() || is_list && has_unit {
                 out.push_str(NBSP);
                 out.append(unit.clone());
             }
@@ -455,6 +455,7 @@ fn append_measurement_unit(
         .filter(|tok| tok.tag() != KindTag::Comment)
         .peekable();
     let mut first = true;
+    let mut inverses = 0;
     let mut steps = 0usize;
     while tokens.peek().is_some() {
         steps += 1;
@@ -491,21 +492,30 @@ fn append_measurement_unit(
             unit.push_str(prefix);
         }
         let Some(base) = tokens.next() else {
+            if !first {
+                out.push_str(NBSP);
+            }
             break;
         };
+        if per && !first && per_symbol {
+            out.push_str("/");
+        } else if !first || per {
+            out.push_str(NBSP);
+        }
+        out.push_str(&unit);
         match base.kind() {
             Kind::Word => {
                 if let Some(name) = base.word(input, pool) {
-                    unit.push_str(unit_symbol(name));
+                    append_unit_word(out, name);
                 }
             }
-            Kind::Symbol(symbol) => unit.push(symbol),
+            Kind::Symbol(symbol) => out.push_char(symbol),
             _ => {
-                unit.push_str(base.text(input, pool));
+                out.push_str(base.text(input, pool));
                 while let Some(tok) =
                     tokens.next_if(|tok| matches!(tok.kind(), Kind::Letters | Kind::Other(_)))
                 {
-                    unit.push_str(tok.text(input, pool));
+                    out.push_str(tok.text(input, pool));
                 }
             }
         }
@@ -520,17 +530,22 @@ fn append_measurement_unit(
                 None
             }
         });
-        if per && per_symbol {
-            out.push_str("/");
-        } else if !first || per {
-            out.push_str(NBSP);
+        if per && !first && !per_symbol {
+            inverses += 1;
         }
-        out.push_str(&unit);
-        let inverse = per && !first && !per_symbol;
-        if let Some(power) = power.or_else(|| inverse.then(|| text_from("1"))) {
-            let mut value =
-                Text::with_capacity(power.len() + usize::from(inverse) * '−'.len_utf8());
-            if inverse {
+        let continues = inverses > 0
+            && tokens
+                .peek()
+                .is_some_and(|tok| tok.is_word("per", input, pool))
+            && tokens.clone().nth(1).is_some();
+        let signs = if continues {
+            0
+        } else {
+            std::mem::take(&mut inverses)
+        };
+        if let Some(power) = power.or_else(|| (signs > 0).then(|| text_from("1"))) {
+            let mut value = Text::with_capacity(power.len() + signs * '−'.len_utf8());
+            for _ in 0..signs {
                 value.push('−');
             }
             for ch in power.chars() {
@@ -597,10 +612,67 @@ fn unit_prefix(tok: &Tok, input: &str, pool: &TextPool) -> Option<&'static str> 
     })
 }
 
-fn unit_symbol(name: &str) -> &'static str {
+fn append_unit_word(out: &mut Inlines, name: &str) {
+    let constant = weavon_ast::match_name! { name,
+        "bohr" => Some(("a", "0")),
+        "clight" => Some(("c", "0")),
+        "electronmass" => Some(("m", "e")),
+        "elementarycharge" => Some(("e", "")),
+        "hartree" => Some(("E", "h")),
+        "planckbar" => Some(("ℏ", "")),
+        _ => None,
+    };
+    if let Some((symbol, subscript)) = constant {
+        out.push(Inline::Emph(vec![Inline::Str(text_from(symbol))]));
+        if !subscript.is_empty() {
+            out.push(Inline::Subscript(vec![Inline::Str(text_from(subscript))]));
+        }
+        return;
+    }
+    out.push_str(unit_symbol(name));
+}
+
+fn unit_symbol(name: &str) -> &str {
     weavon_ast::match_name! { name,
-        "metre" | "meter" | "m" => "m",
-        "ms" => "ms",
+        "fg" | "pg" | "ng" | "mg" | "g" | "kg"
+        | "pm" | "nm" | "mm" | "cm" | "dm" | "m" | "km"
+        | "as" | "fs" | "ps" | "ns" | "ms" | "s"
+        | "mHz" | "Hz" | "kHz" | "MHz" | "GHz" | "THz"
+        | "fmol" | "pmol" | "nmol" | "mmol" | "mol" | "kmol"
+        | "pA" | "nA" | "mA" | "A" | "kA" | "pV" | "nV" | "mV" | "V" | "kV"
+        | "mW" | "W" | "kW" | "MW" | "GW" | "kWh" | "mJ" | "J" | "kJ"
+        | "meV" | "eV" | "keV" | "MeV" | "GeV" | "TeV"
+        | "Pa" | "kPa" | "MPa" | "GPa" | "mN" | "N" | "kN" | "MN"
+        | "K" | "L" | "l" | "mL" | "ml" | "hL" | "hl"
+        | "fF" | "pF" | "F" | "dB" | "mmHg" | "bar" => name,
+        "ug" => "μg",
+        "um" => "μm",
+        "us" => "μs",
+        "umol" => "μmol",
+        "uA" => "μA",
+        "uV" => "μV",
+        "uW" => "μW",
+        "uJ" => "μJ",
+        "uL" => "μL",
+        "ul" => "μl",
+        "mohm" => "mΩ",
+        "kohm" => "kΩ",
+        "Mohm" => "MΩ",
+        "amu" | "atomicmassunit" => "u",
+        "astronomicalunit" => "au",
+        "barn" => "b",
+        "bel" => "B",
+        "dalton" => "Da",
+        "decibel" => "db",
+        "hectare" => "ha",
+        "knot" => "kn",
+        "nauticalmile" => "M",
+        "neper" => "Np",
+        "h" => "\u{309}",
+        "d" => "\u{323}",
+        "H" => "\u{30b}",
+        "t" => "\u{361}",
+        "metre" | "meter" => "m",
         "gram" => "g",
         "kilogram" => "kg",
         "second" => "s",
@@ -636,12 +708,11 @@ fn unit_symbol(name: &str) -> &'static str {
         "litre" => "l",
         "tonne" => "t",
         "degree" => "°",
-        "arcminute" => "′",
+        "arcmin" | "arcminute" => "′",
         "arcsecond" => "″",
         "electronvolt" => "eV",
         "angstrom" => "Å",
         "percent" => "%",
-        "bar" => "bar",
         "celsius" | "degreeCelsius" => "°C",
         _ => letter_symbol(name).unwrap_or_default(),
     }

@@ -39,9 +39,13 @@ pub(crate) fn parse_style<E>(
         }
     }
     let Some(link) = link else {
-        return Ok(StyleParser { max_depth }
-            .style(default_locale, &root)
-            .map_err(CiteprocError::from));
+        return Ok(StyleParser {
+            max_depth,
+            localize_years: text.contains("urn:weavon:style:author-date")
+                && text == weavon_data::csl::default_style(),
+        }
+        .style(default_locale, &root)
+        .map_err(CiteprocError::from));
     };
     let Some(href) = link.attr("href") else {
         return Ok(Err(CiteprocError::Xml(
@@ -50,15 +54,19 @@ pub(crate) fn parse_style<E>(
     };
     let parent_text = parent(href)?;
     Ok(match parse_document(&parent_text, max_depth) {
-        Ok(parent_root) => StyleParser { max_depth }
-            .style(default_locale, &parent_root)
-            .map_err(CiteprocError::from),
+        Ok(parent_root) => StyleParser {
+            max_depth,
+            localize_years: false,
+        }
+        .style(default_locale, &parent_root)
+        .map_err(CiteprocError::from),
         Err(error) => Err(CiteprocError::Xml(*error.0)),
     })
 }
 
 struct StyleParser {
     max_depth: usize,
+    localize_years: bool,
 }
 
 #[cold]
@@ -200,7 +208,18 @@ impl StyleParser {
 
     fn element(&self, node: &XmlElement) -> CiteResult<Element> {
         weavon_ast::match_name! { node.name.local.as_str(),
-            "date" => Ok(date(node)),
+            "date" => {
+                let mut element = date(node);
+                if self.localize_years
+                    && let ElementType::Date { date_type, show_date_parts, parts, .. } = &mut element.kind
+                    && let [year] = parts.as_slice()
+                    && year.name == crate::types::DatePartName::Year
+                {
+                    *date_type = crate::types::DateType::LocalizedNumeric;
+                    *show_date_parts = Some(crate::types::ShowDateParts::Year);
+                }
+                Ok(element)
+            },
             "text" => text(node),
             "group" => Ok(Element {
                 kind: ElementType::Group(false, self.elements(node)?),

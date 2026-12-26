@@ -294,6 +294,27 @@ mod tests {
     }
 
     #[test]
+    fn a_unit_slash_needs_a_preceding_factor() {
+        let doc = convert(r"X\si[per-mode=symbol]{\per\s\per\m}Y", "latex").unwrap();
+        assert_eq!(
+            doc.blocks,
+            vec![Block::Para(vec![Inline::Str("X\u{a0}s/mY".into())])]
+        );
+    }
+
+    #[test]
+    fn consecutive_per_commands_apply_to_the_last_power() {
+        let doc = convert(r"\si{\kg\per\s\per\m\squared}", "latex").unwrap();
+        assert_eq!(
+            doc.blocks,
+            vec![Block::Para(vec![
+                Inline::Str("kg\u{a0}s\u{a0}m".into()),
+                Inline::Superscript(vec![Inline::Str("−−2".into())]),
+            ])]
+        );
+    }
+
+    #[test]
     fn a_measurement_range_keeps_both_units_and_their_powers() {
         let doc = convert(
             r"\SI{2}[\$]{\euro} \SIrange{1}{3}{\milli\metre\tothe{4}}",
