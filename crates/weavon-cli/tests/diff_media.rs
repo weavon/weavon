@@ -315,6 +315,7 @@ fn diff_counts_a_word_text_box_once() {
         "anchor",
         "inline",
         "pict",
+        "object",
         "choice",
         "group",
         "drawing-text",
@@ -342,6 +343,7 @@ fn diff_counts_a_word_text_box_once() {
                     &format!(r#"<a:t xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{word} box</a:t>"#),
                 ),
                 "pict" => pict,
+                "object" => pict.replace("w:pict", "w:object"),
                 _ => drawing,
             };
             let xml = format!(
@@ -367,6 +369,21 @@ fn diff_counts_a_word_text_box_once() {
             "{markup}"
         );
     }
+}
+
+#[test]
+fn diff_separates_drawingml_paragraphs_and_line_breaks() {
+    let make = |word: &str| {
+        let run = format!(
+            r#"<w:r><w:drawing><wps:txbx xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                <a:p><a:r><a:t>First</a:t></a:r></a:p>
+                <a:p><a:r><a:t>{word}</a:t></a:r><a:br/><a:r><a:t>Last</a:t></a:r></a:p>
+            </wps:txbx></w:drawing></w:r>"#
+        );
+        finish_docx(ArchiveWriter::new(), &run)
+    };
+    let markup = criticmarkup("drawing-lines", &make("Earlier"), &make("Later"));
+    assert!(markup.contains("{~~Earlier~>Later~~}"), "{markup}");
 }
 
 #[test]
