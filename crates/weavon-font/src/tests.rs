@@ -328,6 +328,15 @@ fn complex_scripts_include_extensions_and_exclude_gaps() {
         ('\u{A8FF}', "Devanagari"),
         ('\u{A9E0}', "Myanmar"),
         ('\u{AA7F}', "Myanmar"),
+        ('\u{072B}', "Syriac"),
+        ('\u{0860}', "Syriac"),
+        ('\u{07D2}', "N'Ko"),
+        ('\u{182E}', "Mongolian"),
+        ('\u{11660}', "Mongolian"),
+        ('\u{1B29}', "Balinese"),
+        ('\u{A997}', "Javanese"),
+        ('\u{1110C}', "Chakma"),
+        ('\u{1E900}', "Adlam"),
     ] {
         assert_eq!(needs_complex_shaper(c), Some(name));
     }
