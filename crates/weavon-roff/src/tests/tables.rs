@@ -70,13 +70,22 @@ fn layout(format: &str, doc: &Pandoc, mut context: Context) -> String {
 #[test]
 fn roff_table_spans_stop_at_the_edges_of_the_table() {
     type Rows<'a> = &'a [&'a [Spec]];
-    let cases: [(usize, Rows<'_>, Rows<'_>, Rows<'_>, &str); 9] = [
+    type Case<'a> = (
+        usize,
+        Rows<'a>,
+        Rows<'a>,
+        Rows<'a>,
+        &'a str,
+        Option<&'a str>,
+    );
+    let cases: [Case<'_>; 9] = [
         (
             2,
             &[],
             &[&[(1, 5, "a")], &[(1, 1, "b"), (1, 1, "c")]],
             &[],
             "l s\nl l.\na\nb@c",
+            None,
         ),
         (
             1,
@@ -84,6 +93,7 @@ fn roff_table_spans_stop_at_the_edges_of_the_table() {
             &[&[(1000, 1, "a")], &[(1, 1, "b")], &[(1, 1, "c")]],
             &[],
             "l\n^.\na",
+            Some("l l\n^ l.\na@~\n@b\n@c"),
         ),
         (
             2,
@@ -91,6 +101,7 @@ fn roff_table_spans_stop_at_the_edges_of_the_table() {
             &[&[(9, 1, "a"), (1, 1, "b")], &[(1, 1, "c"), (1, 1, "d")]],
             &[&[(1, 1, "e"), (1, 1, "f")]],
             "lb lb\nl l\n^ l\nl l.\nh@i\n_\na@b\n@c\ne@f",
+            Some("lb lb lb\nl l l\n^ l l\nl l l.\nh@i@~\n_\na@b@~\n@c@d\ne@f@~"),
         ),
         (
             3,
@@ -101,6 +112,7 @@ fn roff_table_spans_stop_at_the_edges_of_the_table() {
             ],
             &[],
             "l l l\nl ^ l.\na@b@c\nd@@e",
+            Some("l l l l\nl ^ l l.\na@b@c@~\nd@@e@f"),
         ),
         (
             2,
@@ -108,6 +120,7 @@ fn roff_table_spans_stop_at_the_edges_of_the_table() {
             &[&[(9, 9, "a")], &[(1, 1, "b")], &[(1, 1, "c"), (1, 1, "d")]],
             &[],
             "l s\n^ s.\na",
+            Some("l s l l\n^ s l l.\na@~@~\n@b@~\n@c@d"),
         ),
         (
             3,
@@ -115,20 +128,32 @@ fn roff_table_spans_stop_at_the_edges_of_the_table() {
             &[&[(1, 1, "a")], &[(1, 2, "b")]],
             &[],
             "l l l\nl s l.\na@~@~\nb@~",
+            None,
         ),
-        (2, &[], &[&[(0, 0, "a"), (-3, -3, "b")]], &[], "l l.\na@b"),
+        (
+            2,
+            &[],
+            &[&[(0, 0, "a"), (-3, -3, "b")]],
+            &[],
+            "l l.\na@b",
+            None,
+        ),
         (
             2,
             &[&[(1, 1, ""), (1, 9, "x")]],
             &[&[(1, 1, "a")]],
             &[],
             "lb lb\nl l.\n~@x\n_\na@~",
+            None,
         ),
-        (0, &[], &[&[]], &[], "."),
+        (0, &[], &[&[]], &[], ".", None),
     ];
-    for (columns, head, body, foot, expected) in cases {
+    for (columns, head, body, foot, pandoc, native) in cases {
         let doc = table(columns, rows(head), rows(body), rows(foot));
-        for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+        for (mode, expected) in [
+            (CompatMode::Pandoc3_14, pandoc),
+            (CompatMode::Native, native.unwrap_or(pandoc)),
+        ] {
             let context = || Context::pure().with_compat(mode);
             assert_eq!(layout("man", &doc, context()), expected, "{body:?}");
             assert_eq!(

@@ -22,46 +22,108 @@ struct SectionGrid<'a> {
 
 /// Puts each cell in the next free slot of its row.
 ///
-/// A span stops at the last free column and at the last row, so the size of the grid does not
-/// come from the spans. A cell with no free slot is dropped.
+/// A span stops at the last column and at the last row, so a declared span does not set the size
+/// of the grid. A cell with no free slot is dropped. The second result is the largest number of
+/// cells that one row drops. With `keep_cells`, a span also stops where a later cell needs the
+/// slot, so no cell is dropped when `columns` is at least the number of cells in each row.
 fn layout_section<'a>(
     rows: &'a [Row],
     columns: usize,
+    keep_cells: bool,
     remaining_cells: &mut usize,
-) -> Result<Vec<Vec<GridSlot<'a>>>> {
+) -> Result<(Vec<Vec<GridSlot<'a>>>, usize)> {
+    // The slots of each row that spans can take.
+    let mut spare = Vec::with_capacity(rows.len());
     for row in rows {
-        charge_cells(columns.saturating_sub(row.cells.len()), remaining_cells)?;
+        let padding = columns.saturating_sub(row.cells.len());
+        charge_cells(padding, remaining_cells)?;
+        spare.push(if keep_cells { padding } else { usize::MAX });
     }
     let mut grid = vec![vec![GridSlot::Padding; columns]; rows.len()];
+    let mut dropped = 0;
     for (r, row) in rows.iter().enumerate() {
-        let Some((slots, below)) = grid[r..].split_first_mut() else {
+        let (Some((slots, below)), Some((spare, spare_below))) =
+            (grid[r..].split_first_mut(), spare[r..].split_first_mut())
+        else {
             break;
         };
         let mut start = 0;
-        for cell in &row.cells {
+        for (c, cell) in row.cells.iter().enumerate() {
             let taken = slots[start..]
                 .iter()
                 .take_while(|slot| !matches!(slot, GridSlot::Padding));
             start += taken.count();
+            if start == columns {
+                dropped = dropped.max(row.cells.len() - c);
+                break;
+            }
+            let rows_below = spare_below
+                .iter()
+                .take(cell.row_span.max(1) as usize - 1)
+                .take_while(|spare| **spare > 0)
+                .count();
+            let spare_below = &mut spare_below[..rows_below];
+            let limit = spare.saturating_add(1).min(cell.col_span.max(1) as usize);
+            let limit = spare_below.iter().fold(limit, |a, b| a.min(*b));
             let col_span = slots[start..]
                 .iter()
-                .take(cell.col_span.max(1) as usize)
+                .take(limit)
                 .take_while(|slot| matches!(slot, GridSlot::Padding))
                 .count();
-            if col_span == 0 {
-                break;
+            *spare -= col_span - 1;
+            for spare in spare_below {
+                *spare -= col_span;
             }
             let end = start + col_span;
             slots[start..end].fill(GridSlot::HSpan);
             slots[start] = GridSlot::Cell { cell, col_span };
-            for row in below.iter_mut().take(cell.row_span.max(1) as usize - 1) {
+            for row in &mut below[..rows_below] {
                 row[start..end].fill(GridSlot::HSpan);
                 row[start] = GridSlot::VSpan;
             }
             start = end;
         }
     }
-    Ok(grid)
+    Ok((grid, dropped))
+}
+
+/// Returns the sections of a table and the largest number of cells that one row drops.
+fn layout_table<'a>(
+    table: &'a Table,
+    columns: usize,
+    keep_cells: bool,
+    remaining_cells: &mut usize,
+) -> Result<(Vec<SectionGrid<'a>>, usize)> {
+    let mut dropped = 0;
+    let mut layout = |rows| {
+        let (grid, count) = layout_section(rows, columns, keep_cells, remaining_cells)?;
+        dropped = dropped.max(count);
+        Result::Ok(grid)
+    };
+    let mut sections = Vec::new();
+    let head = layout(&table.head.rows)?;
+    let head_has_text = head
+        .iter()
+        .flatten()
+        .any(|slot| matches!(slot, GridSlot::Cell { cell, .. } if !cell.content.is_empty()));
+    if head_has_text {
+        sections.push(SectionGrid {
+            is_head: true,
+            rows: head,
+        });
+    }
+    let body_parts = table
+        .bodies
+        .iter()
+        .flat_map(|body| [&body.head, &body.body])
+        .chain([&table.foot.rows]);
+    for part in body_parts {
+        sections.push(SectionGrid {
+            is_head: false,
+            rows: layout(part)?,
+        });
+    }
+    Ok((sections, dropped))
 }
 
 fn format_row(
@@ -120,35 +182,14 @@ impl Renderer<'_> {
             .collect::<Vec<_>>();
         let fixed = widths.iter().any(|width| *width > 0.0);
 
-        let body_parts = table
-            .bodies
-            .iter()
-            .flat_map(|body| [&body.head, &body.body])
-            .chain([&table.foot.rows]);
         let mut columns = table.col_specs.len();
-        if self.ctx.compat_mode().is_native() {
-            // Native mode adds columns for the cells that Pandoc drops.
-            let rows = body_parts.clone().flatten().chain(&table.head.rows);
-            columns = rows.fold(columns, |columns, row| columns.max(row.cells.len()));
+        let budget = self.cells;
+        let (mut sections, dropped) = layout_table(table, columns, false, &mut self.cells)?;
+        if dropped > 0 && self.ctx.compat_mode().is_native() {
+            self.cells = budget;
+            columns += dropped;
+            (sections, _) = layout_table(table, columns, true, &mut self.cells)?;
             widths.resize(columns, 0.0);
-        }
-        let mut sections = Vec::new();
-        let head = layout_section(&table.head.rows, columns, &mut self.cells)?;
-        let head_has_text = head
-            .iter()
-            .flatten()
-            .any(|slot| matches!(slot, GridSlot::Cell { cell, .. } if !cell.content.is_empty()));
-        if head_has_text {
-            sections.push(SectionGrid {
-                is_head: true,
-                rows: head,
-            });
-        }
-        for part in body_parts {
-            sections.push(SectionGrid {
-                is_head: false,
-                rows: layout_section(part, columns, &mut self.cells)?,
-            });
         }
 
         let mut format_lines = Vec::new();
