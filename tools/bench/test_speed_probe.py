@@ -62,7 +62,7 @@ FAKE_TOOL = textwrap.dedent(
         export = {"schema_version": 2, "primary_metric": "time_wall_clock", "results": results}
         pathlib.Path(args[args.index("--export-json") + 1]).write_text(json.dumps(export))
         sys.exit(0)
-    body = [a for a in args if a != "--compat=pandoc-3.14"]
+    body = [a for a in args if a != "--compat=pandoc-3.15"]
     text = hashlib.sha256(pathlib.Path(body[-1]).read_bytes()).hexdigest() + " " + " ".join(body[:-1])
     if role == "weavon" and mode == "mismatch":
         text += " changed"
@@ -289,14 +289,14 @@ class HyperfineTests(unittest.TestCase):
 class CommandTests(unittest.TestCase):
     def test_actual_argv_restores_the_binary_and_the_input_path(self) -> None:
         argv = speed_probe.actual_argv(
-            ["weavon", "--compat=pandoc-3.14", "-f", "markdown", "benchmarks/inputs/suite-1m.md"],
+            ["weavon", "--compat=pandoc-3.15", "-f", "markdown", "benchmarks/inputs/suite-1m.md"],
             pathlib.Path("/bin/weavon"),
             pathlib.Path("/src"),
             "benchmarks/inputs/suite-1m.md",
         )
         self.assertEqual(
             argv,
-            ["/bin/weavon", "--compat=pandoc-3.14", "-f", "markdown", str(pathlib.Path("/src/benchmarks/inputs/suite-1m.md"))],
+            ["/bin/weavon", "--compat=pandoc-3.15", "-f", "markdown", str(pathlib.Path("/src/benchmarks/inputs/suite-1m.md"))],
         )
 
     def test_empty_program_argv(self) -> None:

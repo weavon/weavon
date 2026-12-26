@@ -127,7 +127,7 @@ def main() -> int:
     parser.add_argument(
         "--pandoc",
         default=os.environ.get("WEAVON_ORACLE_PANDOC", "pandoc"),
-        help="Path to the Pandoc 3.14 binary.",
+        help="Path to the Pandoc 3.15 binary.",
     )
     parser.add_argument(
         "--format",
@@ -170,7 +170,7 @@ def main() -> int:
 
         programs = [
             ("pandoc", [pandoc_bin, "-f", args.format, "-t", args.format]),
-            ("weavon", [weavon_bin, "--compat=pandoc-3.14", "-f", args.format, "-t", args.format]),
+            ("weavon", [weavon_bin, "--compat=pandoc-3.15", "-f", args.format, "-t", args.format]),
         ]
 
         for doc_name, kind, chains, param in DOC_SHAPES:

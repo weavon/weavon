@@ -828,7 +828,7 @@ def run_conversion_suite(
     root: pathlib.Path = ROOT,
     progress=None,
 ) -> list[dict]:
-    """Run all 11 conversion workloads interleaved (Weavon --compat=pandoc-3.14 vs Pandoc 3.15)."""
+    """Run all 11 conversion workloads interleaved (Weavon --compat=pandoc-3.15 vs Pandoc 3.15)."""
     workloads_out: list[dict] = []
     with tempfile.TemporaryDirectory(prefix="weavon-conv-") as tmp_str:
         tmp = pathlib.Path(tmp_str)
@@ -840,9 +840,9 @@ def run_conversion_suite(
             inp_meta = input_metadata(inp_rel, root)
             inp_abs = str(root / inp_rel)
 
-            weavon_argv = [str(weavon), "--compat=pandoc-3.14", *spec["args"], inp_abs]
+            weavon_argv = [str(weavon), "--compat=pandoc-3.15", *spec["args"], inp_abs]
             pandoc_argv = [str(pandoc), *spec["args"], inp_abs]
-            weavon_display = ["weavon", "--compat=pandoc-3.14", *spec["args"], inp_rel]
+            weavon_display = ["weavon", "--compat=pandoc-3.15", *spec["args"], inp_rel]
             pandoc_display = ["pandoc", *spec["args"], inp_rel]
 
             tools_spec = [
