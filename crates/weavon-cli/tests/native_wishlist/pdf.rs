@@ -491,7 +491,7 @@ fn a_missing_pdflatex_gets_the_embedded_engine_hint_only_in_native_mode() {
 }
 
 #[test]
-fn a_trusted_book_uses_the_source_date_for_each_pdf_build() {
+fn a_book_uses_the_source_date_for_each_pdf_build() {
     let work = Work::new("book-source-date");
     work.write("weavon.yaml", "chapters:\n  - ch.md\ntargets:\n  - pdf\n");
     work.write("ch.md", "# Time\n\nBook.\n");
@@ -523,5 +523,5 @@ fn a_trusted_book_uses_the_source_date_for_each_pdf_build() {
     assert!(pdf == json, "the diagnostic format changed the PDF bytes");
     assert!(!has_date(&build("1700000001", &trusted)));
     assert!(!has_date(&build("invalid", &trusted)));
-    assert!(!has_date(&build("1700000000", &[])));
+    assert!(has_date(&build("1700000000", &[])));
 }
