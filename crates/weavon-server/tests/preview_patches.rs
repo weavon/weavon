@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use weavon_server::preview::{PreviewConfig, PreviewFormat, PreviewHandle, start_preview};
@@ -1726,5 +1726,55 @@ fn the_page_and_its_header_have_the_same_version() {
             "{raw}"
         );
         assert!(raw.contains(&format!("Paragraph {count}.")), "{raw}");
+    }
+}
+
+#[test]
+fn a_client_that_does_not_read_delays_no_other_client() {
+    const EDITS: u64 = 240;
+    let preview = preview();
+    let addr = preview.local_addr();
+    let text = |edit: u64| {
+        let long = format!("edit{edit} words ").repeat(1_800);
+        format!("# Title\n\nintro\n\n{long}\n\nend\n")
+    };
+    preview.update("doc.md", &text(0));
+    let silent = ["/ws?patch", "/ws?patch", "/events?patch"].map(|path| {
+        let mut stream = TcpStream::connect(addr).unwrap();
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+        )
+        .unwrap();
+        stream.read_exact(&mut [0; 16]).unwrap();
+        stream
+    });
+    let mut reader = Socket::open(addr, "/ws?patch");
+    let mut slowest = Duration::ZERO;
+    for edit in 1..=EDITS {
+        let started = Instant::now();
+        preview.update("doc.md", &text(edit));
+        let message = reader.message();
+        slowest = slowest.max(started.elapsed());
+        assert_eq!(message["version"], preview.version());
+        assert!(
+            message["html"]
+                .as_str()
+                .is_some_and(|html| html.contains(&format!("edit{edit} "))),
+            "edit {edit} gives no patch"
+        );
+    }
+    assert!(slowest < Duration::from_secs(9), "{slowest:?}");
+
+    // The server closes a client that has too much text to read.
+    for mut stream in silent {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        let end = std::io::copy(&mut stream, &mut std::io::sink());
+        let is_open = end.is_err_and(|error| {
+            matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+        });
+        assert!(!is_open, "the stream stays open");
     }
 }
