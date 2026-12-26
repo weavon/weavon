@@ -16,12 +16,12 @@ approved it.
 1. Pandoc's own licence rule is in `COPYRIGHT`. All material is
    GPL-2.0-or-later "with the exceptions noted below". A file in `data/`
    without an exception in `COPYRIGHT` and without its own licence statement is
-   GPL-2.0-or-later. `pandoc.cabal` of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> also says
+   GPL-2.0-or-later. `pandoc.cabal` of <!-- facts:history-start -->Pandoc 3.14<!-- facts:history-end --> also says
    `license: GPL-2.0-or-later`.
 2. **Weavon includes the templates.** `COPYRIGHT` says that the files in
    `data/templates` are dual-licensed as GPL-2.0-or-later or BSD-3-Clause.
    Weavon uses the BSD-3-Clause option and keeps the notice. The 62 files in
-   `crates/weavon-data/data/templates/` (106 442 bytes) are byte-identical to
+   `crates/weavon-data/data/templates/` (106 617 bytes) are byte-identical to
    the output of the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> oracle.
 3. **Weavon includes the dzslides template** (WTFPL, `COPYRIGHT`) and
    <!-- fact:highlight_kde_defs -->62<!-- /fact --> KDE syntax definitions with a permissive licence, plus the shared
@@ -59,7 +59,9 @@ approved it.
 
 ## Method
 
-The audit ran on 2026-12-14 against the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> release binary. Its SHA-256
+The audit ran on 2026-12-14 against the <!-- facts:history-start -->Pandoc 3.14<!-- facts:history-end --> release binary. On
+2026-12-25, the checks of the binary ran again against the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->
+release binary, and the sizes below come from that run. The SHA-256 of this binary
 is the value in `spec/inventory/oracle.json`. Each fact below comes from one
 of three sources.
 
@@ -136,7 +138,7 @@ reference document, the size is the size of the archive.
 
 | File or group | Files | Bytes | Licence | Proof | Weavon includes it? | Attribution |
 | --- | ---: | ---: | --- | --- | --- | --- |
-| `templates/*` (all `default.*`, `styles.html`, `styles.citations.html`, the LaTeX parts, `affiliations.jats`, `article.jats_publishing`, `template.typst`) | 62 | 106 442 | GPL-2.0-or-later or BSD-3-Clause | `COPYRIGHT`, templates paragraph | **Yes**, under BSD-3-Clause | "Copyright (c) 2014--2024, John MacFarlane" and the BSD-3-Clause text, in `THIRD_PARTY_NOTICES.md` and `crates/weavon-data/data/templates/LICENSE`. Do not use the name of the author to promote Weavon. |
+| `templates/*` (all `default.*`, `styles.html`, `styles.citations.html`, the LaTeX parts, `affiliations.jats`, `article.jats_publishing`, `template.typst`) | 62 | 106 617 | GPL-2.0-or-later or BSD-3-Clause | `COPYRIGHT`, templates paragraph | **Yes**, under BSD-3-Clause | "Copyright (c) 2014--2024, John MacFarlane" and the BSD-3-Clause text, in `THIRD_PARTY_NOTICES.md` and `crates/weavon-data/data/templates/LICENSE`. Do not use the name of the author to promote Weavon. |
 | `dzslides/template.html` | 1 | 18 800 | WTFPL (JavaScript and CSS of Paul Rouget) | `COPYRIGHT`, dzslides paragraph | **Yes** | Credit to Paul Rouget in `THIRD_PARTY_NOTICES.md`. The rest of the file is a sample page, recorded as part of the same WTFPL file. |
 | `reference.docx` (from `data/docx/*`) | 16 | 10 953 | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No** | Not applicable |
 | `reference.odt` (from `data/odt/*`) | 6 | 8 098 | GPL-2.0-or-later | Same | **No** | Not applicable |
@@ -147,7 +149,7 @@ reference document, the size is the size of the archive.
 | `init.lua` (comment lines only) | 1 | 182 | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No**. The file has no code, but the text is still Pandoc text. | Not applicable |
 | `abbreviations` (80 English abbreviations) | 1 | 385 | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No** | Not applicable |
 | `docbook-entities.txt` (2 237 lines of entity name and code point) | 1 | 28 876 | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No** | Not applicable |
-| `default.csl` (Chicago author-date) | 1 | 152 596 | CC BY-SA 3.0 | The `<rights>` element of the file | **No** | Not applicable |
+| `default.csl` (Chicago author-date) | 1 | 167 761 | CC BY-SA 3.0 | The `<rights>` element of the file | **No** | Not applicable |
 | `citeproc/biblatex-localization/*.lbx.strings` (outside `data/`, listed in `data-files`) | 48 in the earlier inventory | Not measured | GPL-2.0-or-later | No exception in `COPYRIGHT` | **No** | Not applicable |
 
 ### Data that is not in `data/`
@@ -179,7 +181,7 @@ The oracle lists <!-- fact:highlight_languages -->194<!-- /fact --> languages. T
 for f in xml/*.xml; do grep -o -m1 'license="[^"]*"' "$f" || echo 'license=(none)'; done | sort | uniq -c
 ```
 
-<!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> requires `skylighting-core` 0.15.0.1 or a later 0.15 release.
+<!-- facts:history-start -->Pandoc 3.14<!-- facts:history-end --> requires `skylighting-core` 0.15.0.1 or a later 0.15 release.
 The same command gives the same counts for 0.15.0.1 and 0.15.1. In both
 releases, 7 XML files have content that differs from 0.15. Two of them,
 `csv.xml` and `raku.xml`, are in the permissive group. Weavon ships the 0.15
@@ -338,8 +340,8 @@ A change that adds one of the "Yes" files also adds a row to
 
 | Material | Source | Licence | Notice to keep |
 | --- | --- | --- | --- |
-| Default templates | Pandoc 3.14 `data/templates` | BSD-3-Clause (option of the dual licence in `COPYRIGHT`) | "Copyright (c) 2014--2024, John MacFarlane" and the BSD-3-Clause text |
-| dzslides template | Pandoc 3.14 `data/dzslides/template.html`, from Paul Rouget's dzslides | WTFPL | Credit to Paul Rouget |
+| Default templates | <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> `data/templates` | BSD-3-Clause (option of the dual licence in `COPYRIGHT`) | "Copyright (c) 2014--2024, John MacFarlane" and the BSD-3-Clause text |
+| dzslides template | <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> `data/dzslides/template.html`, from Paul Rouget's dzslides | WTFPL | Credit to Paul Rouget |
 | 63 syntax definitions | `skylighting-core` 0.15 `xml/`, with `csv.xml` changed by Weavon contributors | MIT, BSD-3-Clause, WTFPL, NCSA (per file) | The full licence texts and the copyright notices in a notice file (section "Licence texts for the 63 syntax definitions"), and the header of each file |
 | Highlight styles | `skylighting-core` 0.15 | BSD-3-Clause | "Copyright (c) 2016-2018, John MacFarlane" and the BSD-3-Clause text |
 | Emoji table | `emojis` 0.1.5, `gemoji` | BSD-3-Clause, MIT, Unicode-3.0 | The three licence texts with their copyright notices |
