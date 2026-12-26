@@ -270,8 +270,8 @@ fn nested_boxes_take_linear_steps() {
 
 /// Commands in commands that each hold a table before or after the inner one:
 /// the blocks are those of the tables and the text in a row. Four times the
-/// depth moves at most five times the blocks, and copies at most five times
-/// the bytes to error messages.
+/// depth gives at most five times the summed lengths of the returned block
+/// vectors, and at most five times the bytes copied to error messages.
 #[test]
 fn blocks_in_nested_commands_take_linear_work() {
     fn read(input: &str) -> (Vec<Block>, [usize; 2]) {

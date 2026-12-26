@@ -148,7 +148,6 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(())
     }
 
-    /// The blocks of a group after its opening, up to its end.
     fn group_blocks(&mut self, blocks: &mut Vec<Block>, end: End, mode: GroupMode) -> R<()> {
         self.group(|parser| parser.blocks_into(blocks, end))?;
         if end != End::BlockGroup {
