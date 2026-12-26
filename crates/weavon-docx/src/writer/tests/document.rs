@@ -1073,6 +1073,68 @@ fn non_block_abstract_metadata_never_emits_bare_runs_in_body() {
 }
 
 #[test]
+fn abstract_list_footnote_emits_once_in_native_and_never_in_compat() {
+    use weavon_ast::{Block, Inline, Meta, MetaValue};
+    use weavon_core::CompatMode;
+
+    let mut note_meta = Meta::default();
+    note_meta.0.insert(
+        "abstract".into(),
+        MetaValue::MetaList(vec![
+            MetaValue::MetaInlines(vec![
+                Inline::Str("Mark".into()),
+                Inline::Note(vec![Block::Para(vec![Inline::Str("UniqueNote".into())])]),
+            ]),
+            MetaValue::MetaInlines(vec![Inline::Str("Second".into())]),
+        ]),
+    );
+    let note_doc = Pandoc {
+        meta: note_meta,
+        blocks: vec![Block::Para(vec![Inline::Str("Content".into())])],
+    };
+
+    let native_bytes = super::super::DocxWriter
+        .write(
+            &note_doc,
+            &WriterOptions::default(),
+            &mut Context::pure().with_compat(CompatMode::Native),
+        )
+        .unwrap();
+    let native_doc_xml = document_xml(&native_bytes, "word/document.xml");
+    let native_fn_xml = document_xml(&native_bytes, "word/footnotes.xml");
+    assert_eq!(
+        native_doc_xml.matches("<w:footnoteReference ").count(),
+        1,
+        "{native_doc_xml}"
+    );
+    assert_eq!(
+        native_fn_xml.matches("UniqueNote").count(),
+        1,
+        "{native_fn_xml}"
+    );
+
+    let compat_bytes = super::super::DocxWriter
+        .write(
+            &note_doc,
+            &WriterOptions::default(),
+            &mut Context::pure().with_compat(CompatMode::Pandoc3_14),
+        )
+        .unwrap();
+    let compat_doc_xml = document_xml(&compat_bytes, "word/document.xml");
+    let compat_fn_xml = document_xml(&compat_bytes, "word/footnotes.xml");
+    assert_eq!(
+        compat_doc_xml.matches("<w:footnoteReference ").count(),
+        0,
+        "{compat_doc_xml}"
+    );
+    assert_eq!(
+        compat_fn_xml.matches("UniqueNote").count(),
+        0,
+        "{compat_fn_xml}"
+    );
+}
+
+#[test]
 fn header_row_span_never_drops_body_cells_in_docx() {
     use weavon_ast::{
         Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, Inline, Pandoc, Row, Table,
@@ -1131,5 +1193,72 @@ fn header_row_span_never_drops_body_cells_in_docx() {
             xml.contains("Region") && xml.contains("North100") && xml.contains("South200"),
             "{mode:?}: body cell dropped:\n{xml}"
         );
+    }
+}
+
+#[test]
+fn mixed_header_and_body_row_spans_never_drop_later_cells_in_docx() {
+    use weavon_ast::{
+        Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, Inline, Pandoc, Row, Table,
+        TableBody, TableFoot, TableHead,
+    };
+    use weavon_core::CompatMode;
+
+    let cell = |text: &str, row_span: i64| Cell {
+        attr: Attr::default(),
+        align: Alignment::AlignDefault,
+        row_span,
+        col_span: 1,
+        content: vec![Block::Plain(vec![Inline::Str(text.into())])],
+    };
+    let doc = Pandoc {
+        blocks: vec![Block::Table(Box::new(Table {
+            attr: Attr::default(),
+            caption: Caption::default(),
+            col_specs: vec![
+                ColSpec {
+                    align: Alignment::AlignDefault,
+                    width: ColWidth::ColWidthDefault,
+                };
+                3
+            ],
+            head: TableHead {
+                attr: Attr::default(),
+                rows: vec![Row {
+                    attr: Attr::default(),
+                    cells: vec![cell("H1", 3), cell("H2", 1), cell("H3", 1)],
+                }],
+            },
+            bodies: vec![TableBody {
+                attr: Attr::default(),
+                row_head_columns: 0,
+                head: Vec::new(),
+                body: vec![
+                    Row {
+                        attr: Attr::default(),
+                        cells: vec![cell("B", 2), cell("C", 1)],
+                    },
+                    Row {
+                        attr: Attr::default(),
+                        cells: vec![cell("E", 1), cell("F", 1)],
+                    },
+                ],
+            }],
+            foot: TableFoot::default(),
+        }))],
+        ..Pandoc::default()
+    };
+    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+        let mut ctx = Context::pure().with_compat(mode);
+        let bytes = super::super::DocxWriter
+            .write(&doc, &WriterOptions::default(), &mut ctx)
+            .unwrap();
+        let xml = document_xml(&bytes, "word/document.xml");
+        for label in ["H1", "H2", "H3", "B", "C", "E", "F"] {
+            assert!(
+                xml.contains(&format!(">{label}</w:t>")),
+                "{mode:?}: missing cell {label}:\n{xml}"
+            );
+        }
     }
 }

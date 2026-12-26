@@ -39,17 +39,29 @@ impl Renderer<'_> {
         let mut body = self.budget.lines();
         self.blocks(&mut body, &doc.blocks, flow, 0)?;
         let abstract_meta = doc.meta.0.get("abstract");
+        let skip_abstract = self.options.variables.0.contains_key("abstract")
+            || matches!(
+                abstract_meta,
+                Some(MetaValue::MetaList(_) | MetaValue::MetaMap(_) | MetaValue::MetaBool(_))
+            );
+        let filtered_meta = skip_abstract.then(|| {
+            let mut meta = doc.meta.clone();
+            meta.0.remove("abstract");
+            meta
+        });
+        let meta_for_context = filtered_meta.as_ref().unwrap_or(&doc.meta);
+        let context_abstract = meta_for_context.0.get("abstract");
         let options = self.options;
         let renderer = RefCell::new(&mut *self);
         let mut fields = meta_to_context(
-            &doc.meta,
+            meta_for_context,
             &options.variables,
             max_depth,
             &mut |blocks: &[Block]| {
                 let mut renderer = renderer.write_ref();
-                let is_abstract = matches!(abstract_meta, Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks));
+                let is_abstract = matches!(context_abstract, Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks));
                 let is_title = ["title", "subtitle", "author", "date"].iter().any(|name| {
-                    matches!(doc.meta.0.get(name), Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks))
+                    matches!(meta_for_context.0.get(name), Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks))
                 });
                 let mut out;
                 if is_title && let [Block::Plain(inlines) | Block::Para(inlines)] = blocks {

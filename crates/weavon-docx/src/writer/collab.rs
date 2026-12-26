@@ -242,33 +242,10 @@ impl Renderer<'_> {
         if let Some(change) = &self.collab.change {
             return Some((change.kind, change.author.clone(), change.date.clone()));
         }
-        let attr = if ChangeKind::of(&row.attr).is_some() {
-            &row.attr
-        } else {
-            let mut found: Option<(ChangeKind, &Attr)> = None;
-            for cell in &row.cells {
-                if cell.content.is_empty() {
-                    continue;
-                }
-                let [Block::Div(div)] = cell.content.as_slice() else {
-                    return None;
-                };
-                let kind = ChangeKind::of(&div.0)?;
-                match found {
-                    None => found = Some((kind, &div.0)),
-                    Some((prev_kind, prev_attr))
-                        if prev_kind == kind
-                            && prev_attr.get("author") == div.0.get("author")
-                            && prev_attr.get("date") == div.0.get("date") => {}
-                    Some(_) => return None,
-                }
-            }
-            found?.1
-        };
-        let kind = ChangeKind::of(attr)?;
-        let author = attr.get("author").unwrap_or(DEFAULT_AUTHOR).to_owned();
-        let date = if attr.get("date").is_some() {
-            self.date_of(attr)
+        let kind = ChangeKind::of(&row.attr)?;
+        let author = row.attr.get("author").unwrap_or(DEFAULT_AUTHOR).to_owned();
+        let date = if row.attr.get("date").is_some() {
+            self.date_of(&row.attr)
         } else {
             self.collab.date.clone()
         };
