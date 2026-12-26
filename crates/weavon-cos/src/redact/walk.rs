@@ -710,42 +710,80 @@ pub(crate) fn reading_order(glyphs: &[Glyph]) -> Vec<usize> {
     })
 }
 
-fn is_hyphen_glyph(text: &str) -> bool {
-    matches!(text, "-" | "\u{2010}" | "\u{00AD}")
+fn is_same_line(a: &Glyph, b: &Glyph) -> bool {
+    let height = a.height.max(b.height).max(1.0);
+    (a.origin.1 - b.origin.1).abs() <= 0.35 * height
+}
+
+fn is_word_gap(left: &Glyph, right: &Glyph) -> bool {
+    let height = left.height.max(right.height).max(1.0);
+    let gap = right.origin.0 - left.bounds.x1;
+    gap > 0.18 * height || gap.abs() > height
 }
 
 pub(crate) fn line_end_hyphens(glyphs: &[Glyph], order: &[usize]) -> Vec<bool> {
     let mut skip = vec![false; order.len()];
     for (pos, &at) in order.iter().enumerate() {
         let glyph = &glyphs[at];
-        if glyph.is_soft_hyphen {
+        if glyph.is_soft_hyphen || glyph.text == "\u{00AD}" {
             skip[pos] = true;
             continue;
         }
-        if !is_hyphen_glyph(&glyph.text) {
+        if !matches!(glyph.text.as_str(), "-" | "\u{2010}") {
             continue;
         }
-        let prev = order[..pos]
+        let Some(prev_pos) = order[..pos]
             .iter()
-            .rev()
-            .map(|&i| &glyphs[i])
-            .find(|g| !g.text.trim().is_empty());
-        let Some(prev) = prev else {
+            .rposition(|&i| !glyphs[i].text.trim().is_empty())
+        else {
             continue;
         };
-        let prev_height = prev.height.max(glyph.height).max(1.0);
-        if (glyph.origin.1 - prev.origin.1).abs() > 0.35 * prev_height {
+        let prev = &glyphs[order[prev_pos]];
+        if !is_same_line(prev, glyph) || is_word_gap(prev, glyph) {
             continue;
         }
-        let next = order[pos + 1..]
+        let Some(rel_next) = order[pos + 1..]
             .iter()
-            .map(|&i| &glyphs[i])
-            .find(|g| !g.text.trim().is_empty());
-        if let Some(next) = next {
-            let next_height = glyph.height.max(next.height).max(1.0);
-            if (next.origin.1 - glyph.origin.1).abs() > 0.35 * next_height {
-                skip[pos] = true;
+            .position(|&i| !glyphs[i].text.trim().is_empty())
+        else {
+            continue;
+        };
+        let next_pos = pos + 1 + rel_next;
+        let next = &glyphs[order[next_pos]];
+        if is_same_line(glyph, next) {
+            continue;
+        }
+        let mut stem_parts = Vec::new();
+        let mut cur_pos = prev_pos;
+        let mut right = glyph;
+        loop {
+            let cur = &glyphs[order[cur_pos]];
+            if cur.text.trim().is_empty() || !is_same_line(cur, right) || is_word_gap(cur, right) {
+                break;
             }
+            stem_parts.push(cur.text.as_str());
+            if stem_parts.len() >= 64 || cur_pos == 0 {
+                break;
+            }
+            right = cur;
+            cur_pos -= 1;
+        }
+        stem_parts.reverse();
+        let stem: String = stem_parts.concat();
+
+        let mut after = String::new();
+        let mut left = next;
+        after.push_str(&next.text);
+        for &idx in order[next_pos + 1..].iter().take(63) {
+            let cur = &glyphs[idx];
+            if cur.text.trim().is_empty() || !is_same_line(left, cur) || is_word_gap(left, cur) {
+                break;
+            }
+            after.push_str(&cur.text);
+            left = cur;
+        }
+        if crate::hyphen::should_dehyphenate_line_break(&stem, &after) {
+            skip[pos] = true;
         }
     }
     skip

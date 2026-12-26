@@ -29,18 +29,6 @@ xmlns:pdfaProperty=\"http://www.aiim.org/pdfa/ns/property#\">\n\
 </rdf:Description>\n",
     ),
     (
-        "INFLECTION_SUFFIXES",
-        "ed er es ly ing ish ize ise ment ness tion sion ity ive ous ful less able ible al ic ism ist ary ory ery ate ify ant ent ance ence ple ples ply plied plier tude nym que cs",
-    ),
-    (
-        "COMPOUND_PAIRS",
-        "read-only write-only open-source long-term short-term full-text high-level low-level in-place run-time compile-time line-wrap half-width full-width plain-text two-column pre-release co-author built-in real-time real-world real-life multi-page multi-column multi-line multi-pass multi-byte multi-step multi-thread multi-part multi-level multi-platform multi-language multi-tenant multi-stage multi-user multi-word multi-cell multi-row multi-file multi-format single-byte single-line single-page single-pass single-column single-thread single-quoted double-quoted double-sided double-click double-check triple-quoted first-class first-party first-line second-class second-hand third-party left-align left-hand left-to right-align right-hand right-to anti-alias anti-pattern anti-virus anti-hero anti-war anti-lock anti-theft anti-spam anti-fraud anti-cheat anti-tamper anti-rollback anti-malware anti-phishing anti-corrupt anti-competit anti-social anti-aging anti-depress anti-histamin anti-bacteri anti-fungal anti-viral anti-climax anti-clockwise",
-    ),
-    (
-        "COMPOUND_PREFIXES",
-        "cross self well non twenty thirty forty fifty sixty seventy eighty ninety zero vice quasi pseudo utf pdf cmyk srgb ascii html css xml json api cli url",
-    ),
-    (
         "STANDARD_TAGS",
         "Annot Art Artifact Aside BibEntry BlockQuote Caption Code Div Document DocumentFragment Em FENote Figure Form Formula H H1 H2 H3 H4 H5 H6 Index L LBody LI Lbl Link NonStruct Note P Part Private Quote RB RP RT Reference Ruby Sect Span Strong Sub TBody TD TFoot TH THead TOC TOCI TR Table Title WP WT Warichu",
     ),

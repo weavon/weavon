@@ -30,6 +30,9 @@ TABLES: tuple[tuple[str, str, str], ...] = (
     ("XMP_VALUE_TYPES", "xmp_value_types.txt", " "),
     ("GLYPH_TEXT", "glyph_text.txt", ""),
     ("CMAP_SYNTAX", "cmap_syntax.txt", " "),
+    ("INFLECTION_SUFFIXES", "inflection_suffixes.txt", " "),
+    ("COMPOUND_PAIRS", "compound_pairs.txt", " "),
+    ("COMPOUND_PREFIXES", "compound_prefixes.txt", " "),
 )
 
 

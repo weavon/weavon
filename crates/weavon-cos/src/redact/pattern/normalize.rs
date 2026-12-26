@@ -3,6 +3,7 @@ use std::collections::VecDeque;
 use weavon_core::shared::{combining_class, is_nfc_quick, nfc};
 
 use super::Pattern;
+use crate::hyphen::should_dehyphenate_line_break;
 use crate::redact::markup::MARKUP_DIVIDER;
 
 const MAX_NFC_CLUSTER: usize = 64;
@@ -33,8 +34,6 @@ fn map_shadow_equivalent(c: char) -> Option<Mapped> {
         '\u{FB05}' | '\u{FB06}' => Some(Mapped::Many("st")),
         '\u{0132}' => Some(Mapped::Many("IJ")),
         '\u{0133}' => Some(Mapped::Many("ij")),
-        '\u{00DF}' => Some(Mapped::Many("ss")),
-        '\u{1E9E}' => Some(Mapped::Many("SS")),
         '\u{2018}' | '\u{2019}' | '\u{201B}' | '\u{02BC}' => Some(Mapped::One('\'')),
         '\u{201C}' | '\u{201D}' => Some(Mapped::One('"')),
         '\u{2010}' | '\u{2011}' | '\u{2012}' | '\u{2013}' | '\u{2212}' => Some(Mapped::One('-')),
@@ -61,6 +60,7 @@ pub(super) fn push_case_folded(
         return out(c);
     }
     match c {
+        '\u{00DF}' | '\u{1E9E}' => out('s') || out('s'),
         '\u{017F}' => out('s'),
         '\u{03C2}' => out('\u{03C3}'),
         '\u{00B5}' => out('\u{03BC}'),
@@ -82,9 +82,9 @@ pub(super) fn language_escape_len(chars: &[(char, usize)], at: usize) -> Option<
     (len >= 2 && chars.get(at + 1 + len).map(|&(c, _)| c) == Some('\u{001B}')).then_some(len + 2)
 }
 
-pub(super) fn is_text_line_end_hyphen(chars: &[(char, usize)], at: usize) -> bool {
+fn line_break_after_hyphen(chars: &[(char, usize)], at: usize) -> Option<usize> {
     if !matches!(chars.get(at).map(|&(c, _)| c), Some('-' | '\u{2010}')) {
-        return false;
+        return None;
     }
     let mut next = at + 1;
     while let Some(&(c, _)) = chars.get(next) {
@@ -92,9 +92,69 @@ pub(super) fn is_text_line_end_hyphen(chars: &[(char, usize)], at: usize) -> boo
             next += 1;
             continue;
         }
-        return matches!(c, '\r' | '\n');
+        if matches!(c, '\r' | '\n') {
+            next += 1;
+            if c == '\r' && chars.get(next).map(|&(ch, _)| ch) == Some('\n') {
+                next += 1;
+            }
+            while let Some(&(ws, _)) = chars.get(next) {
+                if matches!(ws, ' ' | '\t') || is_ignorable_format(ws) || ws == MARKUP_DIVIDER {
+                    next += 1;
+                } else {
+                    break;
+                }
+            }
+            return Some(next);
+        }
+        return None;
     }
-    false
+    None
+}
+
+fn stem_before(chars: &[(char, usize)], at: usize) -> String {
+    let mut rev = Vec::new();
+    let mut i = at;
+    while i > 0 && rev.len() < 64 {
+        i -= 1;
+        let c = chars[i].0;
+        if is_ignorable_format(c) || c == MARKUP_DIVIDER {
+            continue;
+        }
+        if c.is_whitespace() {
+            break;
+        }
+        rev.push(c);
+    }
+    rev.into_iter().rev().collect()
+}
+
+fn word_from(chars: &[(char, usize)], start: usize) -> String {
+    let mut word = String::new();
+    let mut i = start;
+    while let Some(&(c, _)) = chars.get(i) {
+        if let Some(skip_len) = language_escape_len(chars, i) {
+            i += skip_len;
+            continue;
+        }
+        i += 1;
+        if is_ignorable_format(c) || c == MARKUP_DIVIDER {
+            continue;
+        }
+        if c.is_whitespace() || word.len() >= 64 {
+            break;
+        }
+        word.push(c);
+    }
+    word
+}
+
+pub(super) fn is_text_line_end_hyphen(chars: &[(char, usize)], at: usize) -> bool {
+    let Some(after_start) = line_break_after_hyphen(chars, at) else {
+        return false;
+    };
+    let stem = stem_before(chars, at);
+    let after = word_from(chars, after_start);
+    should_dehyphenate_line_break(&stem, &after)
 }
 
 pub(super) fn push_folded(text: &str, ignore_case: bool, out: &mut Vec<char>) {
@@ -157,26 +217,12 @@ pub(crate) fn canonical_shadow(text: &str) -> Vec<String> {
             token_changed = true;
             continue;
         }
-        if matches!(c, '-' | '\u{2010}') {
-            let mut j = i + 1;
-            while let Some(&(ws, _)) = chars.get(j) {
-                if matches!(ws, ' ' | '\t') {
-                    j += 1;
-                } else {
-                    break;
-                }
-            }
-            if let Some(&(nl, _)) = chars.get(j)
-                && matches!(nl, '\r' | '\n')
-            {
-                j += 1;
-                if nl == '\r' && chars.get(j).map(|&(c, _)| c) == Some('\n') {
-                    j += 1;
-                }
-                i = j;
-                token_changed = true;
-                continue;
-            }
+        if let Some(after_start) = line_break_after_hyphen(&chars, i)
+            && should_dehyphenate_line_break(&token, &word_from(&chars, after_start))
+        {
+            i = after_start;
+            token_changed = true;
+            continue;
         }
         i += 1;
         if c.is_whitespace() {
@@ -202,11 +248,19 @@ pub(crate) fn canonical_shadow(text: &str) -> Vec<String> {
     out
 }
 
+struct PendingBreak {
+    hyphen: char,
+    stem: String,
+    after: String,
+}
+
 struct CharMatcher<'p> {
     pattern: &'p Pattern,
     window: VecDeque<char>,
     dehyphen: Option<VecDeque<char>>,
-    pending_hyphen: Option<char>,
+    recent_word: String,
+    pending_hyphen: Option<(char, String, bool)>,
+    pending_break: Option<PendingBreak>,
     pending_starter: Option<char>,
     cluster: String,
     esc_len: usize,
@@ -229,13 +283,49 @@ impl<'p> CharMatcher<'p> {
             pattern,
             window: VecDeque::with_capacity(pattern.chars.len()),
             dehyphen: None,
+            recent_word: String::new(),
             pending_hyphen: None,
+            pending_break: None,
             pending_starter: None,
             cluster: String::new(),
             esc_len: 0,
             esc_buf: ['\0'; 6],
             matched: false,
         }
+    }
+
+    fn push_recent(&mut self, c: char) {
+        if self.recent_word.len() < 64 {
+            self.recent_word.push(c);
+        }
+    }
+
+    fn resolve_break(&mut self, pb: PendingBreak) -> bool {
+        if should_dehyphenate_line_break(&pb.stem, &pb.after) {
+            self.flush_nfc();
+            if self.matched {
+                return true;
+            }
+            if self.dehyphen.is_none() {
+                self.dehyphen = Some(self.window.clone());
+            }
+            if push_case_folded(pb.hyphen, self.pattern.ignore_case, |fc| {
+                push_window(&mut self.window, self.pattern, fc)
+            }) {
+                self.matched = true;
+                return true;
+            }
+        } else if self.feed_char(pb.hyphen) {
+            return true;
+        }
+        self.recent_word.clear();
+        for ch in pb.after.chars() {
+            self.push_recent(ch);
+            if self.feed_char(ch) {
+                return true;
+            }
+        }
+        self.matched
     }
 
     fn feed(&mut self, c: char) -> bool {
@@ -277,37 +367,52 @@ impl<'p> CharMatcher<'p> {
         if is_ignorable_format(c) || c == MARKUP_DIVIDER {
             return false;
         }
-        if let Some(h) = self.pending_hyphen {
-            if matches!(c, ' ' | '\t') {
+        if let Some(mut pb) = self.pending_break.take() {
+            if pb.after.is_empty() && matches!(c, ' ' | '\t') {
+                self.pending_break = Some(pb);
                 return false;
             }
-            self.pending_hyphen = None;
+            if (c.is_alphabetic() || combining_class(c) != 0) && pb.after.len() < 48 {
+                pb.after.push(c);
+                self.pending_break = Some(pb);
+                return false;
+            }
+            if self.resolve_break(pb) {
+                return true;
+            }
+        }
+        if let Some((h, stem, saw_space)) = self.pending_hyphen.take() {
+            if matches!(c, ' ' | '\t') {
+                self.pending_hyphen = Some((h, stem, true));
+                return false;
+            }
             if matches!(c, '\r' | '\n') {
-                self.flush_nfc();
-                if self.matched {
-                    return true;
-                }
-                if self.dehyphen.is_none() {
-                    self.dehyphen = Some(self.window.clone());
-                }
-                if push_case_folded(h, self.pattern.ignore_case, |fc| {
-                    push_window(&mut self.window, self.pattern, fc)
-                }) {
-                    self.matched = true;
-                }
-                return self.matched;
+                self.pending_break = Some(PendingBreak {
+                    hyphen: h,
+                    stem,
+                    after: String::new(),
+                });
+                return false;
             }
             if self.feed_char(h) {
                 return true;
             }
+            if saw_space {
+                self.recent_word.clear();
+            } else {
+                self.push_recent(h);
+            }
         }
         if matches!(c, '-' | '\u{2010}') {
-            self.pending_hyphen = Some('-');
+            let stem = self.recent_word.clone();
+            self.pending_hyphen = Some(('-', stem, false));
             return false;
         }
         if c.is_whitespace() {
+            self.recent_word.clear();
             return false;
         }
+        self.push_recent(c);
         self.feed_char(c)
     }
 
@@ -405,7 +510,12 @@ impl<'p> CharMatcher<'p> {
                 }
             }
         }
-        if let Some(h) = self.pending_hyphen.take()
+        if let Some(pb) = self.pending_break.take()
+            && self.resolve_break(pb)
+        {
+            return true;
+        }
+        if let Some((h, _, _)) = self.pending_hyphen.take()
             && self.feed_char(h)
         {
             return true;

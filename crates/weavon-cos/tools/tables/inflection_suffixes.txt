@@ -1,0 +1,44 @@
+# English inflection and derivation suffixes used to distinguish ordinary
+# line-end word hyphenation from compound words (e.g. well-ness vs well-known).
+# Non-comment lines are joined with a single space.
+ed
+er
+es
+ly
+ing
+ish
+ize
+ise
+ment
+ness
+tion
+sion
+ity
+ive
+ous
+ful
+less
+able
+ible
+al
+ic
+ism
+ist
+ary
+ory
+ery
+ate
+ify
+ant
+ent
+ance
+ence
+ple
+ples
+ply
+plied
+plier
+tude
+nym
+que
+cs

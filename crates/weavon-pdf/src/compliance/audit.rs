@@ -653,9 +653,21 @@ fn normalize_audit_text(text: &str) -> Option<String> {
                 if nl == '\r' && chars.get(j) == Some(&'\n') {
                     j += 1;
                 }
-                i = j;
-                changed = true;
-                continue;
+                while chars.get(j).is_some_and(|&ws| matches!(ws, ' ' | '\t')) {
+                    j += 1;
+                }
+                let stem = stage.rsplit(char::is_whitespace).next().unwrap_or("");
+                let after: String = chars[j..]
+                    .iter()
+                    .copied()
+                    .take_while(|ch| !ch.is_whitespace())
+                    .take(64)
+                    .collect();
+                if weavon_cos::should_dehyphenate_line_break(stem, &after) {
+                    i = j;
+                    changed = true;
+                    continue;
+                }
             }
         }
         i += 1;
@@ -690,14 +702,6 @@ fn normalize_audit_text(text: &str) -> Option<String> {
             }
             '\u{0133}' => {
                 stage.push_str("ij");
-                changed = true;
-            }
-            '\u{00DF}' => {
-                stage.push_str("ss");
-                changed = true;
-            }
-            '\u{1E9E}' => {
-                stage.push_str("SS");
                 changed = true;
             }
             '\u{FF01}'..='\u{FF5E}' => {

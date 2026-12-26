@@ -109,7 +109,9 @@ pub(crate) fn separator(first: &TextRun, second: &TextRun) -> Separator {
             if tail.next().is_some_and(char::is_alphabetic)
                 && second.text.chars().next().is_some_and(char::is_lowercase) =>
         {
-            if should_preserve_compound_hyphen(&first.text, &second.text) {
+            let prefix_token = first.text.split_whitespace().last().unwrap_or("");
+            let stem = prefix_token.strip_suffix(['-', '\u{2010}']).unwrap_or("");
+            if weavon_cos::should_preserve_compound_hyphen(stem, &second.text) {
                 return Separator::None;
             }
             return Separator::Dehyphen;
@@ -117,58 +119,6 @@ pub(crate) fn separator(first: &TextRun, second: &TextRun) -> Separator {
         _ => {}
     }
     Separator::Space
-}
-
-fn should_preserve_compound_hyphen(first: &str, second: &str) -> bool {
-    let prefix_token = first.split_whitespace().last().unwrap_or("");
-    let stem = prefix_token.strip_suffix(['-', '\u{2010}']).unwrap_or("");
-    if stem.is_empty() {
-        return false;
-    }
-    if stem.contains('-') {
-        return true;
-    }
-    let next_word: String = second
-        .chars()
-        .take_while(|c| c.is_alphabetic())
-        .flat_map(char::to_lowercase)
-        .collect();
-    if next_word.len() < 2 {
-        return false;
-    }
-    if crate::cold_tables::text(crate::cold_tables::INFLECTION_SUFFIXES)
-        .split(' ')
-        .any(|s| s == next_word.as_str())
-    {
-        return false;
-    }
-    let stem_lower: String = stem
-        .chars()
-        .skip_while(|c| !c.is_alphabetic())
-        .flat_map(char::to_lowercase)
-        .collect();
-    if crate::cold_tables::text(crate::cold_tables::COMPOUND_PAIRS)
-        .split(' ')
-        .any(|pair| {
-            pair.split_once('-')
-                .is_some_and(|(p, s)| p == stem_lower && next_word.starts_with(s))
-        })
-    {
-        return true;
-    }
-    if next_word.len() < 3 {
-        return false;
-    }
-    if stem_lower == "anti" && next_word.starts_with('i') {
-        return true;
-    }
-    if stem_lower == "user" && !weavon_ast::is_name!(next_word.as_str(), "name" | "names" | "land")
-    {
-        return true;
-    }
-    crate::cold_tables::text(crate::cold_tables::COMPOUND_PREFIXES)
-        .split(' ')
-        .any(|p| p == stem_lower.as_str())
 }
 
 /// The styles to ignore, for example bold in a heading where each run is

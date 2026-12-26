@@ -1297,7 +1297,7 @@ mod tests {
             f3_surface
                 .hidden_texts
                 .iter()
-                .any(|t| t.contains("O'N") && t.contains("-sse")),
+                .any(|t| t.contains("O'N") && t.contains("-\u{00DF}e")),
             "audit surface hidden_texts must expose normalized Unicode forms: {:?}",
             f3_surface.hidden_texts
         );
