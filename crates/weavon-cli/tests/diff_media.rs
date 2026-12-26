@@ -299,3 +299,71 @@ fn a_pdf_redline_draws_the_images_of_both_inputs() {
         .count();
     assert_eq!(images, 2);
 }
+
+#[test]
+fn diff_shows_changes_outside_the_document_body() {
+    let dir = std::env::temp_dir().join(format!("weavon-diff-parts-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let compare = |old, new, label: &str| {
+        for format in ["criticmarkup", "json"] {
+            let output = Command::new(WEAVON)
+                .current_dir(&dir)
+                .args(["diff", old, new, "--exit-code", "--stats", "-t", format])
+                .output()
+                .unwrap();
+            let stats = String::from_utf8(output.stderr).unwrap();
+            let text = String::from_utf8(output.stdout).unwrap();
+            assert_eq!(output.status.code(), Some(1), "{label}: {stats} {text}");
+            assert!(stats.contains(label), "{stats}");
+            for expected in [label, "Earlier", "Later"] {
+                assert!(text.contains(expected), "{text}");
+            }
+        }
+    };
+    let namespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    for (part, root) in [
+        ("word/headerQA.xml", "hdr"),
+        ("word/footer1.xml", "ftr"),
+        ("word/comments.xml", "comments"),
+        ("word/document.xml", "document"),
+    ] {
+        for (name, text) in [("old.docx", "Earlier"), ("new.docx", "Later")] {
+            let para = format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>");
+            let mut zip = ArchiveWriter::new();
+            zip.write_deflated("_rels/.rels", br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#).unwrap();
+            let mut body = String::new();
+            if root == "document" {
+                body = format!(
+                    r#"<w:r><w:drawing><wps:txbx xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:txbxContent>{para}</w:txbxContent></wps:txbx></w:drawing></w:r>"#
+                );
+            } else {
+                let content = if root == "comments" {
+                    format!(r#"<w:comment w:id="0">{para}</w:comment>"#)
+                } else {
+                    para
+                };
+                zip.write_deflated(
+                    part,
+                    format!(r#"<w:{root} xmlns:w="{namespace}">{content}</w:{root}>"#).as_bytes(),
+                )
+                .unwrap();
+            }
+            zip.write_deflated("word/document.xml", format!(r#"<w:document xmlns:w="{namespace}"><w:body><w:p><w:r><w:t>Body</w:t></w:r>{body}</w:p></w:body></w:document>"#).as_bytes()).unwrap();
+            fs::write(dir.join(name), zip.finish().unwrap()).unwrap();
+        }
+        compare(
+            "old.docx",
+            "new.docx",
+            if root == "document" { "text box" } else { part },
+        );
+    }
+    for title in ["Earlier", "Later"] {
+        fs::write(
+            dir.join(format!("{title}.md")),
+            format!("---\ntitle: {title}\n---\n\nBody\n"),
+        )
+        .unwrap();
+    }
+    compare("Earlier.md", "Later.md", "title");
+    fs::remove_dir_all(dir).unwrap();
+}

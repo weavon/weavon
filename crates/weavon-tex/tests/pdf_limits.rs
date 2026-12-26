@@ -627,12 +627,31 @@ fn an_object_stream_can_have_no_filter() {
 }
 
 #[test]
-fn a_null_value_of_decode_parms_is_the_same_as_no_value() -> Result<(), Halt> {
+fn an_object_stream_accepts_default_decode_parameters() -> Result<(), Halt> {
     let objects = b"1 0 2 17 <</Pages 2 0 R>> <</Type/Page/MediaBox[0 0 9 9]>>";
-    for parameters in ["", "/DecodeParms null"] {
+    for parameters in [
+        "",
+        "/DecodeParms null",
+        "/DecodeParms[null]",
+        "/DecodeParms[<<>>]",
+        "/DecodeParms<<>>",
+        "/DecodeParms<</Predictor 1>>",
+        "/DecodeParms[<</Predictor 1>>]",
+    ] {
         let keys = format!("/N 2/First 9{parameters}");
         let file = packed_object_stream(objects, &keys).expect("a vector grows");
         assert_eq!(page_count(file)?, ("1".to_owned(), vec![]), "{parameters}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_object_stream_accepts_comments_between_header_numbers() -> Result<(), Halt> {
+    for header in ["% 9 99\n1 0 2 17 ", "1% note\r0 2 % offset\r\n17 "] {
+        let objects = format!("{header}<</Pages 2 0 R>> <</Type/Page/MediaBox[0 0 9 9]>>");
+        let keys = format!("/N 2/First {}", header.len());
+        let file = packed_object_stream(objects.as_bytes(), &keys).expect("a vector grows");
+        assert_eq!(page_count(file)?, ("1".to_owned(), vec![]), "{header}");
     }
     Ok(())
 }

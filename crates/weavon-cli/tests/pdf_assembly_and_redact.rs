@@ -696,6 +696,89 @@ fn compat_pandoc_rejects_all_new_feature_7_flags() {
 }
 
 #[test]
+fn redact_reports_mixed_case_parts_and_checks_the_scrubbed_archive() {
+    let w = Work::new("mixed-parts");
+    let mut zip = ArchiveWriter::new();
+    for (part, xml) in [
+        (
+            "_rels/.rels",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#,
+        ),
+        (
+            "word/document.xml",
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:ins><w:r><w:t>Added</w:t></w:r></w:ins><w:del><w:r><w:delText>Removed</w:delText></w:r></w:del></w:p></w:body></w:document>"#,
+        ),
+        (
+            "Word/Comments.xml",
+            r#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:comment w:id="1"><w:p><w:r><w:t>Note</w:t></w:r></w:p></w:comment></w:comments>"#,
+        ),
+        (
+            "DOCPROPS/CORE.XML",
+            r#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>Reviewer</dc:creator></cp:coreProperties>"#,
+        ),
+    ] {
+        zip.write_deflated(part, xml.as_bytes()).unwrap();
+    }
+    let input = zip.finish().unwrap();
+    w.write("in.docx", &input);
+    let r = w.run(&[
+        "--json",
+        "redact",
+        "in.docx",
+        "--dry-run",
+        "--profile",
+        "all",
+    ]);
+    assert_eq!(r.code, 0, "{r:?}");
+    let report: serde_json::Value =
+        serde_json::from_str(&r.stdout).unwrap_or_else(|e| panic!("{r:?} {e}"));
+    assert_eq!(report["comments"], 1, "{report}");
+    assert_eq!(report["omitted_parts"]["comments"], 1);
+    assert_eq!(report["omitted_parts"]["tracked_changes"], 2);
+    let options = RedactOptions {
+        scrub_metadata: true,
+        ..Default::default()
+    };
+    let verify = |bytes| verify_redacted_output(bytes, "docx", &options, &[], &[]).unwrap();
+    let before = verify(&input);
+    for category in ["DOCX_METADATA", "DOCX_COMMENT", "DOCX_REVISION"] {
+        assert!(
+            before.leaks.iter().any(|l| l.category == category),
+            "{before:?}"
+        );
+    }
+    let clean = weavon_cli::subcommands::redact::deep_scrub_docx(&input, true).unwrap();
+    assert!(verify(&clean).passed);
+}
+
+#[test]
+fn verification_reports_each_uninspected_archive_entry() {
+    let parts = [
+        "word/item.bin",
+        "word/items.vml",
+        "word/table.xlsx",
+        "customXml/blob",
+    ];
+    let mut zip = ArchiveWriter::new();
+    for part in parts {
+        zip.write_stored(part, b"content").unwrap();
+    }
+    let bytes = zip.finish().unwrap();
+    let report =
+        verify_redacted_output(&bytes, "docx", &RedactOptions::default(), &[], &[]).unwrap();
+    assert!(!report.passed, "{report:?}");
+    for part in parts {
+        assert!(
+            report
+                .leaks
+                .iter()
+                .any(|leak| leak.category == "AUDIT_INCOMPLETE" && leak.location.ends_with(part)),
+            "{report:?}"
+        );
+    }
+}
+
+#[test]
 fn cli_redact_reports_the_docx_parts_that_the_rebuild_omits() {
     const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     let w = Work::new("redact-omitted");
@@ -716,17 +799,20 @@ fn cli_redact_reports_the_docx_parts_that_the_rebuild_omits() {
     let r = w.run(&["redact", "in.docx", "-o", "out.docx", "--report", "json"]);
     assert_eq!(r.code, 0, "{}", r.stderr);
     let report: serde_json::Value = serde_json::from_str(&r.stdout).unwrap();
-    assert_eq!(report["comments"], 2, "{report}");
+    assert_eq!(report["comments"], 1, "{report}");
     assert_eq!(
         report["omitted_parts"],
-        serde_json::json!({"headers": 1, "footers": 1, "custom_xml": 1, "embedded_files": 0, "svg_images": 0}),
+        serde_json::json!({"headers": 1, "footers": 1, "comments": 1, "tracked_changes": 1, "custom_xml": 1, "embedded_files": 0, "svg_images": 0}),
         "{report}"
     );
 
     let r = w.run(&["redact", "in.docx", "-o", "out.md"]);
     assert_eq!(r.code, 0, "{}", r.stderr);
     assert!(
-        r.stderr.contains("1 header") && r.stderr.contains("1 footer"),
+        r.stderr.contains("1 header")
+            && r.stderr.contains("1 footer")
+            && r.stderr.contains("1 comment")
+            && r.stderr.contains("1 tracked change"),
         "{}",
         r.stderr
     );
