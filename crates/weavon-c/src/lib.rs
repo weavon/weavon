@@ -1058,7 +1058,6 @@ mod tests {
         );
         assert!(html.contains("<svg"), "{html}");
 
-        // Compat mode with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> constant + plain math + standalone.
         let mut compat_opts = weavon_convert_options_default();
         compat_opts.mode = WEAVON_MODE_COMPAT_PANDOC_3_15;
         compat_opts.standalone = 1;
