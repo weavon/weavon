@@ -30,8 +30,6 @@ mod theorem;
 pub(crate) mod translations;
 mod xparse;
 
-#[cfg(test)]
-pub(crate) use weavon_latex_reader_core::parse::inline_content::RETURNED_BLOCKS;
 pub(crate) use weavon_latex_reader_core::parse::{
     Ahead, BASE_SPECULATIVE_ROUNDS, BYTES_PER_DEADLINE_CHECK, Body, BodyFacts, Branch, ColdHooks,
     CondMark, ConditionalMarks, Conditionals, DEADLINE_STEPS, Delimiter, Delimiters,
@@ -47,6 +45,10 @@ pub(crate) use weavon_latex_reader_core::parse::{
 };
 #[cfg(test)]
 pub(crate) use weavon_latex_reader_core::parse::{BASE_ROUNDS, PLAIN_SCANS, ROUNDS_PER_TOKEN};
+#[cfg(test)]
+pub(crate) use weavon_latex_reader_core::parse::{
+    arguments::COPIED_LINE_BYTES, inline_content::RETURNED_BLOCKS,
+};
 
 pub(crate) use block_probe::text_holds_line_width;
 pub(crate) use definitions::is_definition;

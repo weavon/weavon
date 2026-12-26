@@ -3,6 +3,12 @@ use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
+#[cfg(any(test, feature = "test-hooks"))]
+thread_local! {
+    /// In tests: the bytes of the source lines that error messages copied.
+    pub static COPIED_LINE_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl<'a, 'c> Parser<'a, 'c> {
     /// True when the group that the next token opens holds one group and
     /// spaces before it, nothing else. Pandoc reads the inner group as the
@@ -871,6 +877,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             let end = offsets.get(index + 1).copied().unwrap_or(self.input.len());
             self.input.at(start..end).trim_end_matches(['\r', '\n'])
         });
+        #[cfg(any(test, feature = "test-hooks"))]
+        COPIED_LINE_BYTES.set(COPIED_LINE_BYTES.get() + source_line.len());
         let caret = " ".repeat(usize::try_from(column).unwrap_or(1).saturating_sub(1));
         let source = if self.source_name.is_empty() {
             String::new()

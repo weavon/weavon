@@ -3,7 +3,7 @@
 use weavon_ast::{Block, Inline};
 use weavon_core::Context;
 
-use crate::parse::{Cold, RETURNED_BLOCKS, new_parser};
+use crate::parse::{COPIED_LINE_BYTES, Cold, RETURNED_BLOCKS, new_parser};
 use crate::tests::options;
 
 /// The parser steps for each construct repeated: four times the input
@@ -269,18 +269,21 @@ fn nested_boxes_take_linear_steps() {
 }
 
 /// Commands in commands that each hold a table before or after the inner one:
-/// the blocks are those of the tables and the text in a row, and four times
-/// the depth moves at most five times the blocks.
+/// the blocks are those of the tables and the text in a row. Four times the
+/// depth moves at most five times the blocks, and copies at most five times
+/// the bytes to error messages.
 #[test]
-fn blocks_in_nested_commands_move_once() {
-    fn read(input: &str) -> (Vec<Block>, usize) {
+fn blocks_in_nested_commands_take_linear_work() {
+    fn read(input: &str) -> (Vec<Block>, [usize; 2]) {
         let mut context = Context::pure();
         context.limits.max_nesting_depth = 100_000;
         let mut parser =
             new_parser(input, options("latex").extensions, &mut context).expect("parser");
-        let before = RETURNED_BLOCKS.get();
+        let work = || [RETURNED_BLOCKS.get(), COPIED_LINE_BYTES.get()];
+        let before = work();
         let blocks = Cold(&mut parser).document().expect("document");
-        (blocks, RETURNED_BLOCKS.get() - before)
+        let after = work();
+        (blocks, [after[0] - before[0], after[1] - before[1]])
     }
     let table = |i: usize| format!("\\begin{{tabular}}{{l}}{i}\\end{{tabular}}");
     std::thread::Builder::new()
@@ -297,7 +300,7 @@ fn blocks_in_nested_commands_move_once() {
                 (r"\begin{otherlanguage}{zz}", r"\end{otherlanguage}"),
             ] {
                 for tables_first in [true, false] {
-                    let moved = |n: usize| {
+                    let work = |n: usize| {
                         let tables: Vec<String> = (0..n).map(table).collect();
                         let (nested, flat) = if tables_first {
                             let opened: String = tables
@@ -318,15 +321,16 @@ fn blocks_in_nested_commands_move_once() {
                                 format!("é🙂\n\n{}", tables.concat()),
                             )
                         };
-                        let (blocks, moved) = read(&nested);
+                        let (blocks, work) = read(&nested);
                         assert_eq!(blocks.len(), n + 1, "{open}");
                         assert!(blocks == read(&flat).0, "{open} at depth {n}");
-                        moved
+                        work
                     };
-                    let (small, large) = (moved(500), moved(2_000));
+                    let (small, large) = (work(500), work(2_000));
                     assert!(
-                        large <= small * 5,
-                        "{open} with tables_first={tables_first}: {small} blocks, then {large}"
+                        large[0] <= small[0] * 5 && large[1] <= small[1] * 5,
+                        "{open} with tables_first={tables_first}: \
+                         {small:?} blocks and bytes, then {large:?}"
                     );
                 }
             }
