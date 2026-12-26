@@ -44,6 +44,25 @@ fn xlsx_reads_serials_sparse_cells_and_fonts() {
 }
 
 #[test]
+fn a_small_column_letter_has_its_character_code_in_compat_mode() {
+    let bytes = xlsx(
+        r#"<c r="A1"><v>1</v></c><c r="b1"><v>2</v></c>"#,
+        "",
+        "worksheets/sheet.xml",
+    );
+    for (mode, columns) in [
+        (weavon_core::CompatMode::Pandoc3_14, 34),
+        (weavon_core::CompatMode::Native, 2),
+    ] {
+        let doc = read("xlsx", &bytes, &mut Context::pure().with_compat(mode)).unwrap();
+        let Some(Block::Table(table)) = doc.blocks.last() else {
+            panic!("table")
+        };
+        assert_eq!(table.col_specs.len(), columns, "{mode:?}");
+    }
+}
+
+#[test]
 fn xlsx_resolves_absolute_targets_and_reports_missing_entries() {
     let bytes = xlsx("", "", "/xl/worksheets/sheet.xml");
     let doc = read("xlsx", &bytes, &mut Context::pure()).unwrap();

@@ -191,7 +191,7 @@ where
     };
     book.load(true, form)?;
     let part = book.package.read(&path)?;
-    let (_, cells) = read_sheet(&book.package, &part, &book.ns, false)?;
+    let (_, cells) = read_sheet(&book, &part, false)?;
     let window = sheet_window(cells, &book.strings, range, max_rows);
     if window.is_empty() {
         return Ok(Vec::new());
@@ -263,7 +263,7 @@ pub(super) fn extract_sheet_values_inner(
     };
     book.load(false, TextForm::default())?;
     let part = book.package.read(&path)?;
-    let (_, cells) = read_sheet(&book.package, &part, &book.ns, false)?;
+    let (_, cells) = read_sheet(&book, &part, false)?;
     let window = sheet_window(cells, &book.strings, range, max_rows);
     table.truncated = window.truncated;
     if window.is_empty() {

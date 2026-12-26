@@ -152,7 +152,7 @@ fn read_xlsx_inner(bytes: &[u8], context: &mut Context, tables: Tables) -> Resul
         } = sheet;
         let path = book.sheet_path(rel_id.as_deref())?;
         let part = book.package.read(&path)?;
-        let (xml, cells) = read_sheet(&book.package, &part, &book.ns, scene.is_some())?;
+        let (xml, cells) = read_sheet(&book, &part, scene.is_some())?;
         blocks.push(Block::header(
             2,
             Attr::new(
@@ -380,7 +380,9 @@ fn parse_clipped_merges(
             let Some((start, end)) = range.split_once(':') else {
                 continue;
             };
-            let (Some((r1, c1)), Some((r2, c2))) = (coordinate(start), coordinate(end)) else {
+            let (Some((r1, c1)), Some((r2, c2))) =
+                (coordinate_in(start, native), coordinate_in(end, native))
+            else {
                 continue;
             };
             if r2 < r1 || c2 < c1 {
@@ -423,16 +425,27 @@ fn index(element: &XmlElement, name: &str) -> Option<usize> {
     weavon_data::parse_usize(element.attr_unqualified(name)?)
 }
 
-fn coordinate(value: &str) -> Option<(usize, usize)> {
+fn coordinate(value: &str) -> Option<CellPos> {
+    coordinate_in(value, true)
+}
+
+/// Pandoc takes the number of a column letter from its character code, so a
+/// small letter is not the column of its capital letter.
+fn coordinate_in(value: &str, native: bool) -> Option<CellPos> {
     let split = value.bytes().position(|byte| !byte.is_ascii_alphabetic())?;
     let (column, row) = value.split_at(split);
     if column.is_empty() || row.is_empty() || !row.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
     let col = column.bytes().try_fold(0usize, |total, byte| {
+        let letter = if native {
+            byte.to_ascii_uppercase()
+        } else {
+            byte
+        };
         total
             .checked_mul(26)?
-            .checked_add(usize::from(byte.to_ascii_uppercase() - b'A' + 1))
+            .checked_add(usize::from(letter - b'A' + 1))
     })?;
     let row = row.parse().ok()?;
     (row > 0).then_some((row, col))

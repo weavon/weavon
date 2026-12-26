@@ -25,7 +25,7 @@ fn sheet_cells_inner(bytes: &[u8], context: &Context) -> Result<Vec<(String, Cel
         context.check_deadline()?;
         let path = book.sheet_path(rel_id.as_deref())?;
         let part = book.package.read(&path)?;
-        let (_, found) = read_sheet(&book.package, &part, &book.ns, false)?;
+        let (_, found) = read_sheet(&book, &part, false)?;
         let mut cells = Vec::new();
         if let Some(mut found) = found {
             sort_keep_last(&mut found, |cell| cell.place);
