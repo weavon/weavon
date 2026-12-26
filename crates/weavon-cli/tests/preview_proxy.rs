@@ -59,12 +59,16 @@ impl Preview {
         } else {
             ""
         };
-        let mut stream = self.connect();
-        let text = format!(
+        self.reply(&format!(
             "{request} HTTP/1.1\r\nHost: {}\r\nContent-Length: {}\r\n{headers}\r\n{body}",
             self.addr,
             body.len()
-        );
+        ))
+    }
+
+    /// Sends `text` and returns the first line of the reply.
+    fn reply(&self, text: &str) -> String {
+        let mut stream = self.connect();
         stream.write_all(text.as_bytes()).unwrap();
         let mut line = String::new();
         let _ = BufReader::new(stream).read_line(&mut line);
@@ -163,4 +167,79 @@ fn a_long_header_in_two_parts_gets_a_reply() {
     stream.read_to_string(&mut reply).unwrap();
     assert!(reply.starts_with("HTTP/1.1 200 OK"), "{reply}");
     assert!(reply.contains("The text."), "{reply}");
+}
+
+#[test]
+fn a_control_byte_in_a_line_of_the_head_gets_a_bad_request() {
+    let preview = Preview::start("preview-control-bytes");
+    std::fs::write(preview.dir.join("ok.png"), b"\x89PNG").unwrap();
+    let addr = &preview.addr;
+    for path in ["/ok.png", "/content"] {
+        for byte in ["\n", "\r", "\0"] {
+            for text in [
+                format!(
+                    "GET {path} HTTP/1.1\r\nHost: {addr}\r\nX-Smug: a{byte}Origin: http://evil.example\r\n\r\n"
+                ),
+                format!(
+                    "GET {path} HTTP/1.1{byte}Origin: http://evil.example\r\nHost: {addr}\r\n\r\n"
+                ),
+            ] {
+                assert_eq!(preview.reply(&text), "HTTP/1.1 400 Bad Request", "{text:?}");
+            }
+        }
+        assert_eq!(
+            preview.status(&format!("GET {path}"), "X-Tab: a\tb\r\n"),
+            "HTTP/1.1 200 OK",
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn only_the_port_of_the_preview_gets_a_reply() {
+    let preview = Preview::start("preview-port");
+    std::fs::write(preview.dir.join("ok.png"), b"\x89PNG").unwrap();
+    let port: u16 = preview.addr.rsplit_once(':').unwrap().1.parse().unwrap();
+    let request = |path: &str, host: &str, origin: Option<&str>| {
+        let upgrade = if path == "/ws" { UPGRADE } else { "" };
+        let origin =
+            origin.map_or_else(String::new, |origin| format!("Origin: http://{origin}\r\n"));
+        preview.reply(&format!(
+            "GET {path} HTTP/1.1\r\nHost: {host}\r\n{upgrade}{origin}\r\n"
+        ))
+    };
+    for (path, expected) in [
+        ("/", "HTTP/1.1 200 OK"),
+        ("/content", "HTTP/1.1 200 OK"),
+        ("/ok.png", "HTTP/1.1 200 OK"),
+        ("/ws", "HTTP/1.1 101 Switching Protocols"),
+    ] {
+        for host in ["127.0.0.1", "localhost", "[::1]"] {
+            let own = format!("{host}:{port}");
+            assert_eq!(request(path, &own, None), expected, "{path} {own}");
+            assert_eq!(request(path, &own, Some(&own)), expected, "{path} {own}");
+            for other in [
+                host.to_owned(),
+                format!("{host}:0"),
+                format!("{host}:00000"),
+                format!("{host}:00080"),
+                format!("{host}:01234"),
+                format!("{host}:0{port}"),
+                format!("{host}:{}", port ^ 1),
+            ] {
+                for (host, origin) in [
+                    (&other, None),
+                    (&other, Some(other.as_str())),
+                    (&own, Some(other.as_str())),
+                    (&other, Some(own.as_str())),
+                ] {
+                    assert_eq!(
+                        request(path, host, origin),
+                        "HTTP/1.1 403 Forbidden",
+                        "{path} for {host} from {origin:?}"
+                    );
+                }
+            }
+        }
+    }
 }
