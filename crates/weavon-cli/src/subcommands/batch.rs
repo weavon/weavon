@@ -394,6 +394,9 @@ fn run_multi_target_book(
     let (output_dir, approved_output_root) =
         book_output_root(cli, &config, &project_dir, &canonical_project_root)?;
 
+    // The plan compares the identities of the old outputs, and a running build replaces them.
+    let _lock = BuildLock::take(&approved_output_root, &output_dir, cli.json)?;
+
     // Pre-compute and validate ALL destination paths (targets + search indices) for containment
     // and zero collisions (including against input files) BEFORE assembling or spawning workers.
     let (plans, planner, named_book_outputs) = plan_target_outputs(
@@ -405,7 +408,6 @@ fn run_multi_target_book(
         &input_paths,
     )?;
     let reservations = Mutex::new(planner);
-    let _lock = BuildLock::take(&approved_output_root, &output_dir, cli.json)?;
 
     let persistent_cache = book_persistent_cache(cli, &project_dir);
     let book_dep_hash = if persistent_cache.is_some() {

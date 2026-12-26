@@ -1038,7 +1038,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   project settings, and third-party filters for includes, cross-references,
   diagrams, and DOI citations. They get errors with no source position, noisy
   Markdown output, and no PDF input. Each new feature must keep
-  `--compat=pandoc-3.14` byte-identical with Pandoc 3.15.
+  `--compat=pandoc` byte-identical with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 - **Decision.** Build each wishlist feature in native mode on two shared
   parts, one pipeline with one mode value and one source-span side table.
   The parts and the features follow.
@@ -1046,9 +1046,10 @@ and the [local licence](../third_party/licences/typst-codex.txt).
      path for the command line, the server, and the language bindings. It
      takes a `CompatMode` value, `CompatMode::Pandoc` or
      `CompatMode::Native`. The command line resolves the value one time,
-     before it reads a defaults file. `argv[0] == "pandoc"` and
-     `--compat=pandoc-3.14` (with `--compat=pandoc-3.13` as an alias) select
-     compat mode. `--compat=native` overrides
+     before it reads a defaults file. `argv[0] == "pandoc"`, `--compat=pandoc`,
+     and `--compat=pandoc-3.15`
+     select compat mode. `--compat=pandoc-3.14` and `--compat=pandoc-3.13`
+     remain aliases. `--compat=native` overrides
      the program name (ADR 28). Readers and writers get plain options and do
      not read the mode.
   2. **Native names.** Each native-only extension has the `x_` prefix, for

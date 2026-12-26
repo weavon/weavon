@@ -77,7 +77,7 @@ const LOWERCASE_LANGUAGES: &[&str] = &[
 
 #[inline(never)]
 pub fn listings_language(value: &str) -> Text {
-    let mapped = match value {
+    let mapped = weavon_ast::match_name! { value,
         "Assembler" => "gnuassembler",
         "Basic" => "purebasic",
         "C" => "objectivec",
@@ -88,10 +88,12 @@ pub fn listings_language(value: &str) -> Text {
         "Oberon-2" => "oberon2",
         "PL/I" => "pli",
         "TeX" => "latex",
-        _ if LOWERCASE_LANGUAGES.binary_search(&value).is_ok() => {
-            return weavon_core::shared::text_owned(value.to_ascii_lowercase());
-        }
-        _ => value,
+        _ => {
+            if weavon_ast::is_name!(value, in LOWERCASE_LANGUAGES) {
+                return weavon_core::shared::text_owned(value.to_ascii_lowercase());
+            }
+            value
+        },
     };
     mapped.into_text()
 }

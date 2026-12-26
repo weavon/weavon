@@ -19,6 +19,7 @@ pub(crate) fn read(
     latex: bool,
     locations: &Locations<'_>,
     context: &Context,
+    language: Option<&weavon_citeproc::Lang>,
 ) -> Result<Vec<Located>> {
     let (entries, mut budget) = syntax::parse(text, limits, latex, locations, context)?;
     let mut out = Vec::with_capacity(entries.len());
@@ -31,7 +32,10 @@ pub(crate) fn read(
         for value in entry.fields.values() {
             charge(&mut budget, value.len())?;
         }
-        out.push((entry.place.clone(), convert(entry, latex, limits)?));
+        out.push((
+            entry.place.clone(),
+            convert(entry, latex, limits, language)?,
+        ));
     }
     Ok(out)
 }
@@ -213,7 +217,12 @@ impl<'a> Record<'a> {
     }
 }
 
-fn convert(entry: &syntax::Entry, latex: bool, limits: &Limits) -> Result<MetaValue> {
+fn convert(
+    entry: &syntax::Entry,
+    latex: bool,
+    limits: &Limits,
+    document_language: Option<&weavon_citeproc::Lang>,
+) -> Result<MetaValue> {
     let mut record = Record {
         entry,
         latex,
@@ -233,7 +242,13 @@ fn convert(entry: &syntax::Entry, latex: bool, limits: &Limits) -> Result<MetaVa
         }
         language(lang)
     });
-    record.english = lang.is_none_or(|lang| lang == "en" || lang.starts_with("en-"));
+    record.english = lang
+        .or_else(|| document_language.map(|tag| tag.language.as_str()))
+        .is_none_or(|tag| {
+            tag.split('-')
+                .next()
+                .is_some_and(|base| base.eq_ignore_ascii_case("en"))
+        });
     let kind = kind(&entry.kind);
     let mut map = Fields::new();
     string(&mut map, "id", &entry.id);
@@ -344,11 +359,13 @@ fn series_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Result<()
 }
 
 fn publication_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Result<()> {
-    let genre = record.get("type").or(match record.entry.kind.as_str() {
-        "phdthesis" => Some("phdthesis"),
-        "mastersthesis" => Some("mathesis"),
-        _ => None,
-    });
+    let genre = record
+        .get("type")
+        .or(weavon_ast::match_name! { record.entry.kind.as_str(),
+            "phdthesis" => Some("phdthesis"),
+            "mastersthesis" => Some("mathesis"),
+            _ => None,
+        });
     if let Some(genre) = genre {
         string(map, "genre", bibstring(genre));
     }
@@ -373,7 +390,7 @@ fn publication_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Resu
         match kind {
             "article-journal" => issue = record.field(number, false)?,
             _ => {
-                let part = !matches!(kind, "report" | "patent" | "legislation")
+                let part = !weavon_ast::is_name!(kind, "report" | "patent" | "legislation")
                     && record.get("series").is_some();
                 let target = if part { "collection-number" } else { "number" };
                 insert(map, target, record.field(number, false)?);
@@ -504,7 +521,7 @@ fn titles(record: &Record<'_>, map: &mut Fields, kind: &str) -> Result<()> {
     } else {
         record.compound(["journal", "journalsubtitle", "journaltitleaddon"], false)?
     };
-    if matches!(record.entry.kind.as_str(), "periodical" | "suppperiodical") {
+    if weavon_ast::is_name!(record.entry.kind.as_str(), "periodical" | "suppperiodical") {
         container = record.compound(["title", "subtitle", "titleaddon"], false)?;
         title = record.compound(["issuetitle", "issuesubtitle", "issuetitleaddon"], true)?;
     }

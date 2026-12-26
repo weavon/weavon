@@ -8,6 +8,7 @@
 - `weavon preview` no longer stops when a pipe or a device takes the place of the previewed file. The page shows the error, and it shows the document again after the next change of the file.
 - `weavon preview` answers a page only when the page comes from the same address and port. A page of a different local port gets the status 403.
 - `weavon preview` stays available when many clients open a connection and do not send a complete request. It closes such a client after two seconds.
+- `weavon preview` gives the place of a closed page to the next page at once. Before, a page could get the status 503 after some fast reloads.
 - `weavon preview` sends a scroll or cursor position from a WebSocket client to the other clients only when the message is valid JSON with a valid line number.
 - `weavon /dev/stdin < FILE` gives the same output as `weavon - < FILE` on macOS. Before, the output was empty. Commands with more than one output, and paths such as `/dev/fd/3`, are also correct.
 - A command with more than one output that must read a pipe such as `/dev/stdin` two times now stops with an error that asks for a file. Standard input as `-` gives the same error.

@@ -1,4 +1,4 @@
-//! URI schemes accepted by <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+//! URI schemes accepted by <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 //!
 //! `build.rs` front-codes this table into `schemes.fc` for `src/shared/schemes.rs`.
 

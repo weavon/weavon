@@ -574,6 +574,8 @@ fn embedded_default_style_matches_pandoc_3_15_all_types_and_en_gb() {
         us.contains("“Web.” n.d. Accessed February 3, 2021. http://x.org."),
         "{us}"
     );
+    let japanese = run_lang(Some("ja-JP"));
+    assert!(japanese.contains("2019年"), "{japanese}");
     let gb = run_lang(Some("en-GB"));
     assert!(
         gb.contains("Li, X. 2018. ‘Chap’. In Coll, edited by E. Ed. Q."),

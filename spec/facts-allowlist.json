@@ -218,7 +218,7 @@
     },
     {
       "path": "README.md",
-      "text": "Weavon targets a sub-10 MB binary by `v0.4.0`.",
+      "text": "Weavon targets a sub-10 MB binary on Apple silicon by `v0.4.0`.",
       "class": "not-a-fact",
       "reason": "planned v0.4.0 binary size target (Owner Decision 43)"
     },
@@ -359,12 +359,6 @@
       "text": "const plugin = weavonPlugin({ render: { compat: \"pandoc-3.14\" } });",
       "class": "record",
       "reason": "test or example that names the Pandoc 3.14 oracle through a versioned compat value"
-    },
-    {
-      "path": "bindings/python/pyproject.toml",
-      "text": "description = \"Pandoc 3.15 compatible document converter in Rust for Python. Convert 129 formats, diff Word DOCX files, export PDF without TeX, chunk for RAG, and run typed AST filters in process.\"",
-      "class": "not-a-fact",
-      "reason": "binding or editor plugin API example, limit, or dependency version"
     },
     {
       "path": "bindings/python/tests/test_native.py",
@@ -742,7 +736,7 @@
       "path": "crates/weavon-ast/tools/ucd_table.py",
       "text": "Pandoc 3.14 uses the Unicode 15.1 tables of GHC, so the table keeps both",
       "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
+      "reason": "Historical Pandoc 3.14 probe or test description"
     },
     {
       "path": "crates/weavon-c/include/weavon.h",
@@ -1072,7 +1066,7 @@
       "path": "crates/weavon-cli/tests/audit_compat.rs",
       "text": "// ADR 28: the expected results are the results of Pandoc 3.14.",
       "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
+      "reason": "Historical Pandoc 3.14 probe or test description"
     },
     {
       "path": "crates/weavon-cli/tests/audit_compat.rs",
@@ -1138,7 +1132,7 @@
       "path": "crates/weavon-cli/tests/wave2b3.rs",
       "text": "//! Integration tests for Wave 2B-3: Pandoc 3.14 CLI parity fixes (I-CLI-10,",
       "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
+      "reason": "Historical Pandoc 3.14 probe or test description"
     },
     {
       "path": "crates/weavon-cli/tests/wave2b3.rs",
@@ -1231,54 +1225,6 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-core/src/extensions.rs",
-      "text": "// Pandoc 3.14 accepts `-f MARKDOWN+SMART` and prints `Unknown input format 'nosuch'` for `-f NOSUCH`.",
-      "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
-    },
-    {
-      "path": "crates/weavon-core/src/extensions.rs",
-      "text": "// Pandoc 3.14 collects disables and enables into sets and applies",
-      "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
-    },
-    {
-      "path": "crates/weavon-core/src/extensions.rs",
-      "text": "// Pandoc 3.14: `Unknown output format 'NOEXT.LUA'`, `'A-B.C'`,",
-      "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
-    },
-    {
-      "path": "crates/weavon-core/src/extensions.rs",
-      "text": "// Pandoc 3.14: `pandoc -f json+smart` and `pandoc -f markdown+nosuch` exit with 23.",
-      "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
-    },
-    {
-      "path": "crates/weavon-core/src/extensions.rs",
-      "text": "/// `.`, as in Pandoc 3.14. `my-writer.lua+foo` is the script",
-      "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
-    },
-    {
-      "path": "crates/weavon-core/src/extensions.rs",
-      "text": "/// gives `None`, as in Pandoc 3.14.",
-      "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
-    },
-    {
-      "path": "crates/weavon-core/src/extensions.rs",
-      "text": "/// of Pandoc 3.14. Native mode also accepts the extensions of",
-      "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
-    },
-    {
-      "path": "crates/weavon-core/src/extensions.rs",
-      "text": "/// them, so it stays equal to the <!-- fact:extensions -->90<!-- /fact --> extensions of Pandoc 3.14.",
-      "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
-    },
-    {
       "path": "crates/weavon-core/src/extensions_data.rs",
       "text": "// Generated by scripts/gen_inventory.py from Pandoc 3.15. Do not edit.",
       "class": "record",
@@ -1318,31 +1264,31 @@
       "path": "crates/weavon-core/tools/abbreviations.py",
       "text": "\"\"\"Finds the default abbreviations of Pandoc 3.14 with the oracle only.",
       "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
+      "reason": "Historical Pandoc 3.14 probe or test description"
     },
     {
       "path": "crates/weavon-core/tools/abbreviations.py",
       "text": "WEAVON_ORACLE_PANDOC is the path of Pandoc 3.14.",
       "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
+      "reason": "Historical Pandoc 3.14 probe or test description"
     },
     {
       "path": "crates/weavon-core/tools/shared_nfc.py",
       "text": "the path of Pandoc 3.14. The inputs come from a random generator with a",
       "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
+      "reason": "Historical Pandoc 3.14 probe or test description"
     },
     {
       "path": "crates/weavon-core/tools/shared_oracle.py",
       "text": "the path of Pandoc 3.14. The inputs come from a random generator with a fixed",
       "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
+      "reason": "Historical Pandoc 3.14 probe or test description"
     },
     {
       "path": "crates/weavon-core/tools/shared_tables.py",
       "text": "the version of the GHC tables in Pandoc 3.14:",
       "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
+      "reason": "Historical Pandoc 3.14 probe or test description"
     },
     {
       "path": "crates/weavon-data/NOTICE.md",
@@ -1756,7 +1702,7 @@
       "path": "crates/weavon-html-reader/tools/differential.py",
       "text": "\"\"\"Differential test of the Weavon HTML reader against Pandoc 3.14.",
       "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
+      "reason": "Historical Pandoc 3.14 probe or test description"
     },
     {
       "path": "crates/weavon-html-reader/tools/differential.py",
@@ -1774,7 +1720,7 @@
       "path": "crates/weavon-html-reader/tools/differential.py",
       "text": "with a time limit of 60 seconds. Set WEAVON_ORACLE_PANDOC to the Pandoc 3.14 program.",
       "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
+      "reason": "Historical Pandoc 3.14 probe or test description"
     },
     {
       "path": "crates/weavon-html/fuzz/seeds/html_write/inlines.json",
@@ -1900,7 +1846,7 @@
       "path": "crates/weavon-latex-reader/COMMANDS.md",
       "text": "counts the probe contexts that give the bytes of Pandoc 3.14:",
       "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
+      "reason": "Historical Pandoc 3.14 probe or test description"
     },
     {
       "path": "crates/weavon-latex-reader/src/lib.rs",
@@ -2170,7 +2116,7 @@
       "path": "crates/weavon-lua/tools/options-matrix.py",
       "text": "with Pandoc 3.14 (`$WEAVON_ORACLE_PANDOC`) on an empty document from the",
       "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
+      "reason": "Historical Pandoc 3.14 probe or test description"
     },
     {
       "path": "crates/weavon-lua/tools/record-replay.py",
@@ -2188,13 +2134,13 @@
       "path": "crates/weavon-lua/tools/record-replay.py",
       "text": "with Pandoc 3.14 (`$WEAVON_ORACLE_PANDOC`) in a temporary folder, and it",
       "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
+      "reason": "Historical Pandoc 3.14 probe or test description"
     },
     {
       "path": "crates/weavon-lua/tools/script-matrix.py",
       "text": "case with Pandoc 3.14 (`$WEAVON_ORACLE_PANDOC`) in a temporary folder, one",
       "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
+      "reason": "Historical Pandoc 3.14 probe or test description"
     },
     {
       "path": "crates/weavon-lua/tools/script-matrix.py",
@@ -2807,6 +2753,12 @@
       "text": "## `typst/codex` v0.1.1",
       "class": "not-a-fact",
       "reason": "third-party licence attribution or upstream provenance record"
+    },
+    {
+      "path": "crates/weavon-typst/data/symbols.rs",
+      "text": "//! Typst symbol and emoji names from typst/codex v0.1.1 (Apache-2.0).",
+      "class": "record",
+      "reason": "Version of the typst/codex symbol data recorded in ADR 23"
     },
     {
       "path": "crates/weavon-typst/NOTICE.md",
@@ -5239,24 +5191,6 @@
       "reason": "site generator template or historical benchmark copy"
     },
     {
-      "path": "tools/site/site_home.py",
-      "text": "\"<ul>\\n<li>56 native readers</li>\\n<li>83 native writers</li>\\n</ul>\\n<blockquote>\\n<p>PDF without TeX.</p>\\n</blockquote>\\n\"",
-      "class": "not-a-fact",
-      "reason": "site generator template or historical benchmark copy"
-    },
-    {
-      "path": "tools/site/site_home.py",
-      "text": "# The Pandoc 3.14 HTML output of SAMPLE_MD. The preview shows it before the WebAssembly module loads.",
-      "class": "record",
-      "reason": "recorded past run, probe, or generated output provenance against Pandoc 3.14"
-    },
-    {
-      "path": "tools/site/site_home.py",
-      "text": "SAMPLE_MD = \"# Hello, weavon\\n\\nPandoc **compatible**. Written in *Rust*.\\n\\n- 56 native readers\\n- 83 native writers\\n\\n> PDF without TeX.\"",
-      "class": "not-a-fact",
-      "reason": "site generator template or historical benchmark copy"
-    },
-    {
       "path": "tools/site/site_pages_v2.py",
       "text": "_DOCX_W, _DOCX_P, _DOCX_WR, _DOCX_PR = _WALL_BY_NAME[\"DOCX (106 KB) to JSON\"]",
       "class": "not-a-fact",
@@ -5507,18 +5441,6 @@
       "text": "r\"\\b(zero\\s+bugs|bug[- ]free|100%\\s+(?:compatible|parity)|\"",
       "class": "not-a-fact",
       "reason": "code comment, test fixture, or tool constant (100%)"
-    },
-    {
-      "path": "scripts/gate.py",
-      "text": "# Calls the entry points built on branch fix/pandoc-3.14-proof:",
-      "class": "record",
-      "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
-    },
-    {
-      "path": "scripts/gate.py",
-      "text": "\"(merge fix/pandoc-3.14-proof before releasing)\"",
-      "class": "record",
-      "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
     },
     {
       "path": "scripts/gate.py",

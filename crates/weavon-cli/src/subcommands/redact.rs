@@ -4,7 +4,7 @@
 
 use crate::Result;
 use crate::cold_text::MessageId;
-use crate::lists::PushAll as _;
+use crate::lists::CollectVec as _;
 use weavon::shared::IntoText;
 mod docx;
 mod markup;
@@ -83,22 +83,15 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                         }
                     };
                 },
-                "--term" => rule.terms.push(args.text(name, value)?.to_owned()),
-                "--terms-file" => {
-                    let path = args.text(name, value)?;
-                    if path == "-" {
-                        return Err(opt_err!("Specify a file path for --terms-file."));
+                "--term" => match args.text(name, value)? {
+                    term if term.trim().is_empty() => {
+                        return Err(opt_err!("--term needs a value."));
                     }
-                    let bytes = read_bytes(Some(path), &mut context)?;
-                    let terms = std::str::from_utf8(&bytes)
-                        .map_err(|_| opt_err!("The terms file must use UTF-8."))?;
-                    rule.terms.push_all(
-                        terms
-                            .trim_start_matches('\u{feff}')
-                            .lines()
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_owned),
-                    );
+                    term => rule.terms.push(term.to_owned()),
+                },
+                "--terms-file" => {
+                    let mut terms = terms_of_file(args.text(name, value)?, &mut context)?;
+                    rule.terms.append(&mut terms);
                 },
                 "--pattern" => rule.patterns.push(args.text(name, value)?.to_owned()),
                 "--replacement" => rule.replacement = Some(args.text(name, value)?.to_owned()),
@@ -248,6 +241,24 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     }
 
     Ok(i32::from(!passed))
+}
+
+fn terms_of_file(path: &str, context: &mut Context) -> Result<Vec<String>> {
+    if path == "-" {
+        return Err(opt_err!("Specify a file path for --terms-file."));
+    }
+    let bytes = read_bytes(Some(path), context)?;
+    let text =
+        std::str::from_utf8(&bytes).map_err(|_| opt_err!("The terms file must use UTF-8."))?;
+    let lines = text.trim_start_matches('\u{feff}').lines();
+    let terms: Vec<String> = lines
+        .filter(|line| !line.trim().is_empty())
+        .map(str::to_owned)
+        .collect_vec();
+    if terms.is_empty() {
+        return Err(opt_err!("The terms file has no terms."));
+    }
+    Ok(terms)
 }
 
 /// Removes the matches from a PDF in its pages, so the layout, the images and

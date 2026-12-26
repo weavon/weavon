@@ -286,6 +286,35 @@ mod tests {
     }
 
     #[test]
+    fn unit_macros_only_override_letters_inside_measurements() {
+        let input = r"\L{}\l{} \si{\L} \unit{\l} \SI{5}{\kg} \qty{50}{\Hz} \SIrange{1}{2}{\MPa} \qtyrange{3}{4}{\us} \SIlist{5;6}{\mL} \qtylist{7;8}{\dB}";
+        let doc = convert(input, "latex").unwrap();
+        let expected = "Łł L l 5 kg 50 Hz 1 MPa–2 MPa 3 μs–4 μs 5 mL, & 6 mL 7 dB, & 8 dB";
+        assert_eq!(weavon_core::shared::stringify_blocks(&doc.blocks), expected);
+    }
+
+    #[test]
+    fn a_unit_slash_needs_a_preceding_factor() {
+        let doc = convert(r"X\si[per-mode=symbol]{\per\s\per\m}Y", "latex").unwrap();
+        assert_eq!(
+            doc.blocks,
+            vec![Block::Para(vec![Inline::Str("X\u{a0}s/mY".into())])]
+        );
+    }
+
+    #[test]
+    fn consecutive_per_commands_apply_to_the_last_power() {
+        let doc = convert(r"\si{\kg\per\s\per\m\squared}", "latex").unwrap();
+        assert_eq!(
+            doc.blocks,
+            vec![Block::Para(vec![
+                Inline::Str("kg\u{a0}s\u{a0}m".into()),
+                Inline::Superscript(vec![Inline::Str("−−2".into())]),
+            ])]
+        );
+    }
+
+    #[test]
     fn a_measurement_range_keeps_both_units_and_their_powers() {
         let doc = convert(
             r"\SI{2}[\$]{\euro} \SIrange{1}{3}{\milli\metre\tothe{4}}",

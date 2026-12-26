@@ -6,7 +6,7 @@ use crate::shared::{Quotes, escape_html_into, named_entity, numeric_entity};
 
 use super::{Category, Scrubber};
 
-impl Scrubber<'_> {
+impl Scrubber {
     /// Returns the SVG image with its sensitive text replaced. Element names,
     /// attribute names, drawing data and base64 data do not change. Returns
     /// `None` for an image that is not well formed, and for an image with
@@ -262,6 +262,10 @@ mod tests {
                 "<svg><text>A &amp; [REDACTED]</text></svg>",
             ),
             (
+                "<svg><text>A Fal&#173;con</text></svg>",
+                "<svg><text>A [REDACTED]</text></svg>",
+            ),
+            (
                 "<svg><style><![CDATA[p > .falcon {}]]></style></svg>",
                 "<svg><style>p &gt; .[REDACTED] {}</style></svg>",
             ),
@@ -295,7 +299,7 @@ mod tests {
     fn an_image_that_cannot_be_cleaned_is_omitted() -> Result<()> {
         for svg in [
             "<svg><text><tspan>Project Fal</tspan><tspan>con</tspan></text></svg>",
-            "<svg><text>Project\n&#160;Falcon</text></svg>",
+            "<svg><text>Project\n  Falcon</text></svg>",
             "<svg><text>Project</text><text>Falcon</text></svg>",
             r#"<svg><image href=" data:image/svg+xml;base64,PHN2Zy8+"/></svg>"#,
             "<svg><style>a{b:url(data:image/svg+xml;base64,PHN2Zy8+)}</style></svg>",

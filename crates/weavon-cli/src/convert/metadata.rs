@@ -497,6 +497,7 @@ pub(super) fn run_citeproc(
             &options,
             false,
             abbrev_name.as_deref(),
+            document_language(paths.doc),
             context,
             |context, hooks| {
                 let mut hooks = Some(hooks);
@@ -680,6 +681,7 @@ pub(crate) fn citation_keys(
         &options,
         false,
         None,
+        document_language(&doc),
         context,
         |context, mut hooks| {
             Ok(weavon_citeproc::filter::collect_references(
@@ -713,6 +715,7 @@ pub(crate) fn run_lua_citeproc(
         &options,
         bypass_sandbox,
         abbrev_name.as_deref(),
+        document_language(paths.doc),
         context,
         |context, hooks| {
             Ok(weavon_citeproc::filter::process_citations(
@@ -735,7 +738,15 @@ pub(crate) fn with_lua_citation_hooks<T>(
         .map(ToString::to_string)
         .collect();
     let bypass_sandbox = environment.sandbox && environment.mode == weavon_lua::Mode::Full;
-    with_citation_hooks(&resource_path, &options, bypass_sandbox, None, context, run)
+    with_citation_hooks(
+        &resource_path,
+        &options,
+        bypass_sandbox,
+        None,
+        None,
+        context,
+        run,
+    )
 }
 
 #[inline(never)]
@@ -773,6 +784,7 @@ fn with_citation_hooks<T>(
     options: &ReaderOptions,
     sandbox: bool,
     abbrev_name: Option<&str>,
+    language: Option<Text>,
     context: &mut Context,
     run: impl FnOnce(&mut Context, weavon_citeproc::filter::Hooks<'_>) -> Result<T>,
 ) -> Result<T> {
@@ -780,7 +792,7 @@ fn with_citation_hooks<T>(
     let mut yaml = yaml_lookup(options);
     let saved = sandbox.then(|| context.replace_host(weavon::NativeHost.boxed()));
     let guard = RestoreHost { context, saved };
-    let mut bib = weavon_bibtex::references;
+    let mut bib = bib_lookup(language.as_deref());
     let hooks = weavon_citeproc::filter::Hooks {
         find_resource: &mut find,
         yaml_references: &mut yaml,
@@ -797,6 +809,20 @@ fn resource_lookup<'a>(
 ) -> impl FnMut(&mut Context, &str) -> Option<String> + 'a {
     move |context: &mut Context, name: &str| {
         find_citation_resource(context, name, resource_path, abbrev_name)
+    }
+}
+
+fn bib_lookup(
+    language: Option<&str>,
+) -> impl FnMut(
+    &mut Context,
+    &str,
+    &str,
+    weavon_citeproc::filter::BibFormat,
+) -> weavon::Result<Vec<MetaValue>> {
+    let lang = language.and_then(|tag| weavon_citeproc::parse_lang(tag).ok());
+    move |context, text, file, format| {
+        weavon_bibtex::references_with_language(context, text, file, format, lang.as_ref())
     }
 }
 
@@ -878,6 +904,41 @@ pub(crate) fn yaml_references(
 mod tests {
     use super::*;
 
+    #[test]
+    fn bibliography_titles_use_the_entry_language_then_the_document_language() {
+        for (lang, field, title) in [
+            ("de-DE", "", "Die Welt als Wille und Vorstellung"),
+            (
+                "en-US",
+                ", langid={ngerman}",
+                "Die Welt als Wille und Vorstellung",
+            ),
+            (
+                "de-DE",
+                ", langid={english}",
+                "Die Welt Als Wille Und Vorstellung",
+            ),
+            ("en-US", "", "Die Welt Als Wille Und Vorstellung"),
+        ] {
+            let input = format!("---\nlang: {lang}\n---\n\n[@s]\n");
+            let bib = format!(
+                "@book{{s, title={{Die Welt als Wille und Vorstellung}}, year={{1819}}{field}}}"
+            );
+            let (result, _) = super::super::tests::convert_files(
+                &[("in.md", &input), ("r.bib", &bib)],
+                &["in.md"],
+                |settings| {
+                    settings.from = Some("markdown".into());
+                    settings.to = Some("plain".into());
+                    settings.bibliography = vec!["r.bib".into()];
+                    settings.filters = vec![crate::settings::Filter::Citeproc];
+                },
+            );
+            let text = result.unwrap();
+            assert!(text.contains(title), "{lang} {field} {text}");
+        }
+    }
+
     /// The sandbox host must be restored after the citation run returns and
     /// also when it unwinds from a panic.
     #[test]
@@ -885,9 +946,15 @@ mod tests {
         let mut context = Context::new(Box::new(super::super::resources::SandboxHost::default()));
         let options = ReaderOptions::default();
         let path = VecDeque::new();
-        let seen = with_citation_hooks(&path, &options, true, None, &mut context, |context, _| {
-            Ok(context.host().is_sandboxed())
-        });
+        let seen = with_citation_hooks(
+            &path,
+            &options,
+            true,
+            None,
+            None,
+            &mut context,
+            |context, _| Ok(context.host().is_sandboxed()),
+        );
         assert!(!seen.unwrap());
         assert!(context.host().is_sandboxed());
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -895,6 +962,7 @@ mod tests {
                 &path,
                 &options,
                 true,
+                None,
                 None,
                 &mut context,
                 |_, _| -> Result<()> { panic!("citation run") },
@@ -950,7 +1018,7 @@ mod tests {
                     LogMessage::CouldNotLoadTranslations(_, path)
                         if path.as_str() == "translations/zh.yaml"
                 )),
-                "compat mode must preserve Pandoc 3.14 translation warning for {tag}: {:?}",
+                "compat mode must preserve the Pandoc translation warning for {tag}: {:?}",
                 compat.log()
             );
         }

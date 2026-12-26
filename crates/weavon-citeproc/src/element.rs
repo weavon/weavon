@@ -16,50 +16,50 @@ pub(crate) fn formatting(node: &XmlElement) -> Formatting {
     let attr = |name| node.attr(name);
     Formatting {
         lang: None,
-        font_style: match attr("font-style") {
-            Some("italic") => Some(FontStyle::Italic),
-            Some("oblique") => Some(FontStyle::Oblique),
-            Some("normal") => Some(FontStyle::Normal),
+        font_style: weavon_ast::match_name! { attr("font-style").unwrap_or_default(),
+            "italic" => Some(FontStyle::Italic),
+            "oblique" => Some(FontStyle::Oblique),
+            "normal" => Some(FontStyle::Normal),
             _ => None,
         },
-        font_variant: match attr("font-variant") {
-            Some("small-caps") => Some(FontVariant::SmallCaps),
-            Some("normal") => Some(FontVariant::Normal),
+        font_variant: weavon_ast::match_name! { attr("font-variant").unwrap_or_default(),
+            "small-caps" => Some(FontVariant::SmallCaps),
+            "normal" => Some(FontVariant::Normal),
             _ => None,
         },
-        font_weight: match attr("font-weight") {
-            Some("bold") => Some(FontWeight::Bold),
-            Some("light") => Some(FontWeight::Light),
-            Some("normal") => Some(FontWeight::Normal),
+        font_weight: weavon_ast::match_name! { attr("font-weight").unwrap_or_default(),
+            "bold" => Some(FontWeight::Bold),
+            "light" => Some(FontWeight::Light),
+            "normal" => Some(FontWeight::Normal),
             _ => None,
         },
-        text_decoration: match attr("text-decoration") {
-            Some("underline") => Some(TextDecoration::Underline),
-            Some("none") => Some(TextDecoration::None),
+        text_decoration: weavon_ast::match_name! { attr("text-decoration").unwrap_or_default(),
+            "underline" => Some(TextDecoration::Underline),
+            "none" => Some(TextDecoration::None),
             _ => None,
         },
-        vertical_align: match attr("vertical-align") {
-            Some("sup") => Some(VerticalAlign::Sup),
-            Some("sub") => Some(VerticalAlign::Sub),
-            Some("baseline") => Some(VerticalAlign::Baseline),
+        vertical_align: weavon_ast::match_name! { attr("vertical-align").unwrap_or_default(),
+            "sup" => Some(VerticalAlign::Sup),
+            "sub" => Some(VerticalAlign::Sub),
+            "baseline" => Some(VerticalAlign::Baseline),
             _ => None,
         },
         prefix: attr("prefix").map(str::to_owned),
         suffix: attr("suffix").map(str::to_owned),
-        display: match attr("display") {
-            Some("block") => Some(DisplayStyle::Block),
-            Some("left-margin") => Some(DisplayStyle::LeftMargin),
-            Some("right-inline") => Some(DisplayStyle::RightInline),
-            Some("indent") => Some(DisplayStyle::Indent),
+        display: weavon_ast::match_name! { attr("display").unwrap_or_default(),
+            "block" => Some(DisplayStyle::Block),
+            "left-margin" => Some(DisplayStyle::LeftMargin),
+            "right-inline" => Some(DisplayStyle::RightInline),
+            "indent" => Some(DisplayStyle::Indent),
             _ => None,
         },
-        text_case: match attr("text-case") {
-            Some("lowercase") => Some(TextCase::Lowercase),
-            Some("uppercase") => Some(TextCase::Uppercase),
-            Some("capitalize-first") => Some(TextCase::CapitalizeFirst),
-            Some("capitalize-all") => Some(TextCase::CapitalizeAll),
-            Some("sentence") => Some(TextCase::SentenceCase),
-            Some("title") => Some(TextCase::TitleCase),
+        text_case: weavon_ast::match_name! { attr("text-case").unwrap_or_default(),
+            "lowercase" => Some(TextCase::Lowercase),
+            "uppercase" => Some(TextCase::Uppercase),
+            "capitalize-first" => Some(TextCase::CapitalizeFirst),
+            "capitalize-all" => Some(TextCase::CapitalizeAll),
+            "sentence" => Some(TextCase::SentenceCase),
+            "title" => Some(TextCase::TitleCase),
             _ => None,
         },
         delimiter: attr("delimiter").map(str::to_owned),
@@ -71,11 +71,11 @@ pub(crate) fn formatting(node: &XmlElement) -> Formatting {
 
 /// The `form` of a term, a label or `and` (`Long` by default).
 pub(crate) fn term_form(value: Option<&str>) -> TermForm {
-    match value {
-        Some("short") => TermForm::Short,
-        Some("verb") => TermForm::Verb,
-        Some("verb-short") => TermForm::VerbShort,
-        Some("symbol") => TermForm::Symbol,
+    weavon_ast::match_name! { value.unwrap_or_default(),
+        "short" => TermForm::Short,
+        "verb" => TermForm::Verb,
+        "verb-short" => TermForm::VerbShort,
+        "symbol" => TermForm::Symbol,
         _ => TermForm::Long,
     }
 }
@@ -131,9 +131,9 @@ pub(crate) fn locale(node: &XmlElement) -> CiteResult<Locale> {
 }
 
 fn gender(value: Option<&str>) -> Option<TermGender> {
-    match value {
-        Some("masculine") => Some(TermGender::Masculine),
-        Some("feminine") => Some(TermGender::Feminine),
+    weavon_ast::match_name! { value.unwrap_or_default(),
+        "masculine" => Some(TermGender::Masculine),
+        "feminine" => Some(TermGender::Feminine),
         _ => None,
     }
 }
@@ -161,10 +161,10 @@ fn parse_term(terms: &mut Vec<(String, Vec<(Term, String)>)>, node: &XmlElement)
         number: None,
         gender: gender(node.attr("gender")),
         gender_form: gender(node.attr("gender-form")),
-        matching: match node.attr("match") {
-            Some("last-digit") => Some(TermMatch::LastDigit),
-            Some("last-two-digits") => Some(TermMatch::LastTwoDigits),
-            Some("whole-number") => Some(TermMatch::WholeNumber),
+        matching: weavon_ast::match_name! { node.attr("match").unwrap_or_default(),
+            "last-digit" => Some(TermMatch::LastDigit),
+            "last-two-digits" => Some(TermMatch::LastTwoDigits),
+            "whole-number" => Some(TermMatch::WholeNumber),
             _ => None,
         },
     };
@@ -195,15 +195,15 @@ fn parse_term(terms: &mut Vec<(String, Vec<(Term, String)>)>, node: &XmlElement)
 
 /// A `date` element (`pDate`).
 pub(crate) fn date(node: &XmlElement) -> Element {
-    let show_date_parts = match node.attr("date-parts") {
-        Some("year-month-day") => Some(ShowDateParts::YearMonthDay),
-        Some("year-month") => Some(ShowDateParts::YearMonth),
-        Some("year") => Some(ShowDateParts::Year),
+    let show_date_parts = weavon_ast::match_name! { node.attr("date-parts").unwrap_or_default(),
+        "year-month-day" => Some(ShowDateParts::YearMonthDay),
+        "year-month" => Some(ShowDateParts::YearMonth),
+        "year" => Some(ShowDateParts::Year),
         _ => None,
     };
-    let date_type = match node.attr("form") {
-        Some("numeric") => DateType::LocalizedNumeric,
-        Some("text") => DateType::LocalizedText,
+    let date_type = weavon_ast::match_name! { node.attr("form").unwrap_or_default(),
+        "numeric" => DateType::LocalizedNumeric,
+        "text" => DateType::LocalizedText,
         _ => DateType::NonLocalized,
     };
     let parts = node.children_named("date-part").map(date_part).collect();
@@ -219,19 +219,18 @@ pub(crate) fn date(node: &XmlElement) -> Element {
 }
 
 fn date_part(node: &XmlElement) -> DatePart {
-    let name = match node.attr("name") {
-        Some("day") => DatePartName::Day,
-        Some("month") => DatePartName::Month,
+    let name = weavon_ast::match_name! { node.attr("name").unwrap_or_default(),
+        "day" => DatePartName::Day,
+        "month" => DatePartName::Month,
         _ => DatePartName::Year,
     };
-    let form = match node.attr("form") {
-        Some("numeric") => DatePartForm::Numeric,
-        Some("numeric-leading-zeros") => DatePartForm::NumericLeadingZeros,
-        Some("ordinal") => DatePartForm::Ordinal,
-        Some("long") => DatePartForm::Long,
-        Some("short") => DatePartForm::Short,
-        _ if name == DatePartName::Day => DatePartForm::Numeric,
-        _ => DatePartForm::Long,
+    let form = weavon_ast::match_name! { node.attr("form").unwrap_or_default(),
+        "numeric" => DatePartForm::Numeric,
+        "numeric-leading-zeros" => DatePartForm::NumericLeadingZeros,
+        "ordinal" => DatePartForm::Ordinal,
+        "long" => DatePartForm::Long,
+        "short" => DatePartForm::Short,
+        _ => if name == DatePartName::Day { DatePartForm::Numeric } else { DatePartForm::Long },
     };
     DatePart {
         name,

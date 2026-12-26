@@ -2,8 +2,8 @@
 
 use super::markup::{
     collect_xml_dom_text_and_attrs, collect_xmp_dom_text_and_attrs, decode_html_and_xml_entities,
-    extract_markup_text_and_attrs, extract_xml_comments, unescape_markdown_punctuation,
-    unwrap_cdata_markers, walk_xml_elements,
+    decode_markup, extract_markup_text_and_attrs, extract_xml_comments,
+    unescape_markdown_punctuation, walk_xml_elements,
 };
 use super::*;
 use weavon::ast::slicing::SliceExt as _;
@@ -212,10 +212,10 @@ fn scan_xmp_metadata(
     leaks: &mut Vec<RedactionLeak>,
 ) {
     let start = leaks.len();
-    let decoded = decode_html_and_xml_entities(&unwrap_cdata_markers(xmp));
+    let decoded = decode_markup(xmp);
     verifier.scan_metadata_text(loc, &decoded, leaks);
     for comment in extract_xml_comments(xmp) {
-        verifier.scan_metadata_text(&weavon_data::concat2(loc, ":comment"), &comment, leaks);
+        verifier.scan_metadata_text(&weavon_data::concat2(loc, ":comment"), comment, leaks);
     }
     if let Ok(doc) = xml::parse(xmp, &XmlLimits::default(), XmlOptions::default()) {
         let break_text = collect_xml_dom_text_and_attrs(&doc.root);
@@ -333,7 +333,7 @@ fn verify_zip_container(
             );
             continue;
         };
-        let decoded = decode_html_and_xml_entities(&unwrap_cdata_markers(&text));
+        let decoded = decode_markup(&text);
         data_image_leaks(&decoded, &loc, 0, Some(verifier), leaks);
         let is_meta_part = lower.starts_with("docprops/") || name == "meta.xml";
         let scan_surface = |verifier: &mut RedactionVerifier,
@@ -348,7 +348,7 @@ fn verify_zip_container(
         };
 
         for comment in extract_xml_comments(&text) {
-            let decoded_comment = decode_html_and_xml_entities(&comment);
+            let decoded_comment = decode_html_and_xml_entities(comment);
             scan_surface(
                 verifier,
                 &weavon_data::concat2(&loc, ":comment"),
@@ -457,7 +457,7 @@ fn text_leaks(
     let loc = weavon_data::concat2(name, ":output");
     verifier.scan_text(&loc, text, leaks);
 
-    let decoded = decode_html_and_xml_entities(&unwrap_cdata_markers(text));
+    let decoded = decode_markup(text);
     if decoded != text {
         verifier.scan_text(&weavon_data::concat2(&loc, ":decoded"), &decoded, leaks);
     }
@@ -483,7 +483,7 @@ fn text_leaks(
         let markup_plain = extract_markup_text_and_attrs(text);
         verifier.scan_text(&weavon_data::concat2(&loc, ":markup"), &markup_plain, leaks);
         for comment in extract_xml_comments(text) {
-            let decoded_comment = decode_html_and_xml_entities(&comment);
+            let decoded_comment = decode_html_and_xml_entities(comment);
             verifier.scan_text(
                 &weavon_data::concat2(&loc, ":comment"),
                 &decoded_comment,
@@ -538,7 +538,7 @@ fn data_image_leaks(
                         text_leaks(&svg, "xml", &location, depth + 1, verifier, leaks);
                     }
                     None => {
-                        let decoded = decode_html_and_xml_entities(&unwrap_cdata_markers(&svg));
+                        let decoded = decode_markup(&svg);
                         data_image_leaks(&decoded, &location, depth + 1, None, leaks);
                     }
                 }
@@ -586,7 +586,7 @@ pub(super) fn has_unchecked_data_image(svg: &[u8]) -> bool {
         return true;
     };
     let mut leaks = Vec::new();
-    let decoded = decode_html_and_xml_entities(&unwrap_cdata_markers(&text));
+    let decoded = decode_markup(&text);
     data_image_leaks(&decoded, "", 0, None, &mut leaks);
     !leaks.is_empty()
 }

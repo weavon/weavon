@@ -390,6 +390,45 @@ end
     assert!(work.text("dist/a.html").contains("newest"));
 }
 
+/// The planner compares the identities of the output files. While a build
+/// replaces them, two outputs can have the same identity for a moment.
+#[cfg(unix)]
+#[test]
+fn a_book_build_reads_the_old_outputs_only_after_the_running_build() {
+    use std::io::{BufRead, BufReader, Write};
+
+    let work = Work::book("waits-book");
+    work.write(
+        "wait.lua",
+        "function Pandoc(doc)
+  io.open('started', 'w'):close()
+  assert(io.read(1) == 'g')
+end
+",
+    );
+    work.builds(&["build"]);
+    let mut first = work
+        .command(&["build", "--no-cache", "--lua-filter", "wait.lua"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_for(&work.0.join("started"));
+    let epub = work.0.join("dist/book.epub");
+    fs::remove_file(&epub).unwrap();
+    fs::hard_link(work.0.join("dist/index.html"), &epub).unwrap();
+    let mut second = work.command(&["build"]).spawn().unwrap();
+    let mut second_stderr = BufReader::new(second.stderr.take().unwrap());
+    let mut message = String::new();
+    second_stderr.read_line(&mut message).unwrap();
+    fs::remove_file(&epub).unwrap();
+    first.stdin.take().unwrap().write_all(&[b'g'; 64]).unwrap();
+    let first = first.wait_with_output().unwrap();
+    assert_eq!(first.status.code(), Some(0), "{}", stderr(&first));
+    let status = second.wait().unwrap();
+    assert!(message.contains("another build writes to '"), "{message}");
+    assert_eq!(status.code(), Some(0), "{message}");
+}
+
 #[cfg(unix)]
 fn wait_for(path: &Path) {
     let appeared = (0..12_000).any(|_| {

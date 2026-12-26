@@ -2,6 +2,29 @@
 //! while hot tokenization, stream access, argument parsing, and inline parsing
 //! live in `weavon-latex-reader-core` (`opt-level = "s"`).
 
+// Keep literal results together so a command needs only its index in the name table.
+macro_rules! command_text {
+    ($key:expr, $($first:literal $(| $alias:literal)* => $value:literal,)+) => {{
+        use weavon_ast::keyword::{Names, pack, size};
+        const GROUPS: &[&[&str]] = &[$(&[$first, $($alias),*]),+];
+        const NAMES: Names = pack::<{ size(GROUPS) }>(GROUPS).names();
+        const TEXT: &str = concat!($($value),+);
+        const OFFSETS: &[u16] = &{
+            assert!(TEXT.len() <= u16::MAX as usize);
+            let mut end = 0;
+            [0, $({ end += $value.len() as u16; end }),+]
+        };
+        $crate::parse::command_value(NAMES.lookup($key), TEXT, OFFSETS)
+    }};
+}
+
+fn command_value(index: u8, text: &'static str, offsets: &[u16]) -> Option<&'static str> {
+    let i = usize::from(index);
+    let start = usize::from(*offsets.get(i)?);
+    let end = usize::from(*offsets.get(i + 1)?);
+    text.get(start..end)
+}
+
 mod arguments;
 mod attempts;
 mod auto_id;

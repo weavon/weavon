@@ -10,7 +10,9 @@ use weavon::Host as _;
 
 use super::{MAX_SESSIONS, McpServer, ProtocolVersion, Response, SESSION_IDLE, too_large};
 use crate::http::{Deadline, ReadError, Request, RequestReader};
+use crate::metrics;
 use crate::rpc::{self, FrameReader, Framing};
+use crate::server::finish_response;
 use crate::sse::{self, ServeHandle};
 
 /// Serves MCP over a byte stream until its end. The framing comes from the
@@ -192,11 +194,24 @@ fn serve_http(state: &HttpState, stream: &TcpStream) {
             return;
         }
     };
-    if request.target.split('?').next() != Some("/mcp") {
+    let is_health = metrics::is_health(&request);
+    if !is_health && request.target.split('?').next() != Some("/mcp") {
         return reply(404, &[], b"");
     }
     if !sse::local_request(request.header("host"), request.headers("origin")) {
         return reply(403, &[], b"forbidden origin");
+    }
+    // A monitor has no bearer token, and the answer names no session.
+    if is_health {
+        let response = metrics::health(&request, || true);
+        let is_head = request.method == "HEAD";
+        let limit = Deadline::new(Duration::from_secs(5));
+        let drain = response.status == 405
+            || request.header("transfer-encoding").is_some()
+            || request
+                .headers("content-length")
+                .any(|length| length != "0");
+        return finish_response(stream, response, is_head, limit, drain);
     }
     if let Some(token) = &state.server.config.token
         && !sse::bearer_matches(request.header("authorization"), token)

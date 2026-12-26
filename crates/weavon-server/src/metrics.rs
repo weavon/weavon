@@ -178,36 +178,56 @@ pub(crate) fn route(
     if request.method == "OPTIONS" {
         return None;
     }
-    let path = request.target.split(['?', '#']).next().unwrap_or_default();
-    let path = path.strip_suffix('/').unwrap_or(path);
-    let get = matches!(request.method.as_str(), "GET" | "HEAD");
-    let mut response = match path {
-        "/healthz" if get => {
-            let (status, word) = if ready() {
-                (200, "ok")
-            } else {
-                (503, "unavailable")
-            };
-            Response::with_body(
-                status,
-                HEALTH_TYPE,
-                say!(
-                    r#"{"status":"{}","version":"{}","mode":"native"}"#,
-                    word,
-                    weavon::WEAVON_VERSION
-                ),
-            )
-        }
-        "/metrics" if get => Response::with_body(200, METRICS_TYPE, metrics.exposition()),
-        "/healthz" | "/metrics" => {
-            let mut response = Response::empty(405);
-            response.headers.push(("Allow".into(), "GET, HEAD".into()));
-            response
-        }
-        _ => return None,
+    let mut response = if is_health(request) {
+        health(request, ready)
+    } else if path(request) != "/metrics" {
+        return None;
+    } else if is_read(request) {
+        Response::with_body(200, METRICS_TYPE, metrics.exposition())
+    } else {
+        not_a_read()
     };
     response.cors(cors);
     Some(response)
+}
+
+fn path(request: &Request) -> &str {
+    let path = request.target.split(['?', '#']).next().unwrap_or_default();
+    path.strip_suffix('/').unwrap_or(path)
+}
+
+fn is_read(request: &Request) -> bool {
+    matches!(request.method.as_str(), "GET" | "HEAD")
+}
+
+fn not_a_read() -> Response {
+    let mut response = Response::empty(405);
+    response.headers.push(("Allow".into(), "GET, HEAD".into()));
+    response
+}
+
+pub(crate) fn is_health(request: &Request) -> bool {
+    path(request) == "/healthz"
+}
+
+pub(crate) fn health(request: &Request, ready: impl FnOnce() -> bool) -> Response {
+    if !is_read(request) {
+        return not_a_read();
+    }
+    let (status, word) = if ready() {
+        (200, "ok")
+    } else {
+        (503, "unavailable")
+    };
+    Response::with_body(
+        status,
+        HEALTH_TYPE,
+        say!(
+            r#"{"status":"{}","version":"{}","mode":"native"}"#,
+            word,
+            weavon::WEAVON_VERSION
+        ),
+    )
 }
 
 #[cfg(test)]
