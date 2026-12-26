@@ -97,8 +97,9 @@ pub(crate) fn add_hidden_matches(
     if !terms.is_empty() {
         let pdf_terms = count_text_matches(&doc, &terms).map_err(failed)?;
         if pdf_terms > 0 {
-            let slot = outcome.report.counts.entry("TERM").or_default();
-            *slot = (*slot).max(pdf_terms);
+            outcome.report.counts.insert("TERM", pdf_terms);
+        } else {
+            outcome.report.counts.remove("TERM");
         }
     }
     Ok(())
