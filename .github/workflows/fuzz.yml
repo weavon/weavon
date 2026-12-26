@@ -68,12 +68,12 @@ jobs:
           - dir: plugins/packs/ebooks
             target: ebooks_read
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install the pinned nightly toolchain
         run: rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
-      - uses: Swatinem/rust-cache@401aff9a7a08acb9d27b64936a90db81024cff97 # v2.8.2
+      - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
         with:
           workspaces: ${{ matrix.dir }}/fuzz -> target
           key: ${{ matrix.target }}-${{ env.FUZZ_TOOLCHAIN }}
@@ -83,7 +83,7 @@ jobs:
         run: scripts/fuzz.sh "${{ matrix.dir }}" "${{ matrix.target }}" 600
       - name: Keep the crash input
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-${{ matrix.target }}
           path: ${{ matrix.dir }}/fuzz/artifacts/${{ matrix.target }}/

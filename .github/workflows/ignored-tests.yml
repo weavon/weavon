@@ -23,11 +23,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Get the test folder and the data folder of Pandoc 3.15
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: jgm/pandoc
           ref: b9c90f7a582ebfc4ae4b5b8a9bd10c6e1ed92ab9 # 3.15
@@ -38,7 +38,7 @@ jobs:
             data
       - name: Install the Rust toolchain from rust-toolchain.toml
         run: rustup show
-      - uses: Swatinem/rust-cache@401aff9a7a08acb9d27b64936a90db81024cff97 # v2.8.2
+      - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
       - name: Install open CJK fonts for embedded PDF tests
         run: |
           sudo apt-get update
