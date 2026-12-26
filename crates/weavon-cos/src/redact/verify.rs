@@ -273,7 +273,7 @@ struct Check<'p> {
     walked: CosSet<u64>,
     work: FormWork,
     forms: CosMap<ObjRef, Option<Form>>,
-    check_areas: bool,
+    active_areas: Vec<Bounds>,
     shows_text: bool,
     draws_images: bool,
 }
@@ -519,7 +519,7 @@ impl Check<'_> {
             };
             join_content(&mut data, &part.unwrap_or_default(), overlay.limits())?;
         }
-        self.check_areas = !areas.is_empty();
+        self.active_areas = areas.iter().map(|&(_, area)| area).collect();
         let shown = self.glyphs(
             overlay,
             &data,
@@ -528,7 +528,7 @@ impl Check<'_> {
             Matrix::IDENTITY,
             &mut Vec::new(),
         )?;
-        self.check_areas = false;
+        self.active_areas.clear();
         self.page_text(&shown.glyphs, &shown.actual_spans, &refs);
         let glyphs = shown.glyphs.iter().map(|glyph| glyph.bounds);
         self.area_leaks(areas, shown.painted.iter().copied().chain(glyphs));
@@ -574,10 +574,9 @@ impl Check<'_> {
         self.work = FormWork::default();
         self.forms.clear();
         let stack = &mut vec![r];
-        let prev = self.check_areas;
-        self.check_areas = false;
+        let prev = std::mem::take(&mut self.active_areas);
         let shown = self.glyphs(overlay, data, &[r], resources, Matrix::IDENTITY, stack)?;
-        self.check_areas = prev;
+        self.active_areas = prev;
         self.page_text(&shown.glyphs, &shown.actual_spans, &[r]);
         Ok(())
     }
@@ -714,7 +713,7 @@ impl Check<'_> {
                 _ => None,
             })
             .collect();
-        if self.check_areas {
+        if !self.active_areas.is_empty() {
             self.collect_pattern_areas(overlay, resources, &found.marks, ctm, stack, &mut painted)?;
         }
         let mut out = Vec::with_capacity(found.glyphs.len());
