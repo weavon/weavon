@@ -1246,7 +1246,6 @@ fn diff_table_rows_emit_trpr_change_marks_and_native_accept_reject_drops_rows() 
     let two_rows = doc(vec![make_table(vec![row("1", "2"), row("3", "4")])]);
     let one_row = doc(vec![make_table(vec![row("1", "2")])]);
 
-    // Added row: <w:trPr><w:ins .../></w:trPr>, reject removes row cleanly.
     let added_diff = diff_documents(&one_row, &two_rows, &DiffOptions::default()).document;
     let added_bytes = write_native(&added_diff);
     let added_xml = document_xml(&added_bytes);
@@ -1265,7 +1264,6 @@ fn diff_table_rows_emit_trpr_change_marks_and_native_accept_reject_drops_rows() 
     };
     assert_eq!(acc_tbl.bodies[0].body.len(), 2, "{acc_tbl:?}");
 
-    // Deleted row: <w:trPr><w:del .../></w:trPr>, accept removes row cleanly.
     let removed_diff = diff_documents(&two_rows, &one_row, &DiffOptions::default()).document;
     let removed_bytes = write_native(&removed_diff);
     let removed_xml = document_xml(&removed_bytes);
@@ -1284,7 +1282,6 @@ fn diff_table_rows_emit_trpr_change_marks_and_native_accept_reject_drops_rows() 
     };
     assert_eq!(rej_tbl.bodies[0].body.len(), 2, "{rej_tbl:?}");
 
-    // Entire deleted table: header keeps tblHeader before w:del, accept drops empty table.
     let only_para = doc(vec![para("after")]);
     let del_table_diff = diff_documents(
         &doc(vec![make_table(vec![row("1", "2")]), para("after")]),
