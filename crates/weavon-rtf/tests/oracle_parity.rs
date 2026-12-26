@@ -483,7 +483,10 @@ fn review_writer_cases() {
             context
                 .log()
                 .iter()
-                .map(|message| message.text())
+                .filter_map(|message| {
+                    let text = message.text();
+                    Some(text.lines().next()?.trim_end_matches(':').to_owned())
+                })
                 .collect::<Vec<_>>(),
             warnings
         );

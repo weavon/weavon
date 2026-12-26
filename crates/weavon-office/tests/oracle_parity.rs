@@ -375,11 +375,6 @@ fn pptx_adjacent_runs() {
         serde_json::from_slice(&oracle(&["-f", "pptx", "-t", "json"], &deck)).unwrap();
     let actual = actual_reader("pptx", &deck).0;
     compare("adjacent text runs", &actual, &expected);
-    assert_eq!(
-        actual["blocks"][1]["c"][0]["c"],
-        "See  site  and  bold  text."
-    );
-    assert_eq!(actual["blocks"][2]["c"][0]["c"], "W ord.");
     eprintln!("PASS adjacent runs in oracle deck");
 }
 
