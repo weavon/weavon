@@ -365,7 +365,9 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
         rounds.0 = Some(consumed);
         self.rounds += 1;
-        let budget = ROUNDS_PER_TOKEN * (self.input_tokens + self.expanded) + BASE_ROUNDS;
+        let budget = ROUNDS_PER_TOKEN * (self.input_tokens + self.expanded)
+            + BASE_ROUNDS
+            + self.repeated_cell_bytes;
         if self.rounds > budget {
             return Err(self.stuck("used its step budget"));
         }

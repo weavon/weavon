@@ -8,9 +8,9 @@ use super::*;
 use std::iter::Peekable;
 use std::slice::Iter;
 
-/// The bytes of text that all cells of a document can repeat, on top of one
-/// time the input. A row that needs more repeats nothing.
-const BASE_REPEATED_BYTES: usize = 200_000;
+/// The bytes of text that all cells of a document can repeat. A row that needs
+/// more repeats nothing.
+const MAX_REPEATED_BYTES: usize = 4_000_000;
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(super) fn repeat_cells_after_urls(&mut self, cells: &mut [Vec<Tok>], tab: Tok) {
@@ -30,7 +30,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             bytes_after += tab.span.len() + line.iter().map(|tok| tok.span.len()).sum::<usize>();
         }
         let total = self.repeated_cell_bytes.saturating_add(row_bytes);
-        if total > self.input.len() + BASE_REPEATED_BYTES {
+        if total > MAX_REPEATED_BYTES {
             return;
         }
         self.repeated_cell_bytes = total;
