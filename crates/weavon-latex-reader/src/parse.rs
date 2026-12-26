@@ -46,7 +46,7 @@ pub(crate) use weavon_latex_reader_core::parse::{
 #[cfg(test)]
 pub(crate) use weavon_latex_reader_core::parse::{BASE_ROUNDS, PLAIN_SCANS, ROUNDS_PER_TOKEN};
 
-pub(crate) use block_probe::is_line_width;
+pub(crate) use block_probe::text_holds_line_width;
 pub(crate) use definitions::is_definition;
 use definitions::{dimension, for_each_kv_option, is_def_word, iso_date};
 use document_commands::{class_div, push_raw_latex, trim_number};

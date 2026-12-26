@@ -540,12 +540,7 @@ impl<'t, 'c> Scan<'t, 'c> {
         self.take(self.gap_len());
         let group = self.group_len().and_then(|len| self.rest().get(..len));
         let is_block = match group {
-            Some(width) => width.match_indices('\\').any(|(at, _)| {
-                width
-                    .get(at..)
-                    .and_then(command_name)
-                    .is_some_and(parse::is_line_width)
-            }),
+            Some(width) => parse::text_holds_line_width(width),
             None => !self.rest().starts_with('{'),
         };
         self.pos = pos;

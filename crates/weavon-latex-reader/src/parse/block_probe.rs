@@ -10,8 +10,39 @@ pub(super) enum ArgBlockProbe {
 
 /// True for a length command that is the width of a line. Pandoc reads a
 /// `\rule` of such a width as a line between two blocks.
-pub(crate) fn is_line_width(name: &str) -> bool {
+fn is_line_width(name: &str) -> bool {
     matches!(name, "textwidth" | "linewidth" | "columnwidth" | "hsize")
+}
+
+/// True when the TeX source `text` has a length command that
+/// [`is_line_width`] accepts, outside a comment. In `\\linewidth` and
+/// `^^\linewidth`, the last backslash is a part of the character before it.
+pub(crate) fn text_holds_line_width(text: &str) -> bool {
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                let rest = chars.as_str();
+                let end = rest.find(|c: char| !c.is_alphabetic());
+                let (name, rest) = rest.split_at(end.unwrap_or(rest.len()));
+                if is_line_width(name) {
+                    return true;
+                }
+                chars = rest.chars();
+                if name.is_empty() {
+                    chars.next();
+                }
+            }
+            '^' if chars.as_str().starts_with('^') => {
+                chars.nth(1);
+            }
+            '%' => {
+                chars.find(|&c| c == '\n');
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The number of groups after a box command such as `\scalebox`.
@@ -542,6 +573,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                 Kind::Open => {
                     let mut nesting = 1usize;
                     let mut steps = MAX_OPTION_TOKENS;
+                    let mut carets = 0usize;
                     return rest
                         .take_while(|tok| {
                             match tok.tag() {
@@ -551,7 +583,16 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                             }
                             nesting > 0
                         })
-                        .any(|tok| self.holds_line_width(tok, &mut steps));
+                        .any(|tok| {
+                            // In `^^\linewidth`, the backslash is a character.
+                            let is_character = carets == 2;
+                            carets = if tok.tag() == KindTag::Sup {
+                                carets + 1
+                            } else {
+                                0
+                            };
+                            !is_character && self.holds_line_width(tok, &mut steps)
+                        });
                 }
                 _ => return true,
             }
@@ -559,10 +600,14 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         true
     }
 
-    /// True when TOK is a length such as `\textwidth`, or a macro that holds
-    /// one. STEPS bounds the tokens that the search reads.
+    /// True when TOK is a length such as `\textwidth`, or a macro, a URL or
+    /// verbatim text that holds one. STEPS bounds the tokens that the search
+    /// reads.
     fn holds_line_width(&self, tok: &Tok, steps: &mut usize) -> bool {
         *steps = steps.saturating_sub(1);
+        if tok.tag() == KindTag::Verb {
+            return self.tok_text(tok).split('%').any(text_holds_line_width);
+        }
         self.tok_word(tok).is_some_and(|name| {
             is_line_width(name)
                 || self.macros.get(name).is_some_and(|definition| {
