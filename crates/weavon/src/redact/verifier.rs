@@ -3,10 +3,10 @@
 use crate::Result;
 use crate::shared::str_range;
 
-use super::reading::each_reading;
+use super::reading::{any_reading, plain_text};
 use super::secrets::assignment_parts;
 use super::terms::Terms;
-use super::{CATEGORY_NAMES, Category, RedactOptions, RedactionLeak, Scrubber};
+use super::{CATEGORY_COUNT, CATEGORY_NAMES, Category, RedactOptions, RedactionLeak, Scrubber};
 
 const INCOMPLETE: &str =
     "Redaction verification pattern work budget was exceeded; audit is incomplete.";
@@ -20,7 +20,14 @@ pub struct RedactionVerifier {
 }
 
 impl RedactionVerifier {
+    #[doc(hidden)]
+    pub fn keeps_token(value: &str) -> bool {
+        plain_text(value).trim().chars().nth(2).is_some()
+    }
+
     /// Compiles detectors and token tries for verifying redacted outputs.
+    /// A harvested token or metadata value needs three characters after
+    /// normalization. Explicit terms can match a single visible character.
     ///
     /// # Errors
     ///
@@ -32,9 +39,10 @@ impl RedactionVerifier {
         removed_metadata_values: &[String],
     ) -> Result<Self> {
         let values = |values: &[String], insensitive| {
-            let mut kept = values.to_vec();
-            kept.retain(|value| !is_placeholder(value));
-            Terms::new(&kept, insensitive)
+            let kept = values
+                .iter()
+                .filter(|value| Self::keeps_token(value) && !is_placeholder(value));
+            Terms::new(kept, insensitive)
         };
         Ok(Self {
             detector: Scrubber::new(options)?,
@@ -110,22 +118,22 @@ impl RedactionVerifier {
             );
         }
 
-        let mut reported_categories: Vec<&'static str> = Vec::new();
+        let mut reported = [false; CATEGORY_COUNT];
         for (start, end, category) in hits {
             let matched = str_range(text, start, end);
             if is_placeholder(matched) {
                 continue;
             }
-            let cat_name = category.name();
-            if !reported_categories.contains(&cat_name) {
-                reported_categories.push(cat_name);
+            if !reported[category as usize] {
+                reported[category as usize] = true;
+                let cat_name = category.name();
                 let detail =
                     weavon_ast::join_text!("Detected unredacted ", cat_name, " match in output.");
                 push_leak(leaks, location, cat_name, detail);
             }
         }
 
-        if holds(&self.redacted_tokens, text) && !reported_categories.contains(&"TERM") {
+        if !reported[Category::Term as usize] && holds(&self.redacted_tokens, text) {
             let detail = "Previously redacted token survived in output.";
             push_leak(leaks, location, "REDACTED_TOKEN", detail.to_owned());
         }
@@ -169,15 +177,16 @@ fn push_leak(leaks: &mut Vec<RedactionLeak>, location: &str, category: &str, det
 }
 
 fn holds(terms: &Terms, text: &str) -> bool {
+    if terms.is_empty() {
+        return false;
+    }
     let mut longest = Vec::new();
     terms.matches(text, &mut longest);
-    let mut found = longest.iter().any(|&end| end != 0);
-    each_reading(text, &mut |reading, _| {
-        longest.clear();
-        terms.matches(reading, &mut longest);
-        found |= longest.iter().any(|&end| end != 0);
-    });
-    found
+    !longest.is_empty()
+        || any_reading(text, &mut |reading, _| {
+            terms.matches(reading, &mut longest);
+            !longest.is_empty()
+        })
 }
 
 fn is_placeholder(text: &str) -> bool {

@@ -17,34 +17,92 @@ use super::pii::{SOFT_HYPHEN, percent_decoded, plain};
 /// example `555- 867-5309`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Divided {
-    /// As two words.
     Apart,
-    /// As one word with the hyphen.
     Joined,
-    /// As one word without a hyphen that only divides it.
     Whole,
 }
 
-/// The start and the end of the part of a text that one byte of a reading stands for.
-pub(super) type Span = (usize, usize);
+#[derive(Default)]
+pub(super) struct Offsets(Vec<Change>);
+
+struct Change {
+    start: usize,
+    end: usize,
+    skipped: usize,
+}
+
+impl Offsets {
+    pub(super) fn record(&mut self, start: usize, end: usize, source_end: usize) {
+        if start == end {
+            while self.0.last().is_some_and(|c| c.start >= start) {
+                self.0.pop();
+            }
+        }
+        self.0.push(Change {
+            start,
+            end,
+            skipped: source_end - end,
+        });
+    }
+
+    pub(super) fn source(&self, start: usize, end: usize) -> (usize, usize) {
+        let before = self.0.partition_point(|change| change.end <= start);
+        let through = self.0.partition_point(|change| change.start < end);
+        let shift = |count: usize| {
+            self.0
+                .get(..count)
+                .and_then(|s| s.last())
+                .map_or(0, |c| c.skipped)
+        };
+        (start + shift(before), end + shift(through))
+    }
+}
+
+pub(super) enum Source<'a> {
+    Original(usize),
+    Mapped(&'a Self, Offsets),
+}
+
+impl Source<'_> {
+    pub(super) fn span(&self, start: usize, end: usize) -> (usize, usize) {
+        match self {
+            Self::Original(at) => (at + start, at + end),
+            Self::Mapped(parent, offsets) => {
+                let (start, end) = offsets.source(start, end);
+                parent.span(start, end)
+            }
+        }
+    }
+}
+
+type Visit<'a> = dyn FnMut(&str, &Source) -> bool + 'a;
 
 /// Calls `visit` with each text that a part of `text` also stands for, and with
 /// the spans of that text. The detectors are slow, so they get only the lines
 /// that have another reading and the line before and after them a second time.
-pub(super) fn each_reading(text: &str, visit: &mut dyn FnMut(&str, &[Span])) {
+pub(super) fn any_reading(text: &str, visit: &mut Visit<'_>) -> bool {
     let (mut part, mut start, mut reads) = (0, 0, false);
     for line in text.split_inclusive('\n').chain([""]) {
         let end = start + line.len();
         if has_reading(line) {
             reads = true;
         } else if line.is_empty() || !line.trim_ascii().is_empty() {
-            if reads {
-                read_part(str_range(text, part, end), part, visit);
+            // Two rounds also decode a double-encoded value such as `%2540`.
+            if reads
+                && read_part(
+                    str_range(text, part, end),
+                    &Source::Original(part),
+                    2,
+                    visit,
+                )
+            {
+                return true;
             }
             (part, reads) = (start, false);
         }
         start = end;
     }
+    false
 }
 
 fn has_reading(line: &str) -> bool {
@@ -58,102 +116,95 @@ fn has_reading(line: &str) -> bool {
 
 /// Reads `text` in plain characters, with each divided word as one word, and
 /// percent-decoded, so `alice%40example.com` in a URL is found.
-fn read_part(text: &str, at: usize, visit: &mut dyn FnMut(&str, &[Span])) {
-    let spans: Vec<Span> = (at..at + text.len()).map(|at| (at, at + 1)).collect();
-    let mut decoded = (text.to_owned(), spans);
-    // Two rounds also decode a double-encoded value such as `%2540`.
-    for round in 0..3 {
-        if round > 0 {
-            let Some((next, mut spans)) = percent_decoded(&decoded.0) else {
-                return;
-            };
-            rebase(&mut spans, &decoded.1);
-            visit(&next, &spans);
-            decoded = (next, spans);
-        }
-        for divided in [Divided::Apart, Divided::Joined, Divided::Whole] {
-            if let Some((reading, mut spans)) = read(&decoded.0, divided) {
-                rebase(&mut spans, &decoded.1);
-                visit(&reading, &spans);
+fn read_part(text: &str, source: &Source<'_>, rounds: u8, visit: &mut Visit<'_>) -> bool {
+    for divided in [Divided::Apart, Divided::Joined, Divided::Whole] {
+        if let Some((reading, offsets)) = read(text, divided) {
+            if visit(&reading, &Source::Mapped(source, offsets)) {
+                return true;
             }
+        } else if divided == Divided::Joined {
+            break;
         }
     }
-}
-
-fn rebase(spans: &mut [Span], source: &[Span]) {
-    for span in spans {
-        *span = source_of(source, *span);
+    if rounds > 0
+        && let Some((decoded, offsets)) = percent_decoded(text)
+    {
+        let source = Source::Mapped(source, offsets);
+        return visit(&decoded, &source) || read_part(&decoded, &source, rounds - 1, visit);
     }
-}
-
-/// Returns the part of the source for a part of the reading with `spans`.
-pub(super) fn source_of(spans: &[Span], (start, end): Span) -> Span {
-    let part = spans.get(start..end).unwrap_or_default();
-    (
-        part.first().map_or(0, |span| span.0),
-        part.last().map_or(0, |span| span.1),
-    )
+    false
 }
 
 /// Returns one reading of `text` with its spans, or `None` when a reading
 /// before it in [`Divided`], or `text` itself, already gives the same.
-fn read(text: &str, divided: Divided) -> Option<(String, Vec<Span>)> {
+fn read(text: &str, divided: Divided) -> Option<(String, Offsets)> {
+    if text.is_ascii() && (divided == Divided::Apart || !text.contains('-')) {
+        return None;
+    }
     let mut out = String::with_capacity(text.len());
-    let mut spans = Vec::with_capacity(text.len());
+    let mut offsets = Offsets::default();
     let mut is_new = false;
+    let mut soft = false;
     let mut word = 0;
     let mut start = 0;
     while let Some(ch) = str_from(text, start).chars().next() {
+        let before = out.len();
+        if !ch.is_whitespace() {
+            start += ch.len_utf8();
+            let visible = plain(ch);
+            if let Some(c) = visible {
+                out.push(c);
+                soft = false;
+            } else {
+                soft |= ch == SOFT_HYPHEN;
+            }
+            if visible != Some(ch) {
+                offsets.record(before, out.len(), start);
+                is_new |= divided == Divided::Apart;
+            }
+            continue;
+        }
         let rest = str_from(text, start);
         let next = rest.trim_start();
         let end = text.len() - next.len();
         let space = str_to(rest, end - start);
-        if space.is_empty() {
-            let plain = plain(ch);
-            is_new |= divided == Divided::Apart && plain != Some(ch);
-            let end = start + ch.len_utf8();
-            if let Some(plain) = plain {
-                out.push(plain);
-                spans.resize(out.len(), (start, end));
-            }
-            start = end;
-            continue;
-        }
-        if divided != Divided::Apart && is_divided(&out, str_to(text, start), next) {
+        let stem = out.strip_suffix('-');
+        let continuation = || {
+            let next = next.trim_start_matches(|c: char| c.is_whitespace() || plain(c).is_none());
+            next.starts_with(char::is_alphanumeric).then_some(next)
+        };
+        if divided != Divided::Apart
+            && (stem.is_some() || soft)
+            && stem.unwrap_or(&out).ends_with(char::is_alphanumeric)
+            && let Some(next) = continuation()
+        {
             let drops_hyphen = divided == Divided::Whole
                 && str_from(&out, word)
                     .strip_suffix('-')
                     .is_some_and(|stem| should_dehyphenate_line_break(stem, next));
             if drops_hyphen {
                 out.pop();
-                spans.pop();
             }
             is_new |= drops_hyphen || divided == Divided::Joined;
-        } else if space.is_ascii() {
-            out.push_str(space);
-            spans.extend((start..end).map(|at| (at, at + 1)));
+            start = text.len() - next.len();
+            offsets.record(out.len(), out.len(), start);
         } else {
-            // A no-break space next to a space is one space on the page.
-            is_new |= divided == Divided::Apart;
-            out.push(' ');
-            spans.push((start, end));
+            if space.is_ascii() {
+                out.push_str(space);
+            } else {
+                // A no-break space next to a space is one space on the page.
+                is_new |= divided == Divided::Apart;
+                out.push(' ');
+                offsets.record(before, out.len(), end);
+            }
+            start = end;
         }
+        soft = false;
         word = out.len();
-        start = end;
     }
-    is_new.then_some((out, spans))
+    is_new.then_some((out, offsets))
 }
 
-/// Returns `true` if a hyphen at the end of `source`, which gave `reading`,
-/// divides a word that goes on with `next`.
-fn is_divided(reading: &str, source: &str, next: &str) -> bool {
-    let stem = reading.strip_suffix('-');
-    (stem.is_some() || source.ends_with(SOFT_HYPHEN))
-        && stem.unwrap_or(reading).ends_with(char::is_alphanumeric)
-        && next.starts_with(char::is_alphanumeric)
-}
-
-/// Returns a term or a token in the characters of a reading.
 pub(super) fn plain_text(text: &str) -> Cow<'_, str> {
     read(text, Divided::Apart).map_or(Cow::Borrowed(text), |(reading, _)| Cow::Owned(reading))
 }

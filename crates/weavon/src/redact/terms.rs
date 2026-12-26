@@ -22,6 +22,7 @@ struct State {
 
 pub(super) struct Terms {
     nodes: Vec<State>,
+    max_bytes: usize,
     insensitive: bool,
 }
 
@@ -29,87 +30,101 @@ impl Terms {
     /// Compiles the terms of the user. A Markdown reader gives a dash for `--`
     /// and an ellipsis for `...`, so a term also matches in that form.
     pub(super) fn of(options: &RedactOptions) -> Result<Self> {
-        let mut terms = options.terms.clone();
+        let mut trie = Self::empty(options.case_insensitive);
         for term in &options.terms {
-            if plain_text(term).is_empty() {
+            if plain_text(term).trim().is_empty() {
                 return Err(Error::Option(
                     "A redaction term needs a visible character.".into_text(),
                 ));
             }
+            trie.insert(term);
             let typeset = term
                 .replace("---", "\u{2014}")
                 .replace("--", "\u{2013}")
                 .replace("...", "\u{2026}");
             if typeset != *term && term.contains(char::is_alphanumeric) {
-                terms.push(typeset);
+                trie.insert(&typeset);
             }
         }
-        Ok(Self::new(&terms, options.case_insensitive))
+        Ok(trie.compile())
     }
 
-    pub(super) fn new(terms: &[String], insensitive: bool) -> Self {
-        let mut trie = Self {
+    fn empty(insensitive: bool) -> Self {
+        Self {
             nodes: vec![State::default()],
+            max_bytes: 0,
             insensitive,
-        };
+        }
+    }
+
+    pub(super) fn new<'a>(terms: impl Iterator<Item = &'a String>, insensitive: bool) -> Self {
+        let mut trie = Self::empty(insensitive);
         for term in terms {
-            let term: String = nfc(&plain_text(term))
-                .chars()
-                .map(|ch| fold(ch, insensitive))
-                .collect();
-            let mut node = 0;
-            for byte in term.bytes().rev() {
-                let search = trie
+            trie.insert(term);
+        }
+        trie.compile()
+    }
+
+    fn insert(&mut self, term: &str) {
+        let term: String = nfc(&plain_text(term))
+            .chars()
+            .map(|ch| fold(ch, self.insensitive))
+            .collect();
+        let mut node = 0;
+        for byte in term.bytes().rev() {
+            let search = self
+                .nodes
+                .get(node)
+                .map(|n| n.edges.binary_search_by_key(&byte, |&(b, _)| b));
+            node = match search {
+                Some(Ok(i)) => self
                     .nodes
                     .get(node)
-                    .map(|n| n.edges.binary_search_by_key(&byte, |&(b, _)| b));
-                node = match search {
-                    Some(Ok(i)) => trie
-                        .nodes
-                        .get(node)
-                        .and_then(|n| n.edges.get(i))
-                        .map_or(0, |e| e.1),
-                    Some(Err(i)) => {
-                        let next = trie.nodes.len();
-                        trie.nodes.push(State::default());
-                        if let Some(st) = trie.nodes.get_mut(node) {
-                            st.edges.insert_at(i, (byte, next));
-                        }
-                        next
+                    .and_then(|n| n.edges.get(i))
+                    .map_or(0, |e| e.1),
+                Some(Err(i)) => {
+                    let next = self.nodes.len();
+                    self.nodes.push(State::default());
+                    if let Some(st) = self.nodes.get_mut(node) {
+                        st.edges.insert_at(i, (byte, next));
                     }
-                    None => 0,
-                };
-            }
-            let len = term.len();
-            if let Some(st) = trie.nodes.get_mut(node) {
-                st.longest = len;
-            }
+                    next
+                }
+                None => 0,
+            };
         }
-        let mut queue = trie
+        self.max_bytes = self.max_bytes.max(term.len());
+        if let Some(st) = self.nodes.get_mut(node) {
+            st.longest = term.len();
+        }
+    }
+
+    fn compile(mut self) -> Self {
+        let mut queue = self
             .nodes
             .first()
             .map(|n| n.edges.iter().map(|&(_, id)| id).collect::<VecDeque<_>>())
             .unwrap_or_default();
         while let Some(node) = queue.pop_front() {
-            let (failure, edge_count) = trie
+            let (failure, edge_count) = self
                 .nodes
                 .get(node)
                 .map_or((0, 0), |n| (n.failure, n.edges.len()));
             for index in 0..edge_count {
-                let Some(&(ch, next)) = trie.nodes.get(node).and_then(|n| n.edges.get(index))
+                let Some(&(ch, next)) = self.nodes.get(node).and_then(|n| n.edges.get(index))
                 else {
                     continue;
                 };
-                let fail = trie.advance(failure, ch);
-                let fail_longest = trie.nodes.get(fail).map_or(0, |n| n.longest);
-                if let Some(st) = trie.nodes.get_mut(next) {
+                let fail = self.advance(failure, ch);
+                let fail_longest = self.nodes.get(fail).map_or(0, |n| n.longest);
+                if let Some(st) = self.nodes.get_mut(next) {
                     st.failure = fail;
                     st.longest = st.longest.max(fail_longest);
                 }
                 queue.push_back(next);
             }
         }
-        trie
+        self
     }
 
     fn edge(&self, node: usize, ch: u8) -> Option<usize> {
@@ -130,8 +145,12 @@ impl Terms {
         }
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.nodes.len() == 1
+    }
+
     pub(super) fn matches(&self, text: &str, longest: &mut Vec<usize>) {
-        if self.nodes.len() == 1 {
+        if self.is_empty() {
             return;
         }
         if let Some((normalized, spans)) = nfc_with_spans(text) {
@@ -160,13 +179,16 @@ impl Terms {
             }
             return;
         }
-        let mut ends = Vec::with_capacity(text.len());
+        let mut ends = VecDeque::new();
         for (start, ch) in text.char_indices().rev() {
             let mut buffer = [0; 4];
             let folded = fold(ch, self.insensitive).encode_utf8(&mut buffer);
             for byte in folded.bytes().rev() {
                 state = self.advance(state, byte);
-                ends.push(start + ch.len_utf8());
+                if ends.len() == self.max_bytes {
+                    ends.pop_front();
+                }
+                ends.push_back(start + ch.len_utf8());
             }
             let len = self.nodes.get(state).map_or(0, |n| n.longest);
             if len != 0

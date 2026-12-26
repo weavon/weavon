@@ -226,7 +226,7 @@ pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, V
                 };
                 let text = elem.all_text();
                 let trimmed = text.trim();
-                if trimmed.len() >= 3 {
+                if RedactionVerifier::keeps_token(trimmed) {
                     values.insert(trimmed.to_owned());
                 }
             });
@@ -236,7 +236,7 @@ pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, V
     {
         for (key, value) in surface.info_entries {
             if weavon::ast::is_name!(key.as_str(), "Title" | "Author" | "Subject" | "Keywords")
-                && value.trim().len() >= 3
+                && RedactionVerifier::keeps_token(&value)
             {
                 meta_vals.insert(value.trim().to_owned());
             }

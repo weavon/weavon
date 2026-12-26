@@ -983,11 +983,13 @@ mod tests {
             engine("100%25 sure, caf%C3%A9", &pii).0,
             "100%25 sure, caf%C3%A9"
         );
-        assert_eq!(percent_decoded("a%+1b%4"), None);
-        assert_eq!(
-            percent_decoded("x%41%C3%A9"),
-            Some(("xAé".to_owned(), vec![(0, 1), (1, 4), (4, 7), (7, 10)]))
-        );
+        assert!(percent_decoded("a%+1b%4").is_none());
+        let (decoded, offsets) = percent_decoded("x%41%C3%A9")
+            .ok_or_else(|| Error::Option("expected a decoded string".into()))?;
+        assert_eq!(decoded, "xAé");
+        assert_eq!(offsets.source(0, 1), (0, 1));
+        assert_eq!(offsets.source(1, 2), (1, 4));
+        assert_eq!(offsets.source(2, 4), (4, 10));
 
         let mut doc = Pandoc {
             blocks: vec![Block::Para(vec![Inline::link(

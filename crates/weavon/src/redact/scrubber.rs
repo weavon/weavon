@@ -15,7 +15,7 @@ use crate::shared::{
 
 use super::image_metadata::{ImageScrubber, PNG_SIGNATURE, strip_gif, strip_jpeg, strip_png};
 use super::pii::{best_match, email, email_local, merge_hits, pii_matches, uri_credentials, word};
-use super::reading::{each_reading, source_of};
+use super::reading::any_reading;
 use super::secrets::{credential_key, has_doc_aws_context, secret};
 use super::terms::{Atom, Terms, glob_matches};
 use super::{
@@ -34,13 +34,14 @@ impl Scrubber {
     /// which `skip` gives `true`.
     fn hits_except(&mut self, text: &str, skip: &dyn Fn(usize, usize) -> bool) -> Vec<Hit> {
         let mut hits = self.plain_hits(text);
-        each_reading(text, &mut |reading, spans| {
+        any_reading(text, &mut |reading, source| {
             for (start, end, category) in self.plain_hits(reading) {
-                let (start, end) = source_of(spans, (start, end));
+                let (start, end) = source.span(start, end);
                 if !skip(start, end) {
                     hits.push((start, end, category));
                 }
             }
+            self.exceeded
         });
         merge_hits(hits)
     }
@@ -184,10 +185,14 @@ impl Scrubber {
                 }
             }
         } else if matched.chars().any(char::is_whitespace) {
-            let hyphenated = matched.split_whitespace().collect::<Vec<_>>().join("-");
-            if !hyphenated.is_empty() {
-                self.term_slug_tokens
-                    .insert(weavon_ast::join_text!("-", hyphenated, "-"));
+            let mut slug = String::new();
+            for word in matched.split_whitespace() {
+                slug.push('-');
+                slug.push_str(word);
+            }
+            if !slug.is_empty() {
+                slug.push('-');
+                self.term_slug_tokens.insert(slug);
             }
         }
     }
@@ -198,18 +203,8 @@ impl Scrubber {
         original: &HashMap<Text, Text>,
         ids: &mut IdentifierSet,
     ) {
-        let pii_slugs = Terms::new(
-            &std::mem::take(&mut self.pii_slug_tokens)
-                .into_iter()
-                .collect::<Vec<_>>(),
-            true,
-        );
-        let term_slugs = Terms::new(
-            &std::mem::take(&mut self.term_slug_tokens)
-                .into_iter()
-                .collect::<Vec<_>>(),
-            false,
-        );
+        let pii_slugs = Terms::new(self.pii_slug_tokens.iter(), true);
+        let term_slugs = Terms::new(self.term_slug_tokens.iter(), false);
         let has_sensitive_slug = |id: &str| {
             let wrapped = weavon_ast::join_text!("-", id, "-");
             let mut matches = Vec::new();
@@ -283,7 +278,7 @@ impl Scrubber {
                 self.report.metadata_keys.push(known.unwrap_or("[custom]"));
                 let text = crate::shared::stringify_meta(&value);
                 let trimmed = text.trim();
-                if trimmed.len() >= 3 {
+                if super::RedactionVerifier::keeps_token(trimmed) {
                     self.removed_metadata_values.insert(trimmed.to_owned());
                 }
             } else {

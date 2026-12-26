@@ -4,7 +4,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 
 use crate::shared::{str_from, str_to};
 
-use super::reading::Span;
+use super::reading::Offsets;
 use super::{Category, Hit};
 
 /// Sorts the spans and joins the spans that overlap. A joined span keeps
@@ -12,59 +12,63 @@ use super::{Category, Hit};
 pub(super) fn merge_hits(mut hits: Vec<Hit>) -> Vec<Hit> {
     use weavon_ast::SortCold as _;
     hits.sort_cold_by_key(|&(start, end, _)| (start, std::cmp::Reverse(end)));
-    let mut merged: Vec<Hit> = Vec::with_capacity(hits.len());
-    for hit in hits {
-        match merged.last_mut() {
-            Some(last) if hit.0 < last.1 => last.1 = last.1.max(hit.1),
-            _ => merged.push(hit),
+    hits.dedup_by(|hit, last| {
+        if hit.0 >= last.1 {
+            return false;
         }
-    }
-    merged
+        last.1 = last.1.max(hit.1);
+        true
+    });
+    hits
 }
 
-/// Decodes each `%XX` escape of `text`, and each `+` after the first `?`,
-/// which a URL query uses for a space. The second value gives the part of
-/// `text` for each byte of the decoded text.
-/// Returns `None` when `text` has no escape. An escape that does not give
-/// UTF-8 text stays encoded unless it is ASCII.
-pub(super) fn percent_decoded(text: &str) -> Option<(String, Vec<Span>)> {
+fn percent_char(raw: &[u8]) -> Option<char> {
+    let mut bytes = [0; 4];
+    for (i, part) in raw.as_chunks::<3>().0.iter().take(4).enumerate() {
+        let [b'%', hi, lo] = part else {
+            return None;
+        };
+        *bytes.get_mut(i)? =
+            (char::from(*hi).to_digit(16)? * 16 + char::from(*lo).to_digit(16)?) as u8;
+        if let Ok(text) = std::str::from_utf8(bytes.get(..=i)?) {
+            return text.chars().next();
+        }
+    }
+    None
+}
+
+/// Invalid escapes stay literal. A plus sign denotes a space only in a URL query.
+pub(super) fn percent_decoded(text: &str) -> Option<(String, Offsets)> {
     let query = text.find('?').map_or(text.len(), |at| at + 1);
-    if !text.contains('%') && !text[query..].contains('+') {
+    let mut out = String::new();
+    let mut offsets = Offsets::default();
+    let mut start = 0;
+    for (at, mark) in text.bytes().enumerate() {
+        if at < start {
+            continue;
+        }
+        let (ch, end) = if mark == b'+' && at >= query {
+            (' ', at + 1)
+        } else if mark == b'%'
+            && let Some(ch) = percent_char(text.as_bytes().get(at..)?)
+        {
+            (ch, at + 3 * ch.len_utf8())
+        } else {
+            continue;
+        };
+        out.push_str(text.get(start..at)?);
+        let before = out.len();
+        out.push(ch);
+        if mark == b'%' {
+            offsets.record(before, out.len(), end);
+        }
+        start = end;
+    }
+    if start == 0 {
         return None;
     }
-    let decode = |ascii_only: bool| {
-        let bytes = text.as_bytes();
-        let mut out = Vec::with_capacity(bytes.len());
-        let mut spans = Vec::with_capacity(bytes.len());
-        let mut at = 0;
-        while let Some(&b) = bytes.get(at) {
-            let escaped = (b == b'%')
-                .then(|| bytes.get(at + 1..at + 3))
-                .flatten()
-                .filter(|pair| pair.iter().all(u8::is_ascii_hexdigit))
-                .and_then(|pair| std::str::from_utf8(pair).ok())
-                .and_then(|pair| u8::from_str_radix(pair, 16).ok())
-                .filter(|byte| !ascii_only || byte.is_ascii());
-            let end = at + if escaped.is_some() { 3 } else { 1 };
-            out.push(match escaped {
-                Some(byte) => byte,
-                None if b == b'+' && at >= query => b' ',
-                None => b,
-            });
-            spans.push((at, end));
-            at = end;
-        }
-        (out, spans)
-    };
-    let (bytes, spans) = decode(false);
-    let (decoded, spans) = match String::from_utf8(bytes) {
-        Ok(decoded) => (decoded, spans),
-        Err(_) => {
-            let (bytes, spans) = decode(true);
-            (String::from_utf8(bytes).ok()?, spans)
-        }
-    };
-    (decoded != text).then_some((decoded, spans))
+    out.push_str(text.get(start..)?);
+    Some((out, offsets))
 }
 
 pub(super) const SOFT_HYPHEN: char = '\u{AD}';
