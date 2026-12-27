@@ -24,7 +24,6 @@ mod snappy;
 mod store;
 mod table;
 mod text;
-mod zip;
 
 use weavon_plugin_sdk::{Error, Failure, Input, Output};
 
@@ -35,10 +34,7 @@ use store::Store;
 /// The size in bytes of the largest package that the plugin reads.
 pub const MAX_INPUT_BYTES: u64 = 4 << 30;
 const MAX_ENTRIES: usize = 4_096;
-const MAX_DIRECTORY_BYTES: u64 = 2 << 20;
 const MAX_ENTRY_BYTES: u64 = 8 << 20;
-const MAX_INFLATED_BYTES: u64 = 32 << 20;
-const MAX_RATIO: u64 = 100;
 const MAX_CHUNKS: usize = 4_096;
 const MAX_CHUNK_BYTES: u64 = 4 << 20;
 const MAX_IWA_BYTES: u64 = 8 << 20;
