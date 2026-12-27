@@ -62,9 +62,7 @@ use content_scan::{
 };
 use copier::{Copier, CopyMode};
 use source::{Source, file_of};
-use syntax::{
-    eat_prefix, lexer, next_token, parse_object, serialize_dict_with_length, skip_word, write_obj,
-};
+use syntax::{eat_prefix, lexer, next_token, serialize_dict_with_length, write_obj};
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{CosDoc, CosError, CosLimits, Lexer, Limit, ParsePolicy, Token, XrefEntry};
 
@@ -638,6 +636,7 @@ pub(super) fn import_all_pages(
 
 #[cfg(test)]
 mod tests {
+    mod parity;
     use super::*;
     use std::io::Write as _;
 

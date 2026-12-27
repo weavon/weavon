@@ -118,88 +118,8 @@ pub(super) fn eat_prefix(lexer: &mut Lexer<'_>, keyword: &[u8]) -> bool {
     found
 }
 
-pub(super) fn skip_word(lexer: &mut Lexer<'_>) {
-    let rest = lexer.data.get(lexer.pos..).unwrap_or_default();
-    lexer.pos += rest
-        .iter()
-        .position(|&byte| is_white(byte) || is_delimiter(byte))
-        .unwrap_or(rest.len());
-}
-
-pub(super) fn parse_object(lexer: &mut Lexer<'_>, depth: usize) -> IResult<Obj> {
-    lexer.skip_space();
-    let start = lexer.pos;
-    match next_token(lexer)? {
-        Some(token) => parse_value(lexer, token, start, depth),
-        None => Err(cold!("the file ends in an object").into()),
-    }
-}
-
 pub(super) fn next_token<'a>(lexer: &mut Lexer<'a>) -> IResult<Option<Token<'a>>> {
     lexer
         .next_token()
         .map_err(|_| cold!("the file ends in a string").into())
-}
-
-fn parse_value(
-    lexer: &mut Lexer<'_>,
-    token: Token<'_>,
-    start: usize,
-    depth: usize,
-) -> IResult<Obj> {
-    if depth > MAX_DEPTH {
-        return Err(cold!("the objects nest too deeply").into());
-    }
-    Ok(match token {
-        Token::Name(name) => Obj::Name(name.into_bytes()),
-        Token::String(string) => Obj::Str(string.bytes),
-        Token::DictOpen => {
-            let mut entries = Vec::new();
-            loop {
-                match next_token(lexer)? {
-                    Some(Token::DictClose | Token::Keyword(b">")) => break Obj::Dict(entries),
-                    Some(Token::Name(key)) => {
-                        entries.push((key.into_bytes(), parse_object(lexer, depth + 1)?));
-                    }
-                    _ => return Err(cold!("a dictionary key is not a name").into()),
-                }
-            }
-        }
-        Token::ArrayOpen => {
-            let mut items = Vec::new();
-            loop {
-                lexer.skip_space();
-                let start = lexer.pos;
-                match next_token(lexer)? {
-                    Some(Token::ArrayClose) => break Obj::Array(items),
-                    Some(token) => items.push(parse_value(lexer, token, start, depth + 1)?),
-                    None => return Err(cold!("the file ends in an array").into()),
-                }
-            }
-        }
-        Token::Int(_) | Token::Real(_) => {
-            skip_word(lexer);
-            let word = lexer.data.get(start..lexer.pos).unwrap_or_default();
-            let text = std::str::from_utf8(word).map_err(|_| "a bad number")?;
-            if text.parse::<f64>().is_err() {
-                return Err(say!("a bad number at byte {}", start).into());
-            }
-            if let Ok(number) = text.parse::<u32>() {
-                let mut ahead = lexer.clone();
-                if let Ok(Some(Token::Int(0..))) = ahead.next_token()
-                    && let Ok(Some(Token::Keyword(b"R"))) = ahead.next_token()
-                {
-                    lexer.pos = ahead.pos;
-                    return Ok(Obj::Ref(number));
-                }
-            }
-            Obj::Num(text.to_owned())
-        }
-        Token::Keyword(b"true") => Obj::Bool(true),
-        Token::Keyword(b"false") => Obj::Bool(false),
-        Token::Keyword(b"null") => Obj::Null,
-        Token::Keyword(_) | Token::ArrayClose | Token::DictClose => {
-            return Err(say!("an unexpected token at byte {}", start).into());
-        }
-    })
 }
