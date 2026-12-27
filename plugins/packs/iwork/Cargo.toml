@@ -22,6 +22,7 @@ flate2 = { workspace = true }
 
 [dev-dependencies]
 weavon-core = { workspace = true }
+weavon-plugin-kit = { workspace = true, features = ["testing"] }
 weavon-wasm-filter = { workspace = true }
 
 [lints]

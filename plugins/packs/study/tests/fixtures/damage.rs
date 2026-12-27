@@ -397,6 +397,11 @@ fn schema(count: usize, name: &str, statement: &str) -> Vec<u8> {
 pub(super) type Table<'t> = (&'t str, &'t str, Vec<Vec<u8>>);
 
 pub(super) fn collection(tables: &[Table<'_>]) -> Vec<u8> {
+    encoded_collection(tables, str::to_owned)
+}
+
+/// A collection whose names and statements are in the form that `encode` gives.
+pub(super) fn encoded_collection(tables: &[Table<'_>], encode: fn(&str) -> String) -> Vec<u8> {
     const INTERIOR: u8 = 5;
     let mut pages: Vec<Vec<u8>> = Vec::new();
     let mut objects = Vec::new();
@@ -415,9 +420,10 @@ pub(super) fn collection(tables: &[Table<'_>]) -> Vec<u8> {
         pages.push(root);
         let statement = format!("CREATE TABLE {name} ({columns})");
         let root = [pages.len() as u8 + 1];
+        let [kind, name, statement] = ["table", name, &statement].map(encode);
         let values = [
-            text("table"),
-            text(name),
+            text(&kind),
+            text(&name),
             (0, &[][..]),
             (1, &root),
             text(&statement),
@@ -449,8 +455,8 @@ fn long_description(pages: usize) -> Vec<u8> {
 
 pub(super) const NOTES: &str = "id integer primary key, mid, tags, flds";
 pub(super) const CARDS: &str = "id integer primary key, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, left, odue, odid, flags, data";
-const NAMES: &str = "id integer primary key, name";
-const FIELDS: &str = "ntid, name";
+pub(super) const NAMES: &str = "id integer primary key, name";
+pub(super) const FIELDS: &str = "ntid, name";
 
 pub(super) fn pages(cells: impl IntoIterator<Item = Vec<u8>>) -> Vec<Vec<u8>> {
     let mut leaves = Vec::new();
@@ -742,6 +748,15 @@ fn schema_cases() -> Vec<Case> {
             "a table with too many columns",
             table(&["a"; 65].join(",")),
             LIMIT,
+        ),
+        (
+            "a table with a long key",
+            table(&format!(
+                "{},PRIMARY KEY({}a)) WITHOUT ROWID --",
+                ["a"; 63].join(","),
+                "a,".repeat(1_900)
+            )),
+            MALFORMED,
         ),
         (
             "a table with the largest number of columns",

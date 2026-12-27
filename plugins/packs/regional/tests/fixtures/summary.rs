@@ -23,6 +23,12 @@ fn unknown(count: u32) -> Vec<u8> {
     set
 }
 
+/// A document whose title has a million characters.
+pub(crate) fn long_title() -> Vec<u8> {
+    let title = "\u{6F22}".repeat(1_000_000);
+    in_hwp(property_set(&[(2, Property::Utf16(&title))]))
+}
+
 pub(crate) fn cases() -> Vec<Case> {
     let titles = |count: usize| {
         let titles: Vec<_> = (0..count).map(|_| (2, Property::Codepage(1))).collect();

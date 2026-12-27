@@ -21,7 +21,7 @@ use weavon_core::pack::{
     SigningKey, verify_pack,
 };
 use weavon_core::{Context, PureHost};
-use weavon_plugin_sdk::{Entry, Failure, run_on_bytes_with_fuel};
+use weavon_plugin_sdk::{Entry, Failure, run_on_bytes, run_on_bytes_with_fuel};
 use weavon_wasm_filter::{PluginError, PluginLimits, run_plugin_to_writer_with_context};
 
 use crate::zip::LOCAL;
@@ -567,7 +567,7 @@ fn in_each_limit(check: &(dyn Fn(&PluginLimits) + Sync)) {
     with_limits(limits, check);
 }
 
-fn with_limits(limits: [PluginLimits; 3], check: &(dyn Fn(&PluginLimits) + Sync)) {
+fn with_limits<const N: usize>(limits: [PluginLimits; N], check: &(dyn Fn(&PluginLimits) + Sync)) {
     std::thread::scope(|scope| {
         for limits in limits {
             scope.spawn(move || check(&limits));
@@ -602,8 +602,123 @@ fn no_host_error(module: &Module, files: &[(String, Vec<u8>)], limits: &PluginLi
             Err(PluginError::PluginReturned(status)) => *status == Failure::Limit.status(),
             Err(_) => false,
         };
-        assert!(is_correct, "{name}, {} units: {result:?}", limits.max_fuel);
+        let (fuel, memory) = (limits.max_fuel, limits.max_memory_bytes);
+        assert!(
+            is_correct,
+            "{name}, {fuel} units, {memory} bytes: {result:?}"
+        );
     }
+}
+
+/// A file of about `len` bytes that has `part` again and again between `before` and
+/// `after`. Each `#` in `part` becomes the number of the part.
+pub fn repeat_part([before, part, after]: [&str; 3], len: usize) -> Vec<u8> {
+    let mut file = before.to_owned();
+    let mut number = 0;
+    while file.len() < len {
+        file.push_str(&part.replace('#', &number.to_string()));
+        number += 1;
+    }
+    file.push_str(after);
+    file.into_bytes()
+}
+
+/// Copies of `file` that end too early, and copies with some other bytes.
+pub fn damaged_files(name: &str, file: &[u8]) -> Vec<(String, Vec<u8>)> {
+    const CUTS: usize = 12;
+    const CHANGES: u64 = 24;
+    let cuts = (1..=CUTS).map(|cut| {
+        let len = file.len() * cut / (CUTS + 1);
+        (format!("{name}, cut to {len} bytes"), file[..len].to_vec())
+    });
+    let changes = (1..=CHANGES).map(|seed| {
+        let mut number = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut next = || {
+            number ^= number << 13;
+            number ^= number >> 7;
+            number ^= number << 17;
+            number as usize
+        };
+        let mut file = file.to_vec();
+        for _ in 0..=seed % 6 {
+            let at = next() % file.len();
+            file[at] = [0, 0xFF, next() as u8][next() % 3];
+        }
+        (format!("{name}, change {seed}"), file)
+    });
+    cuts.chain(changes).collect()
+}
+
+/// Runs `module` on each of `files`, which can be damaged, in hosts that have 25 different
+/// amounts of fuel, from almost none to the fuel of [`PluginLimits::restricted`]. Each run
+/// must end with a status, not with an error of the host. After the first host that has
+/// sufficient fuel for a file, only the last host also gets the file.
+pub fn check_each_fuel(module: &Module, files: &[(String, Vec<u8>)]) {
+    const STEPS: u32 = 24;
+    const THREADS: usize = 4;
+    let restricted = PluginLimits::restricted();
+    let first = 10_000_f64;
+    let ratio = (restricted.max_fuel as f64 / first).powf(1.0 / f64::from(STEPS));
+    let check_file = |(name, input): &(String, Vec<u8>)| {
+        let is_limit = |step: u32| {
+            let mut limits = restricted;
+            limits.max_fuel = (first * ratio.powi(step as i32)).round() as u64;
+            match run_with(module, input, &limits).0 {
+                Ok(_) => false,
+                Err(PluginError::PluginReturned(status)) => status == Failure::Limit.status(),
+                Err(error) => panic!("{name}, {} units: {error:?}", limits.max_fuel),
+            }
+        };
+        let is_limit_before = (0..STEPS).all(is_limit);
+        let is_limit = is_limit(STEPS);
+        assert!(is_limit_before || !is_limit, "{name}: more fuel is a limit");
+    };
+    std::thread::scope(|scope| {
+        for thread in 0..THREADS {
+            let files = files.iter().skip(thread).step_by(THREADS);
+            scope.spawn(move || files.for_each(check_file));
+        }
+    });
+}
+
+/// Runs `module` on each of `files`, which are a name and an input, in hosts that have the
+/// fuel of [`usual_limits`] and 22 different amounts of memory, up to the memory of
+/// [`PluginLimits::default`]. The run must succeed or end with [`Failure::Limit`].
+pub fn check_each_memory(module: &Module, files: &[(String, Vec<u8>)]) {
+    const STEPS: usize = 22;
+    const STEP_BYTES: usize = 5 << 18;
+    let limits: [PluginLimits; STEPS] = std::array::from_fn(|step| {
+        let mut limits = usual_limits();
+        limits.max_memory_bytes -= step * STEP_BYTES;
+        limits
+    });
+    with_limits(limits, &|limits| no_host_error(module, files, limits));
+}
+
+/// Runs `entry` and `module` 1,000 times each on `files`, which are a name, an input
+/// and a status, and checks that the program then has the same number of bytes in use,
+/// which `live` gives. The host has so little fuel that it stops each run of `module`.
+pub fn check_memory(
+    module: &Module,
+    entry: Entry,
+    files: &[(&str, Vec<u8>, i32)],
+    live: impl Fn() -> usize,
+) {
+    const RUNS: usize = 1_000;
+    let mut limits = PluginLimits::restricted();
+    limits.max_fuel = 500;
+    let run_times = |count| {
+        for (name, input, _) in files.iter().cycle().take(count) {
+            run_on_bytes(entry, input);
+            let (result, _) = run_with(module, input, &limits);
+            let is_stopped = matches!(result, Err(PluginError::OutOfFuel));
+            assert!(is_stopped, "{name}: {result:?}");
+        }
+    };
+    run_times(files.len());
+    let before = live();
+    run_times(RUNS);
+    assert_eq!(live(), before, "the bytes in use after {RUNS} runs");
 }
 
 /// The outline of the output of `module` for `input`. The run must succeed.

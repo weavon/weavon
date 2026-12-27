@@ -165,7 +165,7 @@ fn pax_numbers() -> Vec<Tampered> {
     ]
 }
 
-fn with_path(path: &str, header: &str) -> Vec<u8> {
+pub(crate) fn with_path(path: &str, header: &str) -> Vec<u8> {
     [
         pax(PAX, &format!("path={path}")),
         tar_entry(FILE, header, 4, b"more"),

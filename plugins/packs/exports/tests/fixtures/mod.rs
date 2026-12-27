@@ -1,4 +1,8 @@
-#![allow(dead_code, reason = "each test program uses a part of the fixtures")]
+#![allow(
+    dead_code,
+    unused_imports,
+    reason = "each test program uses a part of the fixtures"
+)]
 #![allow(clippy::expect_used, reason = "a failed step stops the test")]
 
 use weavon_archive::zip::ArchiveWriter;

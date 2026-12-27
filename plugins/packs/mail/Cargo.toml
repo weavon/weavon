@@ -21,6 +21,7 @@ weavon-ast = { workspace = true }
 weavon-core = { workspace = true }
 
 [dev-dependencies]
+weavon-plugin-kit = { workspace = true, features = ["testing"] }
 weavon-wasm-filter = { workspace = true }
 
 [lints]

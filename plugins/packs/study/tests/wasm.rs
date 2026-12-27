@@ -157,3 +157,32 @@ fn quiz_of_one_hundred_and_fifty_questions_fits_the_restricted_limits() {
     let outline = convert(study(), fixtures::quiz_of(QUESTIONS).as_bytes());
     assert_eq!(rows(&outline), 2 * QUESTIONS + 2);
 }
+
+#[test]
+fn quiz_with_brackets_in_a_comment_fits_the_restricted_limits() {
+    let comment = " ] #".repeat(2_000);
+    let quiz = format!("choices: 2\nquestions:\n- question: a\n#{comment}\n");
+    assert!(rows(&convert(study(), quiz.as_bytes())) > 0);
+}
+
+/// The questions have spaces before their marks, commas in their choices, or letters of
+/// three bytes.
+#[test]
+fn quizzes_in_other_languages_fit_the_restricted_limits() {
+    const QUESTIONS: usize = 40;
+    const QUIZZES: [&str; 2] = [
+        "- question: Quelle partie de la cellule produit l'énergie ? Une seule est correcte\n  \
+         choices:\n  - Le noyau\n  - La mitochondrie, très petite\n  answer: B\n  \
+         explanation: Les mitochondries produisent l'ATP, « l'énergie » de la cellule.\n",
+        "- question: कोशिका का कौन सा भाग ऊर्जा बनाता है, और कौन सा भाग योजना रखता है?\n  \
+         choices:\n  - केंद्रक\n  - माइटोकॉन्ड्रिया, छोटा भाग\n  answer: B\n  \
+         explanation: माइटोकॉन्ड्रिया एटीपी बनाता है, यानी ऊर्जा.\n",
+    ];
+    for question in QUIZZES {
+        let quiz = format!("title: Quiz\nquestions:\n{}", question.repeat(QUESTIONS));
+        assert!(
+            rows(&convert(study(), quiz.as_bytes())) >= QUESTIONS,
+            "{question}"
+        );
+    }
+}

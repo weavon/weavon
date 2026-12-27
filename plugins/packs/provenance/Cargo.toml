@@ -23,6 +23,7 @@ weavon-core = { workspace = true }
 flate2 = { workspace = true }
 
 [dev-dependencies]
+weavon-alloc = { workspace = true }
 weavon-plugin-kit = { workspace = true, features = ["testing"] }
 weavon-wasm-filter = { workspace = true }
 

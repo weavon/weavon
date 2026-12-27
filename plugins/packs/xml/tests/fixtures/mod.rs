@@ -1,4 +1,8 @@
-#![allow(dead_code, reason = "each test program uses a part of the fixtures")]
+#![allow(
+    dead_code,
+    unused_imports,
+    reason = "each test program uses a part of the fixtures"
+)]
 
 pub(crate) use weavon_plugin_kit::testing::canonical_outline;
 

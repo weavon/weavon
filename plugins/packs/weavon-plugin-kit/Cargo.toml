@@ -19,6 +19,10 @@ zlib-rs = { workspace = true }
 weavon-core = { workspace = true, optional = true }
 weavon-wasm-filter = { workspace = true, optional = true }
 
+[dev-dependencies]
+weavon-alloc = { workspace = true }
+weavon-wasm-filter = { workspace = true }
+
 [features]
 testing = ["dep:weavon-core", "dep:weavon-wasm-filter"]
 
