@@ -199,14 +199,6 @@ pub struct DocumentWriter<'a> {
     ends: Vec<&'static str>,
 }
 
-/// The metadata with its keys in alphabetical order, so that the output does
-/// not depend on the order in which a reader finds the fields.
-pub fn sorted_meta(meta: &Meta) -> Meta {
-    let mut meta = meta.clone();
-    meta.0.sort_keys();
-    meta
-}
-
 impl<'a> DocumentWriter<'a> {
     /// Writes the start of the document with its metadata.
     ///

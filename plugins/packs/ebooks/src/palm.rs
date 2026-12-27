@@ -1,8 +1,10 @@
 use std::ops::Range;
 
+use weavon_plugin_kit::read;
+use weavon_plugin_kit::work::check_fuel;
 use weavon_plugin_sdk::{Failure, Input};
 
-use crate::{MAX_RECORD_BYTES, read};
+use crate::MAX_RECORD_BYTES;
 
 pub(crate) const TYPE_RANGE: Range<usize> = 60..68;
 pub(crate) const KINDS: [[u8; 8]; 2] = [*b"BOOKMOBI", *b"TEXtREAd"];
@@ -33,6 +35,7 @@ pub(crate) fn be_u32(bytes: &[u8], at: usize) -> Option<u32> {
 
 impl<'i> PalmDb<'i> {
     pub(crate) fn open(input: &'i Input) -> Result<Self, Failure> {
+        const UNITS_PER_ENTRY: u64 = 60;
         let head = read(input, 0, input.len().min(HEADER_LEN), HEADER_LEN)?;
         let kind = match head.get(TYPE_RANGE) {
             Some(b"BOOKMOBI") => Kind::Mobi,
@@ -42,6 +45,7 @@ impl<'i> PalmDb<'i> {
         let count = be_u16(&head, 76).ok_or(Failure::Malformed)?;
         let table_len = u64::from(count) * ENTRY_LEN;
         let table = read(input, HEADER_LEN, table_len, table_len)?;
+        check_fuel(u64::from(count) * UNITS_PER_ENTRY)?;
         let mut bounds = Vec::with_capacity(usize::from(count) + 1);
         let mut previous = HEADER_LEN + table_len;
         let (entries, _) = table.as_chunks::<{ ENTRY_LEN as usize }>();

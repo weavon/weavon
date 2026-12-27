@@ -1,11 +1,13 @@
-use std::cmp::Ordering;
-
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{Attr, Block, Caption, Inline, Meta, MetaValue, Target};
+use weavon_plugin_kit::compare;
+use weavon_plugin_kit::doc::{DocumentWriter, copy, meta_text, words};
+use weavon_plugin_kit::text::split;
+use weavon_plugin_kit::work::{Kept, collect, for_each, push, sort_by};
 use weavon_plugin_kit::zip::{Archive, Entry};
-use weavon_plugin_sdk::{Failure, Output};
+use weavon_plugin_sdk::{Failure, Output, fueled, proceed};
 
-use crate::render::{DocumentWriter, insert_values, meta_text, words};
+use crate::meta::insert_values;
 use crate::{MAX_XML_BYTES, xml};
 
 const COMIC_INFO: &str = "comicinfo.xml";
@@ -35,57 +37,58 @@ fn is_page(entry: &Entry) -> bool {
         })
 }
 
-#[derive(Clone, Copy)]
-enum Piece<'a> {
-    Digits(&'a str),
-    Char(char),
-}
-
-fn next_piece(text: &str) -> Option<(Piece<'_>, &str)> {
-    let first = text.chars().next()?;
-    if first.is_ascii_digit() {
-        let end = text
-            .find(|c: char| !c.is_ascii_digit())
-            .unwrap_or(text.len());
-        let (digits, rest) = text.split_at(end);
-        Some((Piece::Digits(digits), rest))
-    } else {
-        Some((Piece::Char(first), &text[first.len_utf8()..]))
-    }
-}
-
-fn first_lower(c: char) -> char {
-    c.to_lowercase().next().unwrap_or(c)
-}
-
-fn cmp_piece(a: Piece<'_>, b: Piece<'_>) -> Ordering {
-    match (a, b) {
-        (Piece::Digits(x), Piece::Digits(y)) => {
-            let (x, y) = (x.trim_start_matches('0'), y.trim_start_matches('0'));
-            x.len().cmp(&y.len()).then_with(|| x.cmp(y))
-        }
-        (Piece::Char(x), Piece::Char(y)) => first_lower(x).cmp(&first_lower(y)),
-        (Piece::Digits(x), Piece::Char(y)) => x.chars().next().cmp(&Some(first_lower(y))),
-        (Piece::Char(x), Piece::Digits(y)) => Some(first_lower(x)).cmp(&y.chars().next()),
-    }
-}
-
-fn natural_cmp(left: &str, right: &str) -> Ordering {
-    let (mut a, mut b) = (left, right);
-    loop {
-        let order = match (next_piece(a), next_piece(b)) {
-            (None, None) => return left.cmp(right),
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some((x, x_rest)), Some((y, y_rest))) => {
-                (a, b) = (x_rest, y_rest);
-                cmp_piece(x, y)
-            }
+/// The bytes that put `name` in its place in the order of the pages. This order compares a
+/// number by its value and a letter with no regard to its case.
+fn natural_key(name: &str) -> Vec<u8> {
+    let mut key = Vec::with_capacity(name.len() * 2);
+    let mut rest = name;
+    while let Some(first) = rest.chars().next() {
+        let is_digit = |c: char| c.is_ascii_digit();
+        let len = if is_digit(first) {
+            let len = rest.find(|c| !is_digit(c)).unwrap_or(rest.len());
+            let digits = rest[..len].trim_start_matches('0');
+            key.push(b'0');
+            key.extend_from_slice(&(digits.len() as u32).to_be_bytes());
+            key.extend_from_slice(digits.as_bytes());
+            len
+        } else {
+            let lower = first.to_lowercase().next().unwrap_or(first);
+            key.extend_from_slice(lower.encode_utf8(&mut [0; 4]).as_bytes());
+            first.len_utf8()
         };
-        if order != Ordering::Equal {
-            return order;
+        rest = &rest[len..];
+    }
+    key
+}
+
+/// A page and the key that gives its place.
+type Page<'e> = (Vec<u8>, &'e Entry);
+
+/// The entries that are pages, in the order of their names, while the run has fuel.
+fn pages(entries: &[Entry]) -> Result<Kept<Vec<Page<'_>>>, Failure> {
+    const UNITS_PER_NAME_BYTE: u64 = 350;
+    /// To compare two pages, and one byte of their keys and names.
+    const UNITS_PER_COMPARE: u64 = 300;
+    const UNITS_PER_COMPARED_BYTE: usize = 3;
+    let mut pages = Kept::new(Vec::new());
+    let mut bytes = 0;
+    for entry in entries {
+        if !proceed(entry.name.len() as u64 * UNITS_PER_NAME_BYTE) {
+            break;
+        }
+        if is_page(entry) {
+            let key = natural_key(&entry.name);
+            bytes += key.len() + entry.name.len();
+            push(&mut pages, (key, entry))?;
         }
     }
+    let mean = bytes.checked_div(pages.len()).unwrap_or_default();
+    let units = UNITS_PER_COMPARE + (mean * UNITS_PER_COMPARED_BYTE) as u64;
+    sort_by(&mut pages, units, |a, b| {
+        let names = || compare(a.1.name.as_bytes(), b.1.name.as_bytes());
+        compare(&a.0, &b.0).then_with(names)
+    });
+    Ok(pages)
 }
 
 fn comic_info(entries: &[Entry]) -> Result<Option<usize>, Failure> {
@@ -98,7 +101,7 @@ fn comic_info(entries: &[Entry]) -> Result<Option<usize>, Failure> {
     };
     let mut top = None;
     let mut nested = Vec::new();
-    for (index, entry) in entries.iter().enumerate() {
+    for (index, entry) in fueled(entries).enumerate() {
         match depth(entry) {
             Some(true) => top = top.or(Some(index)),
             Some(false) => nested.push(index),
@@ -113,22 +116,22 @@ fn comic_info(entries: &[Entry]) -> Result<Option<usize>, Failure> {
     }
 }
 
+#[derive(Default)]
 struct ComicInfo {
-    meta: Meta,
-    bookmarks: Vec<(usize, String)>,
+    meta: Kept<Meta>,
+    bookmarks: Kept<Vec<(usize, String)>>,
 }
 
 fn child_text(root: &XmlElement, local: &str) -> Option<String> {
-    let text = root.child_local(local)?.all_text();
-    let text = text.trim();
-    (!text.is_empty()).then(|| text.to_owned())
+    Some(xml::text(xml::child(root, local)?)).filter(|text| !text.is_empty())
 }
 
 fn read_comic_info(root: &XmlElement) -> Result<ComicInfo, Failure> {
     if root.name.local != "ComicInfo" {
         return Err(Failure::Malformed);
     }
-    let mut meta = Meta::default();
+    let mut info = ComicInfo::default();
+    let ComicInfo { meta, bookmarks } = &mut info;
     for (element, key) in TEXT_FIELDS {
         if let Some(value) = child_text(root, element).as_deref().and_then(meta_text) {
             meta.insert(key, value);
@@ -136,15 +139,20 @@ fn read_comic_info(root: &XmlElement) -> Result<ComicInfo, Failure> {
     }
     for (element, key) in LIST_FIELDS {
         let text = child_text(root, element).unwrap_or_default();
-        let values = text.split(',').filter_map(meta_text).collect();
-        insert_values(&mut meta, key, values);
+        let values = collect(split(&text, ",").filter_map(meta_text).map(Ok))?;
+        insert_values(meta, key, values);
     }
     if let Some(language) = child_text(root, "LanguageISO") {
         meta.insert("lang", MetaValue::MetaString(language.into()));
     }
     let date: Vec<String> = ["Year", "Month", "Day"]
         .into_iter()
-        .map_while(|part| child_text(root, part)?.parse::<u16>().ok())
+        .map_while(|part| {
+            const UNITS_PER_DIGIT: u64 = 40;
+            let text = child_text(root, part)?;
+            let has_fuel = proceed(text.len() as u64 * UNITS_PER_DIGIT);
+            has_fuel.then(|| text.parse::<u16>().ok()).flatten()
+        })
         .enumerate()
         .map(|(index, value)| match index {
             0 => format!("{value:04}"),
@@ -157,27 +165,28 @@ fn read_comic_info(root: &XmlElement) -> Result<ComicInfo, Failure> {
     if let Some(count) = child_text(root, "PageCount") {
         meta.insert("page-count", MetaValue::MetaString(count.into()));
     }
-    let mut bookmarks = Vec::new();
-    for page in root
-        .child_local("Pages")
-        .into_iter()
-        .flat_map(|pages| pages.children_local("Page"))
-    {
-        let image = xml::attr(page, "Image").and_then(|image| image.parse::<usize>().ok());
-        let bookmark = xml::attr(page, "Bookmark").map(str::trim);
-        if let (Some(image), Some(bookmark)) = (image, bookmark)
+    let pages = xml::child(root, "Pages").into_iter();
+    for page in pages.flat_map(|pages| xml::children(pages, "Page")) {
+        const UNITS_PER_BYTE: u64 = 40;
+        let image = xml::attr(page, "Image").unwrap_or_default();
+        let bookmark = xml::attr(page, "Bookmark").unwrap_or_default();
+        if !proceed((image.len() + bookmark.len()) as u64 * UNITS_PER_BYTE) {
+            break;
+        }
+        let bookmark = bookmark.trim();
+        if let Ok(image) = image.parse::<usize>()
             && !bookmark.is_empty()
         {
-            bookmarks.push((image, bookmark.to_owned()));
+            push(bookmarks, (image, copy(bookmark)))?;
         }
     }
-    bookmarks.sort_by_key(|(image, _)| *image);
-    Ok(ComicInfo { meta, bookmarks })
+    sort_by(bookmarks, 100, |(a, _), (b, _)| a.cmp(b));
+    Ok(info)
 }
 
 fn page_figure(number: usize, path: &str) -> Block {
     let label = format!("Page {number}");
-    let image = Inline::image(Attr::default(), words(&label), Target::new(path, ""));
+    let image = Inline::image(Attr::default(), words(&label), Target::new(copy(path), ""));
     Block::figure(
         Attr::new(format!("page-{number}"), Vec::new(), Vec::new()),
         Caption {
@@ -190,45 +199,40 @@ fn page_figure(number: usize, path: &str) -> Block {
 
 pub(crate) fn write(mut archive: Archive<'_>, output: &mut Output) -> Result<(), Failure> {
     let entries = archive.entries();
-    let mut pages: Vec<&Entry> = entries.iter().filter(|entry| is_page(entry)).collect();
-    if pages.iter().any(|entry| entry.is_encrypted()) {
+    let pages = pages(entries)?;
+    if pages.iter().any(|(_, entry)| entry.is_encrypted()) {
         return Err(Failure::Encrypted);
     }
-    pages.sort_by(|a, b| natural_cmp(&a.name, &b.name));
-    let paths: Vec<String> = pages.into_iter().map(|entry| entry.name.clone()).collect();
-    let info = match comic_info(entries)? {
-        Some(index) => Some(read_comic_info(
-            &xml::parse(&archive.read(index, MAX_XML_BYTES)?)?.root,
-        )?),
+    let names = fueled(pages.iter()).map(|(_, entry)| copy(&entry.name));
+    let paths: Kept<Vec<String>> = Kept::new(names.collect());
+    let ComicInfo {
+        mut meta,
+        bookmarks,
+    } = match comic_info(entries)? {
+        Some(index) => read_comic_info(xml::parse(&archive.read(index, MAX_XML_BYTES)?)?.root())?,
         None if paths.is_empty() => return Err(Failure::UnknownFormat),
-        None => None,
+        None => ComicInfo::default(),
     };
-    let (mut meta, bookmarks) = info.map_or_else(
-        || (Meta::default(), Vec::new()),
-        |info| (info.meta, info.bookmarks),
-    );
     if meta.get("page-count").is_none() {
         meta.insert(
             "page-count",
             MetaValue::MetaString(paths.len().to_string().into()),
         );
     }
-    let mut doc = DocumentWriter::start(output, &meta)?;
+    let mut doc = DocumentWriter::start(output, meta)?;
     let mut bookmarks = bookmarks.iter().peekable();
-    for (index, path) in paths.iter().enumerate() {
+    for_each(paths.iter().enumerate(), |(index, path)| {
         while let Some((_, title)) = bookmarks.next_if(|(image, _)| *image <= index) {
-            doc.block(&Block::header(2, Attr::default(), words(title)))?;
+            doc.block(Block::header(2, Attr::default(), words(title)))?;
         }
-        doc.block(&page_figure(index + 1, path))?;
-    }
+        doc.block(page_figure(index + 1, path))
+    })?;
     doc.finish()
 }
 
 #[cfg(test)]
 mod tests {
-    use std::cmp::Ordering;
-
-    use super::natural_cmp;
+    use super::natural_key;
 
     #[test]
     fn natural_order_compares_numbers_by_value() {
@@ -241,7 +245,7 @@ mod tests {
             "ch10/p1.jpg",
             "page.jpg",
         ];
-        names.sort_by(|a, b| natural_cmp(a, b));
+        names.sort_by_key(|name| (natural_key(name), *name));
         assert_eq!(
             names,
             [
@@ -254,6 +258,9 @@ mod tests {
                 "page10.jpg"
             ]
         );
-        assert_eq!(natural_cmp("a1", "a1"), Ordering::Equal);
+        let is_before = |a, b| natural_key(a) < natural_key(b);
+        assert!(is_before("a", "a1") && is_before("a!", "a1") && is_before("a1", "aB"));
+        assert!(is_before("a9", "a10") && is_before("a10b", "a10C"));
+        assert_eq!(natural_key("A007"), natural_key("a7"));
     }
 }

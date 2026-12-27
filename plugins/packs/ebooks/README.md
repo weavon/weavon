@@ -133,9 +133,9 @@ An input that passes a cap ends with the failure `Limit`. The constants are in `
 
 ## Fuel
 
-The fuel of a Kindle book grows in proportion to its word count. For a MOBI book with PalmDOC compression and simple paragraphs, such as `novel` in `tests/fixtures/kindle.rs`, the fuel of each word is approximately 1,400. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. Approximately 18,000 words use all of the restricted limit, and approximately 36,000 words use all of the library default. A book that needs more fuel than the limit ends with `PluginError::OutOfFuel` from the host. The JSON encoder of `weavon_ast` uses approximately one quarter of the fuel.
+The fuel of a Kindle book grows in proportion to its word count. For a MOBI book with PalmDOC compression and simple paragraphs, such as `novel` in `tests/fixtures/kindle.rs`, the fuel of each word is approximately 1,400. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. Approximately 16,200 words use all of the restricted limit, and approximately 32,800 words use all of the library default. The plugin asks the host for its fuel before each step, and a book that needs more fuel ends with `Limit`. The JSON encoder of `weavon_ast` uses approximately one sixth of the fuel.
 
-The plugin decodes the HTML 4 character references from its own table. The first other named reference, such as `&NewLine;`, loads the full table of `weavon_core`. The fuel of that load is approximately 16 million.
+The plugin decodes the HTML 4 character references from its own table. The first other named reference, such as `&NewLine;`, loads the full table of `weavon_core`. The fuel of that load is approximately 14.5 million.
 
 The fuel of a comic book archive grows with its entry count and the size of `ComicInfo.xml`, because the plugin does not read the images. The fuel of an XPS document grows with its glyph runs, and the fuel of a screenplay grows with its size.
 
