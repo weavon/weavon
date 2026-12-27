@@ -17,7 +17,7 @@ impl Encoding {
     /// the host does not have the fuel or the memory.
     pub(crate) fn decode(self, bytes: &[u8]) -> Cow<'_, str> {
         const UNITS_PER_BYTE: u64 = 35;
-        const UNITS_PER_WRONG_BYTE: u64 = 120;
+        const UNITS_PER_WRONG_BYTE: u64 = 150;
         /// The new text doubles its memory when it is full.
         const MEMORY_PER_BYTE: usize = 2 * MAX_CHAR_BYTES + 1;
         let len = bytes.len();

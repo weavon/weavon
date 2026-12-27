@@ -20,10 +20,10 @@ pub const MAX_LEN: usize = 32;
 /// The run made the table.
 static HAS_TABLE: AtomicBool = AtomicBool::new(false);
 
-/// Tells whether `name`, which has no semicolon, is only in the table.
-pub(crate) fn is_in_table(name: &str) -> bool {
-    let is_name = !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric());
-    is_name && name.len() < MAX_LEN && NAMES_WITH_NO_TABLE.binary_search(&name).is_err()
+/// Tells whether the search for `name`, which has no semicolon, can make the table. The
+/// library can also make it for a text that is not a name, such as `=`.
+pub(crate) fn can_make_table(name: &str) -> bool {
+    !name.is_empty() && name.len() < MAX_LEN && NAMES_WITH_NO_TABLE.binary_search(&name).is_err()
 }
 
 /// The name with its semicolon at the start of the bytes after `&`, when it is only in the
@@ -36,7 +36,7 @@ fn name_in_table(after: &[u8]) -> Option<&str> {
     let name = start.get(..=end).filter(|name| name.ends_with(b";"))?;
     let name = std::str::from_utf8(name).ok()?;
     name.strip_suffix(';')
-        .is_some_and(is_in_table)
+        .is_some_and(can_make_table)
         .then_some(name)
 }
 
@@ -64,13 +64,16 @@ pub(crate) fn make_table(after: &[u8]) -> bool {
 /// fuel for the table of names.
 pub fn named(name: &str) -> Option<&'static str> {
     let bare = name.strip_suffix(';').unwrap_or(name);
-    let is_in_table = is_in_table(bare);
-    if is_in_table && !proceed(units_of_table()) {
+    if bare.len() >= MAX_LEN || !bare.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let can_make_table = can_make_table(bare);
+    if can_make_table && !proceed(units_of_table()) {
         return None;
     }
     let text = named_entity(name)?;
     // The search for an unknown name can end before it makes the table.
-    HAS_TABLE.fetch_or(is_in_table, Relaxed);
+    HAS_TABLE.fetch_or(can_make_table, Relaxed);
     Some(text)
 }
 
@@ -86,6 +89,7 @@ mod tests {
         assert!(!needs_table(b"; "));
         assert_eq!(named("alpha;"), Some("\u{3B1}"));
         assert_eq!(named("nosuch;"), None);
+        assert_eq!(named("=;"), None);
     }
 
     #[test]

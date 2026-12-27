@@ -412,7 +412,7 @@ pub fn is_same_name(name: &str, other: &str) -> bool {
 /// text.
 pub fn decode_text(bytes: Vec<u8>, not_text: Failure) -> Result<DecodedText, Failure> {
     /// The measured fuel to decode a byte of a different text.
-    const UNITS_PER_DECODED_BYTE: u64 = 80;
+    const UNITS_PER_DECODED_BYTE: u64 = 110;
     /// The new text doubles its memory when it is full, and a byte can become a longer
     /// character.
     const MEMORY_PER_DECODED_BYTE: usize = 7;

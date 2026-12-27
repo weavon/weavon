@@ -203,6 +203,7 @@ impl Parser<'_> {
             self.tokens.next();
             rows.extend(Kept::into_inner(self.grid(End::Group)?));
         }
+        check_fuel(units_of(&rows))?;
         rows.retain(|row| row.iter().any(|cell| !cell.is_empty()));
         Ok(match rows.as_slice() {
             [_] => write_rows(rows, |rows| rows.iter().map(|row| row.join(" ")).collect()),

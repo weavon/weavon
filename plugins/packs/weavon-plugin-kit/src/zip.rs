@@ -39,7 +39,7 @@ const UNITS_PER_HEADER: u64 = 4_000;
 const UNITS_PER_NAME_BYTE: u64 = 120;
 /// The measured fuel to decode one byte of a name that is not UTF-8.
 const UNITS_PER_WRONG_BYTE: u64 = 300;
-const UNITS_PER_EXTRA_BYTE: u64 = 40;
+const UNITS_PER_EXTRA_BYTE: u64 = 60;
 /// The measured fuel to get one byte of an entry from the host.
 const UNITS_PER_INPUT_BYTE: u64 = 1;
 /// The measured fuel to check one byte of the content of an entry.

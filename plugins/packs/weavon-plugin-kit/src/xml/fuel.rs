@@ -293,8 +293,8 @@ impl<'t> Count<'t> {
     fn reference(&mut self, name: &str) {
         if is_entity(name) {
             self.reference_bytes += reference_len(name);
-            let is_in_table = self.has_entities || entity::is_in_table(name);
-            self.needs_table |= self.html_entities && is_in_table;
+            let can_make_table = self.has_entities || entity::can_make_table(name);
+            self.needs_table |= self.html_entities && can_make_table;
         }
     }
 

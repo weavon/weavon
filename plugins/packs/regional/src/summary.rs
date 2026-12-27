@@ -3,6 +3,7 @@
 use weavon_ast::{Meta, MetaValue};
 use weavon_core::shared::civil_date;
 use weavon_plugin_kit::doc::{copy, meta_text};
+use weavon_plugin_kit::text::split;
 use weavon_plugin_kit::work::{Kept, Work};
 use weavon_plugin_sdk::Failure;
 
@@ -19,8 +20,8 @@ const FIELDS: [(u32, &str); 6] = [
     (12, "date"),
 ];
 
-const KEYWORD_ENDS: [char; 2] = [',', ';'];
 const UNITS_PER_BYTE: u64 = 150;
+const UNITS_PER_COUNTED_BYTE: u64 = 40;
 const UNITS_PER_PROPERTY: u64 = 60;
 /// A usual document has less than 100 properties.
 const MAX_PROPERTIES: usize = 1 << 12;
@@ -47,6 +48,7 @@ pub(crate) fn read(container: &Container<'_>, name: &str) -> Result<Kept<Meta>, 
         let Some(text) = set.text(id, work)? else {
             continue;
         };
+        work.spend(text.len(), UNITS_PER_COUNTED_BYTE)?;
         work.spend(1, text_units(field, &text))?;
         if let Some(value) = field_value(field, &text) {
             meta.insert(field, value);
@@ -74,7 +76,8 @@ fn field_value(field: &str, text: &str) -> Option<MetaValue> {
     if field != "keywords" {
         return meta_text(text);
     }
-    let keywords: Vec<MetaValue> = text.split(KEYWORD_ENDS).filter_map(meta_text).collect();
+    let keywords = split(text, ",").flat_map(|part| split(part, ";"));
+    let keywords: Vec<MetaValue> = keywords.filter_map(meta_text).collect();
     (!keywords.is_empty()).then_some(MetaValue::MetaList(keywords))
 }
 

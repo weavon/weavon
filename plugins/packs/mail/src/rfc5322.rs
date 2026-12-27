@@ -320,7 +320,7 @@ impl Text<'_> {
     fn decode(self) -> Result<String, Failure> {
         /// The fuel to check and copy a byte, and a byte that is not ASCII.
         const UNITS_PER_BYTE: u64 = 52;
-        const UNITS_PER_WIDE_BYTE: u64 = 78;
+        const UNITS_PER_WIDE_BYTE: u64 = 100;
         /// A byte can become a longer character, for example U+FFFD, and a text doubles its
         /// memory when it is full.
         const MEMORY_PER_WIDE_BYTE: usize = 9;

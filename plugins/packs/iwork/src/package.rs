@@ -16,6 +16,8 @@ const ZIP: Limits = Limits {
 };
 /// The measured fuel to find the folders and the part of a name, for each of its bytes.
 const UNITS_PER_NAME_BYTE: u64 = 200;
+/// The measured fuel to look for a part in each folder of a name that has short folders.
+const UNITS_PER_FOLDER_BYTE: u64 = 650;
 
 const MAC_METADATA: &str = "__MACOSX/";
 const MARKERS: [&str; 3] = ["Index/Document.iwa", "index.xml", "index.apxl"];
@@ -95,7 +97,7 @@ fn document_root<'n>(
 ) -> Result<Option<&'n str>, Failure> {
     let mut roots = Vec::new();
     for &(name, _) in names {
-        check_fuel(name.len() as u64 * UNITS_PER_NAME_BYTE)?;
+        check_fuel(name.len() as u64 * UNITS_PER_FOLDER_BYTE)?;
         let is_normal = relative(name, "").is_some();
         let mut folders = folder_prefixes(name).filter(|_| is_normal);
         roots.extend(folders.find(|folder| is_part(&name[folder.len()..])));

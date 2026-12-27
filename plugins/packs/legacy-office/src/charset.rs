@@ -45,7 +45,7 @@ pub(crate) fn utf16(units: impl Iterator<Item = u16>) -> String {
 /// Decodes the bytes before the first NUL. Returns `None` for a character
 /// in a code page that the plugin does not know, such as a page for Chinese.
 pub(crate) fn codepage_text(bytes: &[u8], codepage: u16) -> Option<String> {
-    const UNITS_PER_BYTE: u64 = 120;
+    const UNITS_PER_BYTE: u64 = 160;
     /// A byte can become the longest character of the code pages, and a text doubles its
     /// memory when it is full.
     const MEMORY_PER_BYTE: usize = 6;
