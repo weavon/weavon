@@ -143,3 +143,12 @@ fn damaged_files_end_with_a_status_at_each_fuel() {
     let files = files.flat_map(|(name, file)| damaged_files(name, file.as_bytes()));
     check_each_fuel(module(PACK), &files.collect::<Vec<_>>());
 }
+
+/// Each byte is a euro sign in Windows-1252.
+#[test]
+fn a_catalogue_in_an_old_encoding_ends_with_a_status_at_each_fuel() {
+    let header = b"msgid \"\"\nmsgstr \"Content-Type: text/plain; charset=windows-1252\\n\"\n\n";
+    let message = b"msgid \"a\"\nmsgstr \"";
+    let file = [header.as_slice(), message, &[0x80; 240_000]].concat();
+    check_each_fuel(module(PACK), &[("euro signs".to_owned(), file)]);
+}

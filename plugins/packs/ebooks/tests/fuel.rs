@@ -186,3 +186,13 @@ fn books_with_nested_marks_end_with_a_status_at_each_depth() {
     let files: Vec<_> = files.chain(pages).collect();
     check_no_host_error(module(PACK), &files);
 }
+
+/// The text has the first bytes of long characters and not their other bytes.
+#[test]
+fn a_book_with_wrong_characters_ends_with_a_status_at_each_fuel() {
+    let html = [b"<p>", [0xC2; 160_000].as_slice(), b"</p>"].concat();
+    check_each_fuel(
+        module(PACK),
+        &[("wrong characters".to_owned(), book(&html))],
+    );
+}

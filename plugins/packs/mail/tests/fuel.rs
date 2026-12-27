@@ -144,3 +144,11 @@ fn a_mail_folder_with_a_long_path_ends_with_a_status_at_each_fuel() {
     let folder = fixtures::tar_with_long_path(&path, message.as_bytes());
     check_each_fuel(module(PACK), &[("a long path".to_owned(), folder)]);
 }
+
+/// The text has the first bytes of long characters and not their other bytes.
+#[test]
+fn a_message_with_wrong_characters_ends_with_a_status_at_each_fuel() {
+    let header = b"Subject: S\nContent-Type: text/plain; charset=utf-8\n\n";
+    let file = [header, [0xE1; 182_000].as_slice()].concat();
+    check_each_fuel(module(PACK), &[("wrong characters".to_owned(), file)]);
+}

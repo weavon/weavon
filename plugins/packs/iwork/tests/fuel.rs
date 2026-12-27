@@ -68,3 +68,10 @@ fn damaged_documents_end_with_a_status_at_each_fuel() {
     let files = files.flat_map(|(name, file)| damaged_files(name, &file));
     check_each_fuel(module(PACK), &files.collect::<Vec<_>>());
 }
+
+#[test]
+fn a_name_with_many_folders_ends_with_a_status_at_each_fuel() {
+    let name = "a/".repeat(8_000) + "b";
+    let file = fixtures::zip(&[(&name, b"c")]);
+    check_each_fuel(module(PACK), &[("many folders".to_owned(), file)]);
+}

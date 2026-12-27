@@ -131,3 +131,13 @@ fn damaged_files_end_with_a_status_at_each_fuel() {
     let files: Vec<_> = cases.chain(damage::changed_files(2)).collect();
     check_each_fuel(module(PACK), &files);
 }
+
+#[test]
+fn documents_with_properties_in_shift_jis_end_with_a_status_at_each_fuel() {
+    let files = [
+        ("a title", summary::in_page_932(2, &[0x85; 110_000])),
+        ("keywords", summary::in_page_932(5, &[0x80; 110_000])),
+    ];
+    let files = files.map(|(name, file)| (name.to_owned(), file));
+    check_each_fuel(module(PACK), &files);
+}

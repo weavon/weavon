@@ -150,3 +150,11 @@ fn damaged_files_end_with_a_status_at_each_fuel() {
     let files: Vec<_> = cases.chain(damage::changed_files(2)).collect();
     check_each_fuel(module(PACK), &files);
 }
+
+/// Each byte of the long value is a euro sign in Windows-1252.
+#[test]
+fn a_load_file_in_an_old_encoding_ends_with_a_status_at_each_fuel() {
+    let start = b"\xFEDOCID\xFE\x14\xFEBEGATTACH\xFE\n\xFEa\xFE\x14\xFE";
+    let file = [start, [0x80; 135_000].as_slice()].concat();
+    check_each_fuel(module(PACK), &[("euro signs".to_owned(), file)]);
+}

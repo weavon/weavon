@@ -6,7 +6,7 @@ use weavon_plugin_kit::testing::{check_each_fuel, check_each_memory, check_no_ho
 
 use fixtures::doc::{Doc, para};
 use fixtures::ppt::{Presentation, Slide, Text, shape, table};
-use fixtures::{damage, xls};
+use fixtures::{Property, SUMMARY, cfb, damage, property_set, xls};
 
 const PACK: &str = "weavon-plugin-legacy-office";
 
@@ -106,4 +106,19 @@ fn damaged_files_end_with_a_status_at_each_fuel() {
     let cases = cases.map(|(name, file, _)| (name.to_owned(), file));
     let files: Vec<_> = cases.chain(damage::changed_files(2)).collect();
     check_each_fuel(module(PACK), &files);
+}
+
+/// The title is in UTF-8, but its bytes are no characters.
+#[test]
+fn a_workbook_with_a_wrong_title_ends_with_a_status_at_each_fuel() {
+    let title = [0x80; 197_000];
+    let properties = [
+        (1, Property::Codepage(65_001)),
+        (2, Property::Bytes(&title)),
+    ];
+    let streams = [
+        ("Workbook", xls::workbook_stream()),
+        (SUMMARY, property_set(&properties)),
+    ];
+    check_each_fuel(module(PACK), &[("a wrong title".to_owned(), cfb(&streams))]);
 }

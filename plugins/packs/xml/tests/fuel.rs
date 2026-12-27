@@ -79,5 +79,13 @@ fn damaged_files_end_with_a_status_at_each_fuel() {
     ];
     let files = files.into_iter();
     let files = files.flat_map(|(name, file)| damaged_files(name, file.as_bytes()));
-    check_each_fuel(module(PACK), &files.collect::<Vec<_>>());
+    let references = [
+        ("a reference with no name", "<topic>&=;</topic>"),
+        (
+            "a reference with no name after a declaration",
+            "<!DOCTYPE topic [<!ELEMENT topic ANY>]><topic>&=;</topic>",
+        ),
+    ];
+    let references = references.map(|(name, file)| (name.to_owned(), file.into()));
+    check_each_fuel(module(PACK), &files.chain(references).collect::<Vec<_>>());
 }
