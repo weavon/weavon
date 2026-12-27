@@ -107,12 +107,37 @@ pub fn raw_tex_inline(text: &str) -> Option<RawTex> {
 /// each argument group and option, and again while it reads a long one.
 /// Returns `None` when `can_read` returns `false`.
 pub fn raw_tex_inline_until(text: &str, can_read: &mut dyn FnMut() -> bool) -> Option<RawTex> {
+    raw_tex_inline_reading(text, false, can_read)
+}
+
+/// Does the work of [`raw_tex_inline_until`], and an option of the command
+/// can span a blank line. The Markdown reader needs this form, because
+/// Pandoc reads the option of a raw TeX command in Markdown on to a `]` in
+/// a later paragraph.
+pub fn raw_tex_inline_across_blank_lines_until(
+    text: &str,
+    can_read: &mut dyn FnMut() -> bool,
+) -> Option<RawTex> {
+    raw_tex_inline_reading(text, true, can_read)
+}
+
+fn raw_tex_inline_reading(
+    text: &str,
+    option_blank_lines: bool,
+    can_read: &mut dyn FnMut() -> bool,
+) -> Option<RawTex> {
     let mut stopped = false;
     let mut can_read = || {
         stopped = stopped || !can_read();
         !stopped
     };
-    let raw = raw_tex_with_letters(bounded(text), false, false, &mut can_read);
+    let raw = raw_tex_with_letters(
+        bounded(text),
+        false,
+        false,
+        option_blank_lines,
+        &mut can_read,
+    );
     raw.filter(|_| !stopped)
 }
 
@@ -120,11 +145,13 @@ fn raw_tex_with_letters(
     text: &str,
     at_letter: bool,
     in_block: bool,
+    option_blank_lines: bool,
     can_read: &mut dyn FnMut() -> bool,
 ) -> Option<RawTex> {
     let name = control_word(text, at_letter)?;
     let mut scan = Scan::new(text, 1 + name.len(), can_read);
     scan.at_letter = at_letter;
+    scan.option_blank_lines = option_blank_lines;
     let kind = match name {
         "begin" => return environment(text),
         "end" => return None,
@@ -222,7 +249,8 @@ pub fn raw_tex_block_until(
             return None;
         }
         let rest = text.get(pos..)?;
-        let (len, raw, block) = match raw_tex_with_letters(rest, at_letter, true, &mut can_read) {
+        let scanned = raw_tex_with_letters(rest, at_letter, true, false, &mut can_read);
+        let (len, raw, block) = match scanned {
             Some(RawTex {
                 len,
                 text,
@@ -343,6 +371,7 @@ struct Scan<'t, 'c> {
     pos: usize,
     out: Text,
     at_letter: bool,
+    option_blank_lines: bool,
     can_read: &'c mut dyn FnMut() -> bool,
 }
 
@@ -353,6 +382,7 @@ impl<'t, 'c> Scan<'t, 'c> {
             pos,
             out: text.get(..pos).unwrap_or("").into_text(),
             at_letter: false,
+            option_blank_lines: false,
             can_read,
         }
     }
@@ -394,13 +424,13 @@ impl<'t, 'c> Scan<'t, 'c> {
 
     /// The length of the brace group at the start, with its braces.
     fn group_len(&mut self) -> Option<usize> {
-        closing(self.rest(), '{', '}', false, self.can_read)
+        closing(self.rest(), '{', '}', None, self.can_read)
     }
 
     /// The length of the option at the start, with its brackets. An option
-    /// does not span a blank line.
+    /// does not span a blank line, unless the caller allows it.
     fn option_len(&mut self) -> Option<usize> {
-        closing(self.rest(), '[', ']', true, self.can_read)
+        closing_option(self.rest(), self.option_blank_lines, self.can_read)
     }
 
     /// Options, a dimension if present, then adjacent argument groups.
@@ -596,7 +626,7 @@ impl<'t, 'c> Scan<'t, 'c> {
             }
             folders = match folders.strip_prefix('%') {
                 Some(comment) => comment.split_once('\n').map_or("", |(_, after)| after),
-                None => folders.get(closing(folders, '{', '}', false, self.can_read)?..)?,
+                None => folders.get(closing(folders, '{', '}', None, self.can_read)?..)?,
             };
         }
         self.take(len);
@@ -758,15 +788,28 @@ fn has_parameter(group: &str) -> bool {
     false
 }
 
+/// The length of the option at the start of `text`, with its brackets.
+/// Returns `None` when the option has no end, when it has a blank line in
+/// it and `blank_lines` is false, or when `can_read` returns `false`.
+fn closing_option(
+    text: &str,
+    blank_lines: bool,
+    can_read: &mut dyn FnMut() -> bool,
+) -> Option<usize> {
+    closing(text, '[', ']', Some(!blank_lines), can_read)
+}
+
 /// The length of the group from `open` at the start of `text` to its
 /// closing character, with escapes and nested braces. Returns `None` when the
 /// group has no end, when an option has a blank line in it, or when `can_read`
-/// returns `false`.
+/// returns `false`. The `option` value is `Some(true)` for an option that
+/// stops at a blank line, `Some(false)` for an option that spans blank
+/// lines, and `None` for a brace group.
 fn closing(
     text: &str,
     open: char,
     close: char,
-    option: bool,
+    option: Option<bool>,
     can_read: &mut dyn FnMut() -> bool,
 ) -> Option<usize> {
     if !text.starts_with(open) {
@@ -788,17 +831,17 @@ fn closing(
             '\\' => {
                 chars.next();
             }
-            '\n' if option => {
+            '\n' if option == Some(true) => {
                 if blank_line {
                     return None;
                 }
                 blank_line = true;
                 continue;
             }
-            '{' if option => braces += 1,
-            '}' if option => braces = braces.checked_sub(1)?,
+            '{' if option.is_some() => braces += 1,
+            '}' if option.is_some() => braces = braces.checked_sub(1)?,
             c if c == open => depth += 1,
-            c if c == close && (!option || braces == 0) => {
+            c if c == close && (option.is_none() || braces == 0) => {
                 depth -= 1;
                 if depth == 0 {
                     return Some(i + c.len_utf8());

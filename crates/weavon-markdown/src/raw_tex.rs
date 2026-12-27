@@ -51,7 +51,7 @@ fn overlay_input<'t>(text: &'t str, can_read: &mut dyn FnMut() -> bool) -> Optio
 
 pub(super) fn parse_command(text: &str, can_read: &mut dyn FnMut() -> bool) -> Option<RawTex> {
     let input = overlay_input(text, can_read)?;
-    let mut raw = weavon_latex_reader::raw_tex_inline_until(&input, can_read)?;
+    let mut raw = weavon_latex_reader::raw_tex_inline_across_blank_lines_until(&input, can_read)?;
     if matches!(input, Cow::Owned(_)) {
         raw.text = text_from(text.get(..raw.len)?);
     }
@@ -80,11 +80,20 @@ pub(super) fn inline_command(text: &str) -> Option<RawTex> {
     let partial_overlay = short
         .rsplit_once('<')
         .is_some_and(|(_, tail)| !tail.contains(['>', '\r', '\n']));
-    if !partial_overlay && raw.as_ref().is_some_and(|r| r.len < short.len()) {
+    // The short window can also end inside an option, which the scanner
+    // then leaves unread. The command stops before its `[`, and the
+    // closer of the option can be in the full window.
+    let partial_option = raw
+        .as_ref()
+        .is_some_and(|r| short.at(r.len..).starts_with('['));
+    if !partial_overlay && !partial_option && raw.as_ref().is_some_and(|r| r.len < short.len()) {
         return raw;
     }
     let window = prefix(text, crate::inline::RAW_TEX_WINDOW);
-    if window.contains('}') || (partial_overlay && window.at(short.len()..).contains('>')) {
+    if window.contains('}')
+        || partial_option
+        || (partial_overlay && window.at(short.len()..).contains('>'))
+    {
         parse_command(window, &mut || true)
     } else {
         raw
@@ -117,6 +126,33 @@ mod tests {
             (
                 "a \\ss{L} \\l[a]{L} \\LaTeX[a]{L} \\tiny[a]{L} \\footnotemark[1]{L} \\hat{L} b\n",
                 r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"RawInline","c":["tex","\\ss"]},{"t":"Str","c":"{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\l"]},{"t":"Str","c":"[a]{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\LaTeX"]},{"t":"Str","c":"[a]{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\tiny"]},{"t":"Str","c":"[a]{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\footnotemark[1]"]},{"t":"Str","c":"{L}"},{"t":"Space"},{"t":"RawInline","c":["tex","\\hat{L}"]},{"t":"Space"},{"t":"Str","c":"b"}]}]}"#,
+            ),
+        ] {
+            let actual = weavon_ast::json::to_json(&read_with(input, "markdown"));
+            assert_eq!(actual, expected, "input: {input:?}");
+        }
+    }
+
+    /// `expected` is the output of the oracle `pandoc -f markdown -t json`
+    /// for the input of issue #604 and its unknown-command variant. The
+    /// option of the raw TeX command reads on to the `]` of a later
+    /// paragraph, so the two paragraphs become one.
+    #[test]
+    fn raw_tex_option_reads_to_a_bracket_in_a_later_paragraph() {
+        for (input, expected) in [
+            (
+                "a \\in [0,1) b\n\nnext ] para\n",
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"RawInline","c":["tex","\\in [0,1) b\n\nnext ] "]},{"t":"Str","c":"para"}]}]}"#,
+            ),
+            (
+                "a \\foo [x b\n\nnext ] para\n",
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"RawInline","c":["tex","\\foo [x b\n\nnext ] "]},{"t":"Str","c":"para"}]}]}"#,
+            ),
+            // Without a `]` in a later paragraph, the command ends where
+            // it did before, and the paragraphs stay apart.
+            (
+                "a \\in [0,1) b\n\nnext para\n",
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"RawInline","c":["tex","\\in "]},{"t":"Str","c":"[0,1)"},{"t":"Space"},{"t":"Str","c":"b"}]},{"t":"Para","c":[{"t":"Str","c":"next"},{"t":"Space"},{"t":"Str","c":"para"}]}]}"#,
             ),
         ] {
             let actual = weavon_ast::json::to_json(&read_with(input, "markdown"));

@@ -34,7 +34,7 @@ use crate::parse::{Cold, Stop, new_parser};
 pub use crate::raw::{
     CommandClass, Macros, RawKind, RawTex, RawUse, command_class, graphicspath_folders,
     graphicspath_folders_by_use, graphicspath_folders_within, raw_tex_block, raw_tex_block_until,
-    raw_tex_inline, raw_tex_inline_until,
+    raw_tex_inline, raw_tex_inline_across_blank_lines_until, raw_tex_inline_until,
 };
 
 /// Returns the reader when the format name is `latex`.

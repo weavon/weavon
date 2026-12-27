@@ -451,13 +451,19 @@ impl Cold<'_> {
         found
     }
 
-    /// Returns the index of the line of `lines` that ends a TeX environment
-    /// that the paragraph lines `range` leave open: the first line below
-    /// them with its `\end`.
+    /// Returns the index of the line of `lines` that ends the raw TeX that
+    /// the paragraph lines `range` leave open at a blank line. The raw TeX
+    /// is a TeX environment without its `\end`, or a command whose option
+    /// reads on to a `]` in a later paragraph.
     pub(super) fn open_tex_end(&mut self, lines: &[Ln], range: Range<usize>) -> Option<usize> {
         if !self.ext(Extension::RawTex) {
             return None;
         }
+        self.open_tex_env_end(lines, range.clone())
+            .or_else(|| self.open_tex_option_end(lines, range))
+    }
+
+    fn open_tex_env_end(&mut self, lines: &[Ln], range: Range<usize>) -> Option<usize> {
         let (start, end) = (range.start, range.end);
         let slice = lines.get(range)?;
         if !slice
@@ -504,6 +510,57 @@ impl Cold<'_> {
                 .raw_ends
                 .tex_env_end(lines, lines.len(), open, &name)?;
         (close > end).then_some(close)
+    }
+
+    /// Returns the index of the line of `lines` that ends the option of a
+    /// raw TeX command of the paragraph lines `range`, when the option has
+    /// no `]` in the paragraph and reads on across the blank line after
+    /// it. The inline parse reads the same joined text, so the paragraphs
+    /// become one. The search stops one raw TeX window past the paragraph,
+    /// as the inline parse reads no more of the command.
+    fn open_tex_option_end(&mut self, lines: &[Ln], range: Range<usize>) -> Option<usize> {
+        let slice = lines.get(range.clone())?;
+        if !slice.iter().any(|l| l.has_bslash() && l.has_lbracket()) {
+            return None;
+        }
+        // The joined text of the paragraph and the lines below it, with
+        // the byte offset of the start of each line in it.
+        let mut text = String::new();
+        let mut starts = Vec::new();
+        for line in lines.get(range.start..)? {
+            if !starts.is_empty()
+                && text.len()
+                    > slice.iter().map(|l| l.t().len() + 1).sum::<usize>()
+                        + crate::inline::RAW_TEX_WINDOW
+            {
+                break;
+            }
+            starts.push(text.len());
+            text.push_str(line.t());
+            text.push('\n');
+        }
+        let para_end = starts.get(range.end - range.start).copied()?;
+        crate::step(text.len());
+        for (at, _) in text.match_indices('\\') {
+            if at >= para_end || !self.can_read() {
+                break;
+            }
+            let rest = text.get(at..)?;
+            if !rest[1..].starts_with(char::is_alphabetic)
+                || text.get(..at).is_some_and(|before| before.ends_with('\\'))
+            {
+                continue;
+            }
+            let Some(raw) = crate::raw_tex::inline_command(rest) else {
+                continue;
+            };
+            let raw_end = at + raw.len;
+            if raw_end > para_end {
+                let line = starts.partition_point(|start| *start < raw_end) - 1;
+                return Some(range.start + line);
+            }
+        }
+        None
     }
 
     pub(super) fn literate_code(&mut self, lines: &[Ln], out: &mut Vec<Block>) -> Option<usize> {
