@@ -33,12 +33,13 @@ class SizeStep:
     """Code generation flags that make the program smaller on each target that starts with `prefix`.
 
     Fat LTO optimizes all crates together in the build of the program crate. A
-    step with `lto_only` gives its flags only to that build.
+    step with `lto_only` gives its flags only to that build. Steps that change
+    package options in `std_args` have no extra compiler flags.
     """
 
     name: str
     prefix: str
-    flags: tuple[str, ...] | Callable[[str], tuple[str, ...]]
+    flags: tuple[str, ...] | Callable[[str], tuple[str, ...]] = ()
     lto_only: bool = False
 
 
@@ -108,11 +109,14 @@ SIZE_STEPS = (
     SizeStep("block-layout", "x86_64-apple-darwin", BLOCK_LAYOUT),
     SizeStep("block-layout", "x86_64-pc-windows-msvc", BLOCK_LAYOUT),
     SizeStep("aarch64-outliner", "aarch64-", AARCH64_OUTLINER),
+    SizeStep("share-generics", "aarch64-apple-darwin"),
+    SizeStep("small-std", "aarch64-apple-darwin"),
     SizeStep("apple-silicon-copies", "aarch64-apple-darwin", ("-Cllvm-args=-max-store-memcpy=2",)),
     SizeStep("function-alignment", "aarch64-apple-darwin", FUNCTION_ALIGNMENT),
     SizeStep("loop-setup", "aarch64-apple-darwin", (*LOOP_SETUP, "-Cllvm-args=-disable-lsr")),
     SizeStep("loop-setup", "x86_64-unknown-linux-gnu", LOOP_SETUP),
     SizeStep("lto-inline-hints", "aarch64-apple-darwin", LTO_INLINE_HINTS, lto_only=True),
+    SizeStep("short-tails", "aarch64-apple-darwin", ("-Cllvm-args=-tail-merge-size=1",), lto_only=True),
     SizeStep("lazy-imports", "aarch64-apple-darwin", LAZY_IMPORTS),
     SizeStep(
         "linux-frame-pointers",
@@ -148,9 +152,8 @@ HOT_CRATES = (
     "std",
     "hashbrown",
 )
-# Without these flags the small functions of `Vec` and `String` stay calls into
-# the rebuilt library.
-HOT_FLAGS = ("-Zinline-mir=yes", "-Zshare-generics=no")
+MIR_FLAGS = ("-Zinline-mir=yes",)
+HOT_FLAGS = (*MIR_FLAGS, "-Zshare-generics=no")
 NO_PANIC_POSITIONS = "-Zlocation-detail=none"
 
 WINDOWS_LINK = ("/OPT:REF", "/OPT:ICF=5", "/INCREMENTAL:NO")
@@ -267,9 +270,13 @@ def command_env(root: Path, target: str, environ: Mapping[str, str], without: st
     return env
 
 
-def std_args() -> list[str]:
-    levels = [f"--config=profile.dist.package.{crate}.opt-level={json.dumps(level)}" for crate, level in STD_LEVELS.items()]
-    hot = [f"--config=profile.dist.package.{crate}.rustflags={json.dumps(HOT_FLAGS)}" for crate in HOT_CRATES]
+def std_args(target: str = "", without: str | None = None) -> list[str]:
+    """Keep MIR inlining in the hot crates even when they share generic functions."""
+    steps = {step.name for step in steps_for(target) if step.name != without}
+    flags = MIR_FLAGS if "share-generics" in steps else HOT_FLAGS
+    opt = dict.fromkeys(STD_LEVELS, "z") if "small-std" in steps else STD_LEVELS
+    levels = [f"--config=profile.dist.package.{crate}.opt-level={json.dumps(level)}" for crate, level in opt.items()]
+    hot = [f"--config=profile.dist.package.{crate}.rustflags={json.dumps(flags)}" for crate in HOT_CRATES]
     return [*BUILD_STD, *levels, "-Zprofile-rustflags", *hot]
 
 
@@ -287,7 +294,7 @@ def cargo_command(
     chosen = [] if features == "default" else ["--features", features]
     triple = target or host_triple() or ""
     build = [
-        "--locked", *std_args(), *lto_args(triple, without), "--profile", "dist", *selected,
+        "--locked", *std_args(triple, without), *lto_args(triple, without), "--profile", "dist", *selected,
         "-p", "weavon-cli", "--bin", "weavon", *chosen,
     ]
     command = ["cargo", "build", *build]
