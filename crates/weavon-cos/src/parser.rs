@@ -1,17 +1,19 @@
 //! Objects from tokens (ISO 32000-1, 7.3).
 
-use crate::map::CosSet;
 use std::ops::Range;
+use std::result::Result as ReadResult;
 
 use weavon_core::byte_source::SliceSource;
 
 use crate::cursor::Cursor;
 use crate::error::{CosError, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
+use crate::map::CosSet;
 use crate::object::{Dict, Name, ObjRef, Object, PdfString};
-use crate::raw::RawObject;
+use crate::raw::{RawNumber, RawObject};
+use crate::read::ImportFault;
 use crate::revision::AnomalyKind;
-use crate::syntax::{ParsePolicy, Token};
+use crate::syntax::{Lexer, ParsePolicy, Token};
 
 pub(crate) enum Parsed {
     Object(Object),
@@ -217,29 +219,8 @@ impl<'c, 'a> Parser<'c, 'a> {
     }
 
     pub(crate) fn object<T: Build>(&mut self, depth: usize) -> Result<T> {
-        let start = self.cur.pos();
-        match T::next(self.cur)? {
-            Some(token) => self.value(token, start, depth),
-            None => Err(CosError::malformed(
-                start,
-                "the input ends before an object",
-            )),
-        }
-    }
-
-    fn value<T: Build>(&mut self, token: Token<'_>, start: u64, depth: usize) -> Result<T> {
-        Ok(match token {
-            Token::Int(value) => self.int_or_ref(value)?,
-            Token::Real(value) => T::number(self.cur, Object::Real(value))?,
-            Token::Name(name) => T::NAME(name),
-            Token::String(string) => T::STRING(string),
-            Token::ArrayOpen => self.array(depth + 1)?,
-            Token::DictOpen => self.dict(depth + 1)?,
-            Token::Keyword(b"true") => T::BOOL(true),
-            Token::Keyword(b"false") => T::BOOL(false),
-            Token::Keyword(b"null") => T::NULL,
-            _ => return Err(CosError::malformed(start, "a token that starts no object")),
-        })
+        let (start, token) = <Self as Values<T>>::next(self, Slot::Object)?;
+        self.value(token, start, depth)
     }
 
     fn int_or_ref<T: Build>(&mut self, num: i64) -> Result<T> {
@@ -258,51 +239,76 @@ impl<'c, 'a> Parser<'c, 'a> {
     fn lookahead<T: Build>(&mut self) -> Result<Option<Token<'static>>> {
         skip_damage(T::next(self.cur)).map(Option::flatten)
     }
+}
 
-    fn enter(&mut self, depth: usize) -> Result<()> {
-        if depth > self.limits.max_depth {
-            return Err(CosError::Limit(Limit::Depth));
-        }
+enum Slot {
+    Object,
+    Array,
+    Key,
+    AfterKey,
+}
+
+trait Values<'a, T: Build>: Sized {
+    type Error;
+
+    fn next(&mut self, slot: Slot) -> ReadResult<(u64, Token<'a>), Self::Error>;
+    fn scalar(&mut self, token: Token<'a>, start: u64) -> ReadResult<T, Self::Error>;
+    fn bad_key(start: u64) -> Self::Error;
+    fn pos(&self) -> u64;
+    fn token_start(&self, before: u64) -> u64 {
+        before
+    }
+
+    fn enter(&self, _depth: usize) -> ReadResult<(), Self::Error> {
         Ok(())
     }
 
-    fn count_entry(&mut self) -> Result<()> {
-        self.entries += 1;
-        if self.entries > self.limits.max_entries {
-            return Err(CosError::Limit(Limit::Entries));
-        }
+    fn check_depth(&self, _depth: usize) -> ReadResult<(), Self::Error> {
         Ok(())
     }
 
-    fn array<T: Build>(&mut self, depth: usize) -> Result<T> {
+    fn recording(&self) -> bool {
+        false
+    }
+
+    fn note(&mut self, _kind: AnomalyKind, _start: u64) -> ReadResult<(), Self::Error> {
+        Ok(())
+    }
+
+    fn value(&mut self, token: Token<'a>, start: u64, depth: usize) -> ReadResult<T, Self::Error> {
+        self.check_depth(depth)?;
+        Ok(match token {
+            Token::Name(name) => T::NAME(name),
+            Token::String(string) => T::STRING(string),
+            Token::ArrayOpen => self.array(depth + 1)?,
+            Token::DictOpen => self.dict(depth + 1)?,
+            Token::Keyword(b"true") => T::BOOL(true),
+            Token::Keyword(b"false") => T::BOOL(false),
+            Token::Keyword(b"null") => T::NULL,
+            _ => self.scalar(token, start)?,
+        })
+    }
+
+    fn array(&mut self, depth: usize) -> ReadResult<T, Self::Error> {
         self.enter(depth)?;
         let mut items = Vec::new();
         loop {
-            let start = self.cur.pos();
-            match T::next(self.cur)? {
-                Some(Token::ArrayClose) => return Ok(T::ARRAY(items)),
-                Some(token) => {
-                    self.count_entry()?;
-                    items.push(self.value(token, start, depth)?);
-                }
-                None => {
-                    return Err(CosError::malformed(
-                        start,
-                        "an array has no closing bracket",
-                    ));
-                }
+            let (start, token) = self.next(Slot::Array)?;
+            if token == Token::ArrayClose {
+                return Ok(T::ARRAY(items));
             }
+            items.push(self.value(token, start, depth)?);
         }
     }
 
-    fn dict<T: Build>(&mut self, depth: usize) -> Result<T> {
-        let mut entries: Vec<(Name, T)> = Vec::new();
-        let mut keys = self.cur.is_recording().then(CosSet::new);
-        self.entries(depth, |cur, entry| {
+    fn dict(&mut self, depth: usize) -> ReadResult<T, Self::Error> {
+        let mut entries = Vec::new();
+        let mut keys = self.recording().then(CosSet::new);
+        self.entries(depth, |reader, entry| {
             if let Some(keys) = &mut keys
                 && !keys.insert(entry.key.clone())
             {
-                cur.note(AnomalyKind::DuplicateKey, entry.key_start)?;
+                reader.note(AnomalyKind::DuplicateKey, entry.key_start)?;
             }
             entries.push((entry.key, entry.value));
             Ok(())
@@ -310,54 +316,174 @@ impl<'c, 'a> Parser<'c, 'a> {
         Ok(T::dict(entries))
     }
 
-    fn entries<T: Build>(
+    fn entries(
         &mut self,
         depth: usize,
-        mut visit: impl FnMut(&mut Cursor<'a>, Entry<T>) -> Result<()>,
-    ) -> Result<()> {
+        mut visit: impl FnMut(&mut Self, Entry<T>) -> ReadResult<(), Self::Error>,
+    ) -> ReadResult<(), Self::Error> {
         self.enter(depth)?;
         loop {
-            let start = self.cur.pos();
-            let token = T::next(self.cur)?;
-            let key_start = self.cur.token_start();
-            match token {
-                Some(Token::DictClose) => return Ok(()),
-                Some(Token::Keyword(b">")) => {
-                    return self.cur.note(AnomalyKind::Broken, key_start);
+            let (start, token) = self.next(Slot::Key)?;
+            let key_start = self.token_start(start);
+            let key = match token {
+                Token::DictClose => return Ok(()),
+                Token::Keyword(b">") => return self.note(AnomalyKind::Broken, key_start),
+                Token::Name(key) => key,
+                _ => return Err(Self::bad_key(start)),
+            };
+            let (after_key, token) = self.next(Slot::AfterKey)?;
+            let value_start = self.token_start(after_key);
+            let value = self.value(token, after_key, depth)?;
+            let entry = Entry {
+                key,
+                value,
+                key_start,
+                span: value_start..self.pos(),
+            };
+            visit(self, entry)?;
+        }
+    }
+}
+
+impl<T: Build> Values<'static, T> for Parser<'_, '_> {
+    type Error = CosError;
+
+    fn next(&mut self, slot: Slot) -> Result<(u64, Token<'static>)> {
+        let start = self.cur.pos();
+        let token = T::next(self.cur)?;
+        let token = match (slot, token) {
+            (Slot::Object, None) => Err("the input ends before an object"),
+            (Slot::Array, None) => Err("an array has no closing bracket"),
+            (Slot::Key, None) => Err("a dictionary has no closing brackets"),
+            (Slot::AfterKey, None | Some(Token::DictClose)) => Err("a dictionary key has no value"),
+            (Slot::Array, Some(Token::ArrayClose)) => Ok(Token::ArrayClose),
+            (Slot::Key, Some(token @ Token::Name(_))) | (Slot::Array, Some(token)) => {
+                self.entries += 1;
+                if self.entries > self.limits.max_entries {
+                    return Err(CosError::Limit(Limit::Entries));
                 }
-                Some(Token::Name(key)) => {
-                    self.count_entry()?;
-                    let after_key = self.cur.pos();
-                    let token = T::next(self.cur)?;
-                    let value_start = self.cur.token_start();
-                    let value = match token {
-                        Some(Token::DictClose) | None => {
-                            return Err(CosError::malformed(
-                                after_key,
-                                "a dictionary key has no value",
-                            ));
-                        }
-                        Some(token) => self.value(token, after_key, depth)?,
-                    };
-                    let entry = Entry {
-                        key,
-                        value,
-                        key_start,
-                        span: value_start..self.cur.pos(),
-                    };
-                    visit(self.cur, entry)?;
-                }
-                Some(_) => {
-                    return Err(CosError::malformed(start, "a dictionary key is not a name"));
-                }
-                None => {
-                    return Err(CosError::malformed(
-                        start,
-                        "a dictionary has no closing brackets",
-                    ));
-                }
+                Ok(token)
+            }
+            (_, Some(token)) => Ok(token),
+        }
+        .map_err(|reason| CosError::malformed(start, reason))?;
+        Ok((start, token))
+    }
+
+    fn scalar(&mut self, token: Token<'static>, start: u64) -> Result<T> {
+        match token {
+            Token::Int(value) => self.int_or_ref(value),
+            Token::Real(value) => T::number(self.cur, Object::Real(value)),
+            _ => Err(CosError::malformed(start, "a token that starts no object")),
+        }
+    }
+
+    fn bad_key(start: u64) -> CosError {
+        CosError::malformed(start, "a dictionary key is not a name")
+    }
+
+    fn pos(&self) -> u64 {
+        self.cur.pos()
+    }
+
+    fn token_start(&self, _: u64) -> u64 {
+        self.cur.token_start()
+    }
+
+    fn enter(&self, depth: usize) -> Result<()> {
+        if depth > self.limits.max_depth {
+            return Err(CosError::Limit(Limit::Depth));
+        }
+        Ok(())
+    }
+
+    fn recording(&self) -> bool {
+        self.cur.is_recording()
+    }
+
+    fn note(&mut self, kind: AnomalyKind, start: u64) -> Result<()> {
+        self.cur.note(kind, start)
+    }
+}
+
+struct Import<'a> {
+    lexer: Lexer<'a>,
+    max_depth: usize,
+}
+
+/// Reads one value for page import and returns the first byte after it.
+/// Numbers retain their spelling. References use generation zero.
+/// The outer value has depth zero. An empty container can close at the limit.
+///
+/// # Errors
+///
+/// Returns the parse fault at the first invalid value or incomplete token.
+pub fn import_value_at(
+    bytes: &[u8],
+    offset: usize,
+    max_depth: usize,
+) -> ReadResult<(RawObject, usize), ImportFault> {
+    let mut input = Import {
+        lexer: Lexer::new(bytes, offset, ParsePolicy::Repair),
+        max_depth,
+    };
+    let (start, token) = input.next(Slot::Object)?;
+    let value = input.value(token, start, 0)?;
+    Ok((value, input.lexer.pos))
+}
+
+impl<'a> Values<'a, RawObject> for Import<'a> {
+    type Error = ImportFault;
+
+    fn next(&mut self, slot: Slot) -> ReadResult<(u64, Token<'a>), ImportFault> {
+        let (span, token) = self
+            .lexer
+            .next_spanned()
+            .map_err(|_| ImportFault::EndString)?
+            .ok_or(match slot {
+                Slot::Object | Slot::AfterKey => ImportFault::EndObject,
+                Slot::Key => ImportFault::Key,
+                Slot::Array => ImportFault::EndArray,
+            })?;
+        Ok((span.start as u64, token))
+    }
+
+    fn scalar(&mut self, token: Token<'a>, start: u64) -> ReadResult<RawObject, ImportFault> {
+        let start = start as usize;
+        if !matches!(token, Token::Int(_) | Token::Real(_)) {
+            return Err(ImportFault::Unexpected(start));
+        }
+        self.lexer.word();
+        let word = &self.lexer.data[start..self.lexer.pos];
+        let text = std::str::from_utf8(word).map_err(|_| ImportFault::BadNumber(None))?;
+        if text.parse::<f64>().is_err() {
+            return Err(ImportFault::BadNumber(Some(start)));
+        }
+        if let Ok(number) = text.parse::<u32>() {
+            let mut ahead = self.lexer.clone();
+            if let Ok(Some(Token::Int(0..))) = ahead.next_token()
+                && let Ok(Some(Token::Keyword(b"R"))) = ahead.next_token()
+            {
+                self.lexer.pos = ahead.pos;
+                return Ok(RawObject::Ref(ObjRef::new(number, 0)));
             }
         }
+        Ok(RawObject::Number(RawNumber(text.into())))
+    }
+
+    fn bad_key(_: u64) -> ImportFault {
+        ImportFault::Key
+    }
+
+    fn pos(&self) -> u64 {
+        self.lexer.pos as u64
+    }
+
+    fn check_depth(&self, depth: usize) -> ReadResult<(), ImportFault> {
+        if depth > self.max_depth {
+            return Err(ImportFault::Depth);
+        }
+        Ok(())
     }
 }
 
@@ -379,7 +505,7 @@ pub(crate) fn entry_span(
         return Ok(None);
     }
     let mut span = None;
-    Parser::new(cur).entries::<Object>(1, |_, entry| {
+    Parser::new(cur).entries(1, |_, entry: Entry<Object>| {
         if entry.key.as_bytes() == key {
             span = Some(entry.span);
         }

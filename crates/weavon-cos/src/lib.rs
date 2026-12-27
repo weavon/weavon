@@ -70,6 +70,8 @@ mod pdfx;
 #[cfg(feature = "document")]
 mod raw;
 #[cfg(feature = "document")]
+pub mod read;
+#[cfg(feature = "document")]
 mod redact;
 #[cfg(feature = "document")]
 mod repair;

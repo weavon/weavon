@@ -18,6 +18,7 @@ mod filters;
 mod footer;
 mod form_tags;
 mod forms;
+mod import;
 mod incremental;
 mod merge_tags;
 mod objstm;

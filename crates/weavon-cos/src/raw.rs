@@ -10,7 +10,7 @@ use crate::{
 /// The original text of one numeric token, including its sign and zeros.
 /// Only the PDF parser constructs this value.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RawNumber(Box<str>);
+pub struct RawNumber(pub(crate) Box<str>);
 
 impl RawNumber {
     /// Returns the token without surrounding white space.
@@ -65,6 +65,11 @@ impl RawObject {
 /// and include explicit [`RawObject::Null`] values.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawDict(Vec<(Name, RawObject)>);
+
+/// Takes the dictionary entries in source order, including repeated keys and nulls.
+pub fn into_raw_entries(dict: RawDict) -> Vec<(Name, RawObject)> {
+    dict.0
+}
 
 impl RawDict {
     /// Returns all entries in source order, including repeated keys.
