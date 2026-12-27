@@ -1,6 +1,7 @@
 //! The files of a tar archive (POSIX ustar, with the GNU long name and the
 //! pax `path` and `size` records).
 
+use weavon_plugin_kit::text::parse_number;
 use weavon_plugin_kit::work::{Kept, Work};
 use weavon_plugin_kit::zip::OtherName;
 use weavon_plugin_sdk::Failure;
@@ -110,7 +111,7 @@ impl Next {
         if text.starts_with(b"+") {
             self.problem = Some(WRONG_NUMBER);
         }
-        std::str::from_utf8(text).ok()?.parse().ok()
+        parse_number(std::str::from_utf8(text).ok()?)
     }
 }
 

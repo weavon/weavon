@@ -2,6 +2,11 @@
 
 use std::fmt;
 
+use weavon_plugin_kit::doc::{concat, copy};
+use weavon_plugin_kit::work::{add, sort_by_name_and};
+
+use crate::names::can_compare;
+
 /// A Bates number, such as `ABC-000123`. It has a prefix and a decimal
 /// number at its end.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -38,7 +43,7 @@ impl Bates {
         if digits.is_empty() || digits.len() > MAX_DIGITS {
             return None;
         }
-        Bates::new(prefix, digits.parse().ok()?, digits.len())
+        Bates::new(copy(prefix), digits.parse().ok()?, digits.len())
     }
 
     /// The text before the number.
@@ -55,7 +60,13 @@ impl Bates {
     /// more than 18 digits.
     pub fn after(&self, pages: u64) -> Option<Bates> {
         let number = self.number.checked_add(pages)?;
-        Bates::new(self.prefix.clone(), number, self.width)
+        Bates::new(copy(&self.prefix), number, self.width)
+    }
+
+    /// The text of the number, as [`concat()`] makes it. The prefix can be long.
+    pub(super) fn text(&self) -> String {
+        let number = format!("{:0width$}", self.number, width = self.width);
+        concat(&[&self.prefix, &number])
     }
 }
 
@@ -97,8 +108,9 @@ impl Range {
     /// The last Bates number.
     pub fn last(&self) -> Bates {
         Bates {
+            prefix: copy(&self.first.prefix),
             number: self.last,
-            ..self.first.clone()
+            width: self.first.width,
         }
     }
 
@@ -129,24 +141,22 @@ pub enum Break {
 /// to each other.
 pub fn breaks(ranges: impl IntoIterator<Item = Range>) -> Vec<Break> {
     let mut ranges: Vec<Range> = ranges.into_iter().collect();
-    ranges.sort_by(|a, b| {
-        let key = |range: &Range| (range.first.number, range.last);
-        a.first
-            .prefix
-            .cmp(&b.first.prefix)
-            .then(key(a).cmp(&key(b)))
-    });
+    let key = |range: &Range| (range.first.number, range.last);
+    sort_by_name_and(&mut ranges, |range| &range.first.prefix, key);
     let mut breaks = Vec::new();
     let mut ranges = ranges.into_iter();
     let Some(mut widest) = ranges.next() else {
         return breaks;
     };
     for range in ranges {
+        if !can_compare(&[&range.first.prefix]) {
+            break;
+        }
         if range.first.prefix == widest.first.prefix {
             if range.first.number <= widest.last {
-                breaks.push(Break::Overlap(widest.clone(), range.clone()));
+                add(&mut breaks, Break::Overlap(widest.clone(), range.clone()));
             } else if range.first.number - widest.last > 1 {
-                breaks.push(Break::Gap(widest.clone(), range.clone()));
+                add(&mut breaks, Break::Gap(widest.clone(), range.clone()));
             }
             if range.last <= widest.last {
                 continue;

@@ -1,4 +1,5 @@
 use weavon_ast::{Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle};
+use weavon_plugin_kit::work::{Kept, add};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Marker {
@@ -25,20 +26,21 @@ pub(crate) enum Role {
 #[derive(Debug)]
 struct OpenList {
     first: Item,
-    items: Vec<Vec<Block>>,
+    items: Kept<Vec<Vec<Block>>>,
 }
 
 impl OpenList {
     fn into_block(self) -> Block {
+        let items = Kept::into_inner(self.items);
         match self.first.marker {
-            Marker::Bullet => Block::BulletList(self.items),
+            Marker::Bullet => Block::BulletList(items),
             Marker::Number(style, delim) => Block::ordered_list(
                 ListAttributes {
                     start: self.first.number,
                     style,
                     delim,
                 },
-                self.items,
+                items,
             ),
         }
     }
@@ -46,7 +48,7 @@ impl OpenList {
 
 #[derive(Debug, Default)]
 pub(crate) struct Flow {
-    blocks: Vec<Block>,
+    blocks: Kept<Vec<Block>>,
     lists: Vec<OpenList>,
 }
 
@@ -64,10 +66,11 @@ impl Flow {
             Role::Quote => {
                 self.close_lists(0);
                 match self.blocks.last_mut() {
-                    Some(Block::BlockQuote(quote)) => quote.push(Block::Para(inlines)),
-                    _ => self
-                        .blocks
-                        .push(Block::BlockQuote(vec![Block::Para(inlines)])),
+                    Some(Block::BlockQuote(quote)) => add(quote, Block::Para(inlines)),
+                    _ => add(
+                        &mut self.blocks,
+                        Block::BlockQuote(vec![Block::Para(inlines)]),
+                    ),
                 }
             }
         }
@@ -75,7 +78,7 @@ impl Flow {
 
     pub(crate) fn block(&mut self, block: Block) {
         self.close_lists(0);
-        self.blocks.push(block);
+        add(&mut self.blocks, block);
     }
 
     fn item(&mut self, item: Item, inlines: Vec<Inline>) {
@@ -89,10 +92,10 @@ impl Flow {
         self.close_lists(kept);
         let content = vec![Block::Plain(inlines)];
         match self.lists.last_mut() {
-            Some(open) if open.first.level == item.level => open.items.push(content),
+            Some(open) if open.first.level == item.level => add(&mut open.items, content),
             _ => self.lists.push(OpenList {
                 first: item,
-                items: vec![content],
+                items: Kept::new(vec![content]),
             }),
         }
     }
@@ -103,7 +106,7 @@ impl Flow {
         {
             let block = list.into_block();
             let parent = self.lists.last_mut().and_then(|open| open.items.last_mut());
-            parent.unwrap_or(&mut self.blocks).push(block);
+            add(parent.unwrap_or(&mut self.blocks), block);
         }
     }
 
@@ -115,7 +118,7 @@ impl Flow {
 
     pub(crate) fn finish(mut self) -> Vec<Block> {
         self.close_lists(0);
-        self.blocks
+        Kept::into_inner(self.blocks)
     }
 }
 

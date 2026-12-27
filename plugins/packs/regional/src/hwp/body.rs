@@ -6,7 +6,8 @@
 
 use weavon_ast::{Block, Inline, MathType};
 use weavon_plugin_kit::doc::{DocumentWriter, words};
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::work::{append, check_fuel, push};
+use weavon_plugin_sdk::{Failure, fueled, has_room};
 
 use super::equation;
 use super::record::{
@@ -17,7 +18,7 @@ use super::styles::Styles;
 use crate::bytes::{counted_text, push_utf16, u16_at, u32_at, units};
 use crate::flow::{Flow, cell_content};
 use crate::grid::{self, Placed, Size};
-use crate::inline::{Line, Style, push_ruby};
+use crate::inline::{Line, Style};
 use crate::{Budget, Kept, MAX_NESTING, check_text};
 
 /// The number of UTF-16 units of a control in the text of a paragraph.
@@ -31,6 +32,8 @@ const UNITS_PER_PARAGRAPH: u64 = 1_300;
 const UNITS_PER_CONTROL: u64 = 200;
 /// The measured fuel to find the end of a record in a list.
 const UNITS_PER_NESTED_RECORD: u64 = 100;
+/// The measured fuel of a cell or a note with no paragraph.
+const UNITS_PER_LIST: u64 = 500;
 
 const fn id(name: &[u8; 4]) -> u32 {
     u32::from_be_bytes(*name)
@@ -53,7 +56,7 @@ struct List<'r, 'a> {
 }
 
 pub(crate) struct Reader<'b> {
-    styles: Styles,
+    styles: Kept<Styles>,
     budget: &'b mut Budget,
     flow: Flow,
     nesting: usize,
@@ -61,7 +64,7 @@ pub(crate) struct Reader<'b> {
 }
 
 impl<'b> Reader<'b> {
-    pub(crate) fn new(styles: Styles, budget: &'b mut Budget) -> Self {
+    pub(crate) fn new(styles: Kept<Styles>, budget: &'b mut Budget) -> Self {
         Reader {
             styles,
             budget,
@@ -98,6 +101,7 @@ impl<'b> Reader<'b> {
         }
         self.nesting += 1;
         let work = &self.budget.work;
+        work.spend(1, UNITS_PER_LIST)?;
         work.spend(records.len(), UNITS_PER_NESTED_RECORD)?;
         let mut flow = Kept::new(Flow::default());
         while let Some((record, below, after)) = split_tree(records) {
@@ -106,6 +110,8 @@ impl<'b> Reader<'b> {
             }
             records = after;
         }
+        // Without fuel, `split_tree` gives no record.
+        check_fuel(0)?;
         self.nesting -= 1;
         Ok(Kept::into_inner(flow).finish())
     }
@@ -116,6 +122,9 @@ impl<'b> Reader<'b> {
         below: &[Record<'_>],
         flow: &mut Flow,
     ) -> Result<(), Failure> {
+        /// The measured fuel to look for the parts of a paragraph, for each record in it.
+        const UNITS_PER_RECORD: u64 = 160;
+        check_fuel(below.len() as u64 * UNITS_PER_RECORD)?;
         let data = |tag| below.iter().find(|record| record.tag == tag);
         let Some(text) = data(PARA_TEXT) else {
             return Ok(());
@@ -125,12 +134,22 @@ impl<'b> Reader<'b> {
             check_memory(self.paragraphs)?;
         }
         self.paragraphs += 1;
-        let text: Vec<u16> = units(text.data).collect();
+        let mut characters = Vec::new();
+        if !has_room(characters.try_reserve_exact(text.data.len() / 2)) {
+            return Err(Failure::Limit);
+        }
+        characters.extend(units(text.data));
         self.budget.work.spend(1, UNITS_PER_PARAGRAPH)?;
         let shapes = data(PARA_CHAR_SHAPE).map_or(&[][..], |record| record.data);
         let mut line = Kept::new(Line::default());
         let mut objects = Kept::new(Vec::new());
-        self.text(&text, shapes, controls(below), &mut line, &mut objects)?;
+        self.text(
+            &characters,
+            shapes,
+            controls(below),
+            &mut line,
+            &mut objects,
+        )?;
         let mut inlines = Kept::into_inner(line).finish()?;
         if let [Inline::Math(kind, _)] = inlines.as_mut_slice() {
             *kind = MathType::DisplayMath;
@@ -155,7 +174,7 @@ impl<'b> Reader<'b> {
         line: &mut Line,
         objects: &mut Vec<Block>,
     ) -> Result<(), Failure> {
-        let mut shapes = shapes.as_chunks::<8>().0.iter().peekable();
+        let mut shapes = fueled(shapes.as_chunks::<8>().0).peekable();
         let mut style = Style::default();
         let mut at = 0;
         while let Some(&unit) = text.get(at) {
@@ -183,9 +202,9 @@ impl<'b> Reader<'b> {
             self.budget.work.spend(1, UNITS_PER_CONTROL)?;
             match unit {
                 10 => line.inline(Inline::LineBreak)?,
-                24 => line.text(style)?.push('-'),
-                30 => line.text(style)?.push('\u{A0}'),
-                9 | 31 => line.text(style)?.push(' '),
+                24 => line.push("-", style)?,
+                30 => line.push("\u{A0}", style)?,
+                9 | 31 => line.push(" ", style)?,
                 4 => line.close_field()?,
                 1..=3 | 11 | 12 | 14..=18 | 21..=23 => {
                     if let Some((control, below)) = controls.next() {
@@ -219,18 +238,18 @@ impl<'b> Reader<'b> {
             _ if is_field => line.open_field(None)?,
             TABLE_CONTROL => {
                 if let Some(table) = self.table(below)? {
-                    objects.push(table);
+                    push(objects, table)?;
                 }
             }
             SHAPE => {
                 for list in lists(below) {
-                    objects.extend(self.blocks(list.records)?);
+                    append(objects, self.blocks(list.records)?)?;
                 }
             }
             FOOTNOTE | ENDNOTE => {
                 let mut note = Kept::new(Vec::new());
                 for list in lists(below) {
-                    note.extend(self.blocks(list.records)?);
+                    append(&mut note, self.blocks(list.records)?)?;
                 }
                 if !note.is_empty() {
                     line.inline(Inline::Note(Kept::into_inner(note)))?;
@@ -239,20 +258,19 @@ impl<'b> Reader<'b> {
             EQUATION => self.equation(below, line)?,
             AUTO_NUMBER => {
                 if let Some(number) = auto_number(data) {
-                    line.text(style)?.push_str(&number);
+                    line.push(&number, style)?;
                 }
             }
             RUBY => {
                 if let Some((base, end)) = counted_text(data, 4) {
                     let reading = counted_text(data, end).map(|(reading, _)| reading);
-                    let text = line.text(style)?;
-                    text.push_str(&base);
-                    push_ruby(text, &reading.unwrap_or_default());
+                    line.push(&base, style)?;
+                    line.push_ruby(&reading.unwrap_or_default(), style)?;
                 }
             }
             OVERLAP => {
                 if let Some((text, _)) = counted_text(data, 4) {
-                    line.text(style)?.push_str(&text);
+                    line.push(&text, style)?;
                 }
             }
             _ => {}
@@ -296,13 +314,12 @@ impl<'b> Reader<'b> {
         let mut caption = Kept::new(Vec::new());
         let mut cells = Kept::new(Vec::new());
         for list in lists(below) {
-            let blocks = self.blocks(list.records)?;
             if list.comes_after_table {
                 let mut cell = cell(list.header).ok_or(Failure::Malformed)?;
-                cell.content = cell_content(blocks);
-                cells.push(cell);
+                cell.content = cell_content(self.blocks(list.records)?);
+                push(&mut cells, cell)?;
             } else {
-                caption.extend(blocks);
+                append(&mut caption, self.blocks(list.records)?)?;
             }
         }
         if size.places() == 0 {

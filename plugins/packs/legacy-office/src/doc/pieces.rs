@@ -1,7 +1,8 @@
 //! The text of a document. The piece table gives the place of each range of
 //! characters in the `WordDocument` stream.
 
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::work::{check_fuel, push};
+use weavon_plugin_sdk::{Failure, proceed};
 
 use crate::bytes::{Cursor, index, slice, u16_at, u32_at, units};
 use crate::charset::cp1252;
@@ -124,12 +125,10 @@ impl<'a> Segment<'a> {
             let is_mark =
                 |byte: &u8| matches!(char::from(*byte), CELL_MARK | PAGE_MARK | PARAGRAPH_MARK);
             let at = match rest.encoding {
-                Encoding::Compressed => rest.text.iter().position(is_mark)?,
+                Encoding::Compressed => position(rest.text, is_mark)?,
                 Encoding::Utf16 => {
                     let (units, _) = rest.text.as_chunks::<2>();
-                    units
-                        .iter()
-                        .position(|[low, high]| *high == 0 && is_mark(low))?
+                    position(units, |[low, high]| *high == 0 && is_mark(low))?
                 }
             };
             let mark = rest.skip(at);
@@ -149,6 +148,22 @@ impl<'a> Segment<'a> {
     }
 }
 
+/// The place of the first item that `is_found` names, while the run has fuel.
+fn position<T>(items: &[T], is_found: impl Fn(&T) -> bool) -> Option<usize> {
+    const PART: usize = 4 << 10;
+    let mut start = 0;
+    for part in items.chunks(PART) {
+        if let Some(at) = part.iter().position(&is_found) {
+            return Some(start + at);
+        }
+        if !proceed(0) {
+            return None;
+        }
+        start += part.len();
+    }
+    None
+}
+
 impl<'a> Pieces<'a> {
     /// Reads the `Clx` structure.
     pub(super) fn read(stream: &'a [u8], clx: &'a [u8]) -> Result<Self, Failure> {
@@ -158,11 +173,12 @@ impl<'a> Pieces<'a> {
         let mut cursor = Cursor(clx);
         let mut formats = Vec::new();
         loop {
+            check_fuel(0)?;
             match cursor.u8() {
                 Some(FORMAT) => {
                     let len = cursor.u16().ok_or(Failure::Malformed)?;
                     let sprms = cursor.take(len.into()).ok_or(Failure::Malformed)?;
-                    formats.push(sprms);
+                    push(&mut formats, sprms)?;
                 }
                 Some(PIECE_TABLE) => {
                     let len = cursor.u32().ok_or(Failure::Malformed)?;
@@ -237,6 +253,7 @@ impl<'a> Text<'_, 'a> {
             let piece = match self.piece {
                 Some(piece) => piece,
                 None => {
+                    check_fuel(0)?;
                     let piece = self.pieces.piece(self.number).ok_or(Failure::Malformed)?;
                     let before = self.span.start.checked_sub(piece.start);
                     piece.skip(index(before.ok_or(Failure::Malformed)?))

@@ -1,12 +1,17 @@
 //! A budget for the steps of one run that can give no output.
 
 use std::cell::Cell;
+use std::cmp::Ordering;
+use std::collections::TryReserveError;
+use std::hint::black_box;
 #[cfg(target_arch = "wasm32")]
 use std::mem::ManuallyDrop;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
-use weavon_plugin_sdk::{Failure, Input, has_fuel};
+use weavon_plugin_sdk::{Failure, Input, has_fuel, has_room, proceed};
+
+use crate::compare;
 
 /// This budget fits the limit of a restricted run, and the other fuel of the run
 /// is for the output.
@@ -14,6 +19,9 @@ const UNITS: u64 = 18_000_000;
 
 /// The fuel that a run keeps for the steps between two questions to the host.
 const KEPT_UNITS: u64 = 300_000;
+/// The measured fuel to unpack the texts of all error messages. A library of Weavon does this
+/// for the first error that has a message, so a step that can fail asks for this fuel.
+pub const UNITS_PER_MESSAGES: u64 = 4_100_000;
 /// The units of small steps that a run spends between two questions to the host.
 const UNASKED_UNITS: u64 = 100_000;
 
@@ -23,6 +31,7 @@ const UNASKED_UNITS: u64 = 100_000;
 /// # Errors
 ///
 /// [`Failure::Limit`] when the fuel of the host is not sufficient.
+#[inline]
 pub fn check_fuel(units: u64) -> Result<(), Failure> {
     let has_fuel = has_fuel(units.saturating_add(KEPT_UNITS));
     has_fuel.then_some(()).ok_or(Failure::Limit)
@@ -81,6 +90,90 @@ pub fn release<T>(value: Kept<T>, units: u64) {
     }
 }
 
+/// Gets `bytes` of memory in one part, and releases it again.
+fn try_memory(bytes: usize) -> Result<(), TryReserveError> {
+    let mut memory = Vec::<u8>::new();
+    black_box(&mut memory).try_reserve_exact(bytes)
+}
+
+/// Tells whether the run can get `bytes` of memory in one part. This does not stop the run,
+/// so a caller can go on with a smaller step.
+pub fn has_memory(bytes: usize) -> bool {
+    try_memory(bytes).is_ok()
+}
+
+/// Tells whether the run can get `bytes` of memory in one part, and stops the run as
+/// [`proceed`] does when it cannot. A caller asks this before a step of a library that
+/// cannot report that it has no memory.
+pub fn can_hold(bytes: usize) -> bool {
+    has_room(try_memory(bytes))
+}
+
+/// Adds `item` to `all` when the run has the memory for it.
+///
+/// # Errors
+///
+/// [`Failure::Limit`] without the memory, which also ends the run as [`proceed`] does.
+#[inline]
+pub fn push<T>(all: &mut Vec<T>, item: T) -> Result<(), Failure> {
+    #[cold]
+    #[inline(never)]
+    fn grow<T>(all: &mut Vec<T>) -> bool {
+        has_room(all.try_reserve(1))
+    }
+    if all.len() == all.capacity() && !grow(all) {
+        abandon(item);
+        return Err(Failure::Limit);
+    }
+    all.push(item);
+    Ok(())
+}
+
+/// Adds `item` to `all` as [`push`] does, for a caller that cannot report a failure. After
+/// one, the run has already ended.
+pub fn add<T>(all: &mut Vec<T>, item: T) {
+    let _ = push(all, item);
+}
+
+/// Tells whether `all` has the memory for `more` items, and ends the run as [`proceed`]
+/// does when it has not. A long list then also has room for a few other items, so a caller
+/// can add them with no question.
+pub(crate) fn has_places<T>(all: &mut Vec<T>, more: usize) -> bool {
+    const LONG_LEN: usize = 1 << 10;
+    const OTHER_ITEMS: usize = 8;
+    let is_long = all.len().saturating_add(more) > LONG_LEN;
+    let other = if is_long { OTHER_ITEMS } else { 0 };
+    has_room(all.try_reserve(more + other))
+}
+
+/// Moves the items of `more` to the end of `all` when the run has the memory for them.
+///
+/// # Errors
+///
+/// [`Failure::Limit`] without the memory, which also ends the run as [`proceed`] does.
+pub fn append<T>(all: &mut Vec<T>, more: Vec<T>) -> Result<(), Failure> {
+    let mut more = Kept::new(more);
+    if !has_places(all, more.len()) {
+        return Err(Failure::Limit);
+    }
+    all.append(&mut more);
+    drop(Kept::into_inner(more));
+    Ok(())
+}
+
+/// Adds `more` to `text` when the run has the memory for it.
+///
+/// # Errors
+///
+/// [`Failure::Limit`] without the memory, which also ends the run as [`proceed`] does.
+pub fn push_text(text: &mut String, more: &str) -> Result<(), Failure> {
+    if !has_room(text.try_reserve(more.len())) {
+        return Err(Failure::Limit);
+    }
+    text.push_str(more);
+    Ok(())
+}
+
 /// Collects the parts of a block while the host has fuel. After a failure the run
 /// ends, so this does not use fuel to release the parts.
 ///
@@ -90,14 +183,81 @@ pub fn release<T>(value: Kept<T>, units: u64) {
 pub fn collect<T>(parts: impl IntoIterator<Item = Result<T, Failure>>) -> Result<Vec<T>, Failure> {
     let mut all = Vec::new();
     let result = for_each(parts, |part| {
-        all.push(check_fuel(0).and(part)?);
-        Ok(())
+        let part = Kept::new(part?);
+        check_fuel(0)?;
+        push(&mut all, Kept::into_inner(part))
     });
     if let Err(failure) = result {
         abandon(all);
         return Err(failure);
     }
     Ok(all)
+}
+
+/// Tells whether the run has the fuel to sort `items` with a comparison of `units`, as
+/// [`proceed`] does.
+pub fn can_sort<T>(items: &[T], units: u64) -> bool {
+    /// The measured fuel to move an item in each step, without its bytes.
+    const UNITS_PER_MOVE: u64 = 22;
+    /// The standard library moves an item with more bytes only one time.
+    const MOVED_BYTES: usize = 80;
+    /// The standard library compares each two items of a list that is this short.
+    const SHORT_LEN: usize = 20;
+    let len = items.len();
+    let mut steps = u64::from(len.max(1).ilog2() + 1);
+    if len <= SHORT_LEN {
+        steps = steps.max(len as u64 / 2);
+    }
+    let units = units + UNITS_PER_MOVE + size_of::<T>().min(MOVED_BYTES) as u64;
+    proceed((len as u64).saturating_mul(steps).saturating_mul(units))
+}
+
+/// Sorts `items` in the order of `compare`, which uses about `units` of fuel for two items.
+/// Without the fuel or the memory for it, this ends the run as [`proceed`] does.
+pub fn sort_by<T>(items: &mut [T], units: u64, mut compare: impl FnMut(&T, &T) -> Ordering) {
+    const UNITS_PER_ITEM: u64 = 20;
+    let has_fuel = proceed((items.len() as u64).saturating_mul(units + UNITS_PER_ITEM));
+    if !has_fuel || items.is_sorted_by(|a, b| compare(a, b).is_le()) {
+        return;
+    }
+    if can_sort(items, units) && can_hold(size_of_val(items)) {
+        items.sort_by(compare);
+    }
+}
+
+/// Sorts `items` by their names, as [`sort_by`] does.
+pub fn sort_by_name<T>(items: &mut [T], name: impl Fn(&T) -> &str) {
+    sort_by_name_and(items, name, |_| ());
+}
+
+/// Sorts `items` by their names, and items with the same name by their `key`, as
+/// [`sort_by`] does.
+pub fn sort_by_name_and<T, K: Ord>(
+    items: &mut [T],
+    name: impl Fn(&T) -> &str,
+    key: impl Fn(&T) -> K,
+) {
+    const UNITS_PER_ITEM: u64 = 350;
+    const UNITS_PER_BYTE: u64 = 3;
+    let len = items.len() as u64;
+    if !proceed(len.saturating_mul(UNITS_PER_ITEM)) {
+        return;
+    }
+    let bytes: usize = items.iter().map(|item| name(item).len()).sum();
+    let mean = (bytes as u64).checked_div(len).unwrap_or_default();
+    sort_by(items, UNITS_PER_ITEM + mean * UNITS_PER_BYTE, |a, b| {
+        let names = compare(name(a).as_bytes(), name(b).as_bytes());
+        names.then_with(|| key(a).cmp(&key(b)))
+    });
+}
+
+/// Tells whether the run has the fuel to find a name of `len` bytes in an ordered map or set,
+/// as [`proceed`] does. The search can compare the name with many names that have the same
+/// long start. A set that collects its names sorts all of them after the last question, so a
+/// caller adds one name after the other.
+pub fn can_find_name(len: usize) -> bool {
+    const UNITS_PER_BYTE: u64 = 400;
+    proceed((len as u64).saturating_mul(UNITS_PER_BYTE))
 }
 
 /// Runs `step` for each of `items`. After a failure the run ends, so this does not use

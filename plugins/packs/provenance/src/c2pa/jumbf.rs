@@ -2,7 +2,7 @@
 //! box `jumd` that has a type and a label, and then has content boxes and
 //! other superboxes.
 
-use weavon_plugin_kit::work::{Kept, Work};
+use weavon_plugin_kit::work::{Kept, Work, push};
 use weavon_plugin_sdk::Failure;
 
 /// The deepest nesting of superboxes.
@@ -167,9 +167,9 @@ pub(super) fn parse_with<'b>(bytes: &'b [u8], work: &Work) -> Result<Boxes<'b>, 
         rest = after;
         if next.name == *b"jumb" {
             let superbox = superbox(next.bytes, 1, work)?;
-            found.superboxes.push(superbox);
+            push(&mut found.superboxes, superbox)?;
         } else {
-            found.content.push((next.name, next.bytes));
+            push(&mut found.content, (next.name, next.bytes))?;
         }
     }
     Ok(Kept::into_inner(found))
@@ -202,9 +202,9 @@ fn superbox<'b>(bytes: &'b [u8], depth: usize, work: &Work) -> Result<Superbox<'
         rest = after;
         if next.name == *b"jumb" {
             let child = superbox(next.bytes, depth + 1, work)?;
-            found.children.push(child);
+            push(&mut found.children, child)?;
         } else {
-            found.content.push((next.name, next.bytes));
+            push(&mut found.content, (next.name, next.bytes))?;
         }
     }
     Ok(Kept::into_inner(found))

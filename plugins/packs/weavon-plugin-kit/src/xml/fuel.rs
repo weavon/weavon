@@ -1,37 +1,41 @@
-//! The parse of an XML file, after a count of its fuel.
+//! The fuel of the parse of an XML text whose document type has declarations.
 
 use std::collections::HashSet;
 
 use weavon_core::shared::xml_scan::{
-    Attributes, Kind, Scanner, predefined_or_char_reference, split_name,
+    AttributeNames, Attributes, Kind, Scanner, predefined_or_char_reference, split_name,
 };
-use weavon_plugin_kit::work::{Kept, check_fuel};
-use weavon_plugin_kit::xml::{Document, MAX_ENTITY_BYTES, decode, parse_text};
 use weavon_plugin_sdk::Failure;
 
-/// Parses `bytes` when the host has the fuel for the parse. The count of the fuel uses
-/// the measured fuel of each part of the text. It has no fuel for the steps after the
-/// parse, because each of them asks the host for its own fuel.
+use super::MAX_ENTITY_BYTES;
+use crate::entity;
+use crate::text::{find, split};
+use crate::work::{UNITS_PER_MESSAGES, check_fuel};
+
+/// The number of bytes that the entities of `text` can give with the fuel of the host. This
+/// counts the fuel for the parse with the measured fuel of each part of the text, and asks
+/// the host for it. It has no fuel for the steps after the parse, because each of them asks
+/// the host for its own fuel.
 ///
 /// # Errors
 ///
-/// [`Failure::Limit`] when the fuel is not sufficient, and the errors of
-/// [`weavon_plugin_kit::xml::parse`].
-pub(crate) fn parse(bytes: &[u8]) -> Result<Kept<Document>, Failure> {
-    const UNITS_PER_DECODED_BYTE: u64 = 55;
-    check_fuel(bytes.len() as u64 * UNITS_PER_DECODED_BYTE)?;
-    let text = decode(bytes)?;
-    let mut count = Count::default();
-    count.text(&text)?;
+/// [`Failure::Limit`] when the fuel is not sufficient, and [`Failure::Malformed`] when a
+/// part of the text has no end.
+pub(super) fn max_entity_bytes(text: &str, html_entities: bool) -> Result<usize, Failure> {
+    let mut count = Count {
+        html_entities,
+        text_bytes: text.len() as u64,
+        ..Count::default()
+    };
+    count.text(text)?;
     let search = count.units_per_search();
-    check_fuel(count.units_with(0, search))?;
-    let max_entity_bytes = if count.has_entities {
+    let units = count.units_with(0, search);
+    check_fuel(units.saturating_add(count.units_of_texts()))?;
+    Ok(if count.has_entities {
         count.max_entity_bytes(search)
     } else {
         MAX_ENTITY_BYTES
-    };
-    // The run ends after the document, so it uses no fuel to release the document.
-    parse_text(&text, false, max_entity_bytes).map(Kept::new)
+    })
 }
 
 /// The fuel to compare one byte of two texts that start with the same bytes.
@@ -76,6 +80,11 @@ struct Count<'t> {
     compared_uris: u64,
     /// The number of tags and of names with a prefix.
     names: u64,
+    text_bytes: u64,
+    /// The parser reads the names of HTML.
+    html_entities: bool,
+    /// A reference can have a name that is only in the table of names.
+    needs_table: bool,
     has_entities: bool,
     /// The number of entities, and of entities whose text has a reference to an entity.
     entities: u64,
@@ -121,32 +130,47 @@ impl<'t> Count<'t> {
         const UNITS_PER_REFERENCE: u64 = 1_000;
         const UNITS_PER_HIDDEN_PART: u64 = 900;
         const UNITS_PER_HIDDEN_BYTE: u64 = 55;
+        /// The measured fuel to find the end of a part, and to check a long tag.
+        const UNITS_PER_SCANNED_BYTE: u64 = 40;
+        const UNITS_PER_TAG_BYTE: u64 = 70;
+        const LONG_TAG: u64 = 1_000;
+        check_fuel(text.len() as u64 * UNITS_PER_SCANNED_BYTE)?;
         let mut scanner = Scanner::new(text.as_bytes());
-        while let Ok(token) = scanner.read() {
+        loop {
+            let token = scanner.read().map_err(|_| Failure::Malformed)?;
             let body = text.get(token.body).unwrap_or_default();
             let len = body.len() as u64;
+            if len > LONG_TAG && matches!(token.kind, Kind::Start | Kind::Empty | Kind::End) {
+                check_fuel(self.units + len * UNITS_PER_TAG_BYTE)?;
+            }
             match token.kind {
                 Kind::Start | Kind::Empty => {
                     self.names += 1;
                     self.add(UNITS_PER_TAG + len * UNITS_PER_NAME_BYTE)?;
                     self.tag(body)?;
                 }
-                Kind::End => self.add(UNITS_PER_END + len * UNITS_PER_NAME_BYTE)?,
+                Kind::End => {
+                    self.add(UNITS_PER_END + len * UNITS_PER_NAME_BYTE)?;
+                }
                 Kind::Text => {
                     self.add(UNITS_PER_TEXT + len * UNITS_PER_TEXT_BYTE)?;
+                    // The scanner gives a reference with no end as a text.
+                    if body.starts_with('&') {
+                        return Err(Failure::Malformed);
+                    }
                     let returns = body.bytes().filter(|&byte| byte == b'\r').count() as u64;
                     self.add(returns * UNITS_PER_RETURN)?;
                 }
                 Kind::Reference => {
-                    self.reference(body);
                     self.add(UNITS_PER_REFERENCE + len * UNITS_PER_REFERENCE_BYTE)?;
+                    self.reference(body);
                 }
                 Kind::Comment | Kind::Pi | Kind::CData | Kind::Declaration | Kind::Doctype => {
-                    if token.kind == Kind::Doctype && body.contains("<!ENTITY") {
+                    if token.kind == Kind::Doctype && find(body, "<!ENTITY").is_some() {
                         self.has_entities = true;
-                        self.has_entity_attributes |= body.contains('=');
+                        self.has_entity_attributes |= find(body, "=").is_some();
                         self.entities(body)?;
-                        let mut declarations = body.split("xmlns").skip(1);
+                        let mut declarations = split(body, "xmlns").skip(1);
                         declarations.try_for_each(|rest| {
                             let (prefix, value) = rest.split_once('=').unwrap_or_default();
                             let mut value = value.trim_start().chars();
@@ -158,14 +182,22 @@ impl<'t> Count<'t> {
                     }
                     self.add(UNITS_PER_HIDDEN_PART + len * UNITS_PER_HIDDEN_BYTE)?;
                 }
-                Kind::Eof => break,
+                Kind::Eof => return Ok(()),
             }
         }
-        Ok(())
     }
 
-    /// Counts the names and the values of the tag that has the text `body`, up to the first
-    /// error.
+    /// Asks the host for the fuel to check a name that is much longer than a usual name.
+    fn long_name(&self, name: &str) -> Result<(), Failure> {
+        const USUAL_BYTES: usize = 1_000;
+        const UNITS_PER_BYTE: u64 = 120;
+        if name.len() <= USUAL_BYTES {
+            return Ok(());
+        }
+        check_fuel(self.units + name.len() as u64 * UNITS_PER_BYTE)
+    }
+
+    /// Counts the names and the values of the tag that has the text `body`.
     fn tag(&mut self, body: &'t str) -> Result<(), Failure> {
         const UNITS_PER_ATTRIBUTE: u64 = 1_200;
         const UNITS_PER_REFERENCE: u64 = 1_500;
@@ -199,24 +231,31 @@ impl<'t> Count<'t> {
             units
         };
         let (name, _) = split_name(body);
+        self.long_name(name)?;
         let mut attributes = Attributes::new(body, name.len());
+        let mut names = AttributeNames::new(body);
         let mut before = 0_u64;
         if name.contains(':') {
             self.names += 1;
             self.add(UNITS_PER_PREFIX)?;
         }
         self.add(name_units(name))?;
-        while let Ok(Some(attribute)) = attributes.read() {
+        while let Some(attribute) = attributes.read().map_err(|_| Failure::Malformed)? {
+            self.long_name(attribute.name)?;
+            if names.insert(&attribute).is_some() {
+                return Err(Failure::Malformed);
+            }
             let others = before.saturating_sub(USUAL_ATTRIBUTES).min(MAX_OTHERS);
             before += 1;
             let compared = before.min(MAX_COMPARED);
             let usual = attribute.name.len().min(USUAL_NAME_BYTES) as u64;
             let long = attribute.name.len() as u64 - usual;
             let name_bytes = usual * UNITS_PER_USUAL_BYTE + long * 2 * UNITS_PER_EQUAL_BYTE;
-            for name in references(attribute.value) {
-                self.reference(name);
+            for name in attribute.value.split('&').skip(1) {
+                let (name, _) = name.split_once(';').ok_or(Failure::Malformed)?;
                 let len = name.len() as u64;
                 self.add(UNITS_PER_REFERENCE + len * UNITS_PER_REFERENCE_BYTE)?;
+                self.reference(name);
             }
             // The memory of a large tag grows with its attributes.
             self.add(UNITS_PER_ATTRIBUTE + others * UNITS_PER_OTHER + before / 8)?;
@@ -240,7 +279,7 @@ impl<'t> Count<'t> {
         const UNITS_PER_DECLARATION: u64 = 3_000;
         /// The parser searches a name before it adds the name.
         const SEARCHES: u64 = 2;
-        for declaration in body.split("<!ENTITY").skip(1) {
+        for declaration in split(body, "<!ENTITY").skip(1) {
             let (name, _) = split_name(declaration.trim_start());
             self.entities += 1;
             self.nested_entities += u64::from(references(declaration).any(is_entity));
@@ -250,11 +289,23 @@ impl<'t> Count<'t> {
         Ok(())
     }
 
-    /// Counts the bytes of the reference `&name;`.
+    /// Counts the reference `&name;`.
     fn reference(&mut self, name: &str) {
-        if self.has_entities && is_entity(name) {
+        if is_entity(name) {
             self.reference_bytes += reference_len(name);
+            let is_in_table = self.has_entities || entity::is_in_table(name);
+            self.needs_table |= self.html_entities && is_in_table;
         }
+    }
+
+    /// The fuel of the texts that the parse can unpack, and of the position of an error.
+    fn units_of_texts(&self) -> u64 {
+        const UNITS_PER_BYTE_BEFORE_ERROR: u64 = 80;
+        let mut units = UNITS_PER_MESSAGES + self.text_bytes * UNITS_PER_BYTE_BEFORE_ERROR;
+        if self.needs_table {
+            units += entity::units_of_table();
+        }
+        units
     }
 
     /// The largest number of names that the parser compares with a name to find its
@@ -333,7 +384,7 @@ impl<'t> Count<'t> {
         const MIN_STEP: usize = 1 << 10;
         let has_fuel = |bytes: usize| {
             let units = self.units_with(bytes as u64, units_per_search);
-            check_fuel(units).is_ok()
+            check_fuel(units.saturating_add(self.units_of_texts())).is_ok()
         };
         if has_fuel(MAX_ENTITY_BYTES) {
             return MAX_ENTITY_BYTES;

@@ -2,16 +2,16 @@
 //! values. These are the image key, the volume, the path, `Y` for the first page of a
 //! document, the folder break, the box break, and the number of pages.
 
-use std::collections::{BTreeSet, HashSet};
-
-use weavon_plugin_kit::doc::Cell;
-use weavon_plugin_kit::work::check_fuel;
-use weavon_plugin_sdk::{Failure, Output};
+use weavon_plugin_kit::doc::{Cell, concat};
+use weavon_plugin_kit::text::lines;
+use weavon_plugin_kit::work::{check_fuel, push, push_text};
+use weavon_plugin_sdk::{Failure, Output, fueled};
 
 use super::bates::Bates;
 use super::concordance::id_cell;
 use crate::MAX_ROWS;
 use crate::finding::{Findings, UNITS_OF_FINDINGS};
+use crate::names::{can_compare, table, totals};
 use crate::page::Page;
 
 /// One page image.
@@ -73,20 +73,23 @@ impl<'t> Image<'t> {
 /// [`Failure::Malformed`] for a different line that is not a page image, and
 /// [`Failure::Limit`] for more than [`MAX_ROWS`] lines.
 pub fn parse(text: &str) -> Result<Vec<Image<'_>>, Failure> {
+    /// The measured fuel to divide a line and to find the blanks around its values.
+    const UNITS_PER_BYTE: u64 = 125;
     let mut images = Vec::new();
-    for line in text.lines() {
-        check_fuel(0)?;
+    for line in lines(text) {
+        check_fuel(line.len() as u64 * UNITS_PER_BYTE)?;
         if line.trim_matches(['\u{1A}', ' ']).is_empty() {
             continue;
         }
         if images.len() == MAX_ROWS {
             return Err(Failure::Limit);
         }
-        images.push(Image::parse(line).ok_or(if images.is_empty() {
+        let image = Image::parse(line).ok_or(if images.is_empty() {
             Failure::UnknownFormat
         } else {
             Failure::Malformed
-        })?);
+        })?;
+        push(&mut images, image)?;
     }
     if images.is_empty() {
         return Err(Failure::UnknownFormat);
@@ -133,7 +136,9 @@ pub fn documents<'i, 't>(images: &'i [Image<'t>]) -> impl Iterator<Item = &'i [I
 /// Checks the document breaks, the page counts, and the image keys.
 pub fn check(images: &[Image<'_>]) -> Findings {
     let mut findings = Findings::default();
-    let mut keys = HashSet::new();
+    let Some(mut keys) = table(images.len()) else {
+        return findings;
+    };
     if let Some(first) = images.first().filter(|image| !image.is_document_start) {
         findings.error(first.key, "The first image does not start a document.");
     }
@@ -156,14 +161,20 @@ pub fn check(images: &[Image<'_>]) -> Findings {
         }
         let mut before: Option<Bates> = None;
         for image in document {
-            if !keys.insert(image.key) {
+            if !can_compare(&[image.key]) {
+                return findings;
+            }
+            if keys.insert(image.key, ()).is_some() {
                 findings.error(image.key, "Two images have the same key.");
             }
             let number = Bates::parse(image.key);
             if let (Some(before), Some(number)) = (&before, &number)
                 && before.after(1).as_ref() != Some(number)
             {
-                findings.warning(image.key, format!("The image does not follow {before}."));
+                findings.warning(
+                    image.key,
+                    concat(&["The image does not follow ", &before.text(), "."]),
+                );
             }
             before = number;
         }
@@ -177,14 +188,18 @@ const UNITS_PER_IMAGE: u64 = 3_000;
 pub(crate) fn write(text: &str, output: &mut Output) -> Result<(), Failure> {
     let images = parse(text)?;
     check_fuel(images.len() as u64 * UNITS_PER_IMAGE + UNITS_OF_FINDINGS)?;
-    let volumes: BTreeSet<&str> = images.iter().map(|image| image.volume).collect();
-    let volumes: Vec<&str> = volumes.into_iter().filter(|v| !v.is_empty()).collect();
-    let count = documents(&images).count();
+    let mut volumes = String::new();
+    for (volume, _) in totals(images.iter().map(|image| image.volume)) {
+        let mark = if volumes.is_empty() { "" } else { ", " };
+        push_text(&mut volumes, mark)?;
+        push_text(&mut volumes, volume)?;
+    }
+    let count = fueled(documents(&images)).count();
     let mut page = Page::start(output, "Opticon image load file")?;
     page.facts([
         ("Documents", Cell::text(&count.to_string())),
         ("Images", Cell::text(&images.len().to_string())),
-        ("Volumes", Cell::text(&volumes.join(", "))),
+        ("Volumes", Cell::text(&volumes)),
     ])?;
     page.findings(&check(&images))?;
     page.heading(1, "Documents")?;
@@ -217,7 +232,8 @@ pub(crate) fn write(text: &str, output: &mut Output) -> Result<(), Failure> {
         let starts = starts.filter_map(|(is_set, name)| is_set.then_some(name));
         starts.collect::<Vec<&str>>().join(", ")
     };
-    let has_start = images.iter().any(|image| !starts(image).is_empty());
+    let has_start = fueled(&images)
+        .any(|image| image.is_box_start || image.is_folder_start || image.is_document_start);
     let rows = images.iter().map(|image| {
         let mut row = vec![id_cell(image.key), id_cell(image.path)];
         row.extend(has_start.then(|| Cell::text(&starts(image))));

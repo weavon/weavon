@@ -89,7 +89,7 @@ pub(crate) fn write(container: &Container<'_>, output: &mut Output) -> Result<()
         return Err(Failure::Malformed);
     }
     let meta = summary::read(container, SUMMARY)?;
-    let mut doc = DocumentWriter::start(output, &meta)?;
+    let mut doc = DocumentWriter::start(output, meta)?;
     for name in (0..).map(section_name) {
         if !container.has(&name) {
             break;

@@ -11,11 +11,12 @@ use std::collections::BTreeMap;
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{Meta, MetaValue, OrderedMap};
 use weavon_plugin_kit::compare;
-use weavon_plugin_kit::doc::{DocumentWriter, meta_text};
-use weavon_plugin_kit::work::{Work, check_fuel};
-use weavon_plugin_kit::xml::{self, attr};
+use weavon_plugin_kit::doc::{DocumentWriter, concat, copy, join, meta_text};
+use weavon_plugin_kit::text::replace;
+use weavon_plugin_kit::work::{Work, append, can_find_name, check_fuel, push, sort_by_name};
+use weavon_plugin_kit::xml::{self, attr, child, children};
 use weavon_plugin_kit::zip::{Archive, Entry, Limits};
-use weavon_plugin_sdk::{Failure, Input, Output};
+use weavon_plugin_sdk::{Failure, Input, Output, fueled, proceed};
 
 use crate::{
     Budget, Kept, MAX_ENTRIES, MAX_INPUT_BYTES, MAX_PAGES, MAX_STREAM_BYTES, MAX_TOTAL_BYTES,
@@ -38,7 +39,7 @@ const UNITS_PER_NAME_BYTE: u64 = 30;
 /// The measured fuel to find a file and to read it, without its bytes.
 const UNITS_PER_FILE: u64 = 15_000;
 /// The measured fuel to join one byte of a path and to find the path.
-const UNITS_PER_PATH_BYTE: u64 = 60;
+const UNITS_PER_PATH_BYTE: u64 = 260;
 /// The measured fuel to write the warning of a path with no entry, and to
 /// compare one byte of the path with a different warning.
 const UNITS_PER_WARNING: u64 = 19_000;
@@ -74,7 +75,7 @@ impl<'i> Package<'i> {
         let mut names: Vec<_> = names
             .map(|(index, entry)| (entry.name.to_ascii_lowercase(), index))
             .collect();
-        names.sort_by(|(a, _), (b, _)| compare(a.as_bytes(), b.as_bytes()));
+        sort_by_name(&mut names, |(name, _)| name);
         Ok(Package {
             archive,
             names,
@@ -84,7 +85,12 @@ impl<'i> Package<'i> {
 
     /// The first entry with the name `path`, with no regard to ASCII case.
     fn find(&self, path: &str) -> Option<usize> {
-        let path = path.to_ascii_lowercase();
+        const UNITS_PER_BYTE: u64 = 30;
+        if !proceed(path.len() as u64 * UNITS_PER_BYTE) {
+            return None;
+        }
+        let mut path = copy(path);
+        path.make_ascii_lowercase();
         let is_before =
             |name: &(String, usize)| compare(name.0.as_bytes(), path.as_bytes()).is_lt();
         let at = self.names.partition_point(is_before);
@@ -97,7 +103,7 @@ impl<'i> Package<'i> {
     fn resolve(&self, base: &str, target: &str) -> Result<String, Failure> {
         let bytes = base.len() + target.len();
         self.work().spend(bytes, UNITS_PER_PATH_BYTE)?;
-        let target = target.trim().replace('\\', "/");
+        let target = replace(target.trim(), "\\", "/");
         let folder = base.rsplit_once('/').map_or("", |(folder, _)| folder);
         let base = if target.starts_with('/') { "" } else { folder };
         let mut parts: Vec<&str> = Vec::new();
@@ -107,10 +113,10 @@ impl<'i> Package<'i> {
                 ".." => {
                     parts.pop();
                 }
-                _ => parts.push(part),
+                _ => push(&mut parts, part)?,
             }
         }
-        Ok(parts.join("/"))
+        Ok(join(&parts, "/"))
     }
 
     fn work(&self) -> &Work {
@@ -118,10 +124,7 @@ impl<'i> Package<'i> {
     }
 
     fn warn(&mut self, warning: impl Into<String>) {
-        let warning = warning.into();
-        if self.warnings.len() < MAX_WARNINGS && !self.warnings.contains(&warning) {
-            self.warnings.push(warning);
-        }
+        add_warning(&mut self.warnings, warning.into());
     }
 
     fn tree(&mut self, path: &str) -> Result<Option<xml::Document>, Failure> {
@@ -157,7 +160,7 @@ impl<'i> Package<'i> {
             work.spend(1, UNITS_PER_WARNING)?;
             let bytes = path.len() * self.warnings.len();
             work.spend(bytes, UNITS_PER_COMPARED_BYTE)?;
-            self.warn(format!("The file {path} is missing."));
+            self.warn(concat(&["The file ", path, " is missing."]));
             return Ok(None);
         };
         let entry = self.archive.entries().get(index);
@@ -173,7 +176,7 @@ impl<'i> Package<'i> {
         match read(&bytes) {
             Ok(content) => Ok(Some(content)),
             Err(Failure::Malformed) => {
-                self.warn(format!("The file {path} is not correct XML."));
+                self.warn(concat(&["The file ", path, " is not correct XML."]));
                 Ok(None)
             }
             Err(failure) => Err(failure),
@@ -181,8 +184,20 @@ impl<'i> Package<'i> {
     }
 }
 
+/// Adds `warning` to the first [`MAX_WARNINGS`] different warnings.
+fn add_warning(warnings: &mut Vec<String>, warning: String) {
+    const UNITS_PER_BYTE: u64 = 20;
+    let bytes = (warnings.len() * warning.len()) as u64;
+    if warnings.len() < MAX_WARNINGS
+        && proceed(bytes * UNITS_PER_BYTE)
+        && !warnings.contains(&warning)
+    {
+        warnings.push(warning);
+    }
+}
+
 fn child_text(element: &XmlElement, local: &str) -> Option<String> {
-    let text = xml::text(element.child_local(local)?);
+    let text = xml::text(child(element, local)?);
     (!text.is_empty()).then_some(text)
 }
 
@@ -210,14 +225,15 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
             package.warn(format!("The element OFD has no attribute {name}."));
         }
     }
-    let mut meta = Meta::default();
+    let mut meta = Kept::new(Meta::default());
     let mut blocks = Kept::new(Vec::new());
-    let mut bodies = root.children_local("DocBody").peekable();
+    let mut bodies = children(root, "DocBody").peekable();
     if bodies.peek().is_none() {
         return Err(Failure::Malformed);
     }
     for body in bodies {
-        match body.child_local("DocInfo") {
+        check_fuel(0)?;
+        match child(body, "DocInfo") {
             Some(info) => document_info(info, &mut meta, &mut package),
             None => package.warn("The element DocBody has no DocInfo."),
         }
@@ -235,7 +251,7 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
         let warnings = package.warnings.iter().filter_map(|text| meta_text(text));
         meta.insert("ofd-warnings", MetaValue::MetaList(warnings.collect()));
     }
-    let mut doc = DocumentWriter::start(output, &meta)?;
+    let mut doc = DocumentWriter::start(output, meta)?;
     doc.blocks(Kept::into_inner(blocks))?;
     doc.finish()
 }
@@ -263,19 +279,18 @@ fn document_info(info: &XmlElement, meta: &mut Meta, package: &mut Package<'_>) 
     if child_text(info, "DocID").is_none() {
         package.warn("The element DocInfo has no DocID.");
     }
-    if let Some(keywords) = info.child_local("Keywords") {
-        let keywords: Vec<MetaValue> = keywords
-            .children_local("Keyword")
+    if let Some(keywords) = child(info, "Keywords") {
+        let keywords: Vec<MetaValue> = children(keywords, "Keyword")
             .filter_map(|keyword| meta_text(&xml::text(keyword)))
             .collect();
         if !keywords.is_empty() {
             meta.insert("keywords", MetaValue::MetaList(keywords));
         }
     }
-    let data = info.child_local("CustomDatas");
+    let data = child(info, "CustomDatas");
     let data = data
         .into_iter()
-        .flat_map(|data| data.children_local("CustomData"));
+        .flat_map(|data| children(data, "CustomData"));
     let data = data.filter_map(|data| Some((attr(data, "Name")?.trim(), xml::text(data))));
     insert_fields(meta, "ofd-data", data);
 }
@@ -286,10 +301,13 @@ fn insert_fields<'a>(meta: &mut Meta, name: &str, fields: impl Iterator<Item = (
         _ => OrderedMap::new(),
     };
     for (field, text) in fields {
+        if !can_find_name(field.len()) {
+            break;
+        }
         if let Some(value) = meta_text(&text)
             && !field.is_empty()
         {
-            map.entry(field.into()).or_insert(value);
+            map.entry(copy(field).into()).or_insert(value);
         }
     }
     if !map.is_empty() {
@@ -309,9 +327,9 @@ fn document(
         return Err(Failure::Malformed);
     };
     let document = document.root();
-    let common = document.child_local("CommonData");
+    let common = child(document, "CommonData");
     if common
-        .and_then(|common| common.child_local("PageArea"))
+        .and_then(|common| child(common, "PageArea"))
         .is_none()
     {
         package.warn("The document has no PageArea.");
@@ -327,7 +345,7 @@ fn document(
     let mut templates = BTreeMap::new();
     for template in common
         .into_iter()
-        .flat_map(|common| common.children_local("TemplatePage"))
+        .flat_map(|common| children(common, "TemplatePage"))
     {
         let Some(template) = entry(package, template)? else {
             continue;
@@ -341,10 +359,10 @@ fn document(
             templates.insert(template.id, drawing);
         }
     }
-    let pages = document.child_local("Pages");
+    let pages = child(document, "Pages");
     let pages: Vec<PageEntry> = pages
         .into_iter()
-        .flat_map(|pages| pages.children_local("Page"))
+        .flat_map(|pages| children(pages, "Page"))
         .filter_map(|page| entry(package, page).transpose())
         .collect::<Result<_, _>>()?;
     if pages.is_empty() {
@@ -353,11 +371,11 @@ fn document(
     if pages.len() > MAX_PAGES {
         return Err(Failure::Limit);
     }
-    let outline = document.child_local("Outlines");
+    let outline = child(document, "Outlines");
     let outline = outline.map(layout::Outline::read).unwrap_or_default();
     let mut tags = match child_text(document, "CustomTags") {
         Some(target) => tags::read(&package.resolve(path, &target)?, package, budget)?,
-        None => tags::Tags::default(),
+        None => Kept::default(),
     };
     for (number, entry) in (1..).zip(&pages) {
         let page = package.elements(&entry.path, |elements| {
@@ -366,14 +384,18 @@ fn document(
         let Some(page) = page else {
             continue;
         };
-        for warning in &page.warnings {
+        for warning in fueled(&page.warnings) {
             package.warn(format!("Page {number} {warning}"));
         }
         tags.find(entry.id, &page.drawings, budget)?;
-        blocks.extend(layout::blocks(page, &outline, budget)?);
+        append(blocks, layout::blocks(page, &outline, budget)?)?;
     }
-    for name in tags.missing() {
-        package.warn(format!("The tag {name} names an object that is missing."));
+    for name in fueled(tags.missing()) {
+        package.warn(concat(&[
+            "The tag ",
+            name,
+            " names an object that is missing.",
+        ]));
     }
     insert_fields(meta, "ofd-tags", tags.values());
     Ok(())

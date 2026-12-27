@@ -1,15 +1,18 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use weavon_ast::Inline;
-use weavon_ast::json::JsonValue;
-use weavon_plugin_kit::doc::{push_words, words};
+use weavon_plugin_kit::doc::{concat, push_words, words};
+use weavon_plugin_kit::json::JsonValue;
+use weavon_plugin_kit::work::{can_find_name, push};
 use weavon_plugin_sdk::{Failure, Output};
 
-use crate::info;
 use crate::page::{
     Cell, Page, anchor, cell, code, code_cell, extend_facts, flag_cell, push_fact, text_cell,
 };
 use crate::schema::{
-    Schemas, entries, entries_without_extensions, flag, items, push_values, shown, text,
+    NameSet, Schemas, entries, entries_without_extensions, flag, items, push_values, shown, text,
 };
+use crate::{Rows, info};
 
 const METHODS: [&str; 9] = [
     "get", "put", "post", "delete", "options", "head", "patch", "trace", "query",
@@ -55,7 +58,7 @@ pub(crate) fn write(root: JsonValue<'_>, output: &mut Output) -> Result<(), Fail
 }
 
 fn write_servers(page: &mut Page<'_>, value: JsonValue<'_>) -> Result<(), Failure> {
-    let mut rows = Vec::new();
+    let mut rows = Rows::default();
     for server in items(value, "servers") {
         let mut facts = Vec::new();
         for (name, variable) in entries(server, "variables") {
@@ -65,10 +68,11 @@ fn write_servers(page: &mut Page<'_>, value: JsonValue<'_>) -> Result<(), Failur
             push_values(&mut facts, "One of", variable);
             extend_facts(&mut facts, words(text(variable, "description")));
         }
-        rows.push([
+        let row = [
             code_cell(text(server, "url")),
             page.description(text(server, "description"), facts)?,
-        ]);
+        ];
+        push(&mut rows, row)?;
     }
     page.table(["URL", "Description"], rows)
 }
@@ -114,13 +118,9 @@ fn write_example(
     title.extend([Inline::Space, code(media)]);
     push_words(&mut title, ".");
     page.para(title)?;
-    match value.as_str() {
+    match value.is_string().then(|| value.as_str()).flatten() {
         Some(example) => page.code_block(media_language(media), example),
-        None => {
-            let mut writer = weavon_ast::json::JsonWriter::pretty(2);
-            writer.value(value);
-            page.code_block("json", writer.as_str())
-        }
+        None => page.code_block("json", &value.to_json(2)),
     }
 }
 
@@ -131,31 +131,34 @@ struct Writer<'t> {
 
 impl<'t> Writer<'t> {
     fn write_operations(&self, page: &mut Page<'_>) -> Result<(), Failure> {
-        let mut all = Vec::new();
+        let mut by_tag: BTreeMap<Option<&str>, Vec<Operation<'t>>> = BTreeMap::new();
+        let mut names = Vec::new();
         for (path, item) in entries_without_extensions(self.root, "paths") {
             let item = self.schemas.resolve(item);
             for operation in operations(path, item) {
                 page.take_item()?;
                 let tag = items(operation.value, "tags").find_map(|tag| tag.as_str());
-                all.push((tag, operation));
+                if !can_find_name(tag.map_or(0, str::len)) {
+                    return Err(Failure::Limit);
+                }
+                let group = by_tag.entry(tag).or_default();
+                if group.is_empty() {
+                    names.extend(tag);
+                }
+                push(group, operation)?;
             }
         }
-        if all.is_empty() {
+        if by_tag.is_empty() {
             return Ok(());
         }
         page.section(1, "Operations")?;
-        let mut tags: Vec<(&str, Option<JsonValue<'_>>)> = Vec::new();
-        for tag in items(self.root, "tags") {
-            let name = text(tag, "name");
-            if all.iter().any(|(first, _)| *first == Some(name)) {
-                tags.push((name, Some(tag)));
-            }
-        }
-        for name in all.iter().filter_map(|(tag, _)| *tag) {
-            if !tags.iter().any(|(known, _)| *known == name) {
-                tags.push((name, None));
-            }
-        }
+        let tags = items(self.root, "tags").map(|tag| (text(tag, "name"), Some(tag)));
+        let mut tags: Vec<_> = tags
+            .filter(|(name, _)| can_find_name(name.len()) && by_tag.contains_key(&Some(*name)))
+            .collect();
+        let known = NameSet::new(tags.iter().map(|(name, _)| *name));
+        names.retain(|name| !known.contains(name));
+        tags.extend(names.into_iter().map(|name| (name, None)));
         let place = |level| Place {
             level,
             callback_depth: 0,
@@ -166,16 +169,17 @@ impl<'t> Writer<'t> {
                 page.describe(text(tag, "description"), 2)?;
                 page.para(info::external_docs(tag))?;
             }
-            for (_, operation) in all.iter().filter(|(first, _)| *first == Some(name)) {
+            let operations = can_find_name(name.len()).then(|| by_tag.get(&Some(name)));
+            for operation in operations.into_iter().flatten().flatten() {
                 self.write_operation(page, operation, place(3))?;
             }
         }
         let is_grouped = !tags.is_empty();
-        let mut untagged = all.iter().filter(|(tag, _)| tag.is_none()).peekable();
-        if is_grouped && untagged.peek().is_some() {
+        let untagged = by_tag.get(&None);
+        if is_grouped && untagged.is_some() {
             page.section(2, "Other operations")?;
         }
-        for (_, operation) in untagged {
+        for operation in untagged.into_iter().flatten() {
             self.write_operation(page, operation, place(if is_grouped { 3 } else { 2 }))?;
         }
         Ok(())
@@ -205,7 +209,7 @@ impl<'t> Writer<'t> {
     ) -> Result<(), Failure> {
         let Operation { item, value, .. } = *operation;
         let level = place.level;
-        let request = format!("{} {}", operation.method.to_uppercase(), operation.path);
+        let request = concat(&[&operation.method.to_uppercase(), " ", operation.path]);
         let name = text(value, "operationId");
         let id = anchor("operation", if name.is_empty() { &request } else { name });
         let summary = [text(value, "summary"), text(item, "summary")]
@@ -234,9 +238,11 @@ impl<'t> Writer<'t> {
             let is_required = flag(body, "required");
             page.describe(text(body, "description"), level + 1)?;
             page.para(words(if is_required { "Required." } else { "" }))?;
-            let media = entries(body, "content")
-                .map(|(media, content)| [code_cell(media), self.schema_cell(content)]);
-            page.table(["Content type", "Schema"], media.collect())?;
+            let mut rows = Rows::default();
+            for (media, content) in entries(body, "content") {
+                push(&mut rows, [code_cell(media), self.schema_cell(content)])?;
+            }
+            page.table(["Content type", "Schema"], rows)?;
             self.write_content(page, "request", body)?;
         }
         self.write_responses(page, value, level + 1)?;
@@ -264,7 +270,7 @@ impl<'t> Writer<'t> {
             let schema = content.lookup("schema");
             let rows = match schema {
                 Some(schema) => self.schemas.field_rows(page, schema)?,
-                None => Vec::new(),
+                None => Rows::default(),
             };
             if !rows.is_empty() {
                 let mut title = words("Fields of the");
@@ -294,12 +300,17 @@ impl<'t> Writer<'t> {
         level: i64,
     ) -> Result<(), Failure> {
         let resolved = |value| items(value, "parameters").map(|p| self.schemas.resolve(p));
-        let own: Vec<_> = resolved(operation.value).collect();
+        let own = || resolved(operation.value);
         let key = |parameter| (text(parameter, "name"), text(parameter, "in"));
-        let shared = resolved(operation.item)
-            .filter(|parameter| !own.iter().any(|own| key(*own) == key(*parameter)));
-        let mut rows = Vec::new();
-        for parameter in shared.chain(own.iter().copied()) {
+        let can_find = |(name, place): &(&str, &str)| can_find_name(name.len() + place.len());
+        let mut own_keys = BTreeSet::new();
+        own_keys.extend(own().map(key).take_while(can_find));
+        let shared = resolved(operation.item).filter(|one| {
+            let key = key(*one);
+            can_find(&key) && !own_keys.contains(&key)
+        });
+        let mut rows = Rows::default();
+        for parameter in shared.chain(own()) {
             let schema = parameter.lookup("schema").or_else(|| {
                 let content = entries(parameter, "content").next();
                 content.and_then(|(_, content)| content.lookup("schema"))
@@ -315,7 +326,8 @@ impl<'t> Writer<'t> {
                 push_fact(&mut facts, "Example", &shown(example));
             }
             let (name, location) = key(parameter);
-            rows.push([
+            let description = page.description(text(parameter, "description"), facts)?;
+            let row = [
                 code_cell(name),
                 text_cell(location),
                 cell(
@@ -324,8 +336,9 @@ impl<'t> Writer<'t> {
                         .unwrap_or_default(),
                 ),
                 flag_cell(flag(parameter, "required")),
-                page.description(text(parameter, "description"), facts)?,
-            ]);
+                description,
+            ];
+            push(&mut rows, row)?;
         }
         if rows.is_empty() {
             return Ok(());
@@ -340,8 +353,8 @@ impl<'t> Writer<'t> {
         value: JsonValue<'t>,
         level: i64,
     ) -> Result<(), Failure> {
-        let mut rows = Vec::new();
-        let mut headers = Vec::new();
+        let mut rows = Rows::default();
+        let mut headers = Rows::default();
         for (status, response) in entries_without_extensions(value, "responses") {
             let response = self.schemas.resolve(response);
             let description = page.description(text(response, "description"), Vec::new())?;
@@ -349,23 +362,25 @@ impl<'t> Writer<'t> {
             let mut has_content = false;
             for (media, content) in entries(response, "content") {
                 if has_content {
-                    rows.push(std::mem::take(&mut row));
+                    push(&mut rows, std::mem::take(&mut row))?;
                 }
                 has_content = true;
                 row[2] = code_cell(media);
                 row[3] = self.schema_cell(content);
             }
-            rows.push(row);
+            push(&mut rows, row)?;
             for (name, header) in entries(response, "headers") {
                 let header = self.schemas.resolve(header);
                 let schema = header.lookup("schema");
                 let facts = schema.map(|s| self.schemas.facts(s)).unwrap_or_default();
-                headers.push([
+                let description = page.description(text(header, "description"), facts)?;
+                let row = [
                     code_cell(name),
                     code_cell(status),
                     cell(schema.map(|s| self.schemas.type_of(s)).unwrap_or_default()),
-                    page.description(text(header, "description"), facts)?,
-                ]);
+                    description,
+                ];
+                push(&mut headers, row)?;
             }
         }
         if rows.is_empty() {
@@ -375,7 +390,7 @@ impl<'t> Writer<'t> {
         page.table(["Status", "Description", "Content type", "Schema"], rows)?;
         page.table(["Header", "Status", "Type", "Description"], headers)?;
         for (status, response) in entries_without_extensions(value, "responses") {
-            let owner = format!("{status} response");
+            let owner = concat(&[status, " response"]);
             self.write_content(page, &owner, self.schemas.resolve(response))?;
         }
         Ok(())

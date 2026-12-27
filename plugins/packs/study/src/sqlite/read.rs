@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
-use weavon_plugin_kit::work::{Work, check_fuel};
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::work::{Work, can_hold, check_fuel};
+use weavon_plugin_sdk::{Failure, has_room};
 
 use crate::grow;
 
@@ -34,6 +34,10 @@ const UNITS_PER_UTF8_BYTE: u64 = 34;
 const UNITS_PER_UTF16_BYTE: u64 = 74;
 /// The measured fuel for each byte of a text that is not UTF-8.
 const UNITS_PER_WRONG_BYTE: u64 = 150;
+/// The largest number of UTF-8 bytes for one unit of UTF-16 and for one wrong byte.
+const MAX_CHAR: usize = 3;
+/// The new text doubles its memory when it is full.
+const MEMORY_PER_WRONG_BYTE: usize = 2 * MAX_CHAR + 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Encoding {
@@ -169,22 +173,27 @@ impl<'r> Row<'r> {
         self.work.spend(bytes.len(), units)?;
         let utf16 = |unit: fn([u8; 2]) -> u16| {
             let (pairs, _) = bytes.as_chunks();
-            let units = pairs.iter().map(|&pair| unit(pair));
-            let chars = char::decode_utf16(units);
-            chars
-                .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
-                .collect::<String>()
+            let mut text = String::new();
+            if !has_room(text.try_reserve_exact(pairs.len() * MAX_CHAR)) {
+                return Err(Failure::Limit);
+            }
+            let chars = char::decode_utf16(pairs.iter().map(|&pair| unit(pair)));
+            text.extend(chars.map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)));
+            Ok(Cow::Owned(text))
         };
         Ok(Some(match self.encoding {
             Encoding::Utf8 => match std::str::from_utf8(bytes) {
                 Ok(text) => text.into(),
                 Err(_) => {
                     self.work.spend(bytes.len(), UNITS_PER_WRONG_BYTE)?;
+                    if !can_hold(bytes.len() * MEMORY_PER_WRONG_BYTE) {
+                        return Err(Failure::Limit);
+                    }
                     String::from_utf8_lossy(bytes)
                 }
             },
-            Encoding::Utf16Le => utf16(u16::from_le_bytes).into(),
-            Encoding::Utf16Be => utf16(u16::from_be_bytes).into(),
+            Encoding::Utf16Le => utf16(u16::from_le_bytes)?,
+            Encoding::Utf16Be => utf16(u16::from_be_bytes)?,
         }))
     }
 }

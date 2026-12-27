@@ -15,6 +15,8 @@ const START_AT: u64 = 12;
 const UNITS_PER_BYTE: u64 = 1;
 const UNITS_PER_MOVE: u64 = 28;
 const MOVES_PER_COMPARISON: u64 = 2;
+/// A comparison ends at the first byte that is different.
+const EQUAL_BYTES_PER_MOVE: usize = 2;
 /// The number of moves between two questions to the host.
 const UNASKED_MOVES: u64 = 4_000;
 const UNITS_PER_MATCH: u64 = 800;
@@ -82,7 +84,12 @@ impl<'i> Horspool<'i> {
                 let step = usize::from(steps[usize::from(byte)]);
                 if step > 0 {
                     end += step;
-                } else if bytes.get(end - last..=end) == Some(needle) {
+                    continue;
+                }
+                let window = bytes.get(end - last..=end).unwrap_or_default();
+                let equal = window.iter().zip(needle).take_while(|(a, b)| a == b);
+                let equal = equal.count();
+                if equal == needle.len() {
                     let found = self.start + (end - last) as u64;
                     self.from = found + 1;
                     let left = self.matches_left.checked_sub(1);
@@ -90,10 +97,9 @@ impl<'i> Horspool<'i> {
                     let units = moves * UNITS_PER_MOVE + UNITS_PER_MATCH;
                     self.work.spend(1, units)?;
                     return Ok(Some(found));
-                } else {
-                    moves += MOVES_PER_COMPARISON;
-                    end += self.step_after_mismatch;
                 }
+                moves += MOVES_PER_COMPARISON + (equal / EQUAL_BYTES_PER_MOVE) as u64;
+                end += self.step_after_mismatch;
             }
             self.work.spend(1, moves * UNITS_PER_MOVE)?;
             moves = 0;

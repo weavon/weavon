@@ -194,7 +194,7 @@ fn files_end_with_a_status_in_a_host_with_little_fuel() {
 fn compound_file_with_large_sectors_ends_with_limit_until_the_fuel_is_sufficient() {
     const LIMIT: i32 = Failure::Limit.status();
     let file = fixtures::cfb_with_large_sectors();
-    let statuses = (300_500..=340_000).step_by(250).map(|fuel| {
+    let statuses = (300_500..=500_000).step_by(500).map(|fuel| {
         let mut limits = PluginLimits::restricted();
         limits.max_fuel = fuel;
         status(regional(), &file, &limits).0

@@ -1,4 +1,9 @@
-use weavon_plugin_sdk::Failure;
+use std::cell::Cell;
+use std::ops::Range;
+
+use weavon_plugin_kit::text::{find, lines};
+use weavon_plugin_kit::work::check_fuel;
+use weavon_plugin_sdk::{Failure, fueled, has_room, proceed};
 
 use crate::MAX_TOKENS;
 
@@ -30,6 +35,8 @@ pub(crate) struct Token<'t> {
     pub(crate) text: &'t str,
     pub(crate) at: usize,
     pub(crate) end: usize,
+    /// Only spaces and tabs are between the last line end and the token.
+    pub(crate) starts_line: bool,
     comments: usize,
 }
 
@@ -54,7 +61,12 @@ pub(crate) struct Tokens<'t> {
     pub(crate) source: &'t str,
     pub(crate) list: Vec<Token<'t>>,
     comments: Vec<Comment<'t>>,
+    /// The number of reads of a token after the last question to the host.
+    reads: Cell<u32>,
 }
+
+/// The bytes of a text that a loop reads between two questions to the host.
+const ASKED_BYTES: usize = 1 << 10;
 
 pub(crate) fn closing_quote(
     text: &str,
@@ -65,7 +77,12 @@ pub(crate) fn closing_quote(
 ) -> Result<usize, Failure> {
     let bytes = text.as_bytes();
     let mut at = start;
+    let mut ask_at = start + ASKED_BYTES;
     while let Some(&byte) = bytes.get(at) {
+        if at >= ask_at {
+            check_fuel(0)?;
+            ask_at = at + ASKED_BYTES;
+        }
         if byte == b'\\' && backslash {
             at += 2;
         } else if byte != quote {
@@ -81,18 +98,28 @@ pub(crate) fn closing_quote(
 
 impl<'t> Tokens<'t> {
     pub(crate) fn read(source: &'t str, syntax: &Syntax) -> Result<Self, Failure> {
+        /// Each of these bytes can be a token, which uses much more fuel than a byte.
+        const ASKED_TOKENS: usize = 1 << 8;
         let bytes = source.as_bytes();
         let mut tokens = Tokens {
             source,
             list: Vec::new(),
             comments: Vec::new(),
+            reads: Cell::new(0),
         };
-        let mut at = 0;
+        let (mut at, mut ask_at) = (0, 0);
+        let mut starts_line = false;
         while let Some(&byte) = bytes.get(at) {
+            if at >= ask_at {
+                check_fuel(0)?;
+                ask_at = at + ASKED_TOKENS;
+            }
             if byte.is_ascii_whitespace() {
+                starts_line = byte == b'\n' || (starts_line && matches!(byte, b' ' | b'\t'));
                 at += 1;
                 continue;
             }
+            let starts_line = std::mem::take(&mut starts_line);
             if tokens.list.len() + tokens.comments.len() == MAX_TOKENS {
                 return Err(Failure::Limit);
             }
@@ -100,9 +127,16 @@ impl<'t> Tokens<'t> {
             if is_word(byte) {
                 let rest = bytes.get(at..).unwrap_or_default();
                 // A name of SQL can have a dollar sign after the first letter.
-                let end = rest.iter().position(|&b| !is_word(b) && b != b'$');
-                let len = end.unwrap_or(rest.len());
-                tokens.push(Kind::Word, at..at + len, at..at + len);
+                let mut len = 0;
+                for part in rest.chunks(ASKED_BYTES) {
+                    let end = part.iter().position(|&b| !is_word(b) && b != b'$');
+                    len += end.unwrap_or(part.len());
+                    if end.is_some() {
+                        break;
+                    }
+                    check_fuel(0)?;
+                }
+                tokens.push(Kind::Word, at..at + len, at..at + len, starts_line)?;
                 at += len;
                 continue;
             }
@@ -119,24 +153,35 @@ impl<'t> Tokens<'t> {
                 last.is_some_and(|last| last.end == at && !matches!(last.kind, Kind::Mark(_)));
             if let Some(quoted) = (syntax.quoted)(rest, follows_word)? {
                 let text = at + quoted.start..at + quoted.end;
-                tokens.push(quoted.kind, text, at..at + quoted.len);
+                tokens.push(quoted.kind, text, at..at + quoted.len, starts_line)?;
                 at += quoted.len;
             } else {
-                tokens.push(Kind::Mark(byte), at..at + 1, at..at + 1);
+                tokens.push(Kind::Mark(byte), at..at + 1, at..at + 1, starts_line)?;
                 at += 1;
             }
         }
         Ok(tokens)
     }
 
-    fn push(&mut self, kind: Kind, text: std::ops::Range<usize>, place: std::ops::Range<usize>) {
+    fn push(
+        &mut self,
+        kind: Kind,
+        text: Range<usize>,
+        place: Range<usize>,
+        starts_line: bool,
+    ) -> Result<(), Failure> {
+        if !has_room(self.list.try_reserve(1)) {
+            return Err(Failure::Limit);
+        }
         self.list.push(Token {
             kind,
             text: self.source.get(text).unwrap_or_default(),
             at: place.start,
             end: place.end,
+            starts_line,
             comments: self.comments.len(),
         });
+        Ok(())
     }
 
     fn comment(
@@ -148,19 +193,22 @@ impl<'t> Tokens<'t> {
         let (is_block, text, len) = if syntax.block_comments
             && let Some(body) = rest.strip_prefix("/*")
         {
-            let end = body.find("*/").ok_or(Failure::Malformed)?;
+            let end = find(body, "*/").ok_or(Failure::Malformed)?;
             (true, body.get(..end).unwrap_or_default(), end + 4)
         } else if let Some(body) = syntax
             .line_comments
             .iter()
             .find_map(|start| rest.strip_prefix(start))
         {
-            let end = body.find('\n').unwrap_or(body.len());
+            let end = find(body, "\n").unwrap_or(body.len());
             let text = body.get(..end).unwrap_or_default();
             (false, text, rest.len() - body.len() + end)
         } else {
             return Ok(None);
         };
+        if !has_room(self.comments.try_reserve(1)) {
+            return Err(Failure::Limit);
+        }
         self.comments.push(Comment {
             text,
             is_block,
@@ -171,7 +219,11 @@ impl<'t> Tokens<'t> {
     }
 
     fn line_breaks(&self, start: usize, end: usize) -> usize {
+        const UNITS_PER_BYTE: u64 = 8;
         let gap = self.source.as_bytes().get(start..end).unwrap_or_default();
+        if !proceed(gap.len() as u64 * UNITS_PER_BYTE) {
+            return 0;
+        }
         gap.iter().filter(|&&byte| byte == b'\n').count()
     }
 
@@ -184,7 +236,7 @@ impl<'t> Tokens<'t> {
         let comments = self.comments.get(first..token.comments).unwrap_or_default();
         let mut start = comments.len();
         let mut next = token.at;
-        for (at, comment) in comments.iter().enumerate().rev() {
+        for (at, comment) in fueled(comments.iter().enumerate().rev()) {
             let is_trailing = at == 0
                 && before.is_some_and(|before| self.line_breaks(before.end, comment.at) == 0);
             if self.line_breaks(comment.end, next) > 1 || is_trailing {
@@ -217,9 +269,14 @@ impl<'t> Tokens<'t> {
 const RULE_MARKS: [char; 6] = ['-', '=', '*', '#', '/', '_'];
 
 fn comment_text(comments: &[Comment<'_>]) -> String {
+    const UNITS_PER_BYTE: u64 = 60;
     let mut text = String::new();
     for comment in comments {
-        for line in comment.text.lines() {
+        let len = comment.text.len();
+        if !proceed(len as u64 * UNITS_PER_BYTE) || !has_room(text.try_reserve(len + 1)) {
+            break;
+        }
+        for line in lines(comment.text) {
             let line = if comment.is_block {
                 let line = line.trim_start();
                 line.trim_start_matches('*')
@@ -235,9 +292,13 @@ fn comment_text(comments: &[Comment<'_>]) -> String {
             text.push('\n');
         }
     }
+    if !proceed(text.len() as u64 * UNITS_PER_BYTE) {
+        return String::new();
+    }
     text.truncate(text.trim_end().len());
     let blank = text.len() - text.trim_start_matches('\n').len();
-    text.split_off(blank)
+    text.drain(..blank);
+    text
 }
 
 #[derive(Clone, Copy)]
@@ -256,7 +317,17 @@ impl<'s, 't> Cursor<'s, 't> {
         }
     }
 
+    /// The token `ahead` of the next one. Without fuel, there are no more tokens.
     pub(crate) fn peek_at(&self, ahead: usize) -> Option<Token<'t>> {
+        const ASKED_READS: u32 = 128;
+        let reads = self.tokens.reads.get();
+        if reads < ASKED_READS {
+            self.tokens.reads.set(reads + 1);
+        } else if proceed(0) {
+            self.tokens.reads.set(0);
+        } else {
+            return None;
+        }
         let at = self.at + ahead;
         (at < self.end).then(|| self.tokens.list.get(at).copied())?
     }
@@ -266,7 +337,13 @@ impl<'s, 't> Cursor<'s, 't> {
     }
 
     pub(crate) fn next(&mut self) -> Result<Token<'t>, Failure> {
+        /// A reader copies a name and searches it in the names of the document.
+        const UNITS_PER_NAME_BYTE: u64 = 400;
+        const SHORT_NAME: usize = 64;
         let token = self.peek().ok_or(Failure::Malformed)?;
+        if token.text.len() > SHORT_NAME && matches!(token.kind, Kind::Word | Kind::QuotedName) {
+            check_fuel(token.text.len() as u64 * UNITS_PER_NAME_BYTE)?;
+        }
         self.at += 1;
         Ok(token)
     }
@@ -343,8 +420,13 @@ impl<'s, 't> Cursor<'s, 't> {
     }
 
     pub(crate) fn text_from(&self, start: usize) -> String {
+        const UNITS_PER_BYTE: u64 = 110;
         let source = self.source_from(start);
-        let mut text = String::with_capacity(source.len());
+        let mut text = String::new();
+        let has_fuel = proceed(source.len() as u64 * UNITS_PER_BYTE);
+        if !has_fuel || !has_room(text.try_reserve_exact(source.len())) {
+            return text;
+        }
         for word in source.split_whitespace() {
             if !text.is_empty() {
                 text.push(' ');

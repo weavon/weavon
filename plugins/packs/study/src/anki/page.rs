@@ -4,10 +4,9 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 
-use weavon_ast::json::ToJson;
-use weavon_ast::json::value_to_json;
+use weavon_ast::json::{ToJson, value_to_json};
 use weavon_ast::{Attr, Block, PANDOC_API_VERSION};
-use weavon_plugin_kit::doc::{text_cell, words};
+use weavon_plugin_kit::doc::{push_block, push_blocks, text_cell, words};
 use weavon_plugin_kit::work::{Work, check_fuel};
 use weavon_plugin_sdk::Failure;
 
@@ -17,8 +16,11 @@ use super::field;
 const MAX_LEVEL: usize = 6;
 const FLUSH_BYTES: usize = 64 << 10;
 
+/// The reserve of the host has the fuel to write the blocks of a shorter text.
+const LONG_TEXT: usize = 1 << 10;
+
 /// The measured fuel to write one byte of a name.
-const UNITS_PER_NAME_BYTE: u64 = 350;
+const UNITS_PER_NAME_BYTE: u64 = 600;
 
 const ATTR: &str = r#"["",[],[]]"#;
 
@@ -58,7 +60,8 @@ pub(super) fn write(
             page.separate(&mut is_first);
             work.spend(name.len(), UNITS_PER_NAME_BYTE)?;
             let heading = Block::header(level, Attr::default(), words(name));
-            encode(&heading, &mut page.json);
+            push_block(heading, &mut page.json, page.out)?;
+            page.flush_large()?;
         }
         last = path;
         let mut by_type: BTreeMap<i64, Vec<&Note>> = BTreeMap::new();
@@ -101,6 +104,7 @@ impl Page<'_> {
     fn table(&mut self, note_type: Option<&NoteType>, notes: &[&Note]) -> Result<(), Failure> {
         let mut has_text: Vec<bool> = Vec::new();
         for note in notes {
+            note.check_search()?;
             for (at, field) in note.fields().map(|(field, _)| field).enumerate() {
                 match has_text.get_mut(at) {
                     Some(has_text) => *has_text |= !field.is_empty(),
@@ -112,16 +116,20 @@ impl Page<'_> {
         let shown = has_text.iter().filter(|has_text| **has_text).count();
         let columns = shown + usize::from(has_tags);
 
-        self.push(&format!(r#"{{"t":"Table","c":[{ATTR},[null,"#));
         let caption = note_type.map_or("", |note_type| &note_type.name);
-        encode(&text_cell(caption), &mut self.json);
-        self.push("],[");
-        let column = r#"[{"t":"AlignDefault"},{"t":"ColWidthDefault"}]"#;
-        self.push(&vec![column; columns].join(","));
-        self.push(&format!("],[{ATTR},["));
         let names = note_type.map_or(&[][..], |note_type| &note_type.fields);
         let name_bytes = caption.len() + names.iter().map(String::len).sum::<usize>();
         self.work.spend(name_bytes, UNITS_PER_NAME_BYTE)?;
+        self.push(&format!(r#"{{"t":"Table","c":[{ATTR},[null,"#));
+        push_blocks(text_cell(caption), &mut self.json, self.out)?;
+        self.push("],[");
+        let mut is_first = true;
+        for _ in 0..columns {
+            self.separate(&mut is_first);
+            self.push(r#"[{"t":"AlignDefault"},{"t":"ColWidthDefault"}]"#);
+            self.flush_large()?;
+        }
+        self.push(&format!("],[{ATTR},["));
         let names = names.iter().map(|name| (name.as_str(), true));
         let tags = has_tags.then_some(("Tags", false));
         self.row(names, tags, &has_text, |name| Ok(text_cell(name)))?;
@@ -156,13 +164,19 @@ impl Page<'_> {
             self.separate(&mut is_first);
             self.push(r#"[["",[],[]],{"t":"AlignDefault"},1,1,"#);
             if has_mark {
-                encode(&blocks(text)?, &mut self.json);
+                let blocks = blocks(text)?;
+                if text.len() > LONG_TEXT {
+                    push_blocks(blocks, &mut self.json, self.out)?;
+                } else {
+                    encode(&blocks, &mut self.json);
+                }
                 self.push("]");
             } else {
                 self.push("[");
                 self.push_words(text)?;
                 self.push("]]");
             }
+            self.flush_large()?;
         }
         self.push("]]");
         self.flush_large()
@@ -177,13 +191,20 @@ impl Page<'_> {
             return Ok(());
         };
         self.push(r#"{"t":"Plain","c":[{"t":"Str","c":""#);
-        self.json.extend_from_slice(first);
+        self.push_word(first)?;
         for word in words {
             self.push(r#""},{"t":"Space"},{"t":"Str","c":""#);
-            self.json.extend_from_slice(word);
-            self.flush_large()?;
+            self.push_word(word)?;
         }
         self.push(r#""}]}"#);
+        Ok(())
+    }
+
+    fn push_word(&mut self, word: &[u8]) -> Result<(), Failure> {
+        for part in word.chunks(FLUSH_BYTES) {
+            self.json.extend_from_slice(part);
+            self.flush_large()?;
+        }
         Ok(())
     }
 }

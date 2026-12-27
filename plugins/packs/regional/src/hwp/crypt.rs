@@ -2,6 +2,8 @@
 //! that a reader needs no password. The data of the first record of each
 //! stream holds the key.
 
+use weavon_plugin_sdk::has_room;
+
 use super::record;
 use crate::bytes::{slice, u32_at};
 
@@ -19,7 +21,10 @@ pub(crate) fn decrypt(stream: &[u8]) -> Option<Vec<u8>> {
     }
     let cipher = Cipher::new(&key(first.data)?);
     let (blocks, _) = rest.as_chunks::<BLOCK>();
-    let mut out = Vec::with_capacity(blocks.len() * BLOCK);
+    let mut out = Vec::new();
+    if !has_room(out.try_reserve_exact(blocks.len() * BLOCK)) {
+        return None;
+    }
     for block in blocks {
         for column in cipher.decrypt(block) {
             out.extend_from_slice(&column.to_be_bytes());

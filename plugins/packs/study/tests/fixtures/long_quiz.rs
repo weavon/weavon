@@ -234,13 +234,13 @@ pub(super) fn cases() -> Vec<Case> {
             "140 questions with short words in italics and a name of a character",
             [
                 &short_words(140)[..],
-                b"  - question: caf&eacute;\n    choices: 2\n",
+                b"  - question: the&alpha; rays\n    choices: 2\n",
             ]
             .concat(),
             LIMIT,
         ),
         ("instructions with some marks", marks(1_000), SUCCESS),
-        ("instructions with too many marks", marks(33_000), LIMIT),
+        ("instructions with too many marks", marks(45_000), LIMIT),
         (
             "long instructions with too many marks",
             marks(99_000),
@@ -248,7 +248,7 @@ pub(super) fn cases() -> Vec<Case> {
         ),
         (
             "instructions with too many marks in 20 lines",
-            with_instructions("|", &lines(&MARKS.repeat(150), 20)),
+            with_instructions("|", &lines(&MARKS.repeat(200), 20)),
             LIMIT,
         ),
         ("an answer sheet with the most choices", sheet(100), SUCCESS),

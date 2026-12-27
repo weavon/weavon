@@ -4,11 +4,11 @@ use weavon_ast::{Block, Inline};
 use weavon_core::{
     Context, Extension, Extensions, PureHost, Reader, ReaderOptions, Sources, TextReader,
 };
-use weavon_plugin_kit::doc::words;
-use weavon_plugin_kit::work::check_fuel;
+use weavon_plugin_kit::doc::{parts, words};
+use weavon_plugin_kit::markdown;
 use weavon_plugin_sdk::Failure;
 
-use super::fuel::units_to_read;
+use super::fuel::check_text;
 
 const MAX_NESTING: usize = 12;
 
@@ -48,7 +48,10 @@ impl Markdown {
         if is_plain(text) {
             return Ok(vec![Block::Para(words(text))]);
         }
-        check_fuel(units_to_read(text))?;
+        if !markdown::has_memory(text) {
+            return Err(Failure::Limit);
+        }
+        check_text(text)?;
         let sources = Sources::from_text(text);
         let document = self.reader.read(&sources, &self.options, &mut self.context);
         document
@@ -72,8 +75,12 @@ impl Markdown {
 /// Finds a paragraph of words. The Markdown reader uses much more fuel for
 /// such a text.
 pub(super) fn is_plain(text: &str) -> bool {
-    let after_number = text.trim_start_matches(|c: char| c.is_ascii_digit());
-    let starts_list = text.starts_with(['-', '+'])
-        || after_number.len() < text.len() && after_number.starts_with(['.', ')']);
-    !starts_list && !text.contains(MARKS)
+    /// The number of a list item is not longer.
+    const MAX_DIGITS: usize = 9;
+    let digits = text.bytes().take(MAX_DIGITS + 1);
+    let digits = digits.take_while(u8::is_ascii_digit).count();
+    let after_number = text.get(digits..).unwrap_or_default();
+    let starts_list =
+        text.starts_with(['-', '+']) || digits > 0 && after_number.starts_with(['.', ')']);
+    !starts_list && !parts(text).any(|part| part.contains(MARKS))
 }

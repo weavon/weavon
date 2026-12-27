@@ -1,5 +1,7 @@
 use weavon_ast::{Block, Inline};
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::text::split;
+use weavon_plugin_kit::work::{Kept, append, can_hold, check_fuel, for_each, push};
+use weavon_plugin_sdk::{Failure, fueled};
 
 use crate::Budget;
 use crate::bytes::index;
@@ -19,8 +21,8 @@ const MAX_TABLE_DEPTH: usize = 16;
 
 #[derive(Debug, Default)]
 struct OpenTable {
-    rows: Vec<Row>,
-    cells: Vec<Vec<Block>>,
+    rows: Kept<Vec<Row>>,
+    cells: Kept<Vec<Vec<Block>>>,
     flow: Flow,
 }
 
@@ -82,25 +84,25 @@ impl<'d, 'a> Story<'d, 'a> {
         &mut self,
         state: &mut State<'a>,
     ) -> Result<(Vec<Inline>, Vec<Inline>), Failure> {
-        let (mut title, mut subtitle) = (Vec::new(), Vec::new());
+        let (mut title, mut subtitle) = (Kept::default(), Kept::default());
         loop {
             let Some(mark) = self.find_mark(state)? else {
-                return Ok((title, subtitle));
+                return Ok((Kept::into_inner(title), Kept::into_inner(subtitle)));
             };
             let paragraph = self.paragraph(&mark, state);
             let field = match paragraph.style.role {
                 StyleRole::Title => &mut title,
                 StyleRole::Subtitle => &mut subtitle,
-                _ => return Ok((title, subtitle)),
+                _ => return Ok((Kept::into_inner(title), Kept::into_inner(subtitle))),
             };
             if paragraph.table_depth > 0 || self.has_attachment_before(mark.position) {
-                return Ok((title, subtitle));
+                return Ok((Kept::into_inner(title), Kept::into_inner(subtitle)));
             }
             let (inlines, _) = self.inlines(&paragraph.style, mark.position, state)?;
             if !field.is_empty() && !inlines.is_empty() {
-                field.push(Inline::LineBreak);
+                push(field, Inline::LineBreak)?;
             }
-            field.extend(inlines);
+            append(field, inlines)?;
         }
     }
 
@@ -128,10 +130,11 @@ impl<'d, 'a> Story<'d, 'a> {
             state.budget.spend_cells(paragraph.row.len())?;
             if let Some(table) = self.tables.last_mut() {
                 table.flow = Flow::default();
-                table.rows.push(Row {
+                let row = Row {
                     format: paragraph.row,
                     cells: std::mem::take(&mut table.cells),
-                });
+                };
+                push(&mut table.rows, row)?;
             }
             return Ok(true);
         }
@@ -150,13 +153,17 @@ impl<'d, 'a> Story<'d, 'a> {
         for text in boxes {
             let blocks = Story::new(self.document, text, &[]).read_all(state)?;
             let flow = self.current_flow();
-            blocks.into_iter().for_each(|block| flow.block(block));
+            for_each(blocks, |block| {
+                check_fuel(0)?;
+                flow.block(block);
+                Ok(())
+            })?;
         }
         if paragraph.end == End::Cell
             && let Some(table) = self.tables.last_mut()
         {
             let content = std::mem::take(&mut table.flow).finish();
-            table.cells.push(cell_content(content));
+            push(&mut table.cells, cell_content(content))?;
         }
         Ok(true)
     }
@@ -172,13 +179,14 @@ impl<'d, 'a> Story<'d, 'a> {
         {
             let rest = open.flow.finish();
             if !rest.is_empty() {
-                open.cells.push(cell_content(rest));
+                push(&mut open.cells, cell_content(rest))?;
             }
             if !open.cells.is_empty() {
-                open.rows.push(Row {
+                let row = Row {
                     format: RowFormat::default(),
                     cells: open.cells,
-                });
+                };
+                push(&mut open.rows, row)?;
             }
             if !open.rows.is_empty() {
                 let table = table(open.rows, budget)?;
@@ -193,6 +201,7 @@ impl<'d, 'a> Story<'d, 'a> {
         let mut last = None;
         while let Some(segment) = text.rest_of_piece()? {
             for (ch, place) in segment.marks() {
+                check_fuel(0)?;
                 if ch != PARAGRAPH_MARK || !self.is_deleted(&place, state) {
                     return Ok(Some(Mark {
                         position: place.start,
@@ -259,9 +268,14 @@ impl<'d, 'a> Story<'d, 'a> {
         end: u32,
         state: &mut State<'a>,
     ) -> Result<(Vec<Inline>, Vec<Span>), Failure> {
+        /// The measured fuel to decode a character and to copy it to its run.
+        const UNITS_PER_CHAR: u64 = 150;
+        const LONG_RUN: usize = 128 << 10;
+        const MEMORY_PER_CHAR: usize = 6;
         let mut runs = Runs::default();
         let mut boxes = Vec::new();
         while let Some(rest) = self.text.rest_of_piece()? {
+            check_fuel(0)?;
             self.attach(rest.start, &mut runs, &mut boxes, state)?;
             if rest.start >= end {
                 state.budget.spend_text(1)?;
@@ -275,6 +289,10 @@ impl<'d, 'a> Story<'d, 'a> {
                 .take(index(next - rest.start))
                 .take(rest.len_to(offsets.end));
             state.budget.spend_text(run.len())?;
+            check_fuel(run.len() as u64 * UNITS_PER_CHAR)?;
+            if run.len() > LONG_RUN && !can_hold(run.len() * MEMORY_PER_CHAR) {
+                return Err(Failure::Limit);
+            }
             let modifiers = [sprms, run.format.bytes()];
             let format = state.styles.characters(&style.characters, modifiers);
             self.run(run, &format, style, &mut runs)?;
@@ -293,10 +311,11 @@ impl<'d, 'a> Story<'d, 'a> {
         while let [(at, attachment), rest @ ..] = self.attachments
             && *at <= position
         {
+            check_fuel(0)?;
             self.attachments = rest;
             match attachment {
                 Attachment::Bookmark(name) => runs.anchor(name.clone()),
-                Attachment::Box(text) => boxes.push(*text),
+                Attachment::Box(text) => push(boxes, *text)?,
                 Attachment::Note(text) => {
                     let note = Story::new(self.document, *text, &[]).read_all(state)?;
                     if !note.is_empty() {
@@ -323,7 +342,7 @@ impl<'d, 'a> Story<'d, 'a> {
             self.show(text.chars(), format, paragraph, runs);
             return Ok(());
         }
-        for ch in text.chars() {
+        for ch in fueled(text.chars()) {
             match (ch, format.symbol) {
                 (FIELD_BEGIN, _) => self.fields.begin()?,
                 (FIELD_SEPARATOR, _) => self.fields.separate(),
@@ -352,6 +371,7 @@ impl<'d, 'a> Story<'d, 'a> {
         runs: &mut Runs,
     ) {
         const LINE_BREAK: char = '\u{B}';
+        const LINE_BREAK_TEXT: &str = "\u{B}";
         if format.is_deleted || format.is_hidden && !self.fields.is_in_instruction() {
             return;
         }
@@ -371,7 +391,7 @@ impl<'d, 'a> Story<'d, 'a> {
         }
         let link = self.fields.link();
         let style = format.emphasis(&paragraph.characters);
-        for (number, line) in text.split(LINE_BREAK).enumerate() {
+        for (number, line) in split(&text, LINE_BREAK_TEXT).enumerate() {
             if number > 0 {
                 runs.line_break(link);
             }

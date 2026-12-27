@@ -26,7 +26,7 @@ const UNITS_PER_SECOND_TABLE: u64 = 40;
 /// The measured fuel to read more bits of the data in the same step.
 const UNITS_PER_REFILL: u64 = 35;
 /// The decoder takes the fuel after this number of steps.
-const STEPS: usize = 1 << 10;
+const STEPS: usize = 1 << 7;
 
 const MAX_CODE_BITS: usize = 15;
 const MAX_MATCH: usize = 258;

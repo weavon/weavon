@@ -2,8 +2,9 @@
 //! the text without that style.
 
 use weavon_ast::{ListNumberDelim, ListNumberStyle};
-use weavon_plugin_kit::work::Work;
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::text::parse_number;
+use weavon_plugin_kit::work::{Kept, Work, push};
+use weavon_plugin_sdk::{Failure, fueled};
 
 use super::record::{CHAR_SHAPE, NUMBERING, PARA_SHAPE, Record, STYLE};
 use crate::bytes::{counted_text, slice, u16_at, u32_at};
@@ -45,12 +46,12 @@ pub(crate) struct Styles {
 }
 
 impl Styles {
-    pub(crate) fn read(records: &[Record<'_>], work: &Work) -> Result<Self, Failure> {
-        let mut styles = Styles::default();
-        for record in records {
+    pub(crate) fn read(records: &[Record<'_>], work: &Work) -> Result<Kept<Self>, Failure> {
+        let mut styles = Kept::new(Styles::default());
+        for record in fueled(records) {
             let data = record.data;
             match record.tag {
-                CHAR_SHAPE => styles.characters.push(character(data).unwrap_or_default()),
+                CHAR_SHAPE => push(&mut styles.characters, character(data).unwrap_or_default())?,
                 NUMBERING => {
                     work.spend(1, UNITS_PER_NUMBERING)?;
                     if styles.numberings.len() == MAX_NUMBERINGS {
@@ -58,8 +59,8 @@ impl Styles {
                     }
                     styles.numberings.push(numbering(data));
                 }
-                PARA_SHAPE => styles.paragraphs.push(head(data).unwrap_or(Head::None)),
-                STYLE => styles.outlines.push(outline(data)),
+                PARA_SHAPE => push(&mut styles.paragraphs, head(data).unwrap_or(Head::None))?,
+                STYLE => push(&mut styles.outlines, outline(data))?,
                 _ => {}
             }
         }
@@ -154,7 +155,7 @@ fn outline(data: &[u8]) -> Option<u8> {
     let (name, end) = counted_text(data, 0)?;
     let english = counted_text(data, end).map(|(name, _)| name);
     let level = |name: &str, prefix: &str| -> Option<u8> {
-        let level: u8 = name.strip_prefix(prefix)?.trim().parse().ok()?;
+        let level: u8 = parse_number(name.strip_prefix(prefix)?.trim())?;
         (1..=10).contains(&level).then_some(level.min(6))
     };
     level(&name, "개요").or_else(|| level(&english?, "Outline"))

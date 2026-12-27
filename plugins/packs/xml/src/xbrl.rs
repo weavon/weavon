@@ -2,10 +2,14 @@ use std::collections::BTreeMap;
 
 use weavon_archive::xml::{XmlElement, XmlNode};
 use weavon_ast::{Attr, Block, Meta, MetaValue};
-use weavon_plugin_kit::doc::{DocumentWriter, meta_text, table, text_cell, words};
+use weavon_plugin_kit::doc::{
+    DocumentWriter, concat, copy, meta_text, parts, table, text_cell, words,
+};
 use weavon_plugin_kit::markup::{Dialect, Role, Walker, html_role};
-use weavon_plugin_kit::xml::{attr, local};
-use weavon_plugin_sdk::{Failure, Output};
+use weavon_plugin_kit::text::parse_number;
+use weavon_plugin_kit::work::{Kept, can_find_name, can_sort};
+use weavon_plugin_kit::xml::{attr, child, children, elements, local};
+use weavon_plugin_sdk::{Failure, Output, fueled};
 
 pub(crate) const INSTANCE: &str = "http://www.xbrl.org/2003/instance";
 pub(crate) const INLINE: [&str; 2] = [
@@ -56,26 +60,28 @@ struct CellText {
 
 impl CellText {
     fn push_str(&mut self, text: &str) {
-        for c in text.chars() {
-            if self.full {
-                return;
-            }
-            if c.is_whitespace() {
-                self.space = !self.text.is_empty();
-            } else if self.text.len() >= MAX_CELL_BYTES {
-                self.text.push('\u{2026}');
-                self.full = true;
-            } else {
-                if std::mem::take(&mut self.space) {
-                    self.text.push(' ');
+        for part in parts(text) {
+            for c in part.chars() {
+                if self.full {
+                    return;
                 }
-                self.text.push(c);
+                if c.is_whitespace() {
+                    self.space = !self.text.is_empty();
+                } else if self.text.len() >= MAX_CELL_BYTES {
+                    self.text.push('\u{2026}');
+                    self.full = true;
+                } else {
+                    if std::mem::take(&mut self.space) {
+                        self.text.push(' ');
+                    }
+                    self.text.push(c);
+                }
             }
         }
     }
 
     fn push_nodes(&mut self, nodes: &[XmlNode]) {
-        for node in nodes {
+        for node in fueled(nodes) {
             match node {
                 XmlNode::Text(text) => self.push_str(text),
                 XmlNode::Element(element)
@@ -99,35 +105,32 @@ fn cell_str(text: &str) -> String {
 }
 
 fn child_text(element: &XmlElement, local: &str) -> String {
-    element
-        .child_local(local)
-        .map(cell_text)
-        .unwrap_or_default()
+    child(element, local).map(cell_text).unwrap_or_default()
 }
 
 fn period(context: &XmlElement) -> String {
-    let Some(period) = context.child_local("period") else {
+    let Some(period) = child(context, "period") else {
         return String::new();
     };
-    if period.child_local("instant").is_some() {
+    if child(period, "instant").is_some() {
         return child_text(period, "instant");
     }
-    if period.child_local("forever").is_some() {
+    if child(period, "forever").is_some() {
         return "forever".to_owned();
     }
     let start = child_text(period, "startDate");
     let end = child_text(period, "endDate");
-    format!("{start}/{end}")
+    concat(&[&start, "/", &end])
 }
 
 fn dimensions(context: &XmlElement) -> String {
-    let entity = context.child_local("entity");
+    let entity = child(context, "entity");
     let holders = [
-        entity.and_then(|entity| entity.child_local("segment")),
-        context.child_local("scenario"),
+        entity.and_then(|entity| child(entity, "segment")),
+        child(context, "scenario"),
     ];
     let mut cell = CellText::default();
-    for member in holders.into_iter().flatten().flat_map(XmlElement::elements) {
+    for member in holders.into_iter().flatten().flat_map(elements) {
         if !cell.text.is_empty() {
             cell.push_str("; ");
         }
@@ -139,8 +142,7 @@ fn dimensions(context: &XmlElement) -> String {
 }
 
 fn context_row(context: &XmlElement) -> [String; 4] {
-    let entity = context
-        .child_local("entity")
+    let entity = child(context, "entity")
         .map(|entity| child_text(entity, "identifier"))
         .unwrap_or_default();
     let id = cell_str(attr(context, "id").unwrap_or_default());
@@ -150,15 +152,15 @@ fn context_row(context: &XmlElement) -> [String; 4] {
 fn context_title(context: &XmlElement) -> String {
     let [id, _, period, dimensions] = context_row(context);
     if dimensions.is_empty() {
-        format!("{id}: {period}")
+        concat(&[&id, ": ", &period])
     } else {
-        format!("{id}: {period}, {dimensions}")
+        concat(&[&id, ": ", &period, ", ", &dimensions])
     }
 }
 
 fn measures(holder: &XmlElement) -> String {
     let mut cell = CellText::default();
-    for measure in holder.children_local("measure") {
+    for measure in children(holder, "measure") {
         cell.push_str(" ");
         cell.push_nodes(&measure.children);
     }
@@ -166,10 +168,10 @@ fn measures(holder: &XmlElement) -> String {
 }
 
 fn unit_row(unit: &XmlElement) -> [String; 2] {
-    let measure = match unit.child_local("divide") {
+    let measure = match child(unit, "divide") {
         Some(divide) => {
-            let part = |local: &str| divide.child_local(local).map(measures).unwrap_or_default();
-            format!("{} / {}", part("unitNumerator"), part("unitDenominator"))
+            let part = |local: &str| child(divide, local).map(measures).unwrap_or_default();
+            concat(&[&part("unitNumerator"), " / ", &part("unitDenominator")])
         }
         None => measures(unit),
     };
@@ -184,7 +186,7 @@ fn number(
 ) -> Option<String> {
     let format = format.map(|format| format.rsplit_once(':').map_or(format, |(_, local)| local));
     let digits: String = match format {
-        None => shown.to_owned(),
+        None => copy(shown),
         Some("num-dot-decimal" | "numdotdecimal" | "numcommadot" | "numspacedot") => shown
             .chars()
             .filter(|c| c.is_ascii_digit() || *c == '.')
@@ -203,12 +205,12 @@ fn number(
         Some(_) => return None,
     };
     let scale = match scale {
-        Some(scale) => scale.trim().parse::<i64>().ok()?,
+        Some(scale) => parse_number(scale.trim())?,
         None => 0,
     };
     let value = shift(&digits, scale)?;
     Some(if negative && value != "0" {
-        format!("-{value}")
+        concat(&["-", &value])
     } else {
         value
     })
@@ -219,27 +221,28 @@ fn shift(digits: &str, scale: i64) -> Option<String> {
         return None;
     }
     let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
-    let all = [whole, fraction].concat();
+    let all = concat(&[whole, fraction]);
     if all.is_empty() || !all.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
     let point = i64::try_from(whole.len()).ok()? + scale;
     let width = usize::try_from(point.unsigned_abs()).ok()?;
     let (whole, fraction) = if point <= 0 {
-        ("0".to_owned(), "0".repeat(width) + &all)
+        ("0".to_owned(), concat(&[&"0".repeat(width), &all]))
     } else if width >= all.len() {
-        (all.clone() + &"0".repeat(width - all.len()), String::new())
+        let zeros = "0".repeat(width - all.len());
+        (concat(&[&all, &zeros]), String::new())
     } else {
         let (left, right) = all.split_at(width);
-        (left.to_owned(), right.to_owned())
+        (copy(left), copy(right))
     };
     let whole = whole.trim_start_matches('0');
     let whole = if whole.is_empty() { "0" } else { whole };
     let fraction = fraction.trim_end_matches('0');
     Some(if fraction.is_empty() {
-        whole.to_owned()
+        copy(whole)
     } else {
-        format!("{whole}.{fraction}")
+        concat(&[whole, ".", fraction])
     })
 }
 
@@ -253,7 +256,7 @@ fn inline_value(fact: &XmlElement) -> String {
         "fraction" => {
             let numerator = child_text(fact, "numerator");
             let denominator = child_text(fact, "denominator");
-            format!("{numerator}/{denominator}")
+            concat(&[&numerator, "/", &denominator])
         }
         _ => cell_text(fact),
     }
@@ -302,21 +305,21 @@ fn write_tables<const N: usize>(
     rows: impl Iterator<Item = [String; N]>,
 ) -> Result<(), Failure> {
     let head: Vec<Vec<Block>> = head.into_iter().map(text_cell).collect();
-    let mut chunk = Vec::new();
+    let mut chunk = Kept::new(Vec::new());
     let mut count = 0;
-    for row in rows {
+    for row in fueled(rows) {
         count += row
             .iter()
             .map(|text| text.split_whitespace().count())
             .sum::<usize>();
         chunk.push(row.iter().map(|text| text_cell(text)).collect());
         if chunk.len() == MAX_TABLE_ROWS || count > MAX_TABLE_WORDS {
-            doc.block(table(head.clone(), std::mem::take(&mut chunk)))?;
+            doc.block(table(head.clone(), std::mem::take(&mut *chunk)))?;
             count = 0;
         }
     }
     if !chunk.is_empty() {
-        doc.block(table(head, chunk))?;
+        doc.block(table(head, Kept::into_inner(chunk)))?;
     }
     Ok(())
 }
@@ -324,6 +327,14 @@ fn write_tables<const N: usize>(
 fn header(doc: &mut DocumentWriter<'_>, level: i64, text: &str) -> Result<(), Failure> {
     doc.block(Block::header(level, Attr::default(), words(text)))
 }
+
+/// The identifier of a context in the attribute `name`, when the run has the fuel to find it
+/// in the index.
+fn context_id<'e>(element: &'e XmlElement, name: &str) -> Option<&'e str> {
+    attr(element, name).filter(|id| can_find_name(id.len()))
+}
+
+const UNITS_PER_COMPARISON: u64 = 12;
 
 #[derive(Default)]
 struct Report<'e> {
@@ -334,7 +345,7 @@ struct Report<'e> {
 
 impl<'e> Report<'e> {
     fn instance_facts(&mut self, element: &'e XmlElement) {
-        for child in element.elements() {
+        for child in elements(element) {
             if is_in(child, INSTANCE) || is_in(child, LINKBASE) {
                 continue;
             }
@@ -347,14 +358,14 @@ impl<'e> Report<'e> {
     }
 
     fn inline_parts(&mut self, element: &'e XmlElement) {
-        for child in element.elements() {
+        for child in elements(element) {
             if is_inline(child) {
                 let local = child.name.local.as_str();
                 if INLINE_FACTS.contains(&local) {
                     self.facts.push(child);
                 } else if local == "resources" {
-                    self.contexts.extend(child.children_local("context"));
-                    self.units.extend(child.children_local("unit"));
+                    self.contexts.extend(children(child, "context"));
+                    self.units.extend(children(child, "unit"));
                 }
             }
             self.inline_parts(child);
@@ -362,7 +373,7 @@ impl<'e> Report<'e> {
     }
 
     fn meta(&self, meta: &mut Meta) {
-        for &fact in &self.facts {
+        for &fact in fueled(&self.facts) {
             match concept_local(fact) {
                 "EntityRegistrantName" if meta.get("title").is_none() => {
                     if let Some(title) = meta_text(&cell_text(fact)) {
@@ -385,22 +396,20 @@ impl<'e> Report<'e> {
         let units = self.units.iter().map(|unit| unit_row(unit));
         write_tables(doc, ["Unit", "Measure"], units)?;
         header(doc, 1, "Facts")?;
-        let index: BTreeMap<&str, usize> = self
-            .contexts
-            .iter()
-            .enumerate()
-            .filter_map(|(at, context)| Some((attr(context, "id")?, at)))
-            .collect();
-        let mut facts: Vec<(usize, &XmlElement)> = self
-            .facts
-            .into_iter()
+        let contexts = fueled(&self.contexts).enumerate();
+        let mut index = BTreeMap::new();
+        // `collect` sorts all the names after the last question to the host.
+        index.extend(contexts.filter_map(|(at, context)| Some((context_id(context, "id")?, at))));
+        let mut facts: Vec<(usize, &XmlElement)> = fueled(self.facts)
             .map(|fact| {
-                let context = attr(fact, "contextRef").unwrap_or_default();
+                let context = context_id(fact, "contextRef").unwrap_or_default();
                 (index.get(context).copied().unwrap_or(usize::MAX), fact)
             })
             .collect();
-        facts.sort_by_key(|&(context, _)| context);
-        for group in facts.chunk_by(|a, b| a.0 == b.0) {
+        if can_sort(&facts, UNITS_PER_COMPARISON) {
+            facts.sort_by_key(|&(context, _)| context);
+        }
+        for group in fueled(facts.chunk_by(|a, b| a.0 == b.0)) {
             let Some(&(context, first)) = group.first() else {
                 continue;
             };
@@ -418,14 +427,14 @@ impl<'e> Report<'e> {
 
 pub(crate) fn write_instance(root: &XmlElement, output: &mut Output) -> Result<(), Failure> {
     let mut report = Report {
-        contexts: root.children_local("context").collect(),
-        units: root.children_local("unit").collect(),
+        contexts: children(root, "context").collect(),
+        units: children(root, "unit").collect(),
         facts: Vec::new(),
     };
     report.instance_facts(root);
-    let mut meta = Meta::default();
+    let mut meta = Kept::new(Meta::default());
     report.meta(&mut meta);
-    let mut doc = DocumentWriter::start(output, &meta)?;
+    let mut doc = DocumentWriter::start(output, meta)?;
     report.write(&mut doc)?;
     doc.finish()
 }
@@ -433,17 +442,16 @@ pub(crate) fn write_instance(root: &XmlElement, output: &mut Output) -> Result<(
 pub(crate) fn write_inline(root: &XmlElement, output: &mut Output) -> Result<(), Failure> {
     let mut report = Report::default();
     report.inline_parts(root);
-    let mut meta = Meta::default();
-    let title = root
-        .child_local("head")
-        .and_then(|head| head.child_local("title"))
+    let mut meta = Kept::new(Meta::default());
+    let title = child(root, "head")
+        .and_then(|head| child(head, "title"))
         .and_then(|title| meta_text(&cell_text(title)));
     if let Some(title) = title {
         meta.insert("title", title);
     }
     report.meta(&mut meta);
-    let mut doc = DocumentWriter::start(output, &meta)?;
-    if let Some(body) = root.child_local("body") {
+    let mut doc = DocumentWriter::start(output, meta)?;
+    if let Some(body) = child(root, "body") {
         Walker::new(&InlineXbrl).write(&body.children, 1, &mut doc)?;
     }
     report.write(&mut doc)?;

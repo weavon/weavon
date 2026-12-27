@@ -32,6 +32,8 @@ const UNITS_PER_HUFFMAN_TABLE: u64 = 115_000;
 const UNITS_PER_TABLES: u64 = 170_000;
 /// The measured fuel of a sequence.
 const UNITS_PER_SEQUENCE: u64 = 400;
+/// The decoder takes the fuel for this number of sequences in one step.
+const SEQUENCES: usize = 1 << 7;
 /// The measured fuel to copy each part after the first of a match that is longer
 /// than its distance.
 const UNITS_PER_REPEAT: u64 = 60;
@@ -635,7 +637,6 @@ impl Frame {
             return self.end_block(0, &self.literals, out);
         }
         out.work.spend(1, UNITS_PER_TABLES)?;
-        out.work.spend(count, UNITS_PER_SEQUENCE)?;
         let modes = bytes.byte()?;
         if modes & 3 != 0 {
             return Err(Failure::Malformed);
@@ -651,7 +652,8 @@ impl Frame {
         let mut match_at = bits.read(matches.accuracy);
         let mut literals = Bytes(&self.literals);
         let mut last_offsets = self.offsets;
-        let mut parts = 0;
+        let mut repeats = 0;
+        let work = out.work.clone();
         let start = out.len();
         let mut at = start;
         let too_long = if out.expected == out.cap && out.cap - at < self.max_block {
@@ -663,6 +665,12 @@ impl Frame {
         let [lengths, offsets, matches] =
             [lengths, offsets, matches].map(|table| &table.states[..]);
         for left in (0..count).rev() {
+            let group = left % SEQUENCES + 1;
+            if group == SEQUENCES || left + 1 == count {
+                work.spend(group, UNITS_PER_SEQUENCE)?;
+                work.spend(repeats, UNITS_PER_REPEAT)?;
+                repeats = 0;
+            }
             let length_state = lengths.get(length_at).ok_or(Failure::Malformed)?;
             let offset_state = offsets.get(offset_at).ok_or(Failure::Malformed)?;
             let match_state = matches.get(match_at).ok_or(Failure::Malformed)?;
@@ -691,11 +699,11 @@ impl Frame {
             if offset > self.window.min(at - self.start) {
                 return Err(Failure::Malformed);
             }
-            parts += copy_match(room, at, offset, match_len);
+            repeats += copy_match(room, at, offset, match_len) - 1;
             at += match_len;
         }
         out.bytes.truncate(at);
-        out.work.spend(parts - count, UNITS_PER_REPEAT)?;
+        work.spend(repeats, UNITS_PER_REPEAT)?;
         self.offsets = last_offsets;
         bits.check_end()?;
         self.end_block(at - start, literals.0, out)

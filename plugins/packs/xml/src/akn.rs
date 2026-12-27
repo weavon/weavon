@@ -1,8 +1,9 @@
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{Meta, MetaValue};
-use weavon_plugin_kit::doc::{DocumentWriter, meta_text};
+use weavon_plugin_kit::doc::{DocumentWriter, copy, meta_text};
 use weavon_plugin_kit::markup::{Dialect, Role, Walker};
-use weavon_plugin_kit::xml::{attr, find, text};
+use weavon_plugin_kit::work::Kept;
+use weavon_plugin_kit::xml::{attr, child, elements, find, text};
 use weavon_plugin_sdk::{Failure, Output};
 
 struct AkomaNtoso;
@@ -49,26 +50,25 @@ impl Dialect for AkomaNtoso {
     }
 }
 
-fn meta(document: &XmlElement) -> Meta {
-    let mut meta = Meta::default();
+fn meta(document: &XmlElement) -> Kept<Meta> {
+    let mut meta = Kept::new(Meta::default());
     let title = find(document, "docTitle").or_else(|| find(document, "shortTitle"));
     if let Some(title) = title.and_then(|title| meta_text(&text(title))) {
         meta.insert("title", title);
     }
-    let date = document
-        .child_local("meta")
+    let date = child(document, "meta")
         .and_then(|meta| find(meta, "FRBRWork"))
-        .and_then(|work| work.child_local("FRBRdate"))
+        .and_then(|work| child(work, "FRBRdate"))
         .and_then(|date| attr(date, "date"));
     if let Some(date) = date {
-        meta.insert("date", MetaValue::MetaString(date.into()));
+        meta.insert("date", MetaValue::MetaString(copy(date).into()));
     }
     meta
 }
 
 pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failure> {
-    let document = root.elements().next().ok_or(Failure::Malformed)?;
-    let mut doc = DocumentWriter::start(output, &meta(document))?;
+    let document = elements(root).next().ok_or(Failure::Malformed)?;
+    let mut doc = DocumentWriter::start(output, meta(document))?;
     Walker::new(&AkomaNtoso).write(&document.children, 1, &mut doc)?;
     doc.finish()
 }

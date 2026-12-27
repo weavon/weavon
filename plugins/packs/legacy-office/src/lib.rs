@@ -26,9 +26,10 @@ mod summary;
 mod symbol;
 mod xls;
 
+use weavon_plugin_kit::source::PluginSource;
 use weavon_plugin_sdk::{Failure, Input, Output};
 
-use container::{Container, PluginSource};
+use container::Container;
 
 /// The size in bytes of the largest file that the plugin reads.
 pub const MAX_INPUT_BYTES: u64 = 1 << 30;
@@ -56,7 +57,7 @@ weavon_plugin_sdk::export_plugin!(run);
 /// [`Failure::Encrypted`] for an encrypted document, and [`Failure::Input`]
 /// or [`Failure::Output`] when the host refuses a read or a write.
 pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
-    let source = PluginSource(input);
+    let source = PluginSource::new(input);
     let container = Container::open(&source)?;
     if let Some(name) = ["Workbook", "Book"]
         .into_iter()

@@ -1,8 +1,8 @@
 //! The block store `SsmgV.01` of the stream `DocumentText`. All its integers
 //! have the first byte as the highest one.
 
-use weavon_plugin_kit::work::{Work, check_fuel};
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::work::{Work, check_fuel, sort_by};
+use weavon_plugin_sdk::{Failure, has_room};
 
 use crate::bytes::{index, slice};
 use crate::inline::Style;
@@ -19,9 +19,11 @@ const MIN_BLOCK: usize = 16;
 const MAX_STORE_READS: usize = 4;
 
 /// The measured fuel of a stream, a piece, and a block with no data.
-const UNITS_PER_STREAM: u64 = 250;
+const UNITS_PER_STREAM: u64 = 700;
 const UNITS_PER_PIECE: u64 = 400;
 const UNITS_PER_BLOCK: u64 = 150;
+/// The measured fuel to compare the numbers of two streams.
+const UNITS_PER_COMPARISON: u64 = 12;
 /// The number of bytes that one unit of fuel copies is 64. A lower value also
 /// limits the time of a native run.
 const BYTES_PER_UNIT: usize = 16;
@@ -86,7 +88,9 @@ impl<'a> Store<'a> {
             });
             rest = rest.get(ENTRY + list_len..)?;
         }
-        streams.sort_by_key(|stream| stream.number);
+        sort_by(&mut streams, UNITS_PER_COMPARISON, |a, b| {
+            a.number.cmp(&b.number)
+        });
         streams.dedup_by_key(|stream| stream.number);
         Some(Store {
             blocks,
@@ -106,7 +110,10 @@ impl<'a> Store<'a> {
         let bytes = blocks.len() * self.block_size;
         work.spend(blocks.len(), UNITS_PER_BLOCK)?;
         work.spend(bytes / BYTES_PER_UNIT, 1)?;
-        let mut stream = Vec::with_capacity(bytes);
+        let mut stream = Vec::new();
+        if !has_room(stream.try_reserve_exact(bytes)) {
+            return Err(Failure::Limit);
+        }
         for block in blocks {
             let at = index(u32::from_be_bytes(*block)).checked_mul(self.block_size);
             let block = at.and_then(|at| slice(self.blocks, at, self.block_size));
@@ -169,6 +176,9 @@ impl Text {
             return Err(Failure::Limit);
         }
         check_fuel(len as u64 * UNITS_PER_TEXT_UNIT)?;
+        if !has_room(self.units.try_reserve(len)) {
+            return Err(Failure::Limit);
+        }
         let first = self.units.len();
         let units = units.as_chunks::<2>().0.iter();
         self.units

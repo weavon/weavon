@@ -19,7 +19,7 @@ pub(crate) fn write(container: &Container<'_>, output: &mut Output) -> Result<()
     let mut meta = summary::read(container, SUMMARY)?;
     // Ichitaro writes its own name and version in this field.
     meta.0.remove("description");
-    let mut doc = DocumentWriter::start(output, &meta)?;
+    let mut doc = DocumentWriter::start(output, meta)?;
     lines::write(&text, &mut Budget::new(work), &mut doc)?;
     doc.finish()
 }

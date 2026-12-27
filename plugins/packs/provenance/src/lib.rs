@@ -28,14 +28,15 @@ pub mod c2pa;
 pub mod digest;
 pub mod discovery;
 pub mod finding;
+mod names;
 mod page;
-mod parse;
 pub mod preservation;
 pub mod spacing;
 mod xml;
 
-use weavon_plugin_kit::work::check_fuel;
-use weavon_plugin_kit::xml::{MAX_XML_BYTES, SNIFF_BYTES, local, root_name};
+use weavon_plugin_kit::text::{decode_text, skip_chars};
+use weavon_plugin_kit::work::{Kept, check_fuel};
+use weavon_plugin_kit::xml::{MAX_XML_BYTES, SNIFF_BYTES, local, parse, root_name};
 use weavon_plugin_kit::{read, read_all, zip};
 use weavon_plugin_sdk::{Failure, Input, Output};
 
@@ -68,15 +69,14 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
     if c2pa::is_container(&head) {
         return c2pa::write(input, output);
     }
-    check_fuel(head.len() as u64 * UNITS_PER_HEAD_BYTE)?;
-    if let Some(root) = root_name(&head) {
+    if let Some(root) = root_name(&head)? {
         let write = match local(&root) {
             "Root" | "EDRM" if edrm::is_load_file(&head) => edrm::write,
             "premis" => premis::write,
             "mets" => mets::write,
             _ => return Err(Failure::UnknownFormat),
         };
-        let document = parse::parse(&read_all(input, MAX_XML_BYTES)?)?;
+        let document = Kept::new(parse(&read_all(input, MAX_XML_BYTES)?, false)?);
         return write(document.root(), output);
     }
     check_fuel(input.len().saturating_mul(UNITS_PER_BYTE_OF_TEXT_FILE))?;
@@ -87,9 +87,6 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
     )
 }
 
-/// The measured fuel to find the root element in the slowest text, for each byte of the
-/// head.
-const UNITS_PER_HEAD_BYTE: u64 = 180;
 /// The measured fuel for one byte of a text file with its output. No text file needs
 /// less.
 const UNITS_PER_BYTE_OF_TEXT_FILE: u64 = 64;
@@ -102,12 +99,12 @@ fn write_text(bytes: Vec<u8>, mut budget: Budget, output: &mut Output) -> Result
     budget.work().spend(bytes.len(), UNITS_PER_TEXT_BYTE)?;
     let line_ends = bytes.iter().filter(|byte| matches!(byte, b'\n' | b'\r'));
     budget.work().spend(line_ends.count(), UNITS_PER_LINE_END)?;
-    let decoded = weavon_core::decode_text(bytes).map_err(|_| Failure::UnknownFormat)?;
+    let decoded = decode_text(bytes, Failure::UnknownFormat)?;
     let text = decoded.text.as_ref();
     if concordance::Delimiters::detect(text).is_some() {
         return concordance::write(&decoded, output);
     }
-    if text.trim_start().starts_with(['{', '[']) {
+    if skip_chars(text, char::is_whitespace).starts_with(['{', '[']) {
         return audit::write(text, &mut budget, output);
     }
     if bagit::manifest::detect(text).is_some() {

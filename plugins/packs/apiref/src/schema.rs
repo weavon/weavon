@@ -2,12 +2,15 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use weavon_ast::Inline;
-use weavon_ast::json::{JsonKind, JsonValue, JsonWriter};
-use weavon_plugin_kit::doc::{push_words, words};
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::doc::{concat, copy, push_words, words};
+use weavon_plugin_kit::json::{JsonKind, JsonValue};
+use weavon_plugin_kit::text::replace;
+use weavon_plugin_kit::work::{can_find_name, push};
+use weavon_plugin_sdk::{Failure, proceed};
 
+use crate::Rows;
 use crate::page::{
-    Cell, Page, anchor, cell, code, code_cell, extend_facts, flag_cell, join, link, push_fact,
+    Page, anchor, cell, code, code_cell, extend, extend_facts, flag_cell, join, link, push_fact,
 };
 
 const MAX_SCHEMA_DEPTH: usize = 10;
@@ -39,7 +42,7 @@ const FACTS: [(&str, &str); 18] = [
 
 const FLAGS: [&str; 4] = ["deprecated", "readOnly", "writeOnly", "uniqueItems"];
 
-pub(crate) type FieldRow = [Cell; 4];
+type FieldRows = Rows<4>;
 
 pub(crate) const FIELD_HEAD: [&str; 4] = ["Field", "Type", "Required", "Description"];
 
@@ -78,22 +81,38 @@ pub(crate) fn shown(value: JsonValue<'_>) -> Cow<'_, str> {
         JsonKind::Bool(true) => Cow::Borrowed("true"),
         JsonKind::Bool(false) => Cow::Borrowed("false"),
         JsonKind::Number(text) | JsonKind::String(text) => Cow::Borrowed(text),
-        JsonKind::Array | JsonKind::Object => {
-            let mut writer = JsonWriter::new();
-            writer.value(value);
-            Cow::Owned(writer.into_string())
-        }
+        JsonKind::Array | JsonKind::Object => Cow::Owned(value.to_json(0)),
+    }
+}
+
+/// Different names, in the order of their bytes.
+pub(crate) struct NameSet<'t>(pub(crate) BTreeSet<&'t str>);
+
+impl<'t> NameSet<'t> {
+    pub(crate) fn new(names: impl Iterator<Item = &'t str>) -> Self {
+        let mut set = BTreeSet::new();
+        // `collect` sorts all the names after the last question to the host.
+        set.extend(names.take_while(|name| can_find_name(name.len())));
+        NameSet(set)
+    }
+
+    pub(crate) fn contains(&self, name: &str) -> bool {
+        can_find_name(name.len()) && self.0.contains(name)
     }
 }
 
 fn unescape(part: &str) -> Cow<'_, str> {
+    const UNITS_PER_BYTE: u64 = 110;
+    if !proceed(part.len() as u64 * UNITS_PER_BYTE) {
+        return Cow::Borrowed("");
+    }
     if !part.contains(['~', '%']) {
         return Cow::Borrowed(part);
     }
     let decoded = weavon_archive::media::decode_percent_bytes(part, part.len())
         .and_then(|bytes| String::from_utf8(bytes).ok())
-        .unwrap_or_else(|| part.to_owned());
-    Cow::Owned(decoded.replace("~1", "/").replace("~0", "~"))
+        .unwrap_or_else(|| copy(part));
+    Cow::Owned(replace(&replace(&decoded, "~1", "/"), "~0", "~"))
 }
 
 pub(crate) fn reference_name(reference: &str) -> Cow<'_, str> {
@@ -106,7 +125,7 @@ pub(crate) fn reference_name(reference: &str) -> Cow<'_, str> {
 
 pub(crate) struct Schemas<'t> {
     root: JsonValue<'t>,
-    names: BTreeSet<&'t str>,
+    names: NameSet<'t>,
 }
 
 impl<'t> Schemas<'t> {
@@ -115,7 +134,7 @@ impl<'t> Schemas<'t> {
         let schemas = components.into_iter().flat_map(|c| entries(c, "schemas"));
         Schemas {
             root,
-            names: schemas.map(|(name, _)| name).collect(),
+            names: NameSet::new(schemas.map(|(name, _)| name)),
         }
     }
 
@@ -152,7 +171,7 @@ impl<'t> Schemas<'t> {
         let is_schema = reference
             .strip_prefix("#/components/schemas/")
             .is_some_and(|rest| !rest.contains('/'));
-        if is_schema && self.names.contains(&*name) {
+        if is_schema && self.names.contains(&name) {
             out.push(link(&name, &anchor("schema", &name)));
         } else if reference.starts_with('#') {
             out.push(code(&name));
@@ -256,33 +275,38 @@ impl<'t> Schemas<'t> {
     }
 
     pub(crate) fn facts(&self, schema: JsonValue<'t>) -> Vec<Inline> {
+        let mut out = Vec::new();
         // One pass over the keys uses less fuel than one lookup for each fact.
         let mut found = [None; FACTS.len()];
-        for (key, value) in schema.entries() {
+        let mut has_facts = false;
+        for (key, value) in schema.entries().filter(|(key, _)| *key != "type") {
+            has_facts = true;
             let place = FACTS.iter().position(|(known, _)| *known == key);
             if let Some(slot) = place.and_then(|place| found.get_mut(place)) {
                 *slot = Some(value);
             }
         }
-        let mut out = Vec::new();
+        if !has_facts {
+            return out;
+        }
         for ((key, name), value) in FACTS.into_iter().zip(found) {
+            let Some(value) = value else {
+                continue;
+            };
             let name = match key {
                 "minimum" if flag(schema, "exclusiveMinimum") => "More than",
                 "maximum" if flag(schema, "exclusiveMaximum") => "Less than",
                 _ => name,
             };
-            match value {
-                Some(value) if FLAGS.contains(&key) => {
-                    if value.kind() == JsonKind::Bool(true) {
+            match value.kind() {
+                kind if FLAGS.contains(&key) => {
+                    if kind == JsonKind::Bool(true) {
                         push_fact(&mut out, name, "");
                     }
                 }
                 // OpenAPI 3.0 has a flag in place of the number of these keys.
-                Some(value)
-                    if matches!(value.kind(), JsonKind::Bool(_))
-                        && key.starts_with("exclusive") => {}
-                Some(value) => push_fact(&mut out, name, &shown(value)),
-                None => {}
+                JsonKind::Bool(_) if key.starts_with("exclusive") => {}
+                _ => push_fact(&mut out, name, &shown(value)),
             }
         }
         if let Some(discriminator) = schema.lookup("discriminator") {
@@ -309,8 +333,8 @@ impl<'t> Schemas<'t> {
         &self,
         page: &mut Page<'_>,
         schema: JsonValue<'t>,
-    ) -> Result<Vec<FieldRow>, Failure> {
-        let mut rows = Vec::new();
+    ) -> Result<FieldRows, Failure> {
+        let mut rows = FieldRows::default();
         self.push_fields(page, schema, "", 0, &mut rows)?;
         Ok(rows)
     }
@@ -321,7 +345,7 @@ impl<'t> Schemas<'t> {
         schema: JsonValue<'t>,
         prefix: &str,
         depth: usize,
-        rows: &mut Vec<FieldRow>,
+        rows: &mut FieldRows,
     ) -> Result<(), Failure> {
         if depth > MAX_SCHEMA_DEPTH {
             return Ok(());
@@ -332,31 +356,32 @@ impl<'t> Schemas<'t> {
             }
         }
         if let Some(inner) = schema.lookup("items") {
-            let prefix = format!("{prefix}[].");
+            let prefix = concat(&[prefix, "[]."]);
             return self.push_fields(page, inner, &prefix, depth + 1, rows);
         }
-        let required: BTreeSet<&str> = items(schema, "required")
-            .filter_map(|name| name.as_str())
-            .collect();
+        let required = items(schema, "required").filter_map(|name| name.as_str());
+        let required = NameSet::new(required);
         let properties = schema.lookup("properties");
         for (name, property) in properties.into_iter().flat_map(|p| p.entries()) {
             page.take_item()?;
-            let path = format!("{prefix}{name}");
+            let path = concat(&[prefix, name]);
             let facts = self.facts(property);
-            rows.push([
+            let description = page.description(text(property, "description"), facts)?;
+            let row = [
                 code_cell(&path),
                 cell(self.type_of(property)),
                 flag_cell(required.contains(name)),
-                page.description(text(property, "description"), facts)?,
-            ]);
+                description,
+            ];
+            push(rows, row)?;
             let inner = match property.lookup("items") {
                 Some(_) => path,
-                None => format!("{path}."),
+                None => concat(&[&path, "."]),
             };
             self.push_fields(page, property, &inner, depth + 1, rows)?;
         }
         if let Some(inner) = schema.lookup("additionalProperties") {
-            self.push_fields(page, inner, &format!("{prefix}*."), depth + 1, rows)?;
+            self.push_fields(page, inner, &concat(&[prefix, "*."]), depth + 1, rows)?;
         }
         Ok(())
     }
@@ -386,7 +411,7 @@ impl<'t> Schemas<'t> {
             if !is_plain_object || schema.lookup("properties").is_none() {
                 let mut line = words("Type");
                 line.push(Inline::Space);
-                line.extend(kind);
+                extend(&mut line, kind);
                 push_words(&mut line, ".");
                 extend_facts(&mut line, facts);
                 page.para(line)?;
@@ -400,15 +425,13 @@ impl<'t> Schemas<'t> {
 }
 
 pub(crate) fn push_values(out: &mut Vec<Inline>, name: &str, schema: JsonValue<'_>) {
-    let values: Vec<_> = items(schema, "enum")
-        .map(|value| vec![code(&shown(value))])
-        .collect();
-    if values.is_empty() {
+    let values = items(schema, "enum").map(|value| vec![code(&shown(value))]);
+    let mut values = values.peekable();
+    if values.peek().is_none() {
         return;
     }
     let mut fact = words(name);
-    fact.push(Inline::Space);
-    fact.append(&mut join(values, ", "));
+    extend_facts(&mut fact, join(values, ", "));
     push_words(&mut fact, ".");
     extend_facts(out, fact);
 }

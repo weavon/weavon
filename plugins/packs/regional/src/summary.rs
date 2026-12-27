@@ -2,8 +2,8 @@
 
 use weavon_ast::{Meta, MetaValue};
 use weavon_core::shared::civil_date;
-use weavon_plugin_kit::doc::meta_text;
-use weavon_plugin_kit::work::Work;
+use weavon_plugin_kit::doc::{copy, meta_text};
+use weavon_plugin_kit::work::{Kept, Work};
 use weavon_plugin_sdk::Failure;
 
 use crate::bytes::{index, slice, u16_at, u32_at, u64_at, units, utf16};
@@ -33,8 +33,8 @@ const VT_LPSTR: u16 = 0x1E;
 const VT_LPWSTR: u16 = 0x1F;
 const VT_FILETIME: u16 = 0x40;
 
-pub(crate) fn read(container: &Container<'_>, name: &str) -> Result<Meta, Failure> {
-    let mut meta = Meta::default();
+pub(crate) fn read(container: &Container<'_>, name: &str) -> Result<Kept<Meta>, Failure> {
+    let mut meta = Kept::new(Meta::default());
     if !container.has(name) {
         return Ok(meta);
     }
@@ -151,7 +151,7 @@ impl<'a> PropertySet<'a> {
         let bytes = bytes.split(|&byte| byte == 0).next().unwrap_or_default();
         Ok(match self.codepage {
             SHIFT_JIS => Some(cp932::decode(bytes)),
-            UTF_8 => String::from_utf8(bytes.to_vec()).ok(),
+            UTF_8 => str::from_utf8(bytes).ok().map(copy),
             _ => bytes.is_ascii().then(|| cp932::decode(bytes)),
         })
     }

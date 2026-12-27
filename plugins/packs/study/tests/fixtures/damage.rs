@@ -887,7 +887,7 @@ fn quiz_cases() -> Vec<Case> {
         ),
         (
             "sections with long choices and no question",
-            long_choices(&format!("sections: [{}]", "{questions: []}, ".repeat(500))),
+            long_choices(&format!("sections: [{}]", "{questions: []}, ".repeat(100))),
             MALFORMED,
         ),
         (

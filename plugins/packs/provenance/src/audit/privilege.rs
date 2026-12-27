@@ -1,4 +1,4 @@
-use weavon_ast::json::JsonValue;
+use weavon_plugin_kit::json::JsonValue;
 
 use super::field;
 use crate::finding::Findings;

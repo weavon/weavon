@@ -3,7 +3,9 @@
 
 use std::rc::Rc;
 
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::doc::copy;
+use weavon_plugin_kit::work::{can_hold, push_text};
+use weavon_plugin_sdk::{Failure, proceed};
 
 const MAX_DEPTH: usize = 256;
 
@@ -49,7 +51,7 @@ impl Fields {
             return true;
         }
         if let Some(Field::Instruction(instruction)) = self.open.last_mut() {
-            instruction.push_str(text);
+            push_text(instruction, text).ok();
         }
         false
     }
@@ -67,12 +69,18 @@ impl Fields {
 }
 
 pub(super) fn linked_bookmark(instruction: &str) -> Option<String> {
-    hyperlink(instruction)?.strip_prefix('#').map(str::to_owned)
+    hyperlink(instruction)?.strip_prefix('#').map(copy)
 }
 
 /// Returns the target of a `HYPERLINK` instruction. The switch `\l` names a
 /// bookmark in the target, or in this document when there is no target.
 fn hyperlink(instruction: &str) -> Option<String> {
+    const UNITS_PER_BYTE: u64 = 200;
+    /// A word doubles its memory when it is full, and the target has a copy.
+    const MEMORY_PER_BYTE: usize = 4;
+    let bytes = instruction.len();
+    let has_fuel = proceed(bytes as u64 * UNITS_PER_BYTE);
+    (has_fuel && can_hold(bytes * MEMORY_PER_BYTE)).then_some(())?;
     let mut words = Words(instruction);
     let name = words.next()?;
     if !name.eq_ignore_ascii_case("HYPERLINK") {
@@ -104,12 +112,13 @@ impl Iterator for Words<'_> {
     type Item = String;
 
     fn next(&mut self) -> Option<String> {
+        proceed(0).then_some(())?;
         let text = self.0.trim_start();
         let Some(quoted) = text.strip_prefix(['"', '\u{201C}']) else {
             let end = text.find(char::is_whitespace).unwrap_or(text.len());
             let (word, rest) = text.split_at(end);
             self.0 = rest;
-            return (!word.is_empty()).then(|| word.to_owned());
+            return (!word.is_empty()).then(|| copy(word));
         };
         let mut word = String::new();
         let mut chars = quoted.chars();

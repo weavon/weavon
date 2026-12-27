@@ -3,7 +3,9 @@
 use weavon_ast::{Meta, MetaValue};
 use weavon_core::shared::civil_date;
 use weavon_plugin_kit::doc::meta_text;
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::text::split;
+use weavon_plugin_kit::work::Kept;
+use weavon_plugin_sdk::{Failure, fueled};
 
 use crate::bytes::{index, slice, u16_at, u32_at, u64_at, units};
 use crate::charset::{codepage_text, utf16};
@@ -28,8 +30,8 @@ const VT_LPSTR: u16 = 0x1E;
 const VT_LPWSTR: u16 = 0x1F;
 const VT_FILETIME: u16 = 0x40;
 
-pub(crate) fn read(container: &Container<'_>) -> Result<Meta, Failure> {
-    let mut meta = Meta::default();
+pub(crate) fn read(container: &Container<'_>) -> Result<Kept<Meta>, Failure> {
+    let mut meta = Kept::new(Meta::default());
     let streams = [
         (SUMMARY, SUMMARY_FIELDS.as_slice()),
         (DOCUMENT_SUMMARY, DOCUMENT_FIELDS.as_slice()),
@@ -55,7 +57,8 @@ fn field_value(field: &str, text: &str) -> Option<MetaValue> {
     if field != "keywords" {
         return meta_text(text);
     }
-    let keywords: Vec<MetaValue> = text.split([',', ';']).filter_map(meta_text).collect();
+    let keywords = split(text, ",").flat_map(|part| split(part, ";"));
+    let keywords: Vec<MetaValue> = keywords.filter_map(meta_text).collect();
     (!keywords.is_empty()).then_some(MetaValue::MetaList(keywords))
 }
 
@@ -80,8 +83,7 @@ impl<'a> PropertySet<'a> {
     fn value(&self, id: u32) -> Option<(u16, &'a [u8])> {
         let count = index(u32_at(self.bytes, 4)?);
         let (entries, _) = self.bytes.get(8..)?.as_chunks::<8>();
-        let entry = entries
-            .iter()
+        let entry = fueled(entries)
             .take(count)
             .find(|entry| u32_at(*entry, 0) == Some(id))?;
         let value = self.bytes.get(index(u32_at(entry, 4)?)..)?;

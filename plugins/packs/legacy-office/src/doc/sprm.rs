@@ -1,6 +1,8 @@
 //! Single property modifiers. Each one has a code and an operand, and
 //! changes one property of a paragraph, of a run, or of a table row.
 
+use weavon_plugin_sdk::proceed;
+
 use crate::bytes::{Cursor, index, slice, u16_at, u32_at};
 
 /// The codes of MS-DOC section 2.6 that the reader uses.
@@ -61,8 +63,12 @@ impl Sprm<'_> {
 pub(super) struct Sprms<'a>(Cursor<'a>);
 
 impl<'a> Sprms<'a> {
+    /// The modifiers of `grpprl`, or none of them when the run does not have the fuel to
+    /// apply them.
     pub(super) fn new(grpprl: &'a [u8]) -> Self {
-        Sprms(Cursor(grpprl))
+        const UNITS_PER_BYTE: u64 = 60;
+        let has_fuel = grpprl.is_empty() || proceed(grpprl.len() as u64 * UNITS_PER_BYTE);
+        Sprms(Cursor(if has_fuel { grpprl } else { &[] }))
     }
 }
 

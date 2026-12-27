@@ -4,12 +4,15 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
+use weavon_plugin_kit::doc::copy;
+use weavon_plugin_kit::work::check_fuel;
+use weavon_plugin_kit::xml::children;
 use weavon_plugin_sdk::Failure;
 
 use super::elements::{Element, Elements, id};
 use super::page::Drawing;
 use super::{Package, child_text};
-use crate::Budget;
+use crate::{Budget, Kept};
 
 #[derive(Debug, Default)]
 struct Field {
@@ -27,12 +30,13 @@ pub(crate) fn read(
     path: &str,
     package: &mut Package<'_>,
     budget: &mut Budget,
-) -> Result<Tags, Failure> {
-    let mut tags = Tags::default();
+) -> Result<Kept<Tags>, Failure> {
+    let mut tags: Kept<Tags> = Kept::default();
     let Some(list) = package.tree(path)? else {
         return Ok(tags);
     };
-    for tag in list.root().children_local("CustomTag") {
+    for tag in children(list.root(), "CustomTag") {
+        check_fuel(0)?;
         if let Some(target) = child_text(tag, "FileLoc") {
             let path = package.resolve(path, &target)?;
             package.elements(&path, |elements| match elements.child()? {
@@ -54,7 +58,7 @@ impl Tags {
         budget.spend_tag(element.name())?;
         let number = self.fields.len();
         self.fields.push(Field {
-            name: element.name().to_owned(),
+            name: copy(element.name()),
             values: Vec::new(),
         });
         while let Some(child) = elements.child()? {
@@ -76,7 +80,7 @@ impl Tags {
                 "ObjectData" => {
                     let text = elements.text()?;
                     budget.spend_tag(text.trim())?;
-                    Some(text.trim().to_owned())
+                    Some(copy(text.trim()))
                 }
                 _ => {
                     self.element(child, elements, budget)?;

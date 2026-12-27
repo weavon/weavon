@@ -1,7 +1,10 @@
 use weavon_archive::xml::XmlElement;
-use weavon_ast::{Inline, Meta};
-use weavon_plugin_kit::doc::{push_words, words};
-use weavon_plugin_sdk::{Failure, Output};
+use weavon_ast::Inline;
+use weavon_plugin_kit::doc::{copy, join, push_words, words};
+use weavon_plugin_kit::text::is_same_name;
+use weavon_plugin_kit::work::{Kept, push};
+use weavon_plugin_kit::xml::{all_text, child, children};
+use weavon_plugin_sdk::{Failure, Output, fueled};
 
 use crate::inline::{OriginalData, attr, segment};
 use crate::page::{Cell, Page, cell, code_cell, join_lines};
@@ -17,16 +20,13 @@ fn language(variant: &XmlElement) -> &str {
 fn languages<'e>(header: Option<&'e XmlElement>, units: &[&'e XmlElement]) -> Vec<&'e str> {
     let mut languages: Vec<&str> = Vec::new();
     let mut has_source = false;
-    for variant in units.iter().flat_map(|unit| unit.children_local("tuv")) {
+    for variant in fueled(units).flat_map(|unit| children(unit, "tuv")) {
         let name = language(variant);
-        if languages
-            .iter()
-            .any(|known| known.eq_ignore_ascii_case(name))
-        {
+        if languages.iter().any(|known| is_same_name(known, name)) {
             continue;
         }
-        let is_source = !has_source
-            && header.is_some_and(|header| attr(header, "srclang").eq_ignore_ascii_case(name));
+        let is_source =
+            !has_source && header.is_some_and(|header| is_same_name(attr(header, "srclang"), name));
         if is_source {
             has_source = true;
             languages.insert(0, name);
@@ -41,33 +41,34 @@ fn languages<'e>(header: Option<&'e XmlElement>, units: &[&'e XmlElement]) -> Ve
 }
 
 fn notes(element: &XmlElement) -> Vec<Vec<Inline>> {
-    let mut lines: Vec<_> = element
-        .children_local("note")
-        .map(|note| words(&note.all_text()))
+    let mut lines: Vec<_> = children(element, "note")
+        .map(|note| words(&all_text(note)))
         .collect();
-    lines.extend(element.children_local("prop").map(|property| {
+    lines.extend(children(element, "prop").map(|property| {
         let mut line = vec![Inline::Strong(words(attr(property, "type"))), Inline::Space];
-        push_words(&mut line, &property.all_text());
+        push_words(&mut line, &all_text(property));
         line
     }));
     lines
 }
 
 fn text(variant: &XmlElement) -> Vec<Inline> {
-    let content = variant.child_local("seg");
-    content.map_or_else(Vec::new, |content| segment(content, &OriginalData::new()))
+    let content = child(variant, "seg");
+    content.map_or_else(Vec::new, |content| {
+        segment(content, &OriginalData::default())
+    })
 }
 
 fn unit_notes(unit: &XmlElement) -> Cell {
-    let variants = unit.children_local("tuv").flat_map(notes);
+    let variants = children(unit, "tuv").flat_map(notes);
     cell(join_lines(notes(unit).into_iter().chain(variants)))
 }
 
 pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failure> {
-    let header = root.child_local("header");
-    let body = root.child_local("body").ok_or(Failure::Malformed)?;
-    let units: Vec<&XmlElement> = body.children_local("tu").collect();
-    let mut page = Page::start(output, &Meta::default())?;
+    let header = child(root, "header");
+    let body = child(root, "body").ok_or(Failure::Malformed)?;
+    let units: Vec<&XmlElement> = children(body, "tu").collect();
+    let mut page = Page::start(output, Kept::default())?;
     if let Some(header) = header {
         let tool = [
             attr(header, "creationtool"),
@@ -75,7 +76,7 @@ pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failur
         ];
         page.facts([
             ("Source language", words(attr(header, "srclang"))),
-            ("Tool", words(&tool.join(" "))),
+            ("Tool", words(&join(&tool, " "))),
             ("Data type", words(attr(header, "datatype"))),
             ("Segment type", words(attr(header, "segtype"))),
             ("Date", words(attr(header, "creationdate"))),
@@ -103,26 +104,25 @@ fn write_language_columns(
     let rows = units.iter().map(|unit| {
         let mut row = vec![code_cell(attr(unit, "tuid"))];
         row.extend(languages.iter().map(|name| {
-            let variants = unit
-                .children_local("tuv")
-                .filter(|variant| language(variant).eq_ignore_ascii_case(name));
+            let variants = children(unit, "tuv");
+            let variants = variants.filter(|variant| is_same_name(language(variant), name));
             cell(join_lines(variants.map(text)))
         }));
         row.push(unit_notes(unit));
         row
     });
-    page.table(&head, rows.collect())
+    page.table(&head, rows)
 }
 
 fn write_language_rows(page: &mut Page<'_>, units: &[&XmlElement]) -> Result<(), Failure> {
-    let mut rows = Vec::new();
-    for (index, unit) in units.iter().enumerate() {
+    let mut rows = Kept::new(Vec::new());
+    for (index, unit) in fueled(units).enumerate() {
         let id = match attr(unit, "tuid") {
             "" => (index + 1).to_string(),
-            id => id.to_owned(),
+            id => copy(id),
         };
-        for (index, variant) in unit.children_local("tuv").enumerate() {
-            rows.push(vec![
+        for (index, variant) in children(unit, "tuv").enumerate() {
+            let row = vec![
                 code_cell(&id),
                 cell(words(language(variant))),
                 cell(text(variant)),
@@ -131,8 +131,9 @@ fn write_language_rows(page: &mut Page<'_>, units: &[&XmlElement]) -> Result<(),
                 } else {
                     Cell::new()
                 },
-            ]);
+            ];
+            push(&mut rows, row)?;
         }
     }
-    page.table(&["ID", "Language", "Text", "Notes"], rows)
+    page.table(&["ID", "Language", "Text", "Notes"], Kept::into_inner(rows))
 }

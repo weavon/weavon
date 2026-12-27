@@ -8,7 +8,7 @@ use weavon_archive::media::sha1_hex;
 use weavon_core::pack::{Sha512Hasher, sha384};
 use weavon_core::shared::Sha256Hasher;
 use weavon_plugin_kit::work::{Work, check_fuel};
-use weavon_plugin_sdk::{Failure, Input};
+use weavon_plugin_sdk::{Failure, Input, has_room};
 
 /// A digest algorithm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -133,7 +133,11 @@ impl Hasher {
         match self {
             Hasher::Sha256(hasher) => hasher.update(bytes),
             Hasher::Sha512(hasher) => hasher.update(bytes),
-            Hasher::Buffered(_, all) => all.extend(bytes),
+            Hasher::Buffered(_, all) => {
+                if has_room(all.try_reserve(bytes.len())) {
+                    all.extend(bytes);
+                }
+            }
         }
     }
 

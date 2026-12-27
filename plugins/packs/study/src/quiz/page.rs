@@ -3,7 +3,7 @@ use weavon_ast::{
     Meta,
 };
 use weavon_plugin_kit::doc::{DocumentWriter, meta_text, push_words, table, text_cell, words};
-use weavon_plugin_kit::work::collect;
+use weavon_plugin_kit::work::{Kept, collect, push};
 use weavon_plugin_sdk::{Failure, Output};
 
 use super::markdown::Markdown;
@@ -12,11 +12,11 @@ use super::{Points, Question, Quiz, letter};
 const NAME_WIDTH: f64 = 0.25;
 
 pub(super) fn write(quiz: &Quiz, output: &mut Output) -> Result<(), Failure> {
-    let mut meta = Meta::default();
+    let mut meta = Kept::new(Meta::default());
     if let Some(title) = quiz.title.as_deref().and_then(meta_text) {
         meta.insert("title", title);
     }
-    let mut doc = DocumentWriter::start(output, &meta)?;
+    let mut doc = DocumentWriter::start(output, meta)?;
     let mut markdown = Markdown::new()?;
     if !quiz.student.is_empty() {
         doc.block(student_table(&quiz.student))?;
@@ -116,7 +116,7 @@ fn item(
         let points = format!("({} {unit})", question.points);
         match blocks.last_mut() {
             Some(Block::Para(inlines)) => {
-                inlines.push(Inline::Space);
+                push(inlines, Inline::Space)?;
                 push_words(inlines, &points);
             }
             _ => blocks.push(Block::Para(words(&points))),

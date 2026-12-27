@@ -3,10 +3,10 @@
 //! tag, and an ISO base media file has it in a box. A JUMBF file has only boxes.
 //! In a PDF file, [`scan`] searches for the type of the store.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use weavon_plugin_kit::work::Work;
+use weavon_plugin_kit::work::{Work, sort_by};
 use weavon_plugin_kit::{read, read_failure};
 use weavon_plugin_sdk::{Failure, Input};
 
@@ -358,7 +358,7 @@ fn segments(input: &Input, work: &Work) -> Result<Vec<Segment>, Failure> {
     const START_OF_SCAN: u8 = 0xDA;
     const END_OF_IMAGE: u8 = 0xD9;
     let mut segments = Vec::new();
-    let mut boxes = HashMap::new();
+    let mut boxes = BTreeMap::new();
     let mut offset = 2u64;
     for earlier in 0.. {
         let mut head = [0; 28];
@@ -415,11 +415,11 @@ fn segments(input: &Input, work: &Work) -> Result<Vec<Segment>, Failure> {
                 return Err(Failure::Limit);
             }
             work.spend(1, UNITS_PER_BOX_SEGMENT)?;
-            let (earlier_boxes, packets): &mut (usize, HashSet<u32>) =
+            let (earlier_boxes, packets): &mut (usize, BTreeSet<u32>) =
                 boxes.entry(number).or_default();
             if !packets.insert(packet) {
                 *earlier_boxes += 1;
-                *packets = HashSet::from([packet]);
+                *packets = BTreeSet::from([packet]);
             }
             segments.push(Segment {
                 number,
@@ -462,8 +462,12 @@ fn join(input: &Input, parts: &[Segment], len: u64) -> Result<(Vec<u8>, Vec<Rang
 /// ISO/IEC 19566-5, annex D, repeats the box header in each segment, and the
 /// first segment of a box has the packet number 1.
 fn jpeg(input: &Input, work: &Work) -> Result<Option<Found>, Failure> {
+    const UNITS_PER_COMPARISON: u64 = 50;
     let mut segments = segments(input, work)?;
-    segments.sort_by_key(|segment| (segment.number, segment.earlier_boxes, segment.packet));
+    sort_by(&mut segments, UNITS_PER_COMPARISON, |a, b| {
+        let key = |segment: &Segment| (segment.number, segment.earlier_boxes, segment.packet);
+        key(a).cmp(&key(b))
+    });
     let mut stores = Vec::new();
     for parts in
         segments.chunk_by(|a, b| (a.number, a.earlier_boxes) == (b.number, b.earlier_boxes))
