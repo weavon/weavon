@@ -64,17 +64,21 @@ Only `weavon-plugin-sdk/src/abi.rs` has unsafe code. It declares the four host f
 | --- | --- | --- |
 | `UnknownFormat` | 1 | The input is in no format of the plugin. |
 | `Malformed` | 2 | The input breaks a rule of its format. |
-| `Limit` | 3 | The input passes a cap of the plugin. |
+| `Limit` | 3 | The input passes a cap of the plugin, or it needs more fuel or memory than the host gives. |
 | `Input` | 4 | The host refused a read. |
 | `Output` | 5 | The host refused a write. |
 | `Encrypted` | 6 | The input is encrypted, for example a book with DRM, and the plugin has no key. |
 
 ### The fuel of a run
 
-The host gives each run a fuel limit, and it stops a run that uses all of its fuel. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. The user then gets `PluginError::OutOfFuel` and no reason from the plugin. So a plugin asks the host for its fuel with the import `remaining_fuel` of `weavon-plugin-1`.
+The host gives each run a fuel limit and a memory limit. It stops a run that uses all of its fuel, and the user then gets `PluginError::OutOfFuel` and no status of the plugin. `weavon` sets a fuel limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. So a plugin asks the host for its fuel with the import `remaining_fuel` of `weavon-plugin-1`, and it ends with `Limit` before the host stops it.
 
 - `Input::scale` changes a budget that fits the restricted limit to the fuel at the start of the run. A run with more fuel can thus read a larger file. A run in `weavon --sandbox` keeps the budget for the restricted limit.
-- `check_fuel` in `weavon-plugin-kit/src/work.rs` asks for the fuel that is left before a large step. When the fuel is not sufficient, the plugin ends with the failure `Limit`.
+- `proceed` in `weavon-plugin-sdk/src/fuel.rs` asks for the fuel and the memory of the next step. When they are not sufficient, it stops the run. Each later question then gets the same answer, and the run ends with `Limit`, whatever the entry gives.
+- `fueled` puts this question before each item of an iterator. Use it for each loop whose length comes from the input.
+- `has_room` stops the run when an allocation fails. Use it with `try_reserve` for a size that comes from the input.
+- `check_fuel` in `weavon-plugin-kit/src/work.rs` gives the failure `Limit` when the fuel is not sufficient, and it does not stop the run. Use it for a step that the plugin can omit.
+- `Kept` in the same file holds a value until the end of the run. In WebAssembly, a drop of the value does nothing, because the host releases all the memory of the run in one step. In a native program, a drop releases the memory.
 - A plugin that has less than 300,000 fuel at its start ends with `Limit` before it reads the input.
 
 A plugin can only read the fuel. It cannot get more fuel than the limit of the host. When the host answers 0 or a negative number, the plugin uses the budget for the restricted limit. A Weavon that does not have the import refuses the module before the run, because each import of a WebAssembly module is necessary.
@@ -105,6 +109,8 @@ An input that passes a cap ends with the failure `Limit`. The constants are in `
 | Directory entries of a `.msg` file | `MAX_ENTRIES` in `mail/src/msg.rs` |
 | One `.msg` stream or TNEF value | `MAX_VALUE_BYTES` |
 | One RFC 5322 message | `MAX_MESSAGE_BYTES` |
+| Header of a message or of one part | `MAX_HEADER_BYTES` and `MAX_FIELDS` in `mail/src/rfc5322.rs` |
+| Parts of a message | `MAX_PARTS` and `MAX_DEPTH` in `mail/src/rfc5322.rs` |
 | Messages in an mbox file or a tar archive | `MAX_MESSAGES` |
 | Attachments of one message | `MAX_ATTACHMENTS` |
 | Recipients of one message | `MAX_RECIPIENTS` |
@@ -112,15 +118,15 @@ An input that passes a cap ends with the failure `Limit`. The constants are in `
 
 ### Fuel
 
-The host gives each run a fuel budget. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. `PluginLimits::restricted()` and `PluginLimits::default()` give the two smaller limits. A run that uses all of its fuel ends with `PluginError::OutOfFuel`.
+The section [The fuel of a run](#the-fuel-of-a-run) gives the limits of the hosts. An input that needs more fuel ends with `Limit`.
 
-- A `.msg` file uses fuel that grows with its directory entries and its stream bytes. `CfbArchive::read_stream` finds each stream through an index of the names in the directory.
-- The other formats use fuel in proportion to the input size. For a text body, most of the fuel writes the Pandoc JSON. The plugin parses a message with `AttachmentBodies::Skip`, so `weavon_archive::message` counts the decoded bytes of an attachment and does not keep them. A base64 attachment still uses fuel for each input byte, so a message with a large attachment can use more fuel than `PluginLimits::restricted()` gives.
+- A `.msg` file uses fuel that grows with its directory entries and its stream bytes.
+- The other formats use fuel in proportion to the input size. For a text body, most of the fuel writes the Pandoc JSON. The plugin counts the decoded bytes of an attachment and does not keep them. A base64 attachment still uses fuel for each input byte, so a message with a large attachment can need more fuel than `PluginLimits::restricted()` gives.
 
 ### Not read
 
 - A compressed RTF body (`PidTagRtfCompressed`) is not read. The plugin reads the plain text body or the HTML body.
-- An attached message is a row of the attachment table. Its contents are not shown.
+- An attached message is a row of the attachment table. The plugin does not read its contents.
 - 8-bit strings in a code page other than UTF-8 are read as Windows-1252.
 
 ## The iwork plugin
@@ -142,16 +148,16 @@ A package with a preview image and no text that the plugin can read gives a noti
 
 ### Caps
 
-An input that passes a cap ends with the failure `Limit`. The constants are in `iwork/src/lib.rs`. The plugin reads the central directory of the archive and each part that it needs at their offsets, so its memory does not depend on the size of the package.
+An input that passes a cap ends with the failure `Limit`. The constants are in `iwork/src/lib.rs` unless the table names a different file. The plugin reads the central directory of the archive and each part that it needs at their offsets, so its memory does not depend on the size of the package.
 
 | Cap | Constant |
 | --- | --- |
 | Size of the package | `MAX_INPUT_BYTES` |
 | Entries of the package | `MAX_ENTRIES` |
-| Central directory of the package | `MAX_DIRECTORY_BYTES` |
+| Central directory of the package | `ZIP` in `iwork/src/package.rs` |
 | One entry, before and after decompression | `MAX_ENTRY_BYTES` |
-| All entries after decompression | `MAX_INFLATED_BYTES` |
-| Compression ratio of one entry | `MAX_RATIO` |
+| All entries after decompression | `ZIP` in `iwork/src/package.rs` |
+| Compression ratio of one entry | `ZIP` in `iwork/src/package.rs` |
 | Snappy chunks of one `.iwa` file | `MAX_CHUNKS` |
 | One Snappy chunk after decompression | `MAX_CHUNK_BYTES` |
 | One `.iwa` file after decompression | `MAX_IWA_BYTES` |
@@ -165,7 +171,7 @@ A paragraph with more than `MAX_INLINES` words and spaces does not end with `Lim
 
 ### Fuel
 
-The fuel of a run grows in proportion to the object count of the package and the word count of the document. The `.iwa` files keep each style, text, shape, and table as an object. With `PluginLimits::restricted()`, approximately 8,000 objects or 15,000 words use all of the fuel. The library default permits approximately two times those counts.
+The fuel of a run grows in proportion to the object count of the package and the word count of the document. The `.iwa` files keep each style, text, shape, and table as an object. With `PluginLimits::restricted()`, approximately 7,800 objects or 10,600 words use all of the fuel. The library default permits approximately two times those counts.
 
 ### Not read
 
