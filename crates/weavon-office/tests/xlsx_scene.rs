@@ -691,8 +691,8 @@ fn the_document_is_the_same_with_and_without_the_scene() {
     assert_eq!(read(&bytes, &mut plain), read(&bytes, &mut capture));
     assert!(plain.scene.is_none() && capture.scene.is_some());
 
-    let mut pandoc = Context::pure().with_compat(CompatMode::Pandoc3_14);
-    let mut asked = Context::pure().with_compat(CompatMode::Pandoc3_14);
+    let mut pandoc = Context::pure().with_compat(CompatMode::Pandoc);
+    let mut asked = Context::pure().with_compat(CompatMode::Pandoc);
     asked.set_capture_scene(true);
     assert_eq!(read(&bytes, &mut pandoc), read(&bytes, &mut asked));
     assert!(asked.scene.is_none());

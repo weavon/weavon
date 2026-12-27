@@ -289,7 +289,7 @@ fn the_sandbox_read_skips_a_folder() {
     let mut context = Context::new(Box::new(weavon::NativeHost));
     assert!(read_sandbox_named_files(&settings, &mut context).is_ok());
     let message = format!("{folder}: withBinaryFile: inappropriate type (is a directory)");
-    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+    for mode in [CompatMode::Pandoc, CompatMode::Native] {
         context.set_compat_mode(mode);
         let error = read_syntax_definitions(&settings, &mut context).unwrap_err();
         assert_eq!(error.exit_code(), 1);
@@ -549,7 +549,7 @@ fn syntax_definitions_are_read_one_time() {
         syntax_definitions: VecDeque::from(["bad.xml".to_owned()]),
         ..Settings::default()
     };
-    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+    for mode in [CompatMode::Pandoc, CompatMode::Native] {
         context.set_compat_mode(mode);
         let error = read_syntax_definitions(&bad, &mut context).unwrap_err();
         assert_eq!(error.exit_code(), 67);

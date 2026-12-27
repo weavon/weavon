@@ -157,7 +157,7 @@ fn the_tree_does_not_change_with_the_layout_model() {
     let (without, none) = read(CompatMode::Native, false);
     assert_eq!(with, without);
     assert!(none.is_none());
-    let (compat, scene) = read(CompatMode::Pandoc3_14, true);
+    let (compat, scene) = read(CompatMode::Pandoc, true);
     assert!(scene.is_none(), "compat mode makes no layout model");
     assert_eq!(compat.blocks.len(), 3);
 }

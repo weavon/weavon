@@ -135,8 +135,8 @@ pub(super) fn os_text(text: &std::ffi::OsStr) -> Text {
 /// assert_eq!(NetworkPolicy::default(), NetworkPolicy::Disabled);
 /// assert_eq!(NetworkPolicy::for_mode(CompatMode::Native, false), NetworkPolicy::Enabled);
 /// assert_eq!(NetworkPolicy::for_mode(CompatMode::Native, true), NetworkPolicy::Disabled);
-/// assert_eq!(NetworkPolicy::for_mode(CompatMode::Pandoc3_14, false), NetworkPolicy::Enabled);
-/// assert_eq!(NetworkPolicy::for_mode(CompatMode::Pandoc3_14, true), NetworkPolicy::Disabled);
+/// assert_eq!(NetworkPolicy::for_mode(CompatMode::Pandoc, false), NetworkPolicy::Enabled);
+/// assert_eq!(NetworkPolicy::for_mode(CompatMode::Pandoc, true), NetworkPolicy::Disabled);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NetworkPolicy {

@@ -201,7 +201,7 @@ fn compat_moves_the_text_of_a_removed_mark_to_the_next_paragraph_that_is_not_a_h
     ];
     let mut failures = Vec::new();
     for (index, (track_changes, body, want)) in cases.iter().enumerate() {
-        let got = read(body, *track_changes, CompatMode::Pandoc3_14);
+        let got = read(body, *track_changes, CompatMode::Pandoc);
         if got != *want {
             failures.push(format!("case {index}: want {want}, got {got}"));
         }
@@ -232,7 +232,7 @@ fn an_empty_list_paragraph_gives_an_empty_item() {
             "UL(P[A]|)",
         ),
     ];
-    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+    for mode in [CompatMode::Pandoc, CompatMode::Native] {
         for (body, want) in &cases {
             assert_eq!(
                 read(body, TrackChanges::AcceptChanges, mode),
@@ -271,7 +271,7 @@ fn compat_gives_no_paragraph_mark_span_on_a_heading() {
         ("del", "paragraph-deletion"),
     ] {
         let body = [para("h", mark, &text("A")), para("p", mark, &text("B"))];
-        let blocks = read_blocks(&body, TrackChanges::AllChanges, CompatMode::Pandoc3_14);
+        let blocks = read_blocks(&body, TrackChanges::AllChanges, CompatMode::Pandoc);
         assert_eq!(
             mark_spans(&blocks),
             [vec![], vec![class.to_owned()]],

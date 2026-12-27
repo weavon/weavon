@@ -151,7 +151,7 @@ fn roff_table_spans_stop_at_the_edges_of_the_table() {
     for (columns, head, body, foot, pandoc, native) in cases {
         let doc = table(columns, rows(head), rows(body), rows(foot));
         for (mode, expected) in [
-            (CompatMode::Pandoc3_14, pandoc),
+            (CompatMode::Pandoc, pandoc),
             (CompatMode::Native, native.unwrap_or(pandoc)),
         ] {
             let context = || Context::pure().with_compat(mode);
@@ -268,7 +268,7 @@ fn roff_table_size_does_not_grow_with_a_declared_span() {
     let row: &[Spec] = &[(1, 190_000, "a")];
     let doc = table(2, Vec::new(), rows(&[row; 50]), Vec::new());
     for format in ["man", "ms"] {
-        for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+        for mode in [CompatMode::Pandoc, CompatMode::Native] {
             let context = Context::pure().with_compat(mode);
             let expected = vec!["a"; 50].join("\n");
             assert_eq!(layout(format, &doc, context), format!("l s.\n{expected}"));

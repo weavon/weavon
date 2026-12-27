@@ -269,7 +269,7 @@ mod tests {
                 ["#anchor", "#anchor-1", "#appendix", "other.odt#budget"],
             ),
             (
-                weavon_core::CompatMode::Pandoc3_14,
+                weavon_core::CompatMode::Pandoc,
                 [
                     "#budget",
                     "#project%20plan",
@@ -450,7 +450,7 @@ mod tests {
                     <text:ruby-text>とうきょう</text:ruby-text></text:ruby>駅</text:p>";
         let mut context = Context::pure();
         for (mode, expected) in [
-            (weavon_core::CompatMode::Pandoc3_14, "東京駅"),
+            (weavon_core::CompatMode::Pandoc, "東京駅"),
             (weavon_core::CompatMode::Native, "東京(とうきょう)駅"),
         ] {
             context.set_compat_mode(mode);
@@ -473,7 +473,7 @@ mod tests {
         );
         let mut context = Context::pure();
         for (mode, expected) in [
-            (weavon_core::CompatMode::Pandoc3_14, "7 x"),
+            (weavon_core::CompatMode::Pandoc, "7 x"),
             (weavon_core::CompatMode::Native, "7 (R)x"),
         ] {
             context.set_compat_mode(mode);
@@ -605,7 +605,7 @@ mod tests {
                 "Revenue rose & costs fell.",
                 "Revenue rose & costs fell.",
             ),
-            (CompatMode::Pandoc3_14, "", "Caption text"),
+            (CompatMode::Pandoc, "", "Caption text"),
         ] {
             let body = format!(
                 "<text:p>{frame}</text:p><text:p><draw:frame><draw:text-box><text:p>{frame}Caption text</text:p></draw:text-box></draw:frame></text:p><text:p><draw:frame><draw:text-box><text:p>{undescribed}Caption text</text:p></draw:text-box></draw:frame></text:p>"
@@ -650,7 +650,7 @@ mod tests {
         .concat();
         for (mode, expected) in [
             (CompatMode::Native, ["Sales chart", "Sales chart", ""]),
-            (CompatMode::Pandoc3_14, ["", "", ""]),
+            (CompatMode::Pandoc, ["", "", ""]),
         ] {
             let doc = flat("", &body, &mut Context::pure().with_compat(mode))?;
             let alts: Vec<_> = doc

@@ -501,7 +501,7 @@ mod tests {
                 [&["ref-a"][..], &["ref-b"][..]],
             ),
             (
-                weavon_core::CompatMode::Pandoc3_14,
+                weavon_core::CompatMode::Pandoc,
                 [&["ref-a", "ref-b"][..], &[][..]],
             ),
         ] {

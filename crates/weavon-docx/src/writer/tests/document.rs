@@ -143,7 +143,7 @@ fn native_settings_ask_word_for_its_current_layout_rules() {
         )),
         "{native}"
     );
-    assert!(!settings(CompatMode::Pandoc3_14).contains("compat"));
+    assert!(!settings(CompatMode::Pandoc).contains("compat"));
 }
 
 #[test]
@@ -703,7 +703,7 @@ fn compat_table_grid_matches_pandoc() {
         let xml = sized_document(
             vec![table(widths)],
             &WriterOptions::default(),
-            CompatMode::Pandoc3_14,
+            CompatMode::Pandoc,
             None,
         );
         assert!(xml.contains(&properties), "{label}: {xml}");
@@ -731,7 +731,7 @@ fn yaml_toc_metadata_writes_toc_field_in_compat_and_native() {
     };
     doc.meta.insert("toc", MetaValue::MetaBool(true));
 
-    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+    for mode in [CompatMode::Pandoc, CompatMode::Native] {
         let mut context = Context::pure().with_compat(mode);
         let bytes = super::super::DocxWriter
             .write(&doc, &WriterOptions::default(), &mut context)
@@ -745,7 +745,7 @@ fn yaml_toc_metadata_writes_toc_field_in_compat_and_native() {
     }
 
     doc.meta.insert("toc", MetaValue::MetaBool(false));
-    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+    for mode in [CompatMode::Pandoc, CompatMode::Native] {
         let mut context = Context::pure().with_compat(mode);
         let bytes = super::super::DocxWriter
             .write(&doc, &WriterOptions::default(), &mut context)
@@ -789,7 +789,7 @@ fn yaml_toc_lof_lot_match_pandoc_3_14_truthiness_and_var_precedence() {
             .write(
                 &doc,
                 &opts,
-                &mut Context::pure().with_compat(CompatMode::Pandoc3_14),
+                &mut Context::pure().with_compat(CompatMode::Pandoc),
             )
             .unwrap(),
     );
@@ -812,7 +812,7 @@ fn yaml_toc_lof_lot_match_pandoc_3_14_truthiness_and_var_precedence() {
                     .write(
                         &doc,
                         &WriterOptions::default(),
-                        &mut Context::pure().with_compat(CompatMode::Pandoc3_14),
+                        &mut Context::pure().with_compat(CompatMode::Pandoc),
                     )
                     .unwrap(),
             );
@@ -831,7 +831,7 @@ fn yaml_toc_lof_lot_match_pandoc_3_14_truthiness_and_var_precedence() {
                     .write(
                         &doc,
                         &WriterOptions::default(),
-                        &mut Context::pure().with_compat(CompatMode::Pandoc3_14),
+                        &mut Context::pure().with_compat(CompatMode::Pandoc),
                     )
                     .unwrap(),
             );
@@ -852,7 +852,7 @@ fn yaml_toc_lof_lot_match_pandoc_3_14_truthiness_and_var_precedence() {
                 .write(
                     &base_doc(),
                     &opts,
-                    &mut Context::pure().with_compat(CompatMode::Pandoc3_14),
+                    &mut Context::pure().with_compat(CompatMode::Pandoc),
                 )
                 .unwrap(),
         );
@@ -956,7 +956,7 @@ fn native_round_trip_keeps_code_blocks_inside_blockquotes_and_list_items() {
     assert_eq!(round_tripped.blocks, doc.blocks);
 
     // Compat mode continues to emit <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->'s `SourceCode` style.
-    let mut compat_ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+    let mut compat_ctx = Context::pure().with_compat(CompatMode::Pandoc);
     let compat_bytes = super::super::DocxWriter
         .write(&doc, &WriterOptions::default(), &mut compat_ctx)
         .unwrap();
@@ -999,7 +999,7 @@ fn non_block_abstract_metadata_never_emits_bare_runs_in_body() {
         .write(
             &doc,
             &WriterOptions::default(),
-            &mut Context::pure().with_compat(CompatMode::Pandoc3_14),
+            &mut Context::pure().with_compat(CompatMode::Pandoc),
         )
         .unwrap();
     let compat_xml = document_xml(&compat_bytes, "word/document.xml");
@@ -1049,7 +1049,7 @@ fn non_block_abstract_metadata_never_emits_bare_runs_in_body() {
             meta,
             blocks: vec![Block::Para(vec![Inline::Str("body".into())])],
         };
-        for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+        for mode in [CompatMode::Pandoc, CompatMode::Native] {
             let bytes = super::super::DocxWriter
                 .write(
                     &bad_doc,
@@ -1117,7 +1117,7 @@ fn abstract_list_footnote_emits_once_in_native_and_never_in_compat() {
         .write(
             &note_doc,
             &WriterOptions::default(),
-            &mut Context::pure().with_compat(CompatMode::Pandoc3_14),
+            &mut Context::pure().with_compat(CompatMode::Pandoc),
         )
         .unwrap();
     let compat_doc_xml = document_xml(&compat_bytes, "word/document.xml");
@@ -1183,7 +1183,7 @@ fn header_row_span_never_drops_body_cells_in_docx() {
         }))],
         ..Pandoc::default()
     };
-    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+    for mode in [CompatMode::Pandoc, CompatMode::Native] {
         let mut ctx = Context::pure().with_compat(mode);
         let bytes = super::super::DocxWriter
             .write(&doc, &WriterOptions::default(), &mut ctx)
@@ -1248,7 +1248,7 @@ fn mixed_header_and_body_row_spans_never_drop_later_cells_in_docx() {
         }))],
         ..Pandoc::default()
     };
-    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+    for mode in [CompatMode::Pandoc, CompatMode::Native] {
         let mut ctx = Context::pure().with_compat(mode);
         let bytes = super::super::DocxWriter
             .write(&doc, &WriterOptions::default(), &mut ctx)

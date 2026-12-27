@@ -35,7 +35,7 @@ fn raw_inline(text: &str) -> Inline {
 
 #[test]
 fn compat_mode_leaves_out_raw_ansi_like_pandoc() -> TestResult {
-    let compat = CompatMode::Pandoc3_14;
+    let compat = CompatMode::Pandoc;
     assert_eq!(
         write(vec![Block::Para(vec![str("a")]), raw_block("x")], compat)?,
         format!("a{END}")

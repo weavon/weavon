@@ -203,7 +203,7 @@ mod tests {
                 format!("\\begin{{{env}}}").repeat(20),
                 "word ".repeat(2_050)
             );
-            let result = read_latex(CompatMode::Pandoc3_14, "latex", &nested_text, |ctx| {
+            let result = read_latex(CompatMode::Pandoc, "latex", &nested_text, |ctx| {
                 ctx.set_deadline(Some(Instant::now() + Duration::from_secs(2)));
             });
             match result {
@@ -222,7 +222,7 @@ mod tests {
             "\\begin{quote}\\begin{itemize}".repeat(12),
             "word ".repeat(300)
         );
-        let result = read_latex(CompatMode::Pandoc3_14, "latex", &mixed, |ctx| {
+        let result = read_latex(CompatMode::Pandoc, "latex", &mixed, |ctx| {
             ctx.set_deadline(Some(Instant::now() + Duration::from_secs(2)));
         });
         assert!(
@@ -368,7 +368,7 @@ mod tests {
                     "\\begin{{tabular}}{}{{l}}a\\end{{tabular}}",
                     "[t]".repeat(50_000)
                 );
-                let result = read_latex(CompatMode::Pandoc3_14, "latex", &input, |_| {});
+                let result = read_latex(CompatMode::Pandoc, "latex", &input, |_| {});
                 assert_eq!(result, Ok(1));
             })
             .expect("spawn small stack thread");
@@ -670,14 +670,9 @@ mod tests {
             "\\documentclass{{article}}\n{} text\n\\begin{{document}}\nhi\n\\end{{document}}\n",
             "\\unknowncmd ".repeat(5_000)
         );
-        let result = read_latex(
-            CompatMode::Pandoc3_14,
-            "latex+raw_tex",
-            &long_chain,
-            |ctx| {
-                ctx.set_deadline(Some(Instant::now() + Duration::from_secs(2)));
-            },
-        );
+        let result = read_latex(CompatMode::Pandoc, "latex+raw_tex", &long_chain, |ctx| {
+            ctx.set_deadline(Some(Instant::now() + Duration::from_secs(2)));
+        });
         assert_eq!(result, Ok(1));
 
         let preamble_chains: &[(&str, &str, &str, usize)] = &[
@@ -700,7 +695,7 @@ mod tests {
                 "\\documentclass{{article}}\n{} text\n\\begin{{document}}\nhi\n\\end{{document}}\n",
                 unit.repeat(repeats)
             );
-            for compat in [CompatMode::Pandoc3_14, CompatMode::Native] {
+            for compat in [CompatMode::Pandoc, CompatMode::Native] {
                 let result = read_latex(compat, from, &input, |ctx| {
                     ctx.set_deadline(Some(Instant::now() + Duration::from_secs(5)));
                 });

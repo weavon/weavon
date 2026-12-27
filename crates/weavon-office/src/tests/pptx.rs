@@ -1095,8 +1095,8 @@ fn pptx_compat_mode_reads_source_date_epoch_as_before() {
         ..Pandoc::default()
     };
     let options = WriterOptions::default();
-    let mut first = clock_context(CompatMode::Pandoc3_14, 1, Some("86400"));
-    let mut second = clock_context(CompatMode::Pandoc3_14, 2, Some("86400"));
+    let mut first = clock_context(CompatMode::Pandoc, 1, Some("86400"));
+    let mut second = clock_context(CompatMode::Pandoc, 2, Some("86400"));
     let pptx = write(&doc, &options, &mut first).unwrap();
     assert_eq!(write(&doc, &options, &mut second).unwrap(), pptx);
     assert!(core_xml(&pptx).contains("1970-01-02T00:00:00Z"));

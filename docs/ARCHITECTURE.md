@@ -91,12 +91,12 @@ The <!-- fact:crates -->71<!-- /fact --> workspace members are in [`Cargo.toml`]
 | [`weavon-cli`](../crates/weavon-cli/Cargo.toml) | The `weavon` command-line program. |
 | [`weavon-harness`](../crates/weavon-harness/Cargo.toml) | Test tool that runs Weavon and Pandoc and compares their output. It is not published. |
 
-### Internal hot and cold crates
+### Hot and cold crates
 
 These 10 crates hold code that moved out of a parent crate, so that the code
-can compile at a different optimization level. They have no stable API. Each
-one is used only by its parent crate, except `weavon-layout-core`, which both
-`weavon-layout` and `weavon-latex-core` depend on.
+can compile at a different optimization level. The API of `weavon-ast-core` is stable.
+The other split crates are internal. Each split crate has one parent, except
+`weavon-layout-core`, which both `weavon-layout` and `weavon-latex-core` use.
 [ADR 36](ADR.md#adr-36-hot-and-cold-split-crates) explains why they exist.
 
 | Crate | Parent | Role |

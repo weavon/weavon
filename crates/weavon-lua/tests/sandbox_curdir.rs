@@ -69,7 +69,7 @@ fn compat_sandbox_keeps_the_curdir_of_pandoc() {
     let working_directory = std::env::current_dir().unwrap().display().to_string();
     let mut environment = FilterEnvironment::new("plain");
     environment.sandbox = true;
-    let got = printed_curdir(&environment, CompatMode::Pandoc3_14);
+    let got = printed_curdir(&environment, CompatMode::Pandoc);
     assert_eq!(got, working_directory);
     if let Some(expected) = oracle_curdir() {
         assert_eq!(got, expected);

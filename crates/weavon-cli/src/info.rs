@@ -537,7 +537,7 @@ mod tests {
     #[test]
     fn commands_print_the_lists_of_pandoc() {
         let text = |c: InfoCommand| {
-            String::from_utf8(run(&c, "pandoc", "/h", CompatMode::Pandoc3_14).unwrap_or_default())
+            String::from_utf8(run(&c, "pandoc", "/h", CompatMode::Pandoc).unwrap_or_default())
                 .unwrap_or_default()
         };
         assert!(text(InfoCommand::Help).starts_with(
@@ -570,7 +570,7 @@ mod tests {
                 &InfoCommand::PrintDefaultTemplate("json".to_owned()),
                 "pandoc",
                 "/h",
-                CompatMode::Pandoc3_14
+                CompatMode::Pandoc
             )
             .is_err()
         );
@@ -580,7 +580,7 @@ mod tests {
                 &InfoCommand::PrintHighlightStyle("a.theme".to_owned()),
                 "pandoc",
                 "/h",
-                CompatMode::Pandoc3_14
+                CompatMode::Pandoc
             )
             .is_err()
         );
@@ -592,7 +592,7 @@ mod tests {
         let text = |c: InfoCommand, mode: CompatMode| {
             String::from_utf8(run(&c, "weavon", "/h", mode).unwrap_or_default()).unwrap_or_default()
         };
-        let compat = text(InfoCommand::Help, CompatMode::Pandoc3_14);
+        let compat = text(InfoCommand::Help, CompatMode::Pandoc);
         let native = text(InfoCommand::Help, CompatMode::Native);
         let native_all = text(InfoCommand::HelpAll, CompatMode::Native);
         assert_eq!(compat, crate::opts::help_text());
@@ -647,16 +647,16 @@ mod tests {
         let inputs = text(InfoCommand::ListInputFormats, CompatMode::Native);
         assert!(inputs.lines().any(|line| line == "obsidian"));
         assert_eq!(
-            text(InfoCommand::ListInputFormats, CompatMode::Pandoc3_14),
+            text(InfoCommand::ListInputFormats, CompatMode::Pandoc),
             lines(input_formats())
         );
         let outputs = text(InfoCommand::ListOutputFormats, CompatMode::Native);
         assert!(outputs.lines().any(|line| line == "llm-markdown"));
         assert_eq!(
-            text(InfoCommand::ListOutputFormats, CompatMode::Pandoc3_14),
+            text(InfoCommand::ListOutputFormats, CompatMode::Pandoc),
             lines(output_formats())
         );
-        let compat = text(InfoCommand::ListExtensions(None), CompatMode::Pandoc3_14);
+        let compat = text(InfoCommand::ListExtensions(None), CompatMode::Pandoc);
         let native = text(InfoCommand::ListExtensions(None), CompatMode::Native);
         assert!(native.starts_with(&compat));
         assert!(native.lines().any(|line| line == "-x_include"), "{native}");

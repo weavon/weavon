@@ -113,7 +113,7 @@ fn native_docx_emits_rtl_bidi_table_and_complex_script_styles() {
         .write(
             &doc,
             &WriterOptions::default(),
-            &mut Context::pure().with_compat(CompatMode::Pandoc3_14),
+            &mut Context::pure().with_compat(CompatMode::Pandoc),
         )
         .unwrap();
     let mut compat_archive = weavon_archive::zip::Archive::open(
@@ -188,7 +188,7 @@ fn compat_docx_does_not_split_hangul_jamo_runs() {
         .write(
             &doc,
             &WriterOptions::default(),
-            &mut Context::pure().with_compat(CompatMode::Pandoc3_14),
+            &mut Context::pure().with_compat(CompatMode::Pandoc),
         )
         .unwrap();
     let mut archive =
@@ -384,7 +384,7 @@ fn compat_docx_japanese_kana_run_splitting_matches_pandoc() {
         .write(
             &doc,
             &WriterOptions::default(),
-            &mut Context::pure().with_compat(CompatMode::Pandoc3_14),
+            &mut Context::pure().with_compat(CompatMode::Pandoc),
         )
         .unwrap();
     let mut archive =
@@ -434,7 +434,7 @@ fn compat_docx_dir_rtl_emits_rtl_on_body_and_footnote_runs() {
         .write(
             &doc,
             &WriterOptions::default(),
-            &mut Context::pure().with_compat(CompatMode::Pandoc3_14),
+            &mut Context::pure().with_compat(CompatMode::Pandoc),
         )
         .unwrap();
     let doc_xml = document_xml(&bytes, "word/document.xml");

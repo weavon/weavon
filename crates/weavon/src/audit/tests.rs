@@ -678,7 +678,7 @@ fn the_embedded_engine_hides_no_loss_of_common_raw_html() {
     assert!(embedded_events(supported, &mut native(&["here.png"])).is_empty());
 
     let mut compat = native(&["here.png"]);
-    compat.set_compat_mode(CompatMode::Pandoc3_14);
+    compat.set_compat_mode(CompatMode::Pandoc);
     let raw = embedded_events(supported, &mut compat);
     assert_eq!(raw.len(), 22, "{raw:?}");
     assert!(raw.iter().all(|event| event.starts_with("raw-")), "{raw:?}");

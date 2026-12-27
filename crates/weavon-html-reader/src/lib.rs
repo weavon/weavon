@@ -1014,8 +1014,8 @@ mod tests {
             read_html(input, SOURCE_NAME, &ReaderOptions::default(), &mut context).unwrap()
         };
         assert_eq!(
-            read(input, CompatMode::Pandoc3_14),
-            read(&explicit, CompatMode::Pandoc3_14)
+            read(input, CompatMode::Pandoc),
+            read(&explicit, CompatMode::Pandoc)
         );
         assert_eq!(
             read(input, CompatMode::Native),
@@ -1498,7 +1498,7 @@ mod gdocs_integration_tests {
         assert!(!native_json.contains(r#""c0""#), "{native_json}");
 
         // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compat mode: 100% untouched Pandoc output even when native_features is set.
-        let mut compat_ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+        let mut compat_ctx = Context::pure().with_compat(CompatMode::Pandoc);
         let compat_doc = read_html(gdocs, "", &native_opts, &mut compat_ctx)
             .ok()
             .unwrap_or_default();
@@ -1641,7 +1641,7 @@ mod gdocs_integration_tests {
             Some("ltr")
         );
 
-        let mut compat_ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+        let mut compat_ctx = Context::pure().with_compat(CompatMode::Pandoc);
         let compat_doc = read_html(html, "", &opts, &mut compat_ctx).unwrap();
         assert!(!compat_doc.meta.0.contains_key("dir"));
     }

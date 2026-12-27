@@ -71,11 +71,8 @@ impl Fixture {
     }
 
     fn compat(&self) -> Result<Vec<u8>, ArchiveOpenError> {
-        let mut archive = Archive::open_in_mode(
-            &self.bytes,
-            ArchiveLimits::default(),
-            CompatMode::Pandoc3_14,
-        )?;
+        let mut archive =
+            Archive::open_in_mode(&self.bytes, ArchiveLimits::default(), CompatMode::Pandoc)?;
         Ok(archive.read("second.txt")?.unwrap_or_default())
     }
 }

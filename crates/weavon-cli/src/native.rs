@@ -871,12 +871,12 @@ mod tests {
             "weavon",
         )
         .unwrap();
-        assert_eq!(mode, CompatMode::Pandoc3_14);
+        assert_eq!(mode, CompatMode::Pandoc);
         assert_eq!(rest, args(&["a.md", "-s"]));
         let (mode, _) = resolve_mode(&[], Some("pandoc-3.13"), "weavon").unwrap();
-        assert_eq!(mode, CompatMode::Pandoc3_14);
+        assert_eq!(mode, CompatMode::Pandoc);
         let (mode, _) = resolve_mode(&[], Some(""), "pandoc").unwrap();
-        assert_eq!(mode, CompatMode::Pandoc3_14);
+        assert_eq!(mode, CompatMode::Pandoc);
         let (mode, _) = resolve_mode(&[], None, "weavon").unwrap();
         assert_eq!(mode, CompatMode::Native);
     }
@@ -884,7 +884,7 @@ mod tests {
     #[test]
     fn a_compat_option_after_the_separator_is_a_file() {
         let (mode, rest) = resolve_mode(&args(&["--", "--compat=native"]), None, "pandoc").unwrap();
-        assert_eq!(mode, CompatMode::Pandoc3_14);
+        assert_eq!(mode, CompatMode::Pandoc);
         assert_eq!(rest, args(&["--", "--compat=native"]));
     }
 
@@ -909,7 +909,7 @@ mod tests {
             "weavon",
         )
         .unwrap();
-        assert_eq!(mode, CompatMode::Pandoc3_14);
+        assert_eq!(mode, CompatMode::Pandoc);
         assert_eq!(rest, args(&["-M", "--compat=x", "-s", "a.md"]));
     }
 

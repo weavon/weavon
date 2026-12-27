@@ -14,7 +14,7 @@ definition.
     python3 -B tools/same_behaviour/part_api.py --baseline VERSION CRATE...
 
 As a program, the file compares crates of this checkout with their release on
-crates.io. It refuses each breaking change that `spec/api-breaks.toml` does not
+crates.io. It refuses each breaking change that `spec/api-approvals.toml` does not
 approve.
 """
 

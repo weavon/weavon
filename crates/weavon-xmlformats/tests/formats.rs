@@ -225,7 +225,7 @@ fn jats_keeps_display_equation_alternatives_and_ids() -> weavon_core::Result<()>
         );
         for mode in [
             weavon_core::CompatMode::Native,
-            weavon_core::CompatMode::Pandoc3_14,
+            weavon_core::CompatMode::Pandoc,
         ] {
             let doc = read("jats", &input, &mut Context::pure().with_compat(mode))?;
             let [
@@ -807,7 +807,7 @@ fn native_fb2_keeps_table_rows_and_columns() -> weavon_core::Result<()> {
         [Block::Plain(vec![Inline::Str("24".into())])]
     );
 
-    context.set_compat_mode(weavon_core::CompatMode::Pandoc3_14);
+    context.set_compat_mode(weavon_core::CompatMode::Pandoc);
     let doc = read("fb2", input, &mut context)?;
     assert!(matches!(doc.blocks.as_slice(), [Block::Div(section)] if section.1.is_empty()));
     Ok(())

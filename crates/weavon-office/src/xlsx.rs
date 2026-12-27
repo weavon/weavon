@@ -1029,7 +1029,7 @@ mod tests {
         );
         let bytes =
             build_workbook_with_parts(&sheet, &[("xl/worksheets/_rels/sheet1.xml.rels", &rels)]);
-        for mode in [CompatMode::Native, CompatMode::Pandoc3_14] {
+        for mode in [CompatMode::Native, CompatMode::Pandoc] {
             let table = read_xlsx_table(&bytes, &mut Context::pure().with_compat(mode))
                 .unwrap()
                 .unwrap();

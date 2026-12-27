@@ -1,6 +1,6 @@
 use crate::OrderedMap;
 
-pub use compact_str::CompactString;
+use compact_str::CompactString;
 
 /// The string type of the document model.
 ///
@@ -17,10 +17,6 @@ pub fn text_from(s: &str) -> Text {
 
 /// The version of the document model, as `pandoc -t json` writes it.
 pub const PANDOC_API_VERSION: &[i64] = &[1, 24];
-
-/// The version of the document model that an earlier release wrote.
-#[deprecated(since = "0.3.3", note = "use `PANDOC_API_VERSION`")]
-pub const API_VERSION: [i64; 4] = [1, 23, 1, 2];
 
 /// A document: metadata and a list of blocks.
 #[derive(Debug, Clone, PartialEq, Default)]

@@ -152,7 +152,7 @@ def baseline_tag(root, baseline):
 
 def read_policy(root, baseline, *, tag=None):
     workspace = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
-    policy = parse_policy((root / "spec/api-breaks.toml").read_text(encoding="utf-8"), baseline, workspace)
+    policy = parse_policy((root / "spec/api-approvals.toml").read_text(encoding="utf-8"), baseline, workspace)
     if policy.breaking_window and tag == f"v{baseline}":
         if workspace != baseline or baseline_tag(root, baseline) != tag:
             raise ValueError(f"expected the {tag} checkout for the baseline comparison")

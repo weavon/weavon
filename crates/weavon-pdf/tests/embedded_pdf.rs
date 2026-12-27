@@ -796,7 +796,7 @@ fn context_with_packs(packs: &[(&str, Vec<u8>)], native: bool) -> Context {
     let mode = if native {
         CompatMode::Native
     } else {
-        CompatMode::Pandoc3_14
+        CompatMode::Pandoc
     };
     let mut context = Context::new(Box::new(host)).with_compat(mode);
     context.state.user_data_dir = Some("/data".into());

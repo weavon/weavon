@@ -380,7 +380,7 @@ fn only_native_html_uses_the_heading_as_the_page_title() {
     let writer = weavon_html::writer("html").unwrap();
     for (mode, expected) in [
         (CompatMode::Native, "<title>Hi</title>"),
-        (CompatMode::Pandoc3_14, "<title>Untitled</title>"),
+        (CompatMode::Pandoc, "<title>Untitled</title>"),
     ] {
         options.native_features = mode.is_native();
         let mut context = Context::pure().with_compat(mode);

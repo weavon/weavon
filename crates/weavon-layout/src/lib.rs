@@ -405,20 +405,6 @@ pub fn keep_dropped_documents(bytes: usize) {
     KEEP_BYTES.store(bytes, Ordering::Relaxed);
 }
 
-/// Sets whether dropped documents keep their memory until the process ends.
-///
-/// ```
-/// #![allow(deprecated)]
-/// weavon_layout::set_skip_drop_on_exit(false);
-/// ```
-#[deprecated(
-    since = "0.3.1",
-    note = "use `keep_dropped_documents`, which frees the documents of a long output"
-)]
-pub fn set_skip_drop_on_exit(skip: bool) {
-    keep_dropped_documents(if skip { usize::MAX } else { 0 });
-}
-
 fn spend_kept(this_layout: usize) {
     let bytes = PENDING_LAYOUT_BYTES.swap(this_layout, Ordering::Relaxed);
     let mut left = KEEP_BYTES.load(Ordering::Relaxed);

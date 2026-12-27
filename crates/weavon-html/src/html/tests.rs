@@ -869,7 +869,7 @@ fn native_html_keeps_explicit_scope_on_table_headers() {
         "{native}"
     );
     assert!(native.contains("<td>Berlin</td>"), "{native}");
-    let compat = render_mode(vec![table], weavon_core::CompatMode::Pandoc3_14);
+    let compat = render_mode(vec![table], weavon_core::CompatMode::Pandoc);
     assert!(
         compat.contains(r#"<td scope="ROW">Germany</td>"#),
         "{compat}"
@@ -973,7 +973,7 @@ fn native_tracked_changes_are_ins_and_del_elements() {
          <del class=\"deletion\" data-author=\"Bo\">w</del><mark>w</mark></p>"
     );
     assert_eq!(
-        render_mode(blocks(), weavon_core::CompatMode::Pandoc3_14),
+        render_mode(blocks(), weavon_core::CompatMode::Pandoc),
         "<p><span class=\"insertion\" data-author=\"Ann\" data-date=\"2026-01-02\">w</span>\
          <span class=\"deletion\" data-author=\"Bo\">w</span><mark>w</mark></p>"
     );
@@ -987,7 +987,7 @@ fn compat_mode_keeps_the_pandoc_output_of_callouts() {
             vec![text_para("Body")],
         )
     };
-    let compat = render_mode(vec![block()], weavon_core::CompatMode::Pandoc3_14);
+    let compat = render_mode(vec![block()], weavon_core::CompatMode::Pandoc);
     assert_eq!(compat, render(vec![block()], &unwrapped()).unwrap());
     assert_eq!(
         compat,

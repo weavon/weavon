@@ -148,7 +148,7 @@ ASCIIDOCTOR_VERSION = "2.0.26"
 SEMVER_BASELINE = "0.3.3"
 SEMVER_CRATES = ("weavon", "weavon-ast", "weavon-ast-core", "weavon-core", "weavon-templates", "weavon-c")
 SEMVER_BREAKING_EXIT = 100
-SEMVER_CONSUMER = "model_v032_api"
+SEMVER_CONSUMER = "model_v040_api"
 
 PY_VERSION_RE = re.compile(r'^__version__\s*=\s*"([^"]+)"', re.MULTILINE)
 RELEASE_MANIFESTS = {
@@ -229,7 +229,7 @@ class GateContext:
         try:
             return api_breaks.read_policy(self.root, SEMVER_BASELINE, tag=self.tag)
         except (OSError, ValueError, KeyError, TypeError) as error:
-            return failed(f"cannot apply spec/api-breaks.toml: {error}")
+            return failed(f"cannot apply spec/api-approvals.toml: {error}")
 
     @cached_property
     def api_comparison(self) -> Result:
@@ -802,15 +802,22 @@ def compare_release(ctx: GateContext, policy: api_breaks.Policy, crates: tuple[s
     return part_api.check_release(ctx.root, target_dir(ctx), policy, crates, lambda message: note(ctx, message))
 
 
+def api_consumer(policy: api_breaks.Policy, tag: str | None) -> str:
+    if policy.breaking_window and tag == f"v{policy.baseline}":
+        return "model_v032_api"
+    return SEMVER_CONSUMER
+
+
 def check_public_api(ctx: GateContext, policy: api_breaks.Policy) -> Result:
     code = compare_release(ctx, policy, SEMVER_CRATES)
     if code == 1:
-        return failed(f"spec/api-breaks.toml does not approve the exact set of breaking changes since {SEMVER_BASELINE}")
+        return failed(f"spec/api-approvals.toml does not approve the exact set of breaking changes since {SEMVER_BASELINE}")
     if code != 0:
         return failed(f"tools/same_behaviour/part_api.py did not complete (exit {code})")
-    code, _ = run_cmd(["cargo", "check", "--package", "weavon", "--test", SEMVER_CONSUMER], ctx)
+    consumer = api_consumer(policy, ctx.tag)
+    code, _ = run_cmd(["cargo", "check", "--package", "weavon", "--test", consumer], ctx)
     if code != 0:
-        return failed(f"a crate written against the {SEMVER_BASELINE} API does not compile (crates/weavon/tests/{SEMVER_CONSUMER}.rs)")
+        return failed(f"the downstream API consumer does not compile (crates/weavon/tests/{consumer}.rs)")
     return PASSED
 
 
@@ -2569,7 +2576,7 @@ CHECKS: list[Check] = [
     Check("cargo-deny", check_cargo_deny, ("local", "ci", "release", "publish", "security", "measure"), "Dependency advisories, licences, bans, and sources"),
     Check("cargo-audit", check_cargo_audit, ("local", "ci", "release", "publish", "security", "measure"), "RustSec advisory audit"),
     Check("cargo-semver-checks", check_cargo_semver_checks, ("local", "release", "publish", "semver"), "Run the minor lint on patch releases or require api-breaks in the approved breaking window"),
-    Check("api-breaks", lambda ctx: ctx.api_comparison, ("local", "release", "publish", "semver"), f"No breaking API change since {SEMVER_BASELINE} that spec/api-breaks.toml does not approve"),
+    Check("api-breaks", lambda ctx: ctx.api_comparison, ("local", "release", "publish", "semver"), f"No breaking API change since {SEMVER_BASELINE} that spec/api-approvals.toml does not approve"),
     Check("repo-hygiene", cmd_check([PYTHON, "-B", "tools/check_repo_hygiene.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "Ratcheted repository hygiene: stale Pandoc versions, old names, local paths"),
     Check("adr-records", cmd_check([PYTHON, "-B", "tools/check_adrs.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "docs/adr/ index, record status and required record sections"),
     Check("adr-crates", cmd_check([PYTHON, "-B", "tools/adr/check_crates.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "Crate rows, layers and plane arrows of docs/adr/0006 and 0005 match cargo metadata"),

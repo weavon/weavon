@@ -47,7 +47,7 @@ fn native_rtf_keeps_named_joiners_and_direction_marks() {
         read(named, &mut native).unwrap().blocks,
         read(unicode, &mut native).unwrap().blocks,
     );
-    let mut compat = Context::pure().with_compat(weavon_core::CompatMode::Pandoc3_14);
+    let mut compat = Context::pure().with_compat(weavon_core::CompatMode::Pandoc);
     assert_eq!(
         read(named, &mut compat).unwrap().blocks,
         [

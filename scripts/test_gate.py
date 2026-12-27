@@ -1486,7 +1486,7 @@ class FactsAndOracleStampsTests(GateTestCase):
 
 def seed_api_policy(root: Path, workspace: str, release: str) -> None:
     (root / "Cargo.toml").write_text(f'[workspace.package]\nversion = "{workspace}"\n', encoding="utf-8")
-    (root / "spec/api-breaks.toml").write_text(f'baseline = "0.3.3"\nrelease = "{release}"\n', encoding="utf-8")
+    (root / "spec/api-approvals.toml").write_text(f'baseline = "0.3.3"\nrelease = "{release}"\n', encoding="utf-8")
 
 
 class CargoDenyAndAuditTests(GateTestCase):
@@ -1634,7 +1634,7 @@ class CargoSemverChecksTests(GateTestCase):
                 self.assertPasses(result)
                 self.assertIn("minor lint did not run", result.reason)
                 self.assertIn("api-breaks", result.reason)
-                (self.root / "spec/api-breaks.toml").unlink()
+                (self.root / "spec/api-approvals.toml").unlink()
                 self.assertPasses(gate.evaluate(gate.CHECKS_BY_NAME["api-breaks"], ctx))
                 compare.assert_called_once()
                 run.assert_called_once_with(["cargo", "check", "--package", "weavon", "--test", gate.SEMVER_CONSUMER], ctx)
@@ -1644,7 +1644,7 @@ class CargoSemverChecksTests(GateTestCase):
         baseline_tag = f"v{gate.SEMVER_BASELINE}"
         seed_api_policy(self.root, gate.SEMVER_BASELINE, release)
         change = "weavon: removed feature old-format"
-        with (self.root / "spec/api-breaks.toml").open("a", encoding="utf-8") as policy:
+        with (self.root / "spec/api-approvals.toml").open("a", encoding="utf-8") as policy:
             policy.write(f'[[break]]\nchange = "{change}"\nreason = "Obsolete."\nmigrate = "Use new-format."\n')
         guide = self.root / "docs/UPGRADE-0.4.md"
         with mock.patch.object(gate.api_breaks, "baseline_tag", return_value=baseline_tag):
@@ -1653,6 +1653,10 @@ class CargoSemverChecksTests(GateTestCase):
                 self.assertIn(f"approval with no breaking change: {change}", gate.api_breaks.approval_errors([], policy, guide))
             replay = gate.GateContext(root=self.root, profile="publish", tag=baseline_tag)
             self.assertEqual(gate.api_breaks.approval_errors([], replay.api_policy, guide), [])
+            with mock.patch.object(gate, "compare_release", return_value=0), \
+                    mock.patch.object(gate, "run_cmd", return_value=(0, "")) as run:
+                self.assertPasses(gate.check_public_api(replay, replay.api_policy))
+                run.assert_called_once_with(["cargo", "check", "--package", "weavon", "--test", "model_v032_api"], replay)
             self.assertIn(change, gate.api_breaks.approval_errors([change], replay.api_policy, guide)[0])
             with mock.patch.object(gate, "compare_release", return_value=1) as compare:
                 self.assertFails(gate.evaluate(self.CHECK, replay))
@@ -1669,7 +1673,7 @@ class CargoSemverChecksTests(GateTestCase):
                 self.assertIn(expected, self.assertFails(gate.evaluate(self.CHECK, ctx)))
 
     def test_invalid_policy_fails_both_checks_before_running_tools(self) -> None:
-        policy = self.root / "spec/api-breaks.toml"
+        policy = self.root / "spec/api-approvals.toml"
         valid = 'baseline = "0.3.3"\nrelease = "0.4.0"'
         cases = [None, "", "[", 'release = "0.4.0"', 'baseline = "0.3.3"', valid.replace("0.3.3", "0.3.2")]
         cases += [valid.replace("0.4.0", r) for r in ("0.3.2", "0.3.3", "0.03.4", "0.4.0-rc.1", "0.4.1", "1.0.0", "bad")]
@@ -1683,7 +1687,7 @@ class CargoSemverChecksTests(GateTestCase):
             ctx = gate.GateContext(root=self.root, profile="semver")
             with self.subTest(text=text), mock.patch.object(gate, "compare_release") as compare, mock.patch.object(gate, "run_cmd") as run:
                 for check in (self.CHECK, gate.CHECKS_BY_NAME["api-breaks"]):
-                    self.assertIn("api-breaks.toml", self.assertFails(gate.evaluate(check, ctx)))
+                    self.assertIn("api-approvals.toml", self.assertFails(gate.evaluate(check, ctx)))
                 compare.assert_not_called()
                 run.assert_not_called()
 
@@ -1704,8 +1708,10 @@ class ApiBreaksTests(GateTestCase):
 
     def test_the_comparison_and_the_downstream_crate_use_the_baseline(self) -> None:
         self.assertPasses(self._run(0, 0))
-        self.assertTrue((gate.ROOT / f"crates/weavon/tests/{gate.SEMVER_CONSUMER}.rs").is_file())
-        approvals = tomllib.loads((gate.ROOT / "spec/api-breaks.toml").read_text(encoding="utf-8"))
+        tag = gate.api_breaks.baseline_tag(gate.ROOT, gate.SEMVER_BASELINE)
+        consumer = gate.api_consumer(gate.api_breaks.read_policy(gate.ROOT, gate.SEMVER_BASELINE), tag)
+        self.assertTrue((gate.ROOT / f"crates/weavon/tests/{consumer}.rs").is_file())
+        approvals = tomllib.loads((gate.ROOT / "spec/api-approvals.toml").read_text(encoding="utf-8"))
         self.assertEqual(approvals["baseline"], gate.SEMVER_BASELINE)
 
     @planted_fault("api-breaks")

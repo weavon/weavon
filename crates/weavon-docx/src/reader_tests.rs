@@ -397,10 +397,7 @@ fn native_keeps_explicit_table_direction_without_reordering_cells() {
         ("", None),
     ] {
         let body = format!("<w:tbl><w:tblPr>{property}</w:tblPr>{grid}{row}</w:tbl>");
-        for (mode, expected) in [
-            (CompatMode::Native, direction),
-            (CompatMode::Pandoc3_14, None),
-        ] {
+        for (mode, expected) in [(CompatMode::Native, direction), (CompatMode::Pandoc, None)] {
             let doc = read_in_mode(&body, mode);
             let Block::Table(table) = &doc.blocks[0] else {
                 panic!("expected a table");
@@ -1559,7 +1556,7 @@ fn heading_edges_and_empty_headings_follow_pandoc_in_compat_mode() {
             weavon_ast::Target::new(target, ""),
         )])
     };
-    let compat = read_in_mode(&body, weavon_core::CompatMode::Pandoc3_14);
+    let compat = read_in_mode(&body, weavon_core::CompatMode::Pandoc);
     assert_eq!(
         compat.blocks,
         vec![
@@ -1599,7 +1596,7 @@ fn empty_headings_with_a_bottom_border_stay_in_compat_mode() {
         paragraph(r#"<w:pStyle w:val="Heading1"/>"#, "Section"),
     ]
     .concat();
-    let compat = read_in_mode(&body, weavon_core::CompatMode::Pandoc3_14);
+    let compat = read_in_mode(&body, weavon_core::CompatMode::Pandoc);
     assert_eq!(
         compat.blocks,
         vec![
@@ -1618,7 +1615,7 @@ fn empty_headings_with_a_bottom_border_stay_in_compat_mode() {
         paragraph("", "Body"),
     ]
     .concat();
-    let compat = read_in_mode(&body, weavon_core::CompatMode::Pandoc3_14);
+    let compat = read_in_mode(&body, weavon_core::CompatMode::Pandoc);
     assert_eq!(
         compat.meta.0.get("title"),
         Some(&weavon_ast::MetaValue::MetaInlines(vec![]))
@@ -1640,7 +1637,7 @@ fn leading_metadata_paragraphs_keep_their_edges_in_compat_mode() {
         Some(weavon_ast::MetaValue::MetaInlines(inlines)) => Some(inlines.clone()),
         _ => None,
     };
-    let compat = read_in_mode(&body, weavon_core::CompatMode::Pandoc3_14);
+    let compat = read_in_mode(&body, weavon_core::CompatMode::Pandoc);
     let mut title = text("My Title");
     title.push(Inline::Space);
     assert_eq!(inlines(&compat, "title"), Some(title));
@@ -1684,7 +1681,7 @@ fn native_headings_drop_bookmarks_that_no_field_uses() {
     .concat();
     for mode in [
         weavon_core::CompatMode::Native,
-        weavon_core::CompatMode::Pandoc3_14,
+        weavon_core::CompatMode::Pandoc,
     ] {
         let doc = read_in_mode(&body, mode);
         assert_eq!(
@@ -1906,7 +1903,7 @@ fn deferred_heading_bookmarks_preserve_str_boundaries_and_duplicate_precedence()
         ..Parts::default()
     };
     let read_compat = |body: &str| {
-        let mut ctx = Context::pure().with_compat(weavon_core::CompatMode::Pandoc3_14);
+        let mut ctx = Context::pure().with_compat(weavon_core::CompatMode::Pandoc);
         crate::oracle_dump::read_docx(&docx(body, &parts), &ReaderOptions::default(), &mut ctx)
             .unwrap()
             .blocks

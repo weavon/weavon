@@ -147,7 +147,7 @@ fn native_mode_gives_a_language_tag_for_the_c_locale() {
         assert!(package.contains(&format!("xml:lang=\"{expected}\"")));
     }
 
-    let compat = write(&doc, CompatMode::Pandoc3_14, Some("C.UTF-8"), None).part("content.opf");
+    let compat = write(&doc, CompatMode::Pandoc, Some("C.UTF-8"), None).part("content.opf");
     assert!(compat.contains("<dc:language>C</dc:language>"), "{compat}");
 
     let mut french = doc.clone();
@@ -188,7 +188,7 @@ fn native_mode_names_an_untitled_book_after_its_source_file() {
     let piped = write(&doc, CompatMode::Native, None, None).part("content.opf");
     assert!(piped.contains(">UNTITLED</dc:title>"), "{piped}");
 
-    let compat = write(&doc, CompatMode::Pandoc3_14, None, None);
+    let compat = write(&doc, CompatMode::Pandoc, None, None);
     assert!(!compat.part("content.opf").contains("<dc:title"));
     assert_eq!(empty_anchors(&compat.part("nav.xhtml")), 1);
 }
@@ -290,7 +290,7 @@ fn native_mode_gives_the_notes_section_a_free_identifier() {
         "{chapter}"
     );
 
-    let compat = write(&doc, CompatMode::Pandoc3_14, None, None);
+    let compat = write(&doc, CompatMode::Pandoc, None, None);
     let mut zip = Archive::open(&compat.zip, ArchiveLimits::default()).unwrap();
     let chapter = String::from_utf8(zip.read("EPUB/text/ch001.xhtml").unwrap().unwrap()).unwrap();
     assert_eq!(chapter.matches("id=\"footnotes\"").count(), 2, "{chapter}");

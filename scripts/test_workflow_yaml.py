@@ -113,7 +113,7 @@ class PublishManualRunTests(unittest.TestCase):
             "tools/verify_versions.py", "tools/test_verify_versions.py",
             "tools/same_behaviour/api_breaks.py", "tools/same_behaviour/test_api_breaks.py",
             "tools/same_behaviour/part_api.py", "tools/same_behaviour/test_api.py",
-            new_file, "spec/api-breaks.toml", "docs/CONTRIBUTING.md",
+            new_file, "spec/api-approvals.toml", "docs/CONTRIBUTING.md",
         }
         self.assertFalse(required - set(gate_files))
         self.assertNotIn(".github/workflows/publish.yml", gate_files)

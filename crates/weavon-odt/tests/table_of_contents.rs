@@ -101,7 +101,7 @@ fn a_native_table_of_contents_has_a_name_and_a_body() {
 #[test]
 fn compat_mode_keeps_the_table_of_contents_of_pandoc() {
     for (format, template) in DEFAULTS {
-        let toc = table_of_contents(&write(format, CompatMode::Pandoc3_14, template));
+        let toc = table_of_contents(&write(format, CompatMode::Pandoc, template));
         assert_eq!(children(&toc), ["table-of-content-source"], "{format}");
         assert_eq!(toc.attrs, [], "{format}");
     }
@@ -142,7 +142,7 @@ fn a_native_table_of_contents_is_valid_for_the_odf_schema() {
     for (format, template) in DEFAULTS {
         let (valid, messages) = is_valid(&write(format, CompatMode::Native, template));
         assert!(valid, "{format} {template:?}: {messages}");
-        let (valid, _) = is_valid(&write(format, CompatMode::Pandoc3_14, template));
+        let (valid, _) = is_valid(&write(format, CompatMode::Pandoc, template));
         assert!(!valid, "{format}: Pandoc writes a valid table of contents");
     }
 }

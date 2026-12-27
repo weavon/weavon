@@ -252,10 +252,7 @@ fn a_break_outside_a_run_breaks_the_line_only_in_native_mode() -> TestResult {
         docx.texts(CompatMode::Native)?,
         ["a/b/c", "d/e/f", "g/h", "i"]
     );
-    assert_eq!(
-        docx.texts(CompatMode::Pandoc3_14)?,
-        ["abc", "def", "gh", "i"]
-    );
+    assert_eq!(docx.texts(CompatMode::Pandoc)?, ["abc", "def", "gh", "i"]);
     assert_eq!(
         body_texts(&*docx.scene()?),
         ["a/b/c", "d^e|f", "g/h", "/i/"]
@@ -301,7 +298,7 @@ fn text_in_a_symbol_font_reads_as_the_symbols_that_word_shows() -> TestResult {
     assert_eq!(docx.texts(CompatMode::Native)?, native);
     assert_eq!(body_texts(&*docx.scene()?), native);
     assert_eq!(
-        docx.texts(CompatMode::Pandoc3_14)?,
+        docx.texts(CompatMode::Pandoc)?,
         [
             "⮚▪🗹■",
             "☑⬜",
@@ -343,7 +340,7 @@ fn a_symbol_font_bullet_gives_the_label_that_word_shows() -> TestResult {
         );
         let task = if is_task { "☐ a" } else { "a" };
         assert_eq!(docx.texts(CompatMode::Native)?, [task], "{font} {label}");
-        assert_eq!(docx.texts(CompatMode::Pandoc3_14)?, ["a"], "{font} {label}");
+        assert_eq!(docx.texts(CompatMode::Pandoc)?, ["a"], "{font} {label}");
         let scene = docx.scene()?;
         let list = scene.para(paras(&scene, scene.body())[0]).list.clone();
         assert_eq!(

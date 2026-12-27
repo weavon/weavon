@@ -52,7 +52,7 @@ fn server_dispatch<'a>(
     weavon::ast::match_name! { program,
         "weavon-server.cgi" | "pandoc-server.cgi" => Some(ServerDispatch::Cgi(arguments)),
         "pandoc-server" => Some(ServerDispatch::Http(
-            CompatMode::Pandoc3_14,
+            CompatMode::Pandoc,
             arguments.to_vec(),
         )),
         "weavon-server" => Some(match native::resolve_mode(arguments, variable, program) {
@@ -133,11 +133,11 @@ mod tests {
 
     #[test]
     fn server_dispatch_uses_the_executable_name_first() {
-        use CompatMode::{Native, Pandoc3_14};
+        use CompatMode::{Native, Pandoc};
 
         for (program, mode) in [
             ("/bin/weavon-server", Native),
-            ("/bin/pandoc-server", Pandoc3_14),
+            ("/bin/pandoc-server", Pandoc),
         ] {
             let named = args(&[program, "server", "--help"]);
             assert_eq!(
@@ -158,7 +158,7 @@ mod tests {
             ("weavon", Native),
             ("", Native),
             ("..", Native),
-            ("pandoc", Pandoc3_14),
+            ("pandoc", Pandoc),
         ] {
             assert_eq!(
                 server_dispatch(program, &subcommand, None),
@@ -177,18 +177,18 @@ mod tests {
 
     #[test]
     fn server_mode_follows_the_compat_option_and_the_variable() {
-        use CompatMode::{Native, Pandoc3_14};
+        use CompatMode::{Native, Pandoc};
 
         let http = |mode, rest: &[&str]| Some(ServerDispatch::Http(mode, args(rest)));
         let compat = args(&["--compat=pandoc-3.14", "server", "--port=0"]);
         assert_eq!(
             server_dispatch("weavon", &compat, None),
-            http(Pandoc3_14, &["--port=0"])
+            http(Pandoc, &["--port=0"])
         );
         let subcommand = args(&["server"]);
         assert_eq!(
             server_dispatch("weavon", &subcommand, Some("pandoc-3.14")),
-            http(Pandoc3_14, &[])
+            http(Pandoc, &[])
         );
         assert_eq!(
             server_dispatch("pandoc", &subcommand, Some("native")),
@@ -197,17 +197,17 @@ mod tests {
         let option = args(&["--compat", "pandoc-3.14"]);
         assert_eq!(
             server_dispatch("weavon-server", &option, None),
-            http(Pandoc3_14, &[])
+            http(Pandoc, &[])
         );
         assert_eq!(
             server_dispatch("weavon-server", &[], Some("pandoc")),
-            http(Pandoc3_14, &[])
+            http(Pandoc, &[])
         );
         // `pandoc-server` does not know `--compat` and stays in compat mode.
         let native = args(&["--compat=native"]);
         assert_eq!(
             server_dispatch("pandoc-server", &native, Some("native")),
-            http(Pandoc3_14, &["--compat=native"])
+            http(Pandoc, &["--compat=native"])
         );
         assert!(matches!(
             server_dispatch("weavon-server", &args(&["--compat=x"]), None),

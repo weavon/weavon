@@ -5342,7 +5342,7 @@
     },
     {
       "path": "crates/weavon-latex-reader/examples/latex_eval.rs",
-      "text": "//! `CompatMode::Pandoc3_14` and `weavon-native`, or measures 1 MB and deeply",
+      "text": "//! `CompatMode::Pandoc` and `weavon-native`, or measures 1 MB and deeply",
       "class": "not-a-fact",
       "reason": "code comment, test fixture, or tool constant (1 MB)"
     },

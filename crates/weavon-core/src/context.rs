@@ -646,7 +646,7 @@ impl Context {
         self
     }
 
-    /// Sets the conversion mode. The default is [`CompatMode::Pandoc3_14`].
+    /// Sets the conversion mode. The default is [`CompatMode::Pandoc`].
     pub fn set_compat_mode(&mut self, mode: CompatMode) {
         self.inner.compat = mode;
     }

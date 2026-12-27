@@ -1219,7 +1219,7 @@ Mir{\textquotesingle}s ist {\textquotedbl}recht{\textquotedbl}.
             let (result, codes) = read_with(input, Some(0), CompatMode::Native);
             assert!(matches!(result, Err(Error::MacroLoop(_))), "{result:?}");
             assert_eq!(codes, ["E_LATEX_MACRO_LIMIT"]);
-            let (result, codes) = read_with(input, Some(0), CompatMode::Pandoc3_14);
+            let (result, codes) = read_with(input, Some(0), CompatMode::Pandoc);
             assert!(matches!(result, Err(Error::MacroLoop(_))), "{result:?}");
             assert!(codes.is_empty());
         }
@@ -1491,7 +1491,7 @@ Mir{\textquotesingle}s ist {\textquotedbl}recht{\textquotedbl}.
             Inline::Space,
             Inline::Str("please.".into()),
         ])];
-        for mode in [CompatMode::Native, CompatMode::Pandoc3_14] {
+        for mode in [CompatMode::Native, CompatMode::Pandoc] {
             for format in ["latex", "latex+raw_tex"] {
                 let mut context = Context::pure().with_compat(mode);
                 let doc = read(&Sources::from_text(input), &options(format), &mut context)

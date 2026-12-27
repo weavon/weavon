@@ -1519,7 +1519,7 @@ fn writer_propagates_dir_rtl_in_native_mode_and_preserves_compat_mode() -> Resul
         "{native_out}"
     );
 
-    let mut compat_ctx = Context::pure().with_compat(weavon_core::CompatMode::Pandoc3_14);
+    let mut compat_ctx = Context::pure().with_compat(weavon_core::CompatMode::Pandoc);
     let mut compat_opts = WriterOptions::default();
     compat_opts.extensions = default_extensions("typst");
     compat_opts.template =
@@ -1552,7 +1552,7 @@ fn writer_propagates_dir_rtl_in_native_mode_and_preserves_compat_mode() -> Resul
     let compat_frag = super::writer::write(
         &frag_doc,
         &compat_frag_opts,
-        &mut Context::pure().with_compat(weavon_core::CompatMode::Pandoc3_14),
+        &mut Context::pure().with_compat(weavon_core::CompatMode::Pandoc),
     )?;
     assert!(!compat_frag.contains("dir: rtl"), "{compat_frag}");
     Ok(())

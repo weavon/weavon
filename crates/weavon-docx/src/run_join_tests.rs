@@ -146,7 +146,7 @@ fn compat_mode_joins_runs_and_tracked_changes_as_pandoc() {
         let results: Vec<&str> = fields.collect();
         for (index, mode) in MODES.into_iter().enumerate() {
             let expected = results.get(index).unwrap_or(&results[0]);
-            let actual = read(case, mode, CompatMode::Pandoc3_14);
+            let actual = read(case, mode, CompatMode::Pandoc);
             if actual != *expected {
                 wrong.push(format!("{case} {mode:?}\n  {expected}\n  {actual}"));
             }
@@ -160,7 +160,7 @@ fn compat_mode_joins_more_than_32_tracked_changes_as_pandoc() {
     let mut wrong = Vec::new();
     for line in DEEP_CASES.lines().filter(|line| !line.starts_with('#')) {
         let (case, expected) = line.split_once(" | ").unwrap();
-        let actual = read(case, TrackChanges::AllChanges, CompatMode::Pandoc3_14);
+        let actual = read(case, TrackChanges::AllChanges, CompatMode::Pandoc);
         if actual != expected {
             wrong.push(format!("{case}\n  {expected}\n  {actual}"));
         }
@@ -230,7 +230,7 @@ fn read_changes_at(max_nesting_depth: usize, content: &str) -> (Vec<Block>, Dura
     let bytes = docx(&format!("<w:p>{content}</w:p>"), &Parts::default());
     let mut options = ReaderOptions::default();
     options.track_changes = TrackChanges::AllChanges;
-    let mut context = Context::pure().with_compat(CompatMode::Pandoc3_14);
+    let mut context = Context::pure().with_compat(CompatMode::Pandoc);
     context.limits.max_nesting_depth = max_nesting_depth;
     let start = Instant::now();
     let doc = crate::oracle_dump::read_docx(&bytes, &options, &mut context).unwrap();

@@ -80,7 +80,7 @@ fn images(bytes: &[u8], mode: CompatMode) -> TestResult<Vec<String>> {
 #[test]
 fn docx_reader_shows_the_svg_part_of_a_drawing() -> TestResult {
     let bytes = docx(true, true)?;
-    for mode in [CompatMode::Native, CompatMode::Pandoc3_14] {
+    for mode in [CompatMode::Native, CompatMode::Pandoc] {
         assert_eq!(images(&bytes, mode)?, ["media/image2.svg"], "{mode:?}");
     }
     Ok(())
@@ -90,10 +90,7 @@ fn docx_reader_shows_the_svg_part_of_a_drawing() -> TestResult {
 fn docx_reader_shows_the_raster_fallback_of_a_missing_svg_only_in_native_mode() -> TestResult {
     for bytes in [docx(false, true)?, docx(true, false)?] {
         assert_eq!(images(&bytes, CompatMode::Native)?, ["media/image1.png"]);
-        assert_eq!(
-            images(&bytes, CompatMode::Pandoc3_14)?,
-            Vec::<String>::new()
-        );
+        assert_eq!(images(&bytes, CompatMode::Pandoc)?, Vec::<String>::new());
     }
     Ok(())
 }

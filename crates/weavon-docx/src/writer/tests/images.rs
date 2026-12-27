@@ -125,7 +125,7 @@ fn native_mode_keeps_svg_with_a_2x_png_copy_and_compat_mode_needs_rsvg_convert()
     // The pure host runs no `rsvg-convert`. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> then writes no PNG
     // copy and gives a warning.
     let mut compat_ctx = Context::pure();
-    compat_ctx.set_compat_mode(CompatMode::Pandoc3_14);
+    compat_ctx.set_compat_mode(CompatMode::Pandoc);
     compat_ctx.media.insert(
         "media/diagram-1.svg",
         MediaItem {
@@ -191,7 +191,7 @@ fn sandboxed_compat_docx_never_spawns_rsvg_convert_for_svg_images() {
         ..Pandoc::default()
     };
     let mut ctx = Context::new(Box::new(SandboxedNoProcessHost));
-    ctx.set_compat_mode(CompatMode::Pandoc3_14);
+    ctx.set_compat_mode(CompatMode::Pandoc);
     ctx.media.insert(
         "media/diagram.svg",
         MediaItem {
@@ -287,7 +287,7 @@ fn compat_image_extents_match_pandoc() {
     let xml = sized_document(
         vec![Block::Para(images)],
         &WriterOptions::default(),
-        CompatMode::Pandoc3_14,
+        CompatMode::Pandoc,
         None,
     );
     let expected: Vec<_> = cases.iter().map(|(_, _, extent)| *extent).collect();
@@ -316,7 +316,7 @@ fn compat_image_pixels_follow_the_dpi_option() {
                 sized_image("odd.png", &[]),
             ])],
             &options,
-            CompatMode::Pandoc3_14,
+            CompatMode::Pandoc,
             None,
         );
         assert_eq!(extents(&xml), [plain, (3_171_825, 733_425)], "dpi {dpi}");
@@ -384,7 +384,7 @@ fn compat_image_text_width_follows_the_first_section_of_the_reference() {
                 Block::Table(Box::new(table)),
             ],
             &WriterOptions::default(),
-            CompatMode::Pandoc3_14,
+            CompatMode::Pandoc,
             Some(reference),
         );
         assert_eq!(extents(&xml), [expected], "{body}");
@@ -474,7 +474,7 @@ fn compat_figure_images_scale_with_the_number_of_blocks() {
         let xml = sized_document(
             vec![block],
             &WriterOptions::default(),
-            CompatMode::Pandoc3_14,
+            CompatMode::Pandoc,
             None,
         );
         assert_eq!(grid(&xml), columns, "case {index}");

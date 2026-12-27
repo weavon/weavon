@@ -22,14 +22,7 @@ pub(crate) fn eval(
     verbose: bool,
     files: &[(&str, &str)],
 ) -> (i32, String, String) {
-    eval_in(
-        CompatMode::Pandoc3_14,
-        from,
-        input,
-        standalone,
-        verbose,
-        files,
-    )
+    eval_in(CompatMode::Pandoc, from, input, standalone, verbose, files)
 }
 
 pub(crate) fn eval_in(

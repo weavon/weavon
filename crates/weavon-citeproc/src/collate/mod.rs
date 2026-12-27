@@ -519,7 +519,7 @@ mod tests {
 
     fn collator(tag: &str) -> Collator {
         let lang = crate::lang::parse_lang(tag).unwrap();
-        Collator::for_lang(Some(&lang), CompatMode::Pandoc3_14)
+        Collator::for_lang(Some(&lang), CompatMode::Pandoc)
     }
 
     fn order(collator: &Collator, words: &[&str]) -> Vec<String> {

@@ -509,7 +509,7 @@ fn aggregate_batch_response_limit() {
 fn zero_and_stalled_requests_timeout_without_cors() {
     // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> answers a request past its time limit with 503, and the native
     // interface answers 504.
-    for (compat, status) in [(CompatMode::Pandoc3_14, 503), (CompatMode::Native, 504)] {
+    for (compat, status) in [(CompatMode::Pandoc, 503), (CompatMode::Native, 504)] {
         let zero = bind_server(&config(0).with_compat(compat)).unwrap();
         for (method, path) in [("GET", "/version"), ("POST", "/"), ("POST", "/batch")] {
             let reply = request(

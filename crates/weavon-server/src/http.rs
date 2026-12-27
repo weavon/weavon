@@ -1007,10 +1007,10 @@ mod tests {
         let none = with_origins(&[]);
 
         assert_eq!(
-            allowed_origin(&single, CompatMode::Pandoc3_14, &[]),
+            allowed_origin(&single, CompatMode::Pandoc, &[]),
             Some(AllowedOrigin::Wildcard)
         );
-        assert_eq!(allowed_origin(&none, CompatMode::Pandoc3_14, &[]), None);
+        assert_eq!(allowed_origin(&none, CompatMode::Pandoc, &[]), None);
 
         assert_eq!(allowed_origin(&single, CompatMode::Native, &[]), None);
         let allowlist = vec!["https://app.example".to_owned()];

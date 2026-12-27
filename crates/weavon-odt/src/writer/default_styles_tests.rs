@@ -105,7 +105,7 @@ fn each_block() -> Pandoc {
 
 #[test]
 fn default_styles_define_each_style_that_the_writer_uses() -> Result<()> {
-    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+    for mode in [CompatMode::Pandoc, CompatMode::Native] {
         let mut context = Context::pure();
         context.set_compat_mode(mode);
         let odt = write_odt(&each_block(), &WriterOptions::default(), &mut context)?;
@@ -132,7 +132,7 @@ fn default_styles_define_each_style_that_the_writer_uses() -> Result<()> {
 
 #[test]
 fn default_headings_get_smaller_with_each_level() -> Result<()> {
-    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+    for mode in [CompatMode::Pandoc, CompatMode::Native] {
         let mut context = Context::pure();
         context.set_compat_mode(mode);
         let odt = write_odt(&Pandoc::default(), &WriterOptions::default(), &mut context)?;

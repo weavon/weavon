@@ -316,8 +316,7 @@ fn only_native_mode_reads_a_local_header_offset_from_the_zip64_extra_field() {
         open(&bytes).read("second.txt").unwrap().as_deref(),
         Some(&b"second"[..])
     );
-    let compat =
-        Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc3_14).err();
+    let compat = Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc).err();
     assert_eq!(
         compat,
         Some(ArchiveOpenError::Malformed(Malformed::NoDataAtOffset(
@@ -487,7 +486,7 @@ fn raw_entries_with_a_bad_record_or_layout_are_corrupt() {
         }),
     );
     let compat =
-        Archive::open_in_mode(&readable, ArchiveLimits::default(), CompatMode::Pandoc3_14).unwrap();
+        Archive::open_in_mode(&readable, ArchiveLimits::default(), CompatMode::Pandoc).unwrap();
     assert!(matches!(
         compat.raw_entry(0),
         Err(ArchiveError::Corrupt { .. })

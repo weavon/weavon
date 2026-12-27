@@ -1005,7 +1005,7 @@ mod tests {
         // Compat mode preserves <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> behavior: zh/zh-CN/zh-TW do not
         // fall back to zh-Hans/zh-Hant and emit the missing-translations log.
         for tag in ["zh", "zh-CN", "zh-TW"] {
-            let mut compat = Context::pure().with_compat(weavon::CompatMode::Pandoc3_14);
+            let mut compat = Context::pure().with_compat(weavon::CompatMode::Pandoc);
             load_translations(Some(tag), Phase::Reader, "/nonexistent", &mut compat);
             assert_eq!(
                 compat.term(weavon::Term::Figure).as_str(),

@@ -32,10 +32,6 @@ mod symbol;
 mod table_look_tests;
 mod xml;
 
-mod fonts;
-#[expect(deprecated, reason = "callers of 0.3.2 use these names")]
-pub use fonts::{WordFonts, word_fonts};
-
 mod pages;
 pub use pages::stored_page_count;
 
@@ -591,7 +587,7 @@ mod tests {
             ("word/document.xml", adj_doc.as_bytes()),
         ]);
 
-        let mut compat_ctx = Context::pure().with_compat(weavon_core::CompatMode::Pandoc3_14);
+        let mut compat_ctx = Context::pure().with_compat(weavon_core::CompatMode::Pandoc);
         let compat_doc = convert::read_docx(&adj_bytes, &ReaderOptions::default(), &mut compat_ctx)
             .expect("compat adjacent identical hyperlinks should coalesce");
         assert_eq!(compat_doc.blocks.len(), 1);
@@ -618,7 +614,7 @@ mod tests {
             ("word/_rels/document.xml.rels", rels.as_bytes()),
             ("word/document.xml", sep_doc.as_bytes()),
         ]);
-        let mut sep_ctx = Context::pure().with_compat(weavon_core::CompatMode::Pandoc3_14);
+        let mut sep_ctx = Context::pure().with_compat(weavon_core::CompatMode::Pandoc);
         let sep_res = convert::read_docx(&sep_bytes, &ReaderOptions::default(), &mut sep_ctx);
         assert!(
             matches!(sep_res, Err(Error::Parse(ref msg)) if msg.contains("hyperlink target expansion")),
@@ -655,7 +651,7 @@ mod tests {
             ("word/styles.xml", styles.as_bytes()),
             ("word/document.xml", document.as_bytes()),
         ]);
-        let mut ctx = Context::pure().with_compat(weavon_core::CompatMode::Pandoc3_14);
+        let mut ctx = Context::pure().with_compat(weavon_core::CompatMode::Pandoc);
         let doc = convert::read_docx(&bytes, &ReaderOptions::default(), &mut ctx).expect("read");
         let keys: Vec<&str> = doc.meta.0.keys().map(weavon_ast::Text::as_str).collect();
         assert_eq!(keys, vec!["author", "date", "subtitle", "title"]);

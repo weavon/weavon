@@ -1165,7 +1165,7 @@ mod tests {
 
     #[test]
     fn local_resource_classifies_plain_file_uri_and_invalid_schemes() {
-        let compat = CompatMode::Pandoc3_14;
+        let compat = CompatMode::Pandoc;
         let native = CompatMode::Native;
         for (source, expected_compat, expected_native) in [
             (

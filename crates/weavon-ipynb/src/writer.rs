@@ -777,7 +777,7 @@ mod tests {
         let options = WriterOptions::default();
 
         let mut compat_ctx = Context::new(Box::new(FakeHttpHost { fetches: 0 }));
-        compat_ctx.set_compat_mode(CompatMode::Pandoc3_14);
+        compat_ctx.set_compat_mode(CompatMode::Pandoc);
         let compat_out = write(&doc, &options, &mut compat_ctx).expect("compat ipynb");
         assert!(compat_out.contains(url), "{compat_out}");
         assert!(!compat_out.contains("attachment:"), "{compat_out}");

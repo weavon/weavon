@@ -118,12 +118,12 @@ fn fast_version_program(arg0: &str) -> Option<&'static str> {
 fn resolve_fast_version_mode(program: &str) -> Option<CompatMode> {
     match std::env::var_os(native::COMPAT_VARIABLE) {
         None => Some(if program == "pandoc" {
-            CompatMode::Pandoc3_14
+            CompatMode::Pandoc
         } else {
             CompatMode::Native
         }),
         Some(value) if value.is_empty() => Some(if program == "pandoc" {
-            CompatMode::Pandoc3_14
+            CompatMode::Pandoc
         } else {
             CompatMode::Native
         }),
@@ -475,7 +475,7 @@ pub fn settings_from_args(
     env: &mut dyn Environment,
 ) -> weavon::Result<(Settings, Vec<String>, Option<cli::InfoCommand>)> {
     let parsed = opts::parse(args);
-    check_parsed(&parsed, CompatMode::Pandoc3_14)?;
+    check_parsed(&parsed, CompatMode::Pandoc)?;
     let (settings, command) = apply_actions(&parsed, Settings::default(), env)?;
     Ok((settings, parsed.positional, command))
 }
@@ -1010,7 +1010,7 @@ mod tests {
         assert_eq!(code, 0);
         let compat_err = run_checked(
             "weavon",
-            CompatMode::Pandoc3_14,
+            CompatMode::Pandoc,
             true,
             &args(&["version"]),
             JsonMode::Off,
@@ -1028,7 +1028,7 @@ mod tests {
             "Unknown option --unknown-flag.\nTry weavon --help-all or weavon help convert for more information."
         );
         let compat_parsed = opts::parse(&args(&["--clean"]));
-        let compat_err = check_parsed(&compat_parsed, CompatMode::Pandoc3_14).unwrap_err();
+        let compat_err = check_parsed(&compat_parsed, CompatMode::Pandoc).unwrap_err();
         assert_eq!(
             compat_err.to_string(),
             "Unknown option --clean.\nTry pandoc --help for more information."

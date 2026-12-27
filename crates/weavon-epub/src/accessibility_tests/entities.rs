@@ -197,7 +197,7 @@ fn native_epub_stops_at_the_entity_limit_of_a_book() {
         let error = read(&book, CompatMode::Native, limit).unwrap_err();
         assert!(error.to_string().contains(chapter), "{error}");
         assert!(error.to_string().contains("entity expansion"), "{error}");
-        assert!(read(&book, CompatMode::Pandoc3_14, limit).is_ok());
+        assert!(read(&book, CompatMode::Pandoc, limit).is_ok());
     }
     for html in [
         "<br><p>&nbsp;<br>&lol4;",
@@ -256,7 +256,7 @@ fn native_epub_refuses_each_use_of_an_external_entity() {
         let error = native_error(&book);
         let expected = format!("external entity {name} (system identifier \"x.txt\")");
         assert!(error.contains(&expected), "{prologue} {html}: {error}");
-        assert!(read(&book, CompatMode::Pandoc3_14, 1 << 20).is_ok());
+        assert!(read(&book, CompatMode::Pandoc, 1 << 20).is_ok());
     }
 }
 

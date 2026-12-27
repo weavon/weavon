@@ -1,6 +1,4 @@
-//! A downstream crate written against the document model API of the 0.3.3
-//! release. Each public type is named in full, so a change that breaks such a crate
-//! stops this test from compiling.
+//! A downstream consumer of the document model in Weavon 0.4.
 
 use std::collections::BTreeMap;
 
@@ -10,15 +8,13 @@ use weavon_core::templates::Val as CoreVal;
 use weavon_templates::{Context, Val};
 
 const VERSION: &[i64] = PANDOC_API_VERSION;
-#[allow(deprecated, reason = "a crate for 0.3.2 can still name the constant")]
-const OLD_VERSION: [i64; 4] = weavon_ast::API_VERSION;
 
-fn metadata() -> OrderedMap<MetaValue> {
+fn metadata() -> Meta {
     let author = OrderedMap::from([(
         Text::from("name"),
         MetaValue::MetaInlines(vec![Inline::Str("Ada".into())]),
     )]);
-    OrderedMap::from([
+    Meta(OrderedMap::from([
         (
             Text::from("title"),
             MetaValue::MetaString(Text::from("Guide")),
@@ -32,7 +28,7 @@ fn metadata() -> OrderedMap<MetaValue> {
             Text::from("abstract"),
             MetaValue::MetaBlocks(vec![Block::Plain(Vec::new())]),
         ),
-    ])
+    ]))
 }
 
 fn names(value: &MetaValue) -> Vec<&str> {
@@ -51,7 +47,7 @@ fn names(value: &MetaValue) -> Vec<&str> {
 
 fn option(mode: CompatMode) -> &'static str {
     match mode {
-        CompatMode::Pandoc3_14 => "pandoc-3.14",
+        CompatMode::Pandoc => "pandoc",
         CompatMode::Native => "native",
     }
 }
@@ -59,7 +55,7 @@ fn option(mode: CompatMode) -> &'static str {
 #[test]
 fn metadata_is_a_map_that_a_caller_builds_and_reads() {
     let document = Pandoc {
-        meta: Meta(metadata()),
+        meta: metadata(),
         blocks: vec![Block::Para(vec![Inline::Str("x".into())])],
     };
     let Meta(fields) = &document.meta;
@@ -84,9 +80,10 @@ fn a_caller_selects_the_mode_and_reads_the_version_of_the_model() {
     for mode in [CompatMode::default(), CompatMode::Native] {
         assert_eq!(CompatMode::parse(option(mode)), Some(mode));
     }
-    assert_eq!(CompatMode::Pandoc, CompatMode::Pandoc3_14);
-    let document = format!(r#"{{"pandoc-api-version":{OLD_VERSION:?},"meta":{{}},"blocks":[]}}"#);
-    let version: weavon::Result<String> = weavon::convert(&document, "json", "json");
+    assert_eq!(CompatMode::default(), CompatMode::Pandoc);
+    assert_eq!(VERSION, &[1, 24]);
+    let document = r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[]}"#;
+    let version: weavon::Result<String> = weavon::convert(document, "json", "json");
     assert!(
         version
             .unwrap()

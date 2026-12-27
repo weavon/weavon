@@ -67,7 +67,7 @@ env:
     tools/same_behaviour/api_breaks.py tools/same_behaviour/test_api_breaks.py
     tools/same_behaviour/part_api.py tools/same_behaviour/test_api.py
     tools/measure/dist_build.py tools/measure/tests/test_dist_build.py
-    spec/api-baseline.toml spec/api-breaks.toml docs/CONTRIBUTING.md
+    spec/api-baseline.toml spec/api-approvals.toml docs/CONTRIBUTING.md
 
 jobs:
   verify-version:

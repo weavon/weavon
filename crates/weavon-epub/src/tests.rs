@@ -178,7 +178,7 @@ fn native_links_find_table_and_figure_ids() {
             weavon_core::CompatMode::Native,
             ["two.xhtml_hours", "two.xhtml_map"],
         ),
-        (weavon_core::CompatMode::Pandoc3_14, ["hours", "map"]),
+        (weavon_core::CompatMode::Pandoc, ["hours", "map"]),
     ] {
         let doc = read(&bytes, &mut Context::pure().with_compat(mode)).unwrap();
         let mut ids = Vec::new();
@@ -369,7 +369,7 @@ fn native_mode_refuses_a_chapter_that_uses_an_external_entity() {
     }
 
     let mut compat = Context::pure();
-    compat.set_compat_mode(CompatMode::Pandoc3_14);
+    compat.set_compat_mode(CompatMode::Pandoc);
     let doc = read(&bytes, &mut compat).unwrap();
     assert!(
         doc.blocks
@@ -879,7 +879,7 @@ fn source_date_epoch_gives_byte_identical_epubs() {
 
         // Compat mode reads the variable for the time, as Pandoc does, and
         // keeps a random identifier.
-        let mut compat = context(CompatMode::Pandoc3_14, 5, 1, Some("1700000000"));
+        let mut compat = context(CompatMode::Pandoc, 5, 1, Some("1700000000"));
         let compat = package(&write(format, &mut compat));
         assert!(compat.contains("2023-11-14T22:13:20Z"), "{compat}");
         assert!(compat.contains("urn:uuid:02020202-0202-4202-8202-020202020202"));
@@ -1052,7 +1052,7 @@ fn compat_epub2_strips_invalid_xml_attribute_names() {
             vec![Inline::Str("x".into())],
         )])],
     };
-    let mut ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+    let mut ctx = Context::pure().with_compat(CompatMode::Pandoc);
     let epub = super::writer("epub2")
         .unwrap()
         .write(&doc, &WriterOptions::default(), &mut ctx)
@@ -1102,7 +1102,7 @@ fn compat_epub2_balances_unmatched_closing_raw_html_and_sanitizes_raw_attrs() {
         let mut meta = Meta::default();
         meta.insert("title", MetaValue::MetaString("Example".into()));
         let doc = Pandoc { meta, blocks };
-        let mut ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+        let mut ctx = Context::pure().with_compat(CompatMode::Pandoc);
         let epub = super::writer("epub2")
             .unwrap()
             .write(&doc, &WriterOptions::default(), &mut ctx)
@@ -1157,7 +1157,7 @@ fn compat_epub2_filters_non_epub2_attributes_to_match_pandoc() {
             ),
         ],
     };
-    let mut ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+    let mut ctx = Context::pure().with_compat(CompatMode::Pandoc);
     let epub = super::writer("epub2")
         .unwrap()
         .write(&doc, &WriterOptions::default(), &mut ctx)
@@ -1292,7 +1292,7 @@ fn chapter_dom_allocation_enforces_xml_memory_budget_across_modes() {
     use weavon_core::{CompatMode, ConversionLimits};
     let repeated = "<p>x</p>".repeat(10_000);
     let bytes = fixture(OPF, &repeated, "<p>ok</p>");
-    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+    for mode in [CompatMode::Pandoc, CompatMode::Native] {
         let mut ctx = Context::pure().with_compat(mode);
         let mut conv = ConversionLimits::default();
         conv.max_xml_memory = 1 << 20;
@@ -1329,7 +1329,7 @@ fn compat_epub2_preserves_unicode_xml_attr_names_and_rejects_invalid_names() {
             r#"<div data-café="été">été</div>"#.into(),
         )],
     };
-    let mut ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+    let mut ctx = Context::pure().with_compat(CompatMode::Pandoc);
     let epub = super::writer("epub2")
         .unwrap()
         .write(&valid_doc, &WriterOptions::default(), &mut ctx)
@@ -1381,7 +1381,7 @@ fn compat_epub2_preserves_unicode_xml_attr_names_and_rejects_invalid_names() {
             ),
         ],
     };
-    let mut ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+    let mut ctx = Context::pure().with_compat(CompatMode::Pandoc);
     let epub = super::writer("epub2")
         .unwrap()
         .write(&repair_doc, &WriterOptions::default(), &mut ctx)
@@ -1445,7 +1445,7 @@ fn compat_epub2_preserves_inherited_template_namespaces_and_processing_instructi
         meta: meta.clone(),
         blocks: vec![Block::Para(vec![Inline::Str("Hello".into())])],
     };
-    let mut ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+    let mut ctx = Context::pure().with_compat(CompatMode::Pandoc);
     let epub = super::writer("epub2")
         .unwrap()
         .write(&valid_doc, &options, &mut ctx)
@@ -1480,7 +1480,7 @@ fn compat_epub2_preserves_inherited_template_namespaces_and_processing_instructi
             "<div><b><i>broken</b></i>".into(),
         )],
     };
-    let mut ctx = Context::pure().with_compat(CompatMode::Pandoc3_14);
+    let mut ctx = Context::pure().with_compat(CompatMode::Pandoc);
     let epub = super::writer("epub2")
         .unwrap()
         .write(&repair_doc, &options, &mut ctx)

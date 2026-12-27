@@ -686,7 +686,7 @@ mod tests {
         for name in native_reader_names() {
             assert!(is_native_only_format(name));
             assert!(reader_with_mode(name, CompatMode::Native).is_some());
-            assert!(reader_with_mode(name, CompatMode::Pandoc3_14).is_none());
+            assert!(reader_with_mode(name, CompatMode::Pandoc).is_none());
         }
         for name in native_writer_names() {
             assert!(is_native_only_format(name));
@@ -694,10 +694,10 @@ mod tests {
                 writer_with_mode(name, CompatMode::Native).is_some(),
                 "{name}"
             );
-            assert!(writer_with_mode(name, CompatMode::Pandoc3_14).is_none());
+            assert!(writer_with_mode(name, CompatMode::Pandoc).is_none());
         }
         assert!(!is_native_only_format("markdown"));
-        for mode in [CompatMode::Native, CompatMode::Pandoc3_14] {
+        for mode in [CompatMode::Native, CompatMode::Pandoc] {
             assert!(text_reader_with_mode("markdown", mode).is_some());
             assert!(writer_with_mode("html", mode).is_some());
             assert!(text_reader_with_mode("docx", mode).is_none());
@@ -745,7 +745,7 @@ mod tests {
     fn the_pdf_reader_is_native_only_and_binary() {
         assert!(native_reader_names().contains(&"pdf"));
         assert!(is_native_only_format("pdf"));
-        assert!(reader_with_mode("pdf", CompatMode::Pandoc3_14).is_none());
+        assert!(reader_with_mode("pdf", CompatMode::Pandoc).is_none());
         let Some(Reader::Binary(pdf)) = reader_with_mode("pdf", CompatMode::Native) else {
             panic!("pdf is not a binary reader in native mode");
         };
