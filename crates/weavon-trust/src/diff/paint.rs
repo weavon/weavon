@@ -1,6 +1,8 @@
 use std::rc::Rc;
 
-use weavon_cos::{Dict, Indirect, Name, Object, Page, Rect, StreamRef};
+use weavon_cos::{
+    Dict, Indirect, Lexer, Name, Object, Page, ParsePolicy, Rect, StreamRef, is_whitespace,
+};
 
 use super::Source;
 use super::font::Font;
@@ -10,7 +12,7 @@ use super::path::Path;
 use super::text::{Run, Text};
 use super::thin::{ThinLine, WIDE_LINE};
 use crate::budget::{Budget, Step};
-use crate::lexer::{Lexer, Token, is_whitespace, name_bytes, string_bytes};
+use crate::span::{name_bytes, string_bytes};
 
 /// The looks of `/AP`. A reader draws the last two while the pointer is on
 /// the annotation.
@@ -358,24 +360,25 @@ impl<'d, 's> Painter<'d, 's> {
         let mut name: Vec<u8> = Vec::new();
         let mut strings = Strings::default();
         let mut path = Path::default();
-        let mut lexer = Lexer::new(content, 0);
-        while let Some((place, token)) = lexer.next() {
+        let mut lexer = Lexer::new(content, 0, ParsePolicy::Repair);
+        while let Some((_, token)) = lexer.next_raw() {
             let operator = match token {
-                Token::RawName(text) => {
-                    name = name_bytes(text);
+                [b'/', ..] => {
+                    name = name_bytes(token);
                     continue;
                 }
-                Token::HexString | Token::LiteralString => {
+                b"<<" | b">>" | b"]" => continue,
+                [b'<' | b'(', ..] => {
                     if !strings.are_in_array {
                         strings.items.clear();
                     }
                     strings.items.push(PlacedString {
                         operands_before: operands.len(),
-                        text: &content[place],
+                        text: token,
                     });
                     continue;
                 }
-                Token::ArrayStart => {
+                b"[" => {
                     operands.clear();
                     strings = Strings {
                         are_in_array: true,
@@ -383,15 +386,14 @@ impl<'d, 's> Painter<'d, 's> {
                     };
                     continue;
                 }
-                Token::Word(word) if is_number(word) => {
+                word if is_number(word) => {
                     operands.push(number(word).unwrap_or_else(|| {
                         self.give_up();
                         0.0
                     }));
                     continue;
                 }
-                Token::Word(word) => word,
-                _ => continue,
+                word => word,
             };
             match operator {
                 b"q" if saved.len() == MAX_SAVED_STATES => {
@@ -457,10 +459,10 @@ impl<'d, 's> Painter<'d, 's> {
                 b"sh" => self.image(&state)?,
                 b"BI" => {
                     self.give_up();
-                    let Some(end) = end_of_image(content, lexer.at()) else {
+                    let Some(end) = end_of_image(content, lexer.pos) else {
                         return Ok(());
                     };
-                    lexer.seek(end);
+                    lexer.pos = end;
                 }
                 b"Do" => self.object(resources, &name, state.clone(), depth)?,
                 _ => {}

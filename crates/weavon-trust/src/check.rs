@@ -1,4 +1,6 @@
-use weavon_cos::{CosDoc, CosError, CosLimits, Dict, Name, ObjRef, Object, XrefEntry};
+use weavon_cos::{
+    CosDoc, CosError, CosLimits, Dict, Name, ObjRef, Object, XrefEntry, is_whitespace,
+};
 
 use crate::asn1::{definite, oid};
 use crate::budget::{Budget, Step};
@@ -8,11 +10,11 @@ use crate::crypto::{BuiltinVerifier, SignatureVerifier, VerifyError};
 use crate::diff::diff;
 use crate::error::{Result, TrustError};
 use crate::form::{Field, certification, fields, rules};
-use crate::lexer::{is_whitespace, only_value, string_bytes};
 use crate::report::{
     BrokenReason, FindingKind, Integrity, SignatureKind, SignatureReport, UnverifiedReason,
 };
 use crate::revision;
+use crate::span::{only_value, string_bytes};
 use crate::x509::{Certificate, TrustAnchors};
 
 /// The limits of [`check_signatures`].

@@ -9,9 +9,9 @@ use crate::cms::{CmsError, SignedData, signed_data};
 use crate::crypto::{BuiltinVerifier, Curve, HashAlgorithm, KeyBackend, PublicKey, VerifyError};
 use crate::error::{Result, TrustError};
 use crate::form::{Field, catalog, fields};
-use crate::lexer::only_value;
 use crate::report::SignatureKind;
 use crate::revision::strict;
+use crate::span::only_value;
 use crate::x509::Certificate;
 
 /// The number that holds the place of the offsets in `/ByteRange`. It has as

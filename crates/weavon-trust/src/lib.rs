@@ -37,10 +37,10 @@ mod crypto;
 mod diff;
 mod error;
 mod form;
-mod lexer;
 mod report;
 mod revision;
 mod sign;
+mod span;
 mod x509;
 
 pub use asn1::DerError;
