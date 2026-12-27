@@ -12,6 +12,7 @@ use weavon_ast::{Block, Caption, Inline, Pandoc, Row, Table};
 use weavon_core::locator::{BlockNo, Clause, FormatFamily, Locator, PageNo, Part};
 use weavon_core::shared::stringify;
 use weavon_core::{CompatMode, FormatId};
+pub use weavon_scene::SceneContext;
 use weavon_scene::tree::{NodeRef, nodes};
 use weavon_scene::{Attach, SceneDoc};
 

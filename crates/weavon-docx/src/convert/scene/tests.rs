@@ -46,7 +46,7 @@ fn read(mode: CompatMode, capture: bool) -> (Pandoc, Option<Arc<SceneDoc>>) {
     context.set_compat_mode(mode);
     context.set_capture_scene(capture);
     let doc = read_docx(&two_section_docx(), &ReaderOptions::default(), &mut context).unwrap();
-    (doc, context.scene.take())
+    (doc, context.take_scene())
 }
 
 fn word(scene: &SceneDoc, index: usize) -> &weavon_scene::WordSection {
@@ -207,7 +207,7 @@ fn read_word(docx: &[u8]) -> (Pandoc, Arc<SceneDoc>) {
     context.set_compat_mode(CompatMode::Native);
     context.set_capture_scene(true);
     let doc = read_docx(docx, &ReaderOptions::default(), &mut context).unwrap();
-    (doc, context.scene.take().unwrap())
+    (doc, context.take_scene().unwrap())
 }
 
 fn rgb(r: u8, g: u8, b: u8) -> ColorRef {

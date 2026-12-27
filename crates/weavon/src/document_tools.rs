@@ -15,6 +15,7 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
+use weavon_scene::SceneContext as _;
 
 use weavon_ast::json::JsonWriter;
 use weavon_ast::source::{NodePath, SourceSpan};
@@ -326,7 +327,7 @@ impl AddressedDocument {
         own.set_capture_scene(true);
         let read = read_bytes(bytes, "", Some(&self.format), false, false, &mut own)?;
         drop_deep(read.document);
-        Ok(own.scene.take())
+        Ok(own.take_scene())
     }
 
     fn find(&self, part: &Part, cx: &Context) -> Result<Found, ExtractError> {

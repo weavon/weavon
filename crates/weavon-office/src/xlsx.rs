@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_scene::SceneContext as _;
 use weavon_scene::tree::PandocCell;
 
 use crate::CrateResult as Result;
@@ -251,7 +252,7 @@ fn read_xlsx_inner(bytes: &[u8], context: &mut Context, tables: Tables) -> Resul
         blocks,
         ..Pandoc::default()
     };
-    context.scene = scene.map(|scene| Arc::new(scene.finish(&doc)));
+    context.set_scene(scene.map(|scene| Arc::new(scene.finish(&doc))));
     Ok(doc)
 }
 

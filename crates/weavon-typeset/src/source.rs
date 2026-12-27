@@ -1,6 +1,7 @@
 //! The page and paragraph formats of a Word source, for the layout.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use weavon_scene::SceneContext as _;
 
 use weavon_align::{TreeIx, link};
 use weavon_ast::walk::query_inlines;
@@ -261,7 +262,7 @@ impl SourceLayout {
     /// Reads the scene of `context`. The result is empty without a scene or
     /// when `native` is `false`.
     pub fn for_context(context: &Context, doc: &Pandoc, native: bool) -> Self {
-        match context.scene.as_deref() {
+        match context.scene() {
             Some(scene) if native => {
                 Self::new(scene, doc, context.conversion_limits().max_xml_memory)
             }
@@ -639,7 +640,7 @@ fn column_count(section: &WordSection) -> usize {
 /// Returns a `W_LAYOUT_UNSUPPORTED` warning for each Word section whose
 /// number of columns is not the `columns` of the PDF.
 pub fn column_losses(context: &Context, columns: usize) -> Vec<Diagnostic> {
-    let Some(scene) = context.scene.as_deref() else {
+    let Some(scene) = context.scene() else {
         return Vec::new();
     };
     scene

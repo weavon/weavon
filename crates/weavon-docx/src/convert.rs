@@ -2,6 +2,7 @@
 
 use weavon_ast::slicing::{EditExt as _, SliceExt as _};
 use weavon_core::shared::{IntoText, text_from};
+use weavon_scene::SceneContext as _;
 mod blocks;
 mod body_stream;
 mod document;
@@ -264,7 +265,7 @@ pub(crate) fn read_docx(
 
     if let (Some(scene), Some(origins)) = (scene, provenance.as_deref()) {
         let top = origins.get(meta_blocks..).unwrap_or_default();
-        context.scene = scene.finish(&doc, top).map(Arc::new);
+        context.set_scene(scene.finish(&doc, top).map(Arc::new));
     }
     if let (Some(shadow), Some(raw), Some(origins)) = (shadow, raw_xml, provenance) {
         context.set_office_shadow(Some(record_shadow(

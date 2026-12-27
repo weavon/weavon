@@ -306,7 +306,7 @@ pub struct Context {
     /// The layout model of the source document, which a native DOCX reader
     /// fills when [`Context::capture_scene`] is `true`. A page writer links
     /// the filtered tree to it with `weavon_align::link`.
-    pub scene: Option<Arc<weavon_scene::SceneDoc>>,
+    scene: Option<Arc<weavon_scene::SceneDoc>>,
     inner: Box<ContextPrivate>,
 }
 

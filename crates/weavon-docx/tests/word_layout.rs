@@ -3,6 +3,7 @@
 //! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for the same document.
 
 use std::sync::Arc;
+use weavon_scene::SceneContext as _;
 
 use weavon_archive::zip::ArchiveWriter;
 use weavon_ast::{Block, Inline, Pandoc};
@@ -121,7 +122,7 @@ impl Docx {
     }
 
     fn scene(&self) -> TestResult<Arc<SceneDoc>> {
-        let scene = self.read(CompatMode::Native)?.1.scene;
+        let scene = self.read(CompatMode::Native)?.1.take_scene();
         Ok(scene.ok_or("Native mode fills the layout model.")?)
     }
 }
@@ -414,12 +415,12 @@ fn a_tab_character_in_the_text_is_a_tab() -> TestResult {
 
 #[test]
 fn a_header_keeps_its_tables_pictures_and_text_boxes() -> TestResult {
-    let (doc, context) = letterhead().read(CompatMode::Native)?;
+    let (doc, mut context) = letterhead().read(CompatMode::Native)?;
     let texts: Vec<String> = doc.blocks.iter().map(block_text).collect();
     assert_eq!(texts, ["Body"], "the header is not body text");
     let logo = context.media.get("media/logo.png").ok_or("no logo")?;
     assert_eq!(logo.contents, PNG);
-    let scene = context.scene.ok_or("no scene")?;
+    let scene = context.take_scene().ok_or("no scene")?;
     let header = first_section(&scene)?.headers.default.ok_or("no header")?;
     assert_eq!(
         story_text(&scene, header),

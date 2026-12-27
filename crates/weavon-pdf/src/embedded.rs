@@ -34,7 +34,7 @@ use weavon_core::{
 };
 use weavon_font::{Direction, reorder_bidi};
 use weavon_highlight::{MAX_THEME_BYTES, Registry, Style as HighlightStyle};
-use weavon_scene::SceneDoc;
+use weavon_scene::{SceneContext as _, SceneDoc};
 use weavon_typeset::display::{Artifact, DisplayList, DrawOp, Saved};
 use weavon_typeset::font::{self, Font, FontFile, Fonts, Role, ShownText};
 use weavon_typeset::layout::{self, DocInfo};
@@ -543,7 +543,7 @@ fn render(
     // Only native mode searches the system fonts for the text, so only
     // native mode walks the document for it.
     let marks = [watermark.as_deref(), bates_raw.as_deref()];
-    let word = context.scene.clone();
+    let word = context.scene_arc();
     let word = word.filter(|_| settings.source.page.is_some());
     let shown = scene.as_deref().or(word.as_deref()).map(ShownText::of);
     let mut shown = shown.unwrap_or_default();

@@ -5,6 +5,7 @@ use crate::Result;
 use crate::lists::CollectVec as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
+use weavon::parts::SceneContext as _;
 
 use weavon::ast::Pandoc;
 use weavon::locator::Part;
@@ -224,11 +225,7 @@ impl Source {
                 ids: ids(&loaded.doc),
                 ..about(&loaded.format)
             },
-            body: Body::Pieces(Pieces::of_document(
-                &loaded.doc,
-                &parts,
-                context.scene.as_deref(),
-            )),
+            body: Body::Pieces(Pieces::of_document(&loaded.doc, &parts, context.scene())),
         })
     }
 
