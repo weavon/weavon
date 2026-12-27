@@ -642,7 +642,7 @@ fn custom_script_detects_and_runs_classic_writer() {
     };
     env.writer_options.variables.insert(
         "k",
-        weavon_templates::Val::Simple(weavon_layout::literal("v")),
+        weavon_templates::Val::from(weavon_layout::literal("v")),
     );
     let output = custom
         .write(kind, &doc, &env.writer_options, &[], &mut ctx)

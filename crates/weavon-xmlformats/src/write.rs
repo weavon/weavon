@@ -167,7 +167,7 @@ impl XmlWriter {
                         writer.close_container("personname");
                         Ok(())
                     })?;
-                    authors.push(Val::Simple(name));
+                    authors.push(Val::from(name));
                 }
             }
             if !authors.is_empty() {
@@ -204,7 +204,7 @@ impl XmlWriter {
                 Ok(())
             })?;
             if !back.is_empty() {
-                vars.insert("back", Val::Simple(back));
+                vars.insert("back", Val::from(back));
             }
         }
         vars.0.remove("body");

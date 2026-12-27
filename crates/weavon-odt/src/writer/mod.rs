@@ -202,7 +202,10 @@ fn render(
             )
             && let Some(Val::Simple(content)) = fields.0.remove("abstract")
         {
-            fields.insert("abstract", Val::Simple(para("Abstract", content)));
+            fields.insert(
+                "abstract",
+                Val::from(para("Abstract", content.into_layout())),
+            );
         }
         let mut styles = Vec::new();
         for names in [
@@ -218,8 +221,8 @@ fn render(
         for (_, style) in &renderer.list_styles {
             styles.push(text(style));
         }
-        fields.insert("automatic-styles", Val::Simple(vcat(styles)));
-        fields.insert("body", Val::Simple(body));
+        fields.insert("automatic-styles", Val::from(vcat(styles)));
+        fields.insert("body", Val::from(body));
         fields
             .0
             .entry("toc".into())

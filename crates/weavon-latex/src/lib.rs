@@ -256,7 +256,12 @@ fn render_after_newline(
     });
     context.check_deadline()?;
     let Some((mut tape, after)) = around
-        .and_then(|(before, after)| Some((doc_to_tape(&before)?, doc_to_tape(&after)?)))
+        .and_then(|(before, after)| {
+            Some((
+                doc_to_tape(before.as_layout())?,
+                doc_to_tape(after.as_layout())?,
+            ))
+        })
         .filter(|_| !body.is_empty())
     else {
         return Ok(None);

@@ -625,7 +625,7 @@ impl Renderer<'_> {
             }
         }
         if !man {
-            vars.insert("title", Val::Simple(title_doc));
+            vars.insert("title", Val::from(title_doc));
         }
         Ok(vars)
     }
@@ -650,12 +650,12 @@ impl Renderer<'_> {
         let value = match value {
             MetaValue::MetaBool(value) => Val::Bool(*value),
             MetaValue::MetaString(value) => {
-                Val::Simple(self.value(|out| out.text(&words(value), Breaks::Lines))?)
+                Val::from(self.value(|out| out.text(&words(value), Breaks::Lines))?)
             }
             MetaValue::MetaInlines(value) => {
-                Val::Simple(self.value(|out| out.text(value, Breaks::Lines))?)
+                Val::from(self.value(|out| out.text(value, Breaks::Lines))?)
             }
-            MetaValue::MetaBlocks(value) => Val::Simple(tape_to_doc(&self.recorded(|out| {
+            MetaValue::MetaBlocks(value) => Val::from(tape_to_doc(&self.recorded(|out| {
                 let start = out.out.mark();
                 out.blocks(value, start)
             })?)),

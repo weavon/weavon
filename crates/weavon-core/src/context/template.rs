@@ -1,5 +1,7 @@
-use weavon_layout::{Doc, Parts, Stream, Tape, doc_to_tape, remove_final_newline, tape_to_doc};
-use weavon_templates::{Template, Val};
+use weavon_layout::{
+    Doc, Parts as _, Stream, Tape, doc_to_tape, remove_final_newline, tape_to_doc,
+};
+use weavon_templates::{Doc as TemplateDoc, Parts, Template, Val};
 
 use super::Context;
 use crate::error::{Error, Result};
@@ -17,10 +19,10 @@ pub struct TemplateBody {
 }
 
 impl Parts for TemplateBody {
-    fn push(&mut self, doc: Doc) {
+    fn push(&mut self, doc: TemplateDoc) {
         if !doc.is_empty() {
             self.empty = false;
-            let ready = std::mem::replace(&mut self.may_be_last, doc);
+            let ready = std::mem::replace(&mut self.may_be_last, doc.into_layout());
             self.out.push(ready);
         }
     }
@@ -57,7 +59,10 @@ impl Context {
     ) -> Result<Option<String>> {
         let output = template
             .render_doc_until(fields, work_bytes, self.template_stop())
-            .and_then(|doc| doc.render_limited_with_stop(width, output_bytes, self.layout_stop()));
+            .and_then(|doc| {
+                doc.as_layout()
+                    .render_limited_with_stop(width, output_bytes, self.layout_stop())
+            });
         self.check_deadline()?;
         Ok(output)
     }
@@ -87,6 +92,7 @@ impl Context {
 
     /// Renders template fields with the events of `body` as the value of
     /// `body`, unless `fields` has a body.
+    #[doc(hidden)]
     pub fn render_template_body(
         &self,
         template: &Template,
@@ -98,8 +104,8 @@ impl Context {
             let (limit, work_limit) = self.template_limits();
             if let Some((before, after)) =
                 template.render_around_until(&mut fields, "body", work_limit, self.template_stop())
-                && let Some(mut tape) = doc_to_tape(&before)
-                && let Some(after) = doc_to_tape(&after)
+                && let Some(mut tape) = doc_to_tape(before.as_layout())
+                && let Some(after) = doc_to_tape(after.as_layout())
             {
                 body.remove_final_newline();
                 tape.append(&body);
@@ -112,7 +118,7 @@ impl Context {
         fields
             .0
             .entry("body".to_owned())
-            .or_insert_with(|| Val::Simple(tape_to_doc(&body)));
+            .or_insert_with(|| Val::from(tape_to_doc(&body)));
         self.render_template_owned(template, fields, width)
     }
 
@@ -129,11 +135,11 @@ impl Context {
         let (before, after) =
             template.render_around_until(fields, "body", work_limit, self.template_stop())?;
         let mut out = Stream::limited(width, limit).with_stop(self.layout_stop());
-        out.push(before);
+        out.push(before.into_layout());
         Some(TemplateBody {
             out,
             may_be_last: Doc::default(),
-            after,
+            after: after.into_layout(),
             empty: true,
         })
     }
@@ -141,7 +147,8 @@ impl Context {
     /// Lays out the rest of `body` and the template after it. Returns
     /// `None` for an empty body, because a condition on the body is false
     /// for it. The writer then renders the template without a body.
-    pub fn finish_template_body(&self, body: TemplateBody) -> Result<Option<String>> {
+    #[cfg(test)]
+    pub(super) fn finish_template_body(&self, body: TemplateBody) -> Result<Option<String>> {
         if body.empty {
             return Ok(None);
         }

@@ -837,7 +837,6 @@ dependencies = [
  "weavon-data",
  "weavon-html",
  "weavon-html-reader",
- "weavon-layout",
  "weavon-tagsoup",
  "weavon-templates",
 ]

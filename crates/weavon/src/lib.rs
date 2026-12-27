@@ -39,6 +39,9 @@
 //! | `format-markup` | `native`, roff, POD, AsciiDoc, Djot and the other markup formats |
 //! | `citeproc` | The CSL citation processor and the bibliography readers |
 //! | `reader-pdf` | The native-only `pdf` reader for born-digital PDF, `read_pdf` and the `PdfPageFallback` hook (opt-in, not in `all-formats`) |
+//!
+//! The hidden `parts` module connects Weavon's own readers and writers.
+//! Its contents can change in a patch release.
 
 #![forbid(unsafe_code)]
 

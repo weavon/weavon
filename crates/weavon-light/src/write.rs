@@ -170,7 +170,7 @@ pub(crate) fn write(
         && weavon_data::default_template("vimdoc").is_some_and(|source| source == template.source())
     {
         if let Some(Val::Simple(toc)) = vars.get("toc") {
-            let toc = render_unwrapped(toc, budget)?;
+            let toc = render_unwrapped(toc.as_layout(), budget)?;
             let offset = text.find(&toc).map(|start| start + toc.len());
             if let Some(offset) = offset
                 && weavon_core::shared::str_from(&text, offset).starts_with("\n\n\n")
@@ -211,8 +211,8 @@ pub(crate) fn render_template(
             template.render_around_until(vars, "body", work, || context.check_deadline().is_err())
     {
         // One letter has the place of the body in the layout of each part.
-        let before = (before + literal("x")).render_limited(budget);
-        let after = (literal("x") + after).render_limited(budget);
+        let before = (before.into_layout() + literal("x")).render_limited(budget);
+        let after = (literal("x") + after.into_layout()).render_limited(budget);
         let (Some(before), Some(after)) = (before, after) else {
             return Ok(None);
         };

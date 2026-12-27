@@ -1,5 +1,9 @@
 //! Hot Pandoc AST types, traversal, Unicode categories, and fast JSON codec
 //! compiled at `opt-level = "s"` for `weavon-ast`.
+//!
+//! The document types are part of the stable Rust API. Weavon reserves
+//! `case_fold`, `keyword`, `pairs`, `slicing` and `_anchor_shared_generics`
+//! for use between its crates. They can change in a patch release.
 
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 #![forbid(unsafe_code)]

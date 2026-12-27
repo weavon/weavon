@@ -108,8 +108,12 @@ fn write(
     let css_meta = doc.meta.get("css").map(|value| {
         Val::from_meta_value(
             value,
-            &mut |blocks| weavon_layout::literal(weavon_core::shared::stringify_blocks(blocks)),
-            &mut |inlines| weavon_layout::literal(weavon_core::shared::stringify(inlines)),
+            &mut |blocks| {
+                weavon_core::TemplateDoc::literal(weavon_core::shared::stringify_blocks(blocks))
+            },
+            &mut |inlines| {
+                weavon_core::TemplateDoc::literal(weavon_core::shared::stringify(inlines))
+            },
         )
     });
     let styles = resources::styles(

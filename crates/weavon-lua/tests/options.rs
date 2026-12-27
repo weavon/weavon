@@ -43,7 +43,7 @@ fn environment_for(case: &str) -> FilterEnvironment {
     environment
         .writer_options
         .variables
-        .insert("outputfile", Val::Simple(weavon_layout::literal("out")));
+        .insert("outputfile", Val::from(weavon_layout::literal("out")));
     let reader = &mut environment.reader_options;
     let writer = &mut environment.writer_options;
     let mut index = 0;
@@ -120,7 +120,7 @@ fn environment_for(case: &str) -> FilterEnvironment {
             "--default-image-extension" => reader.default_image_extension = value.into(),
             "-V" | "--variable" => {
                 let (name, text) = value.split_once('=').unwrap_or((value, "true"));
-                let text = Val::Simple(weavon_layout::literal(text));
+                let text = Val::from(weavon_layout::literal(text));
                 let variables = &mut writer.variables.0;
                 let new = match variables.remove(name) {
                     None => text,

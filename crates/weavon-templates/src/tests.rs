@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 use weavon_ast::OrderedMap;
 
+use crate::Doc;
 use serde_json::Value;
-use weavon_layout::{Doc, hsep, literal};
+use weavon_layout::{hsep, literal};
 
 use super::*;
 
@@ -58,7 +59,7 @@ fn json_val_with(v: &Value, lua: bool) -> Val {
         Value::Array(xs) if lua && xs.is_empty() => Val::Map(Context::default()),
         Value::Array(xs) => Val::List(xs.iter().map(|x| json_val_with(x, lua)).collect()),
         Value::Object(m) => match m.get("@words") {
-            Some(Value::String(words)) => Val::Simple(hsep(words.split_whitespace().map(literal))),
+            Some(Value::String(words)) => Val::from(hsep(words.split_whitespace().map(literal))),
             _ => Val::Map(Context(
                 m.iter()
                     .map(|(k, x)| (k.clone(), json_val_with(x, lua)))
@@ -366,7 +367,7 @@ fn meta_conversion() {
     nested.insert("k".into(), MetaValue::MetaBlocks(Vec::new()));
     meta.insert("m", MetaValue::MetaMap(nested));
     let mut inlines = |xs: &[Inline]| -> Doc {
-        literal(
+        Doc::literal(
             xs.iter()
                 .map(|x| match x {
                     Inline::Str(s) => s.as_str(),
@@ -377,7 +378,7 @@ fn meta_conversion() {
                 .collect::<String>(),
         )
     };
-    let mut blocks = |_: &[weavon_ast::Block]| literal("BLOCKS");
+    let mut blocks = |_: &[weavon_ast::Block]| Doc::literal("BLOCKS");
     let ctx = Context::from_meta(&meta, &mut blocks, &mut inlines);
     let t = compile("$s$|$b$|$l$|$m.k$").unwrap_or_default();
     assert_eq!(t.render(&ctx).render(None), "a_b~c|true|x|BLOCKS");
@@ -1198,14 +1199,14 @@ fn a_split_around_the_body_renders_as_the_whole_for_any_metadata()
         for title in titles {
             let mut fields = Context::new();
             fields.insert("title", literal(title));
-            fields.insert("list", Val::List(vec![Val::Simple(literal(title))]));
+            fields.insert("list", Val::List(vec![Val::text(title)]));
             let mut whole = fields.clone();
             whole.insert("body", body.clone());
             let expected = template.render(&whole).render(None);
             if let Some((before, after)) =
                 template.render_around(&mut fields, "body", 1 << 20, None)
             {
-                let joined = (before + body.clone() + after).render(None);
+                let joined = (before.0 + body.clone() + after.0).render(None);
                 assert_eq!(joined, expected, "{source} with title {title:?}");
             }
         }
@@ -1240,7 +1241,7 @@ fn a_split_around_a_piped_body_renders_as_the_whole() -> Result<(), CompileError
         whole.insert("body", body.clone());
         let expected = template.render(&whole).render(Some(20));
         if let Some((before, after)) = template.render_around(&mut fields, "body", 1 << 20, None) {
-            let joined = (before + body.clone() + after).render(Some(20));
+            let joined = (before.0 + body.clone() + after.0).render(Some(20));
             if joined != expected {
                 wrong.push(format!("{source:?}: {joined:?} != {expected:?}"));
             }

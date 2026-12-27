@@ -102,16 +102,16 @@ pub(super) fn write(
             } else {
                 titleblock
             };
-            scope.insert("titleblock", Val::Simple(titleblock));
+            scope.insert("titleblock", Val::from(titleblock));
         }
-        scope.insert("body", Val::Simple(body));
+        scope.insert("body", Val::from(body));
         let output_limit =
             usize::try_from(render.context.limits.max_output_size).unwrap_or(usize::MAX);
         let output = template.render_doc_until(&scope, limit.min(output_limit), || {
             render.context.check_deadline().is_err()
         });
         render.context.check_deadline()?;
-        output.ok_or_else(super::output_limit_error)?
+        output.ok_or_else(super::output_limit_error)?.into_layout()
     } else {
         body
     };
@@ -274,7 +274,7 @@ fn format_number(style: ListNumberStyle, start: i64, index: usize) -> String {
 
 fn as_doc(value: &Val) -> Option<&Doc> {
     if let Val::Simple(doc) = value {
-        Some(doc)
+        Some(doc.as_layout())
     } else {
         None
     }

@@ -58,7 +58,7 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             if is_none_or_nil(&source) {
                 return Ok(body);
             }
-            let body = Val::Simple(layout::read(cx, &body)?);
+            let body = Val::from(layout::read(cx, &body)?);
             // Pandoc adds the body to the values that the context has for it.
             let body = match context.0.remove("body") {
                 None => body,

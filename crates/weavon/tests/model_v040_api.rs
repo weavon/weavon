@@ -90,3 +90,32 @@ fn a_caller_selects_the_mode_and_reads_the_version_of_the_model() {
             .contains(&format!("{VERSION:?}").replace(' ', ""))
     );
 }
+
+#[test]
+fn a_writer_builds_a_template_body_without_the_layout_crate() {
+    use weavon_core::{TemplateDoc, TemplateParts as _};
+
+    let mut body = TemplateDoc::default();
+    body.push(TemplateDoc::literal("Hello"));
+    body.push_items(TemplateDoc::literal(" world"));
+    let mut fields = Context::new();
+    fields.insert("body", Val::Simple(body));
+    let template =
+        weavon_templates::Template::compile("test", "<$body$>", 8, &mut |_| Err::<String, ()>(()))
+            .unwrap();
+    let rendered: weavon_templates::Doc = template.render(&fields);
+    assert_eq!(rendered.render(None), "<Hello world>");
+}
+
+#[test]
+fn a_reader_can_recover_only_registered_input_ids() {
+    use weavon_core::{ByteSpan, SourceMap, SpanTable};
+
+    let mut files = SourceMap::new();
+    let input = files.add_file("notes.md", "Hello");
+    let span = ByteSpan::new(input, 0, 5);
+    assert_eq!(files.file_id(input.index()), Some(span.file));
+    assert_eq!(files.file_id(input.index() + 1), None);
+    let nodes: weavon_ast::source::SpanTable = SpanTable::new();
+    assert!(nodes.is_empty());
+}

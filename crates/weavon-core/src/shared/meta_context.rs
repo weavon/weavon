@@ -20,7 +20,7 @@ use std::cell::RefCell;
 use weavon_ast::slicing::CellExt as _;
 
 use weavon_ast::{Block, Inline, Meta, MetaValue};
-use weavon_layout::Doc;
+use weavon_templates::Doc;
 use weavon_templates::{Context as TemplateContext, Val};
 
 use crate::{Error, Result};
@@ -29,17 +29,17 @@ use crate::{Error, Result};
 /// variables of the writer options. `blocks` and `inlines` render content in
 /// the output format of the writer. A metadata value deeper than `max_depth`
 /// levels gives an error.
-pub fn meta_to_context(
+pub fn meta_to_context<D: Into<Doc>>(
     meta: &Meta,
     variables: &TemplateContext,
     max_depth: usize,
-    blocks: &mut dyn FnMut(&[Block]) -> Result<Doc>,
-    inlines: &mut dyn FnMut(&[Inline]) -> Result<Doc>,
+    blocks: &mut dyn FnMut(&[Block]) -> Result<D>,
+    inlines: &mut dyn FnMut(&[Inline]) -> Result<D>,
 ) -> Result<TemplateContext> {
     let mut converter = Converter {
         max_depth,
-        blocks,
-        inlines,
+        blocks: &mut |items| blocks(items).map(Into::into),
+        inlines: &mut |items| inlines(items).map(Into::into),
     };
     let mut context = TemplateContext::new();
     for (key, value) in &meta.0 {

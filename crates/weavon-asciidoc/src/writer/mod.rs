@@ -63,14 +63,14 @@ pub(super) fn write(
                     0,
                     &mut rec,
                 );
-                tape_to_doc(&rec.into_tape())
+                tape_to_doc(&rec.into_tape()).into()
             },
             &mut |inlines| {
                 let mut rec = Sink::recorder();
                 meta_renderer
                     .read_ref()
                     .inlines_into(inlines, false, false, &mut rec);
-                tape_to_doc(&rec.into_tape())
+                tape_to_doc(&rec.into_tape()).into()
             },
         );
         renderer

@@ -269,7 +269,7 @@ fn render_template_width(
         inlines,
     )?;
     set_fields(&mut scope);
-    scope.insert("body", Val::Simple(body));
+    scope.insert("body", Val::from(body));
     context.render_template_owned(template, scope, width)
 }
 

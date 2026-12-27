@@ -398,7 +398,7 @@ impl LatexWriter<'_> {
                 let tape = self.record(|w| w.write_inlines(title))?;
                 let title_doc = weavon_layout::tape_to_doc(&tape);
                 self.out.recycle(tape);
-                set_default(fields, "biblio-title", Val::Simple(title_doc));
+                set_default(fields, "biblio-title", Val::from(title_doc));
             }
             if let Some(nocite) = meta.get("nocite") {
                 let mut ids = Vec::new();

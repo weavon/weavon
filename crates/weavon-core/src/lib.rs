@@ -6,6 +6,10 @@
 //!
 //! The coordinator of the project owns this crate. A reader or a writer must
 //! not change the types here. See `docs/ARCHITECTURE.md`.
+//!
+//! Weavon reserves the hidden `host` module, `inflate_text`,
+//! `lzma_decompress_prefix` and the layout hooks on `Context` for use
+//! between its crates. They can change in a patch release.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
@@ -102,6 +106,7 @@ pub use weavon_ast::{SortCold, Text};
 pub use weavon_data::{inflate_text, lzma_decompress_prefix};
 /// Template parser, compiler and renderer.
 pub use weavon_templates as templates;
+pub use weavon_templates::{Doc as TemplateDoc, Parts as TemplateParts};
 
 /// The Pandoc version that Weavon is compatible with.
 pub const PANDOC_VERSION: &str = "3.15";

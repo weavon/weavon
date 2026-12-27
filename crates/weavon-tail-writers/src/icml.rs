@@ -112,7 +112,7 @@ pub(super) fn write(
         },
     )?;
     super::set_template_defaults(&mut scope, fields);
-    scope.insert("body", Val::Simple(literal(body)));
+    scope.insert("body", Val::from(literal(body)));
     let state = state.into_inner();
     (state
         .context
