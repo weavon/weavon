@@ -58,6 +58,8 @@ mod inlines;
 mod lang;
 mod md5;
 pub mod meta_context;
+mod name_filter;
+mod name_lists;
 mod nfc;
 mod packed;
 #[doc(hidden)]
@@ -182,8 +184,6 @@ pub fn str_to(s: &str, end: usize) -> &str {
     s.get(..end).unwrap_or("")
 }
 
-static HTML5_ATTRIBUTES_FC: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/html_attrs.fc"));
-
 /// Returns `true` when HTML5 permits the attribute name without a `data-`
 /// prefix, as in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: a name of the HTML5 attribute list, or a name
 /// that starts with `data-` or `aria-` or that contains a `:`.
@@ -191,21 +191,21 @@ pub fn is_html5_attribute(key: &str) -> bool {
     key.starts_with("data-")
         || key.starts_with("aria-")
         || key.contains(':')
-        || packed::front_coded_contains(HTML5_ATTRIBUTES_FC, key, false)
+        || name_lists::has_name(name_lists::HTML5_ATTRIBUTES, key)
 }
 
 #[cfg(test)]
 mod html_attribute_tests {
     use super::*;
-    use packed::{fingerprint, front_coded_entries};
 
     #[test]
-    fn front_coded_html5_attributes_match_reference() {
-        let entries = front_coded_entries(HTML5_ATTRIBUTES_FC);
+    fn html5_attributes_match_reference() {
+        let names = name_lists::names(name_lists::HTML5_ATTRIBUTES);
+        let entries: Vec<&str> = names.lines().collect();
         assert_eq!(entries.len(), 219);
         assert!(entries.windows(2).all(|pair| pair[0] < pair[1]));
         assert_eq!(
-            fingerprint(entries.iter().map(String::as_str)),
+            packed::fingerprint(entries.iter().copied()),
             0xa53b_7e1e_6185_fc5a
         );
         for entry in &entries {

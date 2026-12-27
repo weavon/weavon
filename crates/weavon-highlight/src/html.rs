@@ -1,7 +1,7 @@
 //! HTML output: highlighted code as `span` elements, the CSS of a style, and
 //! the format options that Pandoc derives from code attributes.
 
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 
 use crate::style::{Color, Style, TokenStyle, is_haskell_space};
 use crate::token::{SourceLine, TokenType};
@@ -258,7 +258,7 @@ impl HtmlBlock {
 /// assert_eq!(html_inline(&opts, &lines).render(), r#"<code class="sourceCode c">a</code>"#);
 /// ```
 pub fn html_inline(opts: &FormatOptions, lines: &[SourceLine]) -> HtmlInline {
-    let mut seen = BTreeSet::new();
+    let mut seen = HashSet::new();
     let classes: Vec<String> = opts
         .code_classes
         .iter()
@@ -452,6 +452,41 @@ fn render_attributes_into(out: &mut String, attributes: &[(String, String)]) {
     }
 }
 
+const CSS_START: &str = concat!(
+    "html { -webkit-text-size-adjust: 100%; }\n",
+    "pre > code.sourceCode { white-space: pre; position: relative; }\n",
+    "pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }\n",
+    "pre > code.sourceCode > span:empty { height: 1.2em; }\n",
+    ".sourceCode { overflow: visible; }\n",
+    "code.sourceCode > span { color: inherit; text-decoration: inherit; }\n",
+    "div.sourceCode { margin: 1em 0; }\n",
+    "pre.sourceCode { margin: 0; }\n",
+    "@media screen {\n",
+    "div.sourceCode { overflow: auto; }\n",
+    "}\n",
+    "@media print {\n",
+    "pre > code.sourceCode { white-space: pre-wrap; }\n",
+    "pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }\n",
+    "}\n",
+    "pre.numberSource code\n",
+    "  { counter-reset: source-line 0; }\n",
+    "pre.numberSource code > span\n",
+    "  { position: relative; left: -4em; counter-increment: source-line; }\n",
+    "pre.numberSource code > span > a:first-child::before\n",
+    "  { content: counter(source-line);\n",
+    "    position: relative; left: -1em; text-align: right; vertical-align: baseline;\n",
+    "    border: none; display: inline-block;\n",
+    "    -webkit-touch-callout: none; -webkit-user-select: none;\n",
+    "    -khtml-user-select: none; -moz-user-select: none;\n",
+    "    -ms-user-select: none; user-select: none;\n",
+    "    padding: 0 4px; width: 4em;\n",
+);
+
+const CSS_UNDERLINE: &str = concat!(
+    " }\n@media screen {\n",
+    "pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }\n}",
+);
+
 /// The CSS of a style, equal to the `highlighting-css` template variable of
 /// Pandoc. It is skylighting's `styleToCss` without its final newline.
 ///
@@ -463,80 +498,43 @@ fn render_attributes_into(out: &mut String, attributes: &[(String, String)]) {
 /// # Ok::<(), &str>(())
 /// ```
 pub fn style_css(style: &Style) -> String {
-    let color_decl = |name: &str, color: Option<Color>| {
-        color.map_or(String::new(), |c| {
-            weavon_ast::join_text!(name, ": ", c, ";")
-        })
-    };
-    let mut lines: Vec<String> = [
-        "html { -webkit-text-size-adjust: 100%; }",
-        "pre > code.sourceCode { white-space: pre; position: relative; }",
-        "pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }",
-        "pre > code.sourceCode > span:empty { height: 1.2em; }",
-        ".sourceCode { overflow: visible; }",
-        "code.sourceCode > span { color: inherit; text-decoration: inherit; }",
-        "div.sourceCode { margin: 1em 0; }",
-        "pre.sourceCode { margin: 0; }",
-        "@media screen {",
-        "div.sourceCode { overflow: auto; }",
-        "}",
-        "@media print {",
-        "pre > code.sourceCode { white-space: pre-wrap; }",
-        "pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }",
-        "}",
-        "pre.numberSource code",
-        "  { counter-reset: source-line 0; }",
-        "pre.numberSource code > span",
-        "  { position: relative; left: -4em; counter-increment: source-line; }",
-        "pre.numberSource code > span > a:first-child::before",
-        "  { content: counter(source-line);",
-        "    position: relative; left: -1em; text-align: right; vertical-align: baseline;",
-        "    border: none; display: inline-block;",
-        "    -webkit-touch-callout: none; -webkit-user-select: none;",
-        "    -khtml-user-select: none; -moz-user-select: none;",
-        "    -ms-user-select: none; user-select: none;",
-        "    padding: 0 4px; width: 4em;",
-    ]
-    .map(String::from)
-    .to_vec();
-    let mut number_colors = String::new();
-    if let Some(c) = style.line_number_background_color {
-        number_colors.push_str(&weavon_ast::join_text!("    background-color: ", c, ";\n"));
-    }
-    if let Some(c) = style.line_number_color {
-        number_colors.push_str(&weavon_ast::join_text!("    color: ", c, ";\n"));
-    }
-    lines.push(format!("{number_colors}  }}"));
-    lines.push(format!(
-        "pre.numberSource {{ margin-left: 3em; {} padding-left: 4px; }}",
-        style
-            .line_number_color
-            .map_or(String::new(), |c| format!("border-left: 1px solid {c}; "))
-    ));
+    let mut css = String::from(CSS_START);
+    let out = &mut css;
+    let number_background = style.line_number_background_color;
+    push_color(out, "    background-color: ", number_background, ";\n");
+    push_color(out, "    color: ", style.line_number_color, ";\n");
+    out.push_str("  }\npre.numberSource { margin-left: 3em; ");
+    push_color(
+        out,
+        "border-left: 1px solid ",
+        style.line_number_color,
+        "; ",
+    );
+    out.push_str(" padding-left: 4px; }\ndiv.sourceCode, :not(pre) > code.sourceCode\n  { ");
     // skylighting joins these parts with single spaces, also the empty ones.
-    lines.push(
-        [
-            "div.sourceCode, :not(pre) > code.sourceCode\n  {".to_string(),
-            color_decl("color", style.default_color),
-            color_decl("background-color", style.background_color),
-            "}".to_string(),
-        ]
-        .join(" "),
-    );
-    lines.push("@media screen {".to_string());
-    lines.push(
-        "pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }"
-            .to_string(),
-    );
-    lines.push("}".to_string());
+    push_color(out, "color: ", style.default_color, ";");
+    out.push(' ');
+    push_color(out, "background-color: ", style.background_color, ";");
+    out.push_str(CSS_UNDERLINE);
     let mut token_lines: Vec<String> = style
         .token_styles
         .iter()
         .map(|(token_type, token_style)| token_css(*token_type, token_style))
         .collect();
     weavon_ast::SortCold::sort_cold(token_lines.as_mut_slice());
-    lines.extend(token_lines);
-    lines.join("\n")
+    for line in &token_lines {
+        out.push('\n');
+        out.push_str(line);
+    }
+    css
+}
+
+fn push_color(css: &mut String, before: &str, color: Option<Color>, after: &str) {
+    if let Some(color) = color {
+        css.push_str(before);
+        css.push_str(&color.to_string());
+        css.push_str(after);
+    }
 }
 
 fn token_css(token_type: TokenType, style: &TokenStyle) -> String {
@@ -547,12 +545,8 @@ fn token_css(token_type: TokenType, style: &TokenStyle) -> String {
         weavon_ast::join_text!("code span.", class)
     };
     let mut decls = String::new();
-    if let Some(c) = style.color {
-        decls.push_str(&weavon_ast::join_text!("color: ", c, "; "));
-    }
-    if let Some(c) = style.background {
-        decls.push_str(&weavon_ast::join_text!("background-color: ", c, "; "));
-    }
+    push_color(&mut decls, "color: ", style.color, "; ");
+    push_color(&mut decls, "background-color: ", style.background, "; ");
     if style.bold {
         decls.push_str("font-weight: bold; ");
     }

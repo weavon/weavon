@@ -24,17 +24,21 @@ import json
 import re
 import shutil
 import sys
+import tomllib
 from pathlib import Path
 
-from api_breaks import approval_errors, breaking_changes
-from sides import REPO, KitError, Side, load_module
+if __package__:
+    from . import api_breaks
+    from .sides import REPO, KitError, Side, load_module
+else:
+    import api_breaks
+    from sides import REPO, KitError, Side, load_module
 
 NAME = "api"
 FORMAT_VERSIONS = {61}
 KEPT_ATTRIBUTES = re.compile(r"non_exhaustive|must_use|repr|deprecated|no_mangle|export_name|automatically_derived")
 LIBRARY_KINDS = {"lib", "rlib", "cdylib", "staticlib"}
 ID_LISTS = {"fields", "variants", "items", "implementations", "tuple"}
-APPROVALS = REPO / "spec" / "api-breaks.toml"
 
 
 class Reader:
@@ -225,9 +229,11 @@ def workspace_packages(side):
     return json.loads(done.stdout)["packages"]
 
 
-def libraries(side, crates):
+def libraries(side, crates, packages=None):
+    if packages is None:
+        packages = workspace_packages(side)
     names = {}
-    for package in workspace_packages(side):
+    for package in packages:
         library = next((t for t in package["targets"] if LIBRARY_KINDS & set(t["kind"])), None)
         if library and package.get("publish") != []:
             names[package["name"]] = library["name"].replace("-", "_")
@@ -266,56 +272,79 @@ def run(sides, crates):
     return differences
 
 
-def release_side(folder, baseline, crates):
+def read_baseline(root, baseline, crates):
+    snapshot = tomllib.loads((root / "spec/api-baseline.toml").read_text(encoding="utf-8"))
+    if snapshot.get("baseline") != baseline:
+        raise KitError(f"spec/api-baseline.toml must describe {baseline}")
+    roots = snapshot.get("roots")
+    dependencies = snapshot.get("dependencies")
+    features = snapshot.get("features")
+    if not isinstance(roots, list) or not isinstance(dependencies, list) or not isinstance(features, dict):
+        raise KitError("spec/api-baseline.toml needs roots, dependencies and features")
+    if not all(isinstance(name, str) and re.fullmatch(r"weavon(?:-[a-z0-9]+)*", name) for name in dependencies):
+        raise KitError("invalid dependency name in spec/api-baseline.toml")
+    if dependencies != sorted(set(dependencies)):
+        raise KitError("spec/api-baseline.toml dependencies must be sorted and unique")
+    if set(crates) - set(roots) or set(roots) - set(dependencies) or set(roots) != features.keys():
+        raise KitError("spec/api-baseline.toml must pin and list features for each stable root")
+    if any(not isinstance(names, list) or not all(isinstance(f, str) for f in names) for names in features.values()):
+        raise KitError("invalid feature list in spec/api-baseline.toml")
+
+    return dependencies, features
+
+
+def release_side(root, folder, baseline, dependencies):
     (folder / "src").mkdir(parents=True, exist_ok=True)
     (folder / "src" / "lib.rs").write_text("", encoding="utf-8")
-    shutil.copyfile(REPO / "rust-toolchain.toml", folder / "rust-toolchain.toml")
-    head = Side("head", "HEAD", REPO, folder / "target", folder / "bin")
-    published = {
-        package["name"]: package["dependencies"]
-        for package in workspace_packages(head)
-        if package.get("publish") != []
-    }
-    pinned = set(crates)
-    pending = list(pinned)
-    while pending:
-        for dep in published[pending.pop()]:
-            name = dep["name"]
-            if dep["kind"] == "dev" or not (name == "weavon" or name.startswith("weavon-")):
-                continue
-            if name in published and name not in pinned:
-                pinned.add(name)
-                pending.append(name)
-    dependencies = "".join(f'{crate} = "={baseline}"\n' for crate in sorted(pinned))
+    shutil.copyfile(root / "rust-toolchain.toml", folder / "rust-toolchain.toml")
+    pins = "".join(f'{crate} = "={baseline}"\n' for crate in dependencies)
     (folder / "Cargo.toml").write_text(
-        f'[package]\nname = "api-baseline"\nedition = "2021"\n\n[workspace]\n\n[dependencies]\n{dependencies}',
+        f'[package]\nname = "api-baseline"\nedition = "2021"\n\n[workspace]\n\n[dependencies]\n{pins}',
         encoding="utf-8",
     )
     return Side("base", baseline, folder, folder / "target", folder / "bin")
 
 
+def check_release(root, target, policy, crates, report=print):
+    folder = target / "api-breaks"
+    head_side = Side("head", "HEAD", root, folder / "head", folder / "bin")
+    try:
+        dependencies, features = read_baseline(root, policy.baseline, crates)
+        base_side = release_side(root, folder / "base", policy.baseline, dependencies)
+        packages = workspace_packages(head_side)
+        names = libraries(head_side, crates, packages)
+        head_features = {p["name"]: p["features"] for p in packages if p["name"] in names}
+        head = document(head_side, names)
+        base = document(base_side, {name: name.replace("-", "_") for name in names})
+        found = []
+        for crate in names:
+            found.extend(api_breaks.breaking_changes(crate, base[crate], head[crate]))
+            for feature in sorted(set(features[crate]) - head_features[crate].keys()):
+                found.append(f"{crate}: removed feature {feature}")
+        errors = api_breaks.approval_errors(found, policy, root / "docs/UPGRADE-0.4.md")
+    except (KitError, OSError, ValueError, KeyError, TypeError) as error:
+        report(f"api-breaks: {error}")
+        return 2
+    for error in errors:
+        report(f"api-breaks: {error}")
+    items = sum(map(len, head.values()))
+    report(f"api-breaks: {items} items in {len(names)} crates, {len(found)} breaking changes since {policy.baseline}, {len(errors)} errors")
+    return 1 if errors else 0
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description="Compares the public API with a release on crates.io.")
     parser.add_argument("--baseline", required=True, metavar="VERSION")
+    parser.add_argument("--tag", help="Release tag checked out for a manual publish")
     parser.add_argument("crates", nargs="+", metavar="CRATE")
     args = parser.parse_args(argv)
     paths = load_module("paths", REPO / "tools" / "paths.py")
-    folder = paths.cargo_target_dir() / "api-breaks"
-    head_side = Side("head", "HEAD", REPO, folder / "head", folder / "bin")
     try:
-        names = libraries(head_side, args.crates)
-        head = document(head_side, names)
-        base = document(release_side(folder / "base", args.baseline, args.crates), names)
-    except KitError as error:
+        policy = api_breaks.read_policy(REPO, args.baseline, tag=args.tag)
+    except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"api-breaks: {error}", file=sys.stderr)
         return 2
-    found = [change for crate in names for change in breaking_changes(crate, base[crate], head[crate])]
-    errors = approval_errors(found, APPROVALS.read_text(encoding="utf-8"), args.baseline)
-    for error in errors:
-        print(f"api-breaks: {error}")
-    items = sum(map(len, head.values()))
-    print(f"api-breaks: {items} items in {len(names)} crates, {len(found)} breaking changes since {args.baseline}, {len(errors)} errors")
-    return 1 if errors else 0
+    return check_release(REPO, paths.cargo_target_dir(), policy, args.crates)
 
 
 if __name__ == "__main__":

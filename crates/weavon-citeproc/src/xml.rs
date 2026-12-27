@@ -186,6 +186,15 @@ impl<'a> Cursor<'a> {
         Some(ch)
     }
 
+    /// Advances over `text` when it is next. It has no newline.
+    pub(super) fn eat(&mut self, text: &str) -> bool {
+        let found = self.starts_with(text);
+        if found {
+            self.advance_ascii(text.len());
+        }
+        found
+    }
+
     /// Advances over `count` single-byte non-newline ASCII bytes.
     pub(super) fn advance_ascii(&mut self, count: usize) {
         self.at += count;
@@ -221,6 +230,32 @@ impl<'a> Cursor<'a> {
             let _ = self.slice_advance(len);
         }
         self.at > start
+    }
+
+    /// Reads white space that must be present.
+    pub(super) fn need_ws(&mut self) -> Result<(), RawError> {
+        if self.eat_ws() {
+            Ok(())
+        } else {
+            Err(self.err("expected whitespace"))
+        }
+    }
+
+    /// Reads `expected` or gives an error with `message`.
+    pub(super) fn expect(&mut self, expected: char, message: &str) -> Result<(), RawError> {
+        if self.peek() == Some(expected) {
+            self.bump();
+            Ok(())
+        } else {
+            Err(self.err(message))
+        }
+    }
+
+    /// Reads the name and the `;` of an entity reference after the `&`.
+    pub(super) fn entity_name(&mut self) -> Result<&'a str, RawError> {
+        let name = self.read_name()?;
+        self.expect(';', "expected ';' after entity reference")?;
+        Ok(name)
     }
 
     pub(super) fn err(&self, message: impl Into<String>) -> RawError {
@@ -354,11 +389,9 @@ impl Parser {
             if cur.is_eof() {
                 return Err(cur.err("expected the root element"));
             }
-            if cur.starts_with("<!--") {
-                cur.advance_ascii(4);
+            if cur.eat("<!--") {
                 cur.skip_comment()?;
-            } else if cur.starts_with("<?") {
-                cur.advance_ascii(2);
+            } else if cur.eat("<?") {
                 cur.skip_pi(true)?;
             } else if !self.seen_doctype && cur.starts_with("<!DOCTYPE") {
                 cur.advance_ascii(9);
@@ -366,8 +399,7 @@ impl Parser {
                 self.seen_doctype = true;
             } else if cur.starts_with("<!") {
                 return Err(cur.err("expected '<!--' or '<![CDATA['"));
-            } else if cur.starts_with("</") {
-                cur.advance_ascii(2);
+            } else if cur.eat("</") {
                 return Err(cur.err("expected the root element"));
             } else if cur.peek() == Some('<') {
                 self.parse_start_tag(&mut cur)?;
@@ -387,11 +419,9 @@ impl Parser {
                     .take()
                     .ok_or_else(|| cur.err("expected the root element"));
             }
-            if cur.starts_with("<!--") {
-                cur.advance_ascii(4);
+            if cur.eat("<!--") {
                 cur.skip_comment()?;
-            } else if cur.starts_with("<?") {
-                cur.advance_ascii(2);
+            } else if cur.eat("<?") {
                 cur.skip_pi(true)?;
             } else {
                 return Err(cur.err("unexpected content after the root element"));
@@ -412,11 +442,9 @@ impl Parser {
             }
             match cur.peek() {
                 Some('<') => {
-                    if cur.starts_with("<!--") {
-                        cur.advance_ascii(4);
+                    if cur.eat("<!--") {
                         cur.skip_comment()?;
-                    } else if cur.starts_with("<![CDATA[") {
-                        cur.advance_ascii(9);
+                    } else if cur.eat("<![CDATA[") {
                         let Some(idx) = cur.rest().find("]]>") else {
                             cur.advance_to_eof();
                             return Err(cur.err("unterminated CDATA section"));
@@ -426,8 +454,7 @@ impl Parser {
                         self.push_normalized_text(text);
                     } else if cur.starts_with("<!") {
                         return Err(cur.err("expected '<!--' or '<![CDATA['"));
-                    } else if cur.starts_with("<?") {
-                        cur.advance_ascii(2);
+                    } else if cur.eat("<?") {
                         cur.skip_pi(true)?;
                     } else if cur.starts_with("</") {
                         self.parse_end_tag(cur, base_depth)?;
@@ -443,11 +470,7 @@ impl Parser {
                         let mut buf = [0u8; 4];
                         self.push_text(ch.encode_utf8(&mut buf));
                     } else {
-                        let name = cur.read_name()?;
-                        if cur.peek() != Some(';') {
-                            return Err(cur.err("expected ';' after entity reference"));
-                        }
-                        cur.bump();
+                        let name = cur.entity_name()?;
                         let ref_pos = cur.pos();
                         self.expand_content_entity(name, ref_pos)?;
                     }
@@ -468,55 +491,33 @@ impl Parser {
         let mut seen_attrs: HashSet<String> = HashSet::new();
         let mut raw_attrs: Vec<(String, String)> = Vec::new();
         let empty = loop {
+            let had_ws = cur.eat_ws();
+            if cur.eat(">") {
+                break false;
+            }
+            if cur.eat("/>") {
+                break true;
+            }
             match cur.peek() {
+                Some('/') => return Err(cur.err("expected '>' or '/>'")),
+                _ if had_ws => {}
                 None => return Err(cur.err("unexpected end of input in start tag")),
-                Some('>') => {
-                    cur.bump();
-                    break false;
-                }
-                Some('/') => {
-                    if cur.starts_with("/>") {
-                        cur.advance_ascii(2);
-                        break true;
-                    }
-                    return Err(cur.err("expected '>' or '/>'"));
-                }
-                Some(c) if is_xml_ws(c) => {
-                    cur.eat_ws();
-                    match cur.peek() {
-                        Some('>') => {
-                            cur.bump();
-                            break false;
-                        }
-                        Some('/') => {
-                            if cur.starts_with("/>") {
-                                cur.advance_ascii(2);
-                                break true;
-                            }
-                            return Err(cur.err("expected '>' or '/>'"));
-                        }
-                        _ => {
-                            let attr_name = cur.read_name()?.to_owned();
-                            cur.eat_ws();
-                            if cur.peek() != Some('=') {
-                                return Err(cur.err("expected '=' after attribute name"));
-                            }
-                            cur.bump();
-                            cur.eat_ws();
-                            let Some(quote @ ('"' | '\'')) = cur.peek() else {
-                                return Err(cur.err("expected a quoted attribute value"));
-                            };
-                            cur.bump();
-                            let value = self.parse_attr_value(cur, quote)?;
-                            if !seen_attrs.insert(attr_name.clone()) {
-                                return Err(cur.err(format!("duplicate attribute '{attr_name}'")));
-                            }
-                            raw_attrs.push((attr_name, value));
-                        }
-                    }
-                }
                 Some(_) => return Err(cur.err("expected whitespace, '>' or '/>' in start tag")),
             }
+            let attr_name = cur.read_name()?.to_owned();
+            cur.eat_ws();
+            cur.expect('=', "expected '=' after attribute name")?;
+            cur.eat_ws();
+            let Some(quote @ ('"' | '\'')) = cur.peek() else {
+                return Err(cur.err("expected a quoted attribute value"));
+            };
+            cur.bump();
+            let mut value = String::new();
+            self.attr_text(cur, Some(quote), &mut value)?;
+            if !seen_attrs.insert(attr_name.clone()) {
+                return Err(cur.err(format!("duplicate attribute '{attr_name}'")));
+            }
+            raw_attrs.push((attr_name, value));
         };
 
         if self.stack.len() >= self.max_depth {
@@ -586,10 +587,7 @@ impl Parser {
         let tag_pos = cur.pos();
         let qname = cur.read_name()?;
         cur.eat_ws();
-        if cur.peek() != Some('>') {
-            return Err(cur.err("expected '>' at end of end tag"));
-        }
-        cur.bump();
+        cur.expect('>', "expected '>' at end of end tag")?;
         if self.stack.len() == base_depth {
             return Err(err_at(
                 tag_pos,
@@ -747,14 +745,21 @@ impl Parser {
         result.map_err(|err| wrap_entity_error(name, ref_pos, err))
     }
 
-    fn parse_attr_value(&mut self, cur: &mut Cursor<'_>, quote: char) -> Result<String, RawError> {
-        let mut out = String::new();
+    /// Reads the text of an attribute value up to `quote`, or up to the end of the
+    /// input when the text is the value of an entity.
+    fn attr_text(
+        &mut self,
+        cur: &mut Cursor<'_>,
+        quote: Option<char>,
+        out: &mut String,
+    ) -> Result<(), RawError> {
         loop {
             match cur.peek() {
+                None if quote.is_none() => return Ok(()),
                 None => return Err(cur.err("unexpected end of input")),
-                Some(c) if c == quote => {
+                Some(c) if Some(c) == quote => {
                     cur.bump();
-                    return Ok(out);
+                    return Ok(());
                 }
                 Some('<') => return Err(cur.err("'<' is not allowed in attribute values")),
                 Some('&') => {
@@ -763,13 +768,9 @@ impl Parser {
                         cur.bump();
                         out.push(parse_char_ref(cur)?);
                     } else {
-                        let name = cur.read_name()?;
-                        if cur.peek() != Some(';') {
-                            return Err(cur.err("expected ';' after entity reference"));
-                        }
-                        cur.bump();
+                        let name = cur.entity_name()?;
                         let ref_pos = cur.pos();
-                        self.expand_attr_entity(name, ref_pos, &mut out)?;
+                        self.expand_attr_entity(name, ref_pos, out)?;
                     }
                 }
                 Some('\r') => {
@@ -786,7 +787,7 @@ impl Parser {
                 Some(_) => {
                     let len = cur
                         .rest()
-                        .find(['<', '&', '\r', '\n', '\t', quote])
+                        .find(['<', '&', '\r', '\n', '\t', quote.unwrap_or('<')])
                         .unwrap_or(cur.rest().len());
                     out.push_str(cur.slice_advance(len));
                 }
@@ -807,52 +808,9 @@ impl Parser {
         }
         let val = self.lookup_internal_entity(name, ref_pos)?;
         self.expanding.push(name.to_owned());
-        let result = self.expand_attr_entity_text(&val, out);
+        let result = self.attr_text(&mut Cursor::new(&val), None, out);
         self.expanding.pop();
         result.map_err(|err| wrap_entity_error(name, ref_pos, err))
-    }
-
-    fn expand_attr_entity_text(&mut self, text: &str, out: &mut String) -> Result<(), RawError> {
-        let mut cur = Cursor::new(text);
-        loop {
-            match cur.peek() {
-                None => return Ok(()),
-                Some('<') => return Err(cur.err("'<' is not allowed in attribute values")),
-                Some('&') => {
-                    cur.bump();
-                    if cur.peek() == Some('#') {
-                        cur.bump();
-                        out.push(parse_char_ref(&mut cur)?);
-                    } else {
-                        let name = cur.read_name()?;
-                        if cur.peek() != Some(';') {
-                            return Err(cur.err("expected ';' after entity reference"));
-                        }
-                        cur.bump();
-                        let ref_pos = cur.pos();
-                        self.expand_attr_entity(name, ref_pos, out)?;
-                    }
-                }
-                Some('\r') => {
-                    cur.bump();
-                    if cur.peek() == Some('\n') {
-                        cur.bump();
-                    }
-                    out.push(' ');
-                }
-                Some('\n' | '\t') => {
-                    cur.bump();
-                    out.push(' ');
-                }
-                Some(_) => {
-                    let len = cur
-                        .rest()
-                        .find(['<', '&', '\r', '\n', '\t'])
-                        .unwrap_or(cur.rest().len());
-                    out.push_str(cur.slice_advance(len));
-                }
-            }
-        }
     }
 }
 
@@ -906,10 +864,7 @@ pub(super) fn parse_char_ref(cur: &mut Cursor<'_>) -> Result<char, RawError> {
     if cur.offset() == start {
         return Err(cur.err("expected digits in character reference"));
     }
-    if cur.peek() != Some(';') {
-        return Err(cur.err("expected ';' after character reference"));
-    }
-    cur.bump();
+    cur.expect(';', "expected ';' after character reference")?;
     let valid = !overflow
         && matches!(
             code,
@@ -926,10 +881,6 @@ pub(super) fn parse_char_ref(cur: &mut Cursor<'_>) -> Result<char, RawError> {
 
 fn is_xml_ws_byte(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r')
-}
-
-fn is_xml_ws(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\n' | '\r')
 }
 
 /// XML 1.0 Fifth Edition `NameStartChar`.

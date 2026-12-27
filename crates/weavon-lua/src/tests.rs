@@ -1327,6 +1327,42 @@ fn long_c_calls_are_interruptible_by_deadline_cancel_and_instructions() {
 }
 
 #[test]
+fn deterministic_zip_times_use_the_epoch_unless_a_time_is_given() {
+    let mut context = Context::pure();
+    context.set_source_date_epoch(Some(1_700_000_000));
+    let filter = LuaFilter {
+        path: "epoch.lua",
+        source: br"assert(pandoc.zip.Entry('a', 'b').modtime == 1700000000)
+                  assert(pandoc.zip.Entry('a', 'b', 5).modtime == 5)",
+    };
+    for mode in [Mode::Full, Mode::Restricted] {
+        let mut env = environment();
+        env.mode = mode;
+        apply_filter(&mut Pandoc::default(), &filter, &env, &mut context).unwrap();
+    }
+}
+
+#[test]
+fn deterministic_nested_conversions_keep_the_epoch() {
+    let mut context = Context::pure();
+    context.set_source_date_epoch(Some(1_700_000_000));
+    let mut env = environment();
+    env.mode = Mode::Restricted;
+    env.readers = weavon::formats::reader;
+    env.writers = weavon::formats::writer;
+    let filter = LuaFilter {
+        path: "nested.lua",
+        source: br"
+          local doc = pandoc.read('%%date', 't2t', nil, {})
+          assert(pandoc.utils.stringify(doc) == '2023-11-14')
+          local opts = {template = pandoc.template.compile('$pdf-trailer-id$')}
+          assert(pandoc.write(doc, 'latex', opts):match('<%x+>'))
+        ",
+    };
+    apply_filter(&mut Pandoc::default(), &filter, &env, &mut context).unwrap();
+}
+
+#[test]
 fn read_env_sources_list_extensions_and_custom_reader_sources() {
     let mut env = environment();
     env.readers = weavon::formats::reader;

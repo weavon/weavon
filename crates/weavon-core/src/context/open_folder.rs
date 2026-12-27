@@ -260,6 +260,7 @@ mod unix {
                     names.push(OsStr::from_bytes(name).to_os_string());
                 }
             }
+            weavon_ast::SortCold::sort_cold(names.as_mut_slice());
             Ok(names)
         }
 

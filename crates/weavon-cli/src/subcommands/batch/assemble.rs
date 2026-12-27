@@ -20,9 +20,7 @@ impl BookAccess {
         Self {
             sandboxed: is_sandbox || !is_trusted,
             offline: is_offline || crate::native::offline_from_env(),
-            source_date_epoch: epoch
-                .filter(|_| !is_sandbox)
-                .and_then(|value| value.trim().parse().ok()),
+            source_date_epoch: epoch.and_then(|value| value.trim().parse().ok()),
         }
     }
 }

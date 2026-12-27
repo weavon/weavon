@@ -738,6 +738,21 @@ fn scratch(name: &str) -> String {
 }
 
 #[test]
+fn deterministic_directory_listings_use_name_bytes() {
+    let dir = scratch("directory-order");
+    for name in ["b", "a", "C"] {
+        std::fs::write(Path::new(&dir).join(name), []).unwrap();
+    }
+    let names = NativeHost.list_directory(&dir).unwrap();
+    #[cfg(unix)]
+    let pinned = OpenFolder::open(Path::new(&dir)).unwrap().names().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(names, ["C", "a", "b"]);
+    #[cfg(unix)]
+    assert_eq!(pinned, ["C", "a", "b"]);
+}
+
+#[test]
 fn native_host_manages_files_and_directories() {
     let dir = scratch("files");
     let mut host = NativeHost;

@@ -25,6 +25,37 @@ const ASCII_WIDE_FOLD_MASK: u128 = (1u128 << b'i')
     | (1u128 << b's')
     | (1u128 << b'S');
 
+/// The ASCII characters of `\d`, `\w`, `\s` and `\h`. A capital letter gives the others.
+fn shorthand(letter: u8) -> Option<u128> {
+    let mask = match letter.to_ascii_lowercase() {
+        b'd' => ASCII_DIGITS_MASK,
+        b'w' => ASCII_WORD_MASK,
+        b's' => ASCII_SPACES_MASK,
+        b'h' => ASCII_HSPACE_MASK,
+        _ => return None,
+    };
+    Some(if letter.is_ascii_uppercase() {
+        !mask
+    } else {
+        mask
+    })
+}
+
+/// The character of an escape that has one meaning inside and outside a class.
+fn escaped_char(c: u8) -> Option<u8> {
+    Some(match c {
+        b'a' => 0x07,
+        b'f' => 0x0c,
+        b'n' => 0x0a,
+        b'r' => 0x0d,
+        b't' => 0x09,
+        b'v' => 0x0b,
+        b' '..=b'~' if !c.is_ascii_alphanumeric() => c,
+        9..=13 => c,
+        _ => return None,
+    })
+}
+
 #[inline(always)]
 fn fold_ascii_mask(m: u128) -> u128 {
     let upper = (m >> b'A') & 0x03ff_ffff;
@@ -429,21 +460,6 @@ impl<'a> StaticRegexParser<'a> {
         let c = self.next()?;
         match c {
             b'b' | b'B' | b'A' | b'G' => Some((Prefix2::EPS, true)),
-            b'd' => Some((Prefix2::single(ASCII_DIGITS_MASK, true), false)),
-            b'D' => Some((Prefix2::single(!ASCII_DIGITS_MASK, true), false)),
-            b'w' => Some((Prefix2::single(ASCII_WORD_MASK, true), false)),
-            b'W' => Some((Prefix2::single(!ASCII_WORD_MASK, true), false)),
-            b's' => Some((Prefix2::single(ASCII_SPACES_MASK, true), false)),
-            b'S' => Some((Prefix2::single(!ASCII_SPACES_MASK, true), false)),
-            b'h' => Some((Prefix2::single(ASCII_HSPACE_MASK, true), false)),
-            b'H' => Some((Prefix2::single(!ASCII_HSPACE_MASK, true), false)),
-            b'\\' => Some((self.literal(b'\\'), false)),
-            b'a' => Some((self.literal(0x07), false)),
-            b'f' => Some((self.literal(0x0c), false)),
-            b'n' => Some((self.literal(0x0a), false)),
-            b'r' => Some((self.literal(0x0d), false)),
-            b't' => Some((self.literal(0x09), false)),
-            b'v' => Some((self.literal(0x0b), false)),
             b'0' => {
                 let cp = self.parse_octal(0);
                 Some((self.code_point_prefix(cp)?, false))
@@ -464,12 +480,10 @@ impl<'a> StaticRegexParser<'a> {
                 self.pos = save;
                 Some((self.literal(b'{'), false))
             }
-            _ if (!c.is_ascii_alphanumeric() && (0x20..0x7f).contains(&c))
-                || (9..=13).contains(&c) =>
-            {
-                Some((self.literal(c), false))
-            }
-            _ => None,
+            _ => Some(match shorthand(c) {
+                Some(mask) => (Prefix2::single(mask, true), false),
+                None => (self.literal(escaped_char(c)?), false),
+            }),
         }
     }
 
@@ -529,23 +543,11 @@ impl<'a> StaticRegexParser<'a> {
             self.pos += 1;
             let c = self.next()?;
             return match c {
-                b'\\' => Some(u32::from(b'\\')),
-                b'a' => Some(0x07),
                 b'b' => Some(0x08),
-                b'f' => Some(0x0c),
-                b'n' => Some(0x0a),
-                b'r' => Some(0x0d),
-                b't' => Some(0x09),
-                b'v' => Some(0x0b),
                 b'0'..=b'7' => Some(self.parse_octal(u32::from(c - b'0'))),
                 b'x' => self.parse_hex_escape(None),
                 b'z' => self.parse_hex_escape(Some(4)),
-                _ if (!c.is_ascii_alphanumeric() && (0x20..0x7f).contains(&c))
-                    || (9..=13).contains(&c) =>
-                {
-                    Some(u32::from(c))
-                }
-                _ => None,
+                _ => escaped_char(c).map(u32::from),
             };
         }
         self.pos += 1;
@@ -580,57 +582,14 @@ impl<'a> StaticRegexParser<'a> {
             if b == b'\\'
                 && let Some(&next) = self.bytes.get(self.pos + 1)
             {
-                match next {
-                    b'd' => {
-                        self.pos += 2;
-                        ascii |= ASCII_DIGITS_MASK;
-                        wide = true;
-                        continue;
-                    }
-                    b'D' => {
-                        self.pos += 2;
-                        ascii |= !ASCII_DIGITS_MASK;
-                        wide = true;
-                        continue;
-                    }
-                    b'w' => {
-                        self.pos += 2;
-                        ascii |= ASCII_WORD_MASK;
-                        wide = true;
-                        continue;
-                    }
-                    b'W' => {
-                        self.pos += 2;
-                        ascii |= !ASCII_WORD_MASK;
-                        wide = true;
-                        continue;
-                    }
-                    b's' => {
-                        self.pos += 2;
-                        ascii |= ASCII_SPACES_MASK;
-                        wide = true;
-                        continue;
-                    }
-                    b'S' => {
-                        self.pos += 2;
-                        ascii |= !ASCII_SPACES_MASK;
-                        wide = true;
-                        continue;
-                    }
-                    b'h' => {
-                        self.pos += 2;
-                        ascii |= ASCII_HSPACE_MASK;
-                        wide = true;
-                        continue;
-                    }
-                    b'H' => {
-                        self.pos += 2;
-                        ascii |= !ASCII_HSPACE_MASK;
-                        wide = true;
-                        continue;
-                    }
-                    b'Q' | b'p' | b'P' => return None,
-                    _ => {}
+                if let Some(mask) = shorthand(next) {
+                    self.pos += 2;
+                    ascii |= mask;
+                    wide = true;
+                    continue;
+                }
+                if matches!(next, b'Q' | b'p' | b'P') {
+                    return None;
                 }
             }
             let c = if b == b']' {

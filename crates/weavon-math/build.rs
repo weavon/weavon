@@ -15,6 +15,9 @@ mod class;
 mod format_symbols;
 #[path = "data/symbols.rs"]
 mod table;
+#[expect(dead_code, reason = "only the parser uses the enum")]
+#[path = "src/parse/tokens.rs"]
+mod tokens;
 #[path = "data/unprintable.rs"]
 mod unprintable;
 
@@ -75,6 +78,7 @@ fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=data/symbols.rs");
     println!("cargo:rerun-if-changed=data/unprintable.rs");
     println!("cargo:rerun-if-changed=src/class.rs");
+    println!("cargo:rerun-if-changed=src/parse/tokens.rs");
     let out =
         PathBuf::from(env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("Missing OUT_DIR"))?);
     let mut raw = Vec::new();
@@ -140,6 +144,8 @@ fn main() -> io::Result<()> {
         write_words(&mut raw, rows.iter().map(|row| row.0))?;
         write_words(&mut raw, rows.iter().map(|row| row.1))?;
     }
+
+    write_words(&mut raw, tokens::TEMPLATES.into_iter())?;
 
     std::fs::write(out.join("symbols.zlib"), weavon_buildutil::zlib(&raw)?)
 }

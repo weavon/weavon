@@ -5,8 +5,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import part_api
-from sides import Side
+if __package__:
+    from . import part_api
+    from .sides import Side
+else:
+    import part_api
+    from sides import Side
 
 NO_GENERICS = {"params": [], "where_predicates": []}
 
@@ -160,33 +164,97 @@ class ApiReader(unittest.TestCase):
 
 
 class ReleaseSide(unittest.TestCase):
-    def test_release_pins_indirect_workspace_dependencies(self):
-        def package(name, *dependencies, publish=None):
-            return {
-                "name": name,
-                "targets": [{"name": name, "kind": ["lib"]}],
-                "publish": publish,
-                "dependencies": [{"name": dep, "kind": None} for dep in dependencies],
-            }
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (self.root / "spec").mkdir()
+        (self.root / "rust-toolchain.toml").write_text("", encoding="utf-8")
+        self.fixture = self.root / "spec/api-baseline.toml"
+        self.baseline = (
+            'baseline = "0.3.3"\nroots = ["weavon"]\n'
+            'dependencies = ["weavon", "weavon-a", "weavon-b"]\n'
+            '[features]\nweavon = ["old-feature"]\n'
+        )
+        self.fixture.write_text(self.baseline, encoding="utf-8")
+        self.policy = part_api.api_breaks.parse_policy('baseline = "0.3.3"\nrelease = "0.4.0"', "0.3.3", "0.3.3")
+        self.messages = []
 
+    def compare(self, *, features=("old-feature",), base=None, head=None):
         packages = [
-            package("weavon", "weavon-a"),
-            package("weavon-a", "weavon-b", "external", "weavon-private"),
-            package("weavon-b"),
-            package("weavon-private", publish=[]),
-            package("weavon-test"),
-            package("weavon-unrelated"),
+            {"name": "weavon", "targets": [{"name": "weavon", "kind": ["lib"]}],
+             "features": dict.fromkeys(features, []),
+             "dependencies": [{"name": "weavon-base", "kind": None}, {"name": "weavon-private", "kind": None}]},
+            {"name": "weavon-base", "targets": [], "dependencies": [{"name": "weavon-opc-kernel", "kind": "build"}]},
+            {"name": "weavon-opc-kernel", "targets": [], "dependencies": []},
+            {"name": "weavon-private", "targets": [], "publish": [], "dependencies": []},
         ]
-        packages[1]["dependencies"].append({"name": "weavon-test", "kind": "dev"})
-        with tempfile.TemporaryDirectory() as folder, patch.object(Side, "cargo") as cargo:
-            cargo.return_value.stdout = json.dumps({"packages": packages})
-            base = part_api.release_side(Path(folder), "0.3.1", ["weavon"])
-            manifest = tomllib.loads((base.root / "Cargo.toml").read_text(encoding="utf-8"))
+
+        def docs(side, names):
+            self.assertEqual(names, {"weavon": "weavon"})
+            return {"weavon": (base if side.role == "base" else head) or {}}
+
+        with patch.object(part_api, "workspace_packages", return_value=packages), patch.object(part_api, "document", docs):
+            return part_api.check_release(self.root, self.root / "target", self.policy, ["weavon"], self.messages.append)
+
+    def test_release_pins_indirect_workspace_dependencies_even_if_head_drops_them(self):
+        self.assertEqual(self.compare(features=("old-feature", "added")), 0)
+        manifest = tomllib.loads((self.root / "target/api-breaks/base/Cargo.toml").read_text(encoding="utf-8"))
         self.assertEqual(manifest["dependencies"], {
-            "weavon": "=0.3.1",
-            "weavon-a": "=0.3.1",
-            "weavon-b": "=0.3.1",
+            "weavon": "=0.3.3",
+            "weavon-a": "=0.3.3",
+            "weavon-b": "=0.3.3",
         })
+
+    def test_feature_and_item_removals_both_need_approval(self):
+        self.assertEqual(self.compare(features=(), base={"weavon::gone": "old"}), 1)
+        self.assertIn("weavon: removed feature old-feature", "\n".join(self.messages))
+        self.assertIn("weavon: removed weavon::gone", "\n".join(self.messages))
+
+    def test_approved_removal_fails_again_when_the_item_returns(self):
+        item = {"weavon::gone": "old"}
+        self.assertEqual(self.compare(base=item), 1)
+        (self.root / "docs").mkdir()
+        (self.root / "docs/UPGRADE-0.4.md").write_text("Replace weavon::gone with weavon::new.", encoding="utf-8")
+        self.policy = part_api.api_breaks.parse_policy(
+            'baseline = "0.3.3"\nrelease = "0.4.0"\n'
+            '[[break]]\nchange = "weavon: removed weavon::gone"\n'
+            'reason = "The functions were identical."\nmigrate = "Call weavon::new."\n',
+            "0.3.3", "0.3.3",
+        )
+        self.assertEqual(self.compare(base=item), 0)
+        self.assertEqual(self.compare(base=item, head=item), 1)
+        self.assertIn("approval with no breaking change: weavon: removed weavon::gone", "\n".join(self.messages))
+
+    def test_failed_metadata_is_an_operational_error(self):
+        with patch.object(part_api, "workspace_packages", side_effect=part_api.KitError("cargo metadata failed")):
+            code = part_api.check_release(self.root, self.root / "target", self.policy, ["weavon"], self.messages.append)
+        self.assertEqual(code, 2)
+        self.assertIn("cargo metadata failed", self.messages[0])
+
+    def test_missing_malformed_or_incomplete_baseline_is_an_operational_failure(self):
+        self.fixture.unlink()
+        self.assertEqual(self.compare(), 2)
+        for value in (
+            "[",
+            self.baseline.replace("0.3.3", "0.3.2"),
+            self.baseline.replace('roots = ["weavon"]', 'roots = []'),
+            self.baseline.replace('"weavon", ', ''),
+            self.baseline.replace('"weavon-b"', '"weavon-a"'),
+            self.baseline.split("[features]")[0],
+        ):
+            with self.subTest(value=value):
+                self.fixture.write_text(value, encoding="utf-8")
+                self.assertEqual(self.compare(), 2)
+
+    def test_tagged_baseline_has_the_six_stable_roots_and_non_dev_closure(self):
+        snapshot = tomllib.loads((part_api.REPO / "spec/api-baseline.toml").read_text(encoding="utf-8"))
+        self.assertEqual(snapshot["baseline"], "0.3.3")
+        self.assertEqual(set(snapshot["roots"]), {"weavon", "weavon-ast", "weavon-ast-core", "weavon-core", "weavon-templates", "weavon-c"})
+        self.assertEqual(set(snapshot["features"]), set(snapshot["roots"]))
+        self.assertIn("reader-pdf", snapshot["features"]["weavon"])
+        self.assertEqual(snapshot["dependencies"], sorted(set(snapshot["dependencies"])))
+        self.assertEqual(len(snapshot["dependencies"]), 61)
+        self.assertIn("weavon-buildutil", snapshot["dependencies"])
+        self.assertNotIn("weavon-harness", snapshot["dependencies"])
 
 
 class ApiWithRustdoc(unittest.TestCase):

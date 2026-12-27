@@ -367,10 +367,18 @@ impl NotebookWriter<'_> {
             self.written_ids.insert(id.into());
             return id.into();
         }
-        let mut bytes = [0; 16];
-        for (byte, random) in bytes.iter_mut().zip(self.context.host().random_bytes(16)) {
-            *byte = random;
-        }
+        let mut bytes = if let Some(epoch) = self.context.source_date_epoch() {
+            weavon_core::shared::md5_parts(&[
+                &epoch.to_le_bytes(),
+                &(self.written_ids.len() as u64).to_le_bytes(),
+            ])
+        } else {
+            let mut bytes = [0; 16];
+            for (byte, random) in bytes.iter_mut().zip(self.context.host().random_bytes(16)) {
+                *byte = random;
+            }
+            bytes
+        };
         bytes[6] = (bytes[6] & 0x0f) | 0x40;
         bytes[8] = (bytes[8] & 0x3f) | 0x80;
         loop {
@@ -678,6 +686,43 @@ fn check_depth(doc: &Pandoc, limit: usize) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deterministic_cell_ids_use_the_epoch_and_position() {
+        struct Random(u8);
+        impl weavon_core::Host for Random {
+            fn random_bytes(&mut self, count: usize) -> Vec<u8> {
+                vec![self.0; count]
+            }
+        }
+        let cell = Block::div(
+            Attr {
+                classes: vec!["cell".into(), "markdown".into()],
+                ..Default::default()
+            },
+            Vec::new(),
+        );
+        let doc = Pandoc {
+            blocks: vec![cell.clone(), cell],
+            ..Default::default()
+        };
+        let notebook = |seed, epoch| {
+            let mut context = Context::new(Box::new(Random(seed)));
+            context.set_compat_mode(weavon_core::CompatMode::Native);
+            context.set_source_date_epoch(epoch);
+            write(&doc, &WriterOptions::default(), &mut context).unwrap()
+        };
+        let fixed = notebook(0, Some(5));
+        let ids: Vec<_> = fixed
+            .lines()
+            .filter(|line| line.contains("\"id\""))
+            .collect();
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1]);
+        assert_eq!(fixed, notebook(1, Some(5)));
+        assert_ne!(fixed, notebook(0, Some(6)));
+        assert_ne!(notebook(0, None), notebook(1, None));
+    }
 
     #[test]
     fn notebook_writer_sorts_keys_and_keeps_the_last_value() {

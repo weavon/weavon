@@ -2,9 +2,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import part_api
-from api_breaks import approval_errors, breaking_changes
-from sides import Side
+if __package__:
+    from . import api_breaks, part_api
+    from .sides import Side
+else:
+    import api_breaks, part_api
+    from sides import Side
 
 CASES = (
     ("removed_function", "pub fn f() {} pub fn g() {}", "pub fn f() {}", True),
@@ -64,7 +67,7 @@ class BreakingChanges(unittest.TestCase):
                     ("head", [(name, new) for name, _, new, _ in CASES]),
                 )
             )
-        found = breaking_changes("demo", base, head)
+        found = api_breaks.breaking_changes("demo", base, head)
         for name, _, _, breaking in CASES:
             with self.subTest(change=name):
                 self.assertEqual(any(f"demo::{name}::" in change for change in found), breaking)
@@ -73,18 +76,23 @@ class BreakingChanges(unittest.TestCase):
 class Approvals(unittest.TestCase):
     CHANGE = "demo: changed demo::S [0123456789ab]"
 
-    def errors(self, found, *approved, reason="A reason.", baseline="1.2.3"):
-        text = 'baseline = "1.2.3"\nrelease = "1.3.0"\n' + "".join(
-            f'[[break]]\nchange = "{change}"\nreason = "{reason}"\n' for change in approved
+    def setUp(self):
+        self.guide = Path(self.enterContext(tempfile.TemporaryDirectory())) / "UPGRADE-0.4.md"
+        self.guide.write_text("Replace demo::f and the old-format feature.", encoding="utf-8")
+
+    def errors(self, found, *approved, reason="A reason.", migrate="Use the new API.", release="0.4.0", owner=""):
+        text = f'baseline = "0.3.3"\nrelease = "{release}"\n{owner}' + "".join(
+            f'[[break]]\nchange = "{change}"\nreason = "{reason}"\nmigrate = "{migrate}"\n' for change in approved
         )
-        return approval_errors(found, text, baseline)
+        policy = api_breaks.parse_policy(text, "0.3.3", "0.3.3")
+        return api_breaks.approval_errors(found, policy, self.guide)
 
     def test_an_approved_change_passes(self):
         self.assertEqual(self.errors([self.CHANGE], self.CHANGE), [])
 
     def test_a_change_with_no_entry_fails(self):
         other = "demo: removed demo::f"
-        self.assertEqual(self.errors([self.CHANGE, other], self.CHANGE), [f"breaking change that 1.3.0 does not approve: {other}"])
+        self.assertEqual(self.errors([self.CHANGE, other], self.CHANGE), [f"breaking change that 0.4.0 does not approve: {other}"])
 
     def test_a_second_change_of_an_approved_item_fails(self):
         again = self.CHANGE.replace("0123", "4567")
@@ -97,7 +105,44 @@ class Approvals(unittest.TestCase):
         self.assertEqual(len(self.errors([self.CHANGE], self.CHANGE, reason=" ")), 1)
 
     def test_approvals_for_an_old_baseline_fail(self):
-        self.assertEqual(len(self.errors([], baseline="1.3.0")), 1)
+        with self.assertRaisesRegex(ValueError, "baseline"):
+            api_breaks.parse_policy('baseline = "0.3.2"\nrelease = "0.4.0"', "0.3.3", "0.3.3")
+
+    def test_migration_and_unique_changes_are_required(self):
+        self.assertIn("migrate", self.errors([self.CHANGE], self.CHANGE, migrate=" ")[0])
+        self.assertIn("duplicate", self.errors([self.CHANGE], self.CHANGE, self.CHANGE)[0])
+
+    def test_a_change_alone_cannot_approve_a_break(self):
+        text = f'baseline = "0.3.3"\nrelease = "0.4.0"\n[[break]]\nchange = "{self.CHANGE}"\n'
+        policy = api_breaks.parse_policy(text, "0.3.3", "0.3.3")
+        errors = api_breaks.approval_errors([self.CHANGE], policy, self.guide)
+        self.assertEqual(len(errors), 2)
+        self.assertIn("reason", errors[0])
+        self.assertIn("migrate", errors[1])
+
+    def test_removed_feature_needs_an_exact_approval_that_expires_on_restoration(self):
+        removed = "demo: removed feature old-format"
+        self.assertIn(removed, self.errors([removed])[0])
+        self.assertEqual(self.errors([removed], removed), [])
+        self.assertEqual(self.errors([], removed), [f"approval with no breaking change: {removed}"])
+
+    def test_guide_is_required_only_with_entries_and_must_name_removed_paths(self):
+        removed = "demo: removed demo::f"
+        self.assertEqual(self.errors([removed], removed), [])
+        self.guide.write_text("Replace demo::foo.", encoding="utf-8")
+        self.assertIn("demo::f", self.errors([removed], removed)[0])
+        self.guide.unlink()
+        self.assertIn("UPGRADE-0.4.md", self.errors([self.CHANGE], self.CHANGE)[0])
+        self.assertEqual(self.errors([]), [])
+
+    def test_patch_exception_requires_a_real_calendar_date_at_the_top_level(self):
+        self.assertEqual(self.errors([], release="0.3.4"), [])
+        for value in ("", '"2025-02-29"', '"2026-13-10"', '"20261201"', '"2026-W01-1"', '2026-12-01', 'true'):
+            with self.subTest(value=value):
+                owner = f"owner_approval = {value}\n" if value else ""
+                errors = self.errors([self.CHANGE], self.CHANGE, release="0.3.4", owner=owner)
+                self.assertIn("owner_approval", errors[0])
+        self.assertEqual(self.errors([self.CHANGE], self.CHANGE, release="0.3.4", owner='owner_approval = "2024-02-29"\n'), [])
 
 
 if __name__ == "__main__":

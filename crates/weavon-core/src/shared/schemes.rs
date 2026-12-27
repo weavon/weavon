@@ -7,15 +7,13 @@
 //! The file also holds the URL tests [`is_scheme_url`], [`is_data_uri`] and
 //! [`is_non_local_url`].
 
-use super::packed::front_coded_contains;
-
-static SCHEMES_FC: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/schemes.fc"));
+use super::name_lists::{SCHEMES, has_name};
 
 /// Returns `true` when `scheme` is a known URI scheme.
 ///
 /// Matches ASCII letters without regard to case.
 pub fn is_uri_scheme(scheme: &str) -> bool {
-    front_coded_contains(SCHEMES_FC, scheme, true)
+    has_name(SCHEMES, &scheme.to_ascii_lowercase())
 }
 
 /// Returns `true` when `url`, with its outer white space trimmed, does not name
@@ -58,31 +56,34 @@ pub fn is_data_uri(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shared::packed::{fingerprint, front_coded_entries};
+    use crate::shared::{name_lists::names, packed::fingerprint};
 
     #[test]
     fn schemes_table_matches_pre_pack_fingerprint() {
-        let schemes = front_coded_entries(SCHEMES_FC);
+        let schemes: Vec<&str> = names(SCHEMES).lines().collect();
         assert_eq!(schemes.len(), 268);
         assert!(schemes.windows(2).all(|pair| pair[0] < pair[1]));
+        let all = schemes.iter().copied();
+        assert_eq!(fingerprint(all.clone()), 0xd647_64ff_0367_787f);
         assert_eq!(
-            fingerprint(schemes.iter().map(String::as_str)),
-            0xd647_64ff_0367_787f
-        );
-        assert_eq!(
-            fingerprint(
-                schemes
-                    .iter()
-                    .map(String::as_str)
-                    .filter(|&s| s != "gemini")
-            ),
+            fingerprint(all.filter(|&scheme| scheme != "gemini")),
             0x8841_da25_ecb8_6cef
         );
         for scheme in &schemes {
             assert!(is_uri_scheme(scheme), "{scheme}");
             assert!(is_uri_scheme(&scheme.to_ascii_uppercase()), "{scheme}");
         }
-        for miss in ["", "foo", "http:", "gemini2", "zzz"] {
+        for miss in [
+            "",
+            "foo",
+            "http:",
+            "gemini2",
+            "zzz",
+            "0",
+            "aaa\naaas",
+            "\n",
+            "\0",
+        ] {
             assert!(!is_uri_scheme(miss), "{miss}");
         }
     }

@@ -15,8 +15,8 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::sync::OnceLock;
 
-use super::nfc_tables::UNSAFE;
-use super::packed::Reader;
+use super::nfc_tables::{PLANE_1_UNSAFE, UNSAFE};
+use super::packed::{Reader, in_runs};
 
 const S_BASE: u32 = 0xAC00;
 const L_BASE: u32 = 0x1100;
@@ -157,21 +157,12 @@ fn class_in(tables: &Tables, c: char) -> u8 {
 }
 
 fn is_unsafe(c: char) -> bool {
-    let code = u32::from(c);
-    code >= 0x300
-        && UNSAFE
-            .binary_search_by(|&entry| {
-                let low = entry >> 10;
-                let high = low + (entry & 0x3FF);
-                if high < code {
-                    Ordering::Less
-                } else if low > code {
-                    Ordering::Greater
-                } else {
-                    Ordering::Equal
-                }
-            })
-            .is_ok()
+    match c {
+        ..'\u{300}' => false,
+        ..'\u{10000}' => in_runs(&UNSAFE, c),
+        ..'\u{20000}' => in_runs(&PLANE_1_UNSAFE, c),
+        _ => matches!(c, '\u{2F800}'..='\u{2FA1D}'),
+    }
 }
 
 /// Returns `true` when NFC does not change the text.
@@ -587,11 +578,24 @@ mod tests {
                 .windows(2)
                 .all(|pair| (pair[0].0, pair[0].1) < (pair[1].0, pair[1].1))
         );
-        assert!(UNSAFE.windows(2).all(|pair| {
-            let high0 = (pair[0] >> 10) + (pair[0] & 0x3FF);
-            let low1 = pair[1] >> 10;
-            high0 < low1
-        }));
+    }
+
+    #[test]
+    fn the_quick_check_finds_each_character_that_can_change() {
+        let tables = tables();
+        let seconds: std::collections::HashSet<char> = tables
+            .compositions
+            .iter()
+            .map(|&(_, second, _)| second)
+            .collect();
+        for c in '\u{300}'..=char::MAX {
+            let can_change = class_in(tables, c) != 0
+                || tables.decomposition(c).is_some()
+                || seconds.contains(&c)
+                || matches!(c, '\u{1161}'..='\u{1175}' | '\u{11A8}'..='\u{11C2}');
+            assert_eq!(is_unsafe(c), can_change, "{c:?}");
+        }
+        assert!(!('\0'..'\u{300}').any(is_unsafe));
     }
 
     // The fingerprint of the `[(char, &str)]` table before it was packed.

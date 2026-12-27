@@ -239,8 +239,11 @@ fn content_types_xml(reference: &Reference) -> String {
             .gather()
     };
     let mut overrides: Vec<_> = reference.overrides.iter().gather();
+    overrides.sort_cold_by(|a, b| a.0.cmp(b.0));
+    if !reference.imported || reference.from_shadow {
+        defaults.sort_cold_by(|a, b| a.0.cmp(b.0));
+    }
     if reference.imported {
-        // pandoc_defaults already gives the order of Pandoc.
         if reference.from_shadow {
             defaults.sort_cold_by_key(|&(ext, _)| match ext {
                 "xml" => 0,
@@ -249,9 +252,6 @@ fn content_types_xml(reference: &Reference) -> String {
             });
         }
         overrides.sort_cold_by_key(|(path, mime)| reference.manifest_order(path, mime));
-    } else {
-        defaults.sort_cold_by(|a, b| a.0.cmp(b.0));
-        overrides.sort_cold_by(|a, b| a.0.cmp(b.0));
     }
     for (ext, mime) in defaults {
         weavon_data::push_slices(
@@ -306,6 +306,35 @@ mod tests {
     use weavon_core::{CancelToken, Error};
 
     use super::*;
+
+    #[test]
+    fn deterministic_manifest_breaks_extension_and_part_ties() {
+        let mut context = Context::pure();
+        let mut first = None;
+        for _ in 0..64 {
+            let mut reference = Reference::load(&WriterOptions::default(), &mut context).unwrap();
+            reference.imported = true;
+            reference.from_shadow = true;
+            reference.defaults.insert("png".into(), "image/png".into());
+            reference
+                .defaults
+                .insert("jpeg".into(), "image/jpeg".into());
+            for path in ["ppt/media/z.png", "ppt/media/a.png"] {
+                reference.overrides.insert(path.into(), "image/png".into());
+            }
+            let xml = content_types_xml(&reference);
+            let at = |name| xml.find(name).unwrap();
+            assert!(at("Extension=\"jpeg\"") < at("Extension=\"png\""));
+            assert!(at("/ppt/media/a.png") < at("/ppt/media/z.png"));
+            let bytes = write_entries(
+                &[("[Content_Types].xml", xml.as_bytes())],
+                1_700_000_000,
+                &context,
+            )
+            .unwrap();
+            assert_eq!(first.get_or_insert_with(|| bytes.clone()), &bytes);
+        }
+    }
 
     #[test]
     fn a_cancel_stops_the_archive_in_the_zip_writer() {

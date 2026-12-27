@@ -60,7 +60,14 @@ env:
   DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run && 'true' || 'false' }}
   # A manual run checks an existing tag with these files of its own commit.
   # The packages are built from the tag, with the build flags of dist_build.py.
-  GATE_FILES: scripts/gate.py scripts/test_gate.py .github/workflows/ci.yml .github/workflows/recipes.yml tools/measure/dist_build.py spec/api-breaks.toml docs/CONTRIBUTING.md
+  GATE_FILES: >-
+    .github/workflows/ci.yml .github/workflows/recipes.yml
+    scripts/gate.py scripts/test_gate.py
+    tools/verify_versions.py tools/test_verify_versions.py
+    tools/same_behaviour/api_breaks.py tools/same_behaviour/test_api_breaks.py
+    tools/same_behaviour/part_api.py tools/same_behaviour/test_api.py
+    tools/measure/dist_build.py tools/measure/tests/test_dist_build.py
+    spec/api-baseline.toml spec/api-breaks.toml docs/CONTRIBUTING.md
 
 jobs:
   verify-version:

@@ -402,6 +402,17 @@ fn t2t_path_macros_use_context() {
 }
 
 #[test]
+fn deterministic_t2t_date_uses_the_context() {
+    let mut context = Context::pure();
+    context.set_source_date_epoch(Some(1_700_000_000));
+    let doc = read("t2t", "%%date\n", &mut context).unwrap();
+    assert_eq!(
+        doc.blocks,
+        [Block::Para(vec![Inline::Str("2023-11-14".into())])]
+    );
+}
+
+#[test]
 fn t2t_date_macros_use_the_host_clock() -> weavon_core::Result<()> {
     let host = weavon_core::PureHost {
         environment: [("SOURCE_DATE_EPOCH".into(), "86400".into())].into(),

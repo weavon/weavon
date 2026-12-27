@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::io;
 
-pub(crate) const STREAMS: usize = 5;
+pub(crate) const STREAMS: usize = 7;
 
 const MAX_SHARED: usize = 29;
 const INCLUDED_LIST: char = '\u{1f}';
@@ -25,9 +25,12 @@ pub(crate) struct Packed {
     /// one more than the number of bytes that the word shares with the word
     /// before it. NUL ends a list.
     words: String,
+    /// The targets in other syntaxes.
+    names: String,
     text: String,
-    code: String,
+    patterns: String,
     chars: String,
+    code: String,
     targets: String,
 }
 
@@ -35,9 +38,11 @@ impl Packed {
     pub(crate) fn streams(&self) -> [&str; STREAMS] {
         [
             &self.words,
+            &self.names,
             &self.text,
-            &self.code,
+            &self.patterns,
             &self.chars,
+            &self.code,
             &self.targets,
         ]
     }
@@ -114,11 +119,11 @@ pub(crate) fn put_text(out: &mut String, text: &str) -> io::Result<()> {
 pub(crate) fn parse_and_pack_syntax(
     syntax_name: &str,
     encoded: &[u8],
-    emit_ctx_lens: bool,
+    lazy_contexts: bool,
 ) -> io::Result<(ParsedSyntax, Packed)> {
-    let mut parsed = parse_encoded(syntax_name, encoded, emit_ctx_lens)?;
+    let mut parsed = parse_encoded(syntax_name, encoded, lazy_contexts)?;
     inline_nested_includes(&mut parsed, syntax_name);
-    let packed = pack_parsed(&parsed, emit_ctx_lens)?;
+    let packed = pack_parsed(&parsed, lazy_contexts)?;
     Ok((parsed, packed))
 }
 
@@ -251,12 +256,11 @@ fn without_includes(
     Some(rules)
 }
 
-fn pack_parsed(parsed: &ParsedSyntax, emit_ctx_lens: bool) -> io::Result<Packed> {
+fn pack_parsed(parsed: &ParsedSyntax, lazy_contexts: bool) -> io::Result<Packed> {
     let mut out = Packed::default();
-    let has_ctx_lens = emit_ctx_lens && parsed.contexts.len() > 1;
     put_number(
         &mut out.code,
-        u64::from(parsed.flags) | if has_ctx_lens { 2 } else { 0 },
+        u64::from(parsed.flags) | if lazy_contexts { 2 } else { 0 },
     )?;
     for text in &parsed.header_texts {
         put_text(&mut out.text, text)?;
@@ -267,7 +271,7 @@ fn pack_parsed(parsed: &ParsedSyntax, emit_ctx_lens: bool) -> io::Result<Packed>
     for (idx, list) in parsed.lists.iter().enumerate() {
         put_text(&mut out.text, &list.name)?;
         list_positions.insert(list.name.as_str(), idx as u64 + 1);
-        let list_flags = pack_list(&mut out.words, &list.items, emit_ctx_lens)?;
+        let list_flags = pack_list(&mut out.words, &list.items, lazy_contexts)?;
         put_number(&mut out.code, list_flags)?;
     }
 
@@ -278,26 +282,8 @@ fn pack_parsed(parsed: &ParsedSyntax, emit_ctx_lens: bool) -> io::Result<Packed>
         ctx_positions.insert(ctx.name.as_str(), idx as u64 + 1);
     }
 
-    let mut per_ctx: Vec<[String; 4]> = Vec::with_capacity(parsed.contexts.len());
     for ctx in &parsed.contexts {
-        let mut streams = [String::new(), String::new(), String::new(), String::new()];
-        pack_context(ctx, &list_positions, &ctx_positions, &mut streams)?;
-        per_ctx.push(streams);
-    }
-
-    if has_ctx_lens {
-        let prefix = &per_ctx[..per_ctx.len() - 1];
-        for kind in 0..4 {
-            for streams in prefix {
-                put_number(&mut out.code, streams[kind].len() as u64)?;
-            }
-        }
-    }
-    for [c_text, c_code, c_chars, c_targets] in per_ctx {
-        out.text.push_str(&c_text);
-        out.code.push_str(&c_code);
-        out.chars.push_str(&c_chars);
-        out.targets.push_str(&c_targets);
+        pack_context(ctx, &list_positions, &ctx_positions, &mut out)?;
     }
     Ok(out)
 }
@@ -396,35 +382,38 @@ fn pack_context(
     ctx: &ParsedContext,
     lists: &HashMap<&str, u64>,
     contexts: &HashMap<&str, u64>,
-    out: &mut [String; 4],
+    out: &mut Packed,
 ) -> io::Result<()> {
-    put_number(&mut out[1], u64::from(ctx.flags))?;
-    put_number(&mut out[1], u64::from(ctx.attribute))?;
+    put_number(&mut out.code, u64::from(ctx.flags))?;
+    put_number(&mut out.code, u64::from(ctx.attribute) + 1)?;
     for sw in &ctx.switches {
         pack_switch(sw, contexts, out)?;
     }
-    pack_rules(&ctx.rules, lists, contexts, out)
+    pack_rules(&ctx.rules, ctx.attribute, lists, contexts, out)
 }
 
+/// `attribute` is the attribute of the context or of the rule that has the rules.
 fn pack_rules(
     rules: &[ParsedRule],
+    attribute: u8,
     lists: &HashMap<&str, u64>,
     contexts: &HashMap<&str, u64>,
-    out: &mut [String; 4],
+    out: &mut Packed,
 ) -> io::Result<()> {
     for rule in rules {
-        pack_rule(rule, lists, contexts, out)?;
+        pack_rule(rule, attribute, lists, contexts, out)?;
     }
-    put_number(&mut out[1], 0)
+    put_number(&mut out.code, 0)
 }
 
 fn pack_rule(
     rule: &ParsedRule,
+    attribute: u8,
     lists: &HashMap<&str, u64>,
     contexts: &HashMap<&str, u64>,
-    out: &mut [String; 4],
+    out: &mut Packed,
 ) -> io::Result<()> {
-    put_number(&mut out[1], u64::from(rule.tag) + 1)?;
+    put_number(&mut out.code, u64::from(rule.tag) + 1)?;
     if rule.tag == 13 {
         let Some((syn, ctx)) = &rule.included else {
             return Err(io::Error::other("tag 13 without included target"));
@@ -433,23 +422,38 @@ fn pack_rule(
         return pack_target(&name, contexts, out);
     }
     pack_switch(&rule.switch, contexts, out)?;
-    put_number(&mut out[1], u64::from(rule.flags))?;
-    put_number(&mut out[1], u64::from(rule.attribute))?;
+    put_number(&mut out.code, u64::from(rule.flags))?;
+    put_number(
+        &mut out.code,
+        if rule.attribute == attribute {
+            0
+        } else {
+            u64::from(rule.attribute) + 1
+        },
+    )?;
     if let Some([added, removed]) = &rule.delimiters {
-        put_text(&mut out[0], added)?;
-        put_text(&mut out[0], removed)?;
+        put_text(&mut out.text, added)?;
+        put_text(&mut out.text, removed)?;
     }
     for c in rule.chars.into_iter().flatten() {
-        put_number(&mut out[2], c)?;
+        put_number(&mut out.chars, c)?;
     }
     if let Some(text) = &rule.string {
-        put_text(&mut out[0], text)?;
+        let is_pattern = matches!(rule.tag, 5 | 19);
+        put_text(
+            if is_pattern {
+                &mut out.patterns
+            } else {
+                &mut out.text
+            },
+            text,
+        )?;
     }
     if let Some(name) = &rule.list {
         let position = lists.get(name.as_str()).copied().unwrap_or(0);
-        put_number(&mut out[1], position)?;
+        put_number(&mut out.code, position)?;
         if position == 0 {
-            put_text(&mut out[0], name)?;
+            put_text(&mut out.text, name)?;
         }
     }
     if let Some((syn, ctx)) = &rule.included {
@@ -457,10 +461,10 @@ fn pack_rule(
         pack_target(&name, contexts, out)?;
     }
     if let Some(column) = rule.column {
-        put_number(&mut out[1], column)?;
+        put_number(&mut out.code, column)?;
     }
     if rule.flags & 64 != 0 {
-        pack_rules(&rule.children, lists, contexts, out)?;
+        pack_rules(&rule.children, rule.attribute, lists, contexts, out)?;
     }
     Ok(())
 }
@@ -468,23 +472,23 @@ fn pack_rule(
 fn pack_switch(
     sw: &ParsedSwitch,
     contexts: &HashMap<&str, u64>,
-    out: &mut [String; 4],
+    out: &mut Packed,
 ) -> io::Result<()> {
     if sw.targets.len() > 7 {
         return Err(io::Error::other("a switch has more than 7 targets"));
     }
-    put_number(&mut out[1], sw.pops * 8 + sw.targets.len() as u64)?;
+    put_number(&mut out.code, sw.pops * 8 + sw.targets.len() as u64)?;
     for name in &sw.targets {
         pack_target(name, contexts, out)?;
     }
     Ok(())
 }
 
-fn pack_target(name: &str, contexts: &HashMap<&str, u64>, out: &mut [String; 4]) -> io::Result<()> {
+fn pack_target(name: &str, contexts: &HashMap<&str, u64>, out: &mut Packed) -> io::Result<()> {
     let position = contexts.get(name).copied().unwrap_or(0);
-    put_number(&mut out[3], position)?;
+    put_number(&mut out.targets, position)?;
     if position == 0 {
-        put_text(&mut out[0], name)?;
+        put_text(&mut out.names, name)?;
     }
     Ok(())
 }

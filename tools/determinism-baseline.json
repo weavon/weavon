@@ -1,0 +1,1094 @@
+{
+  "hash-iter": {
+    "crates/weavon-align/src/citations/search.rs": [
+      1,
+      "Search sorts the vote totals by window before it selects a match."
+    ],
+    "crates/weavon-align/src/draw.rs": [
+      2,
+      "Groups sort independently and the combined results are sorted again."
+    ],
+    "crates/weavon-asciidoc/src/reader/blocks.rs": [
+      2,
+      "The block attributes are a vector in source order."
+    ],
+    "crates/weavon-asciidoc/src/reader/inlines/cost.rs": [
+      1,
+      "The inline attributes are an ordered list of key and value pairs."
+    ],
+    "crates/weavon-asciidoc/src/reader/inlines/macros.rs": [
+      1,
+      "The macro attributes are a vector in source order."
+    ],
+    "crates/weavon-asciidoc/src/reader/tables.rs": [
+      1,
+      "The table attributes are a vector in source order."
+    ],
+    "crates/weavon-ast-core/src/lib.rs": [
+      1,
+      "Wrapping addition gives the same sum for every permutation."
+    ],
+    "crates/weavon-citeproc/src/citeproc.rs": [
+      1,
+      "The citation processor updates each value independently."
+    ],
+    "crates/weavon-citeproc/src/disambiguate.rs": [
+      1,
+      "The list of previously seen items is a vector."
+    ],
+    "crates/weavon-cli/src/convert/ast_cache.rs": [
+      1,
+      "The cache sorts the vector of file paths."
+    ],
+    "crates/weavon-cli/src/convert/depfile.rs": [
+      1,
+      "Dependency paths come from an ordered set."
+    ],
+    "crates/weavon-cli/src/convert/input.rs": [
+      1,
+      "The input path pairs form a slice."
+    ],
+    "crates/weavon-cli/src/convert/join.rs": [
+      1,
+      "The media bag iterates its vector in insertion order."
+    ],
+    "crates/weavon-cli/src/convert/native_steps.rs": [
+      2,
+      "The media bag iterates its vector in insertion order."
+    ],
+    "crates/weavon-cli/src/convert/pipeline.rs": [
+      1,
+      "The media bag iterates its vector in insertion order."
+    ],
+    "crates/weavon-cli/src/convert/pipeline/read.rs": [
+      3,
+      "Raw inputs are a vector in argument order."
+    ],
+    "crates/weavon-cli/src/convert/resources.rs": [
+      1,
+      "The media bag iterates its vector in insertion order."
+    ],
+    "crates/weavon-cli/src/convert/resources/media_write.rs": [
+      2,
+      "The media bag preserves order and the output map receives distinct paths."
+    ],
+    "crates/weavon-cli/src/native/trust.rs": [
+      1,
+      "Trust records list files in a vector."
+    ],
+    "crates/weavon-cli/src/pack_loader/ocr.rs": [
+      2,
+      "Pack files follow the manifest vector."
+    ],
+    "crates/weavon-cli/src/subcommands/assets.rs": [
+      1,
+      "Only membership in the set of asset digests matters."
+    ],
+    "crates/weavon-cli/src/subcommands/batch/target_steps.rs": [
+      1,
+      "Chapters follow their order in the project."
+    ],
+    "crates/weavon-cli/src/subcommands/check.rs": [
+      1,
+      "H5 remains open. The first sandbox refusal can depend on the order of the font set."
+    ],
+    "crates/weavon-cli/src/subcommands/document.rs": [
+      1,
+      "The staged files are a vector."
+    ],
+    "crates/weavon-cli/src/subcommands/extract.rs": [
+      1,
+      "The media bag iterates its vector in insertion order."
+    ],
+    "crates/weavon-cli/src/subcommands/extract/outputs.rs": [
+      1,
+      "The extracted paths are a vector."
+    ],
+    "crates/weavon-cli/src/subcommands/git_setup/merge.rs": [
+      1,
+      "The merge checks membership of the comment IDs."
+    ],
+    "crates/weavon-cli/src/subcommands/git_setup/merge/comments.rs": [
+      19,
+      "Marker IDs are distinct before renaming. Other passes use ordered lists, per-word counts, maximum IDs or membership tests."
+    ],
+    "crates/weavon-cli/src/subcommands/git_setup/merge/source.rs": [
+      12,
+      "Source blocks have distinct keys. The merge filters by membership and preserves the order of positions in each list."
+    ],
+    "crates/weavon-cli/src/subcommands/index/outputs.rs": [
+      2,
+      "Vault files are a vector."
+    ],
+    "crates/weavon-cli/src/subcommands/lint.rs": [
+      3,
+      "The linter receives an ordered list of inputs."
+    ],
+    "crates/weavon-cli/src/subcommands/output_record.rs": [
+      12,
+      "Output records sort paths before publication. Other passes retain independent entries or copy distinct keys."
+    ],
+    "crates/weavon-cli/src/subcommands/pdf/edit.rs": [
+      3,
+      "File arguments form a vector."
+    ],
+    "crates/weavon-cli/src/subcommands/redact.rs": [
+      1,
+      "The media bag iterates its vector in insertion order."
+    ],
+    "crates/weavon-cli/src/subcommands/redact/docx.rs": [
+      3,
+      "The writer sorts token lists and the media bag preserves insertion order."
+    ],
+    "crates/weavon-commonmark-cold/src/attrs.rs": [
+      1,
+      "The attribute classes are a vector."
+    ],
+    "crates/weavon-core/src/office_shadow.rs": [
+      1,
+      "Block hashing takes a slice in document order."
+    ],
+    "crates/weavon-core/src/shared/entities.rs": [
+      1,
+      "Entity rows are a vector of span pairs."
+    ],
+    "crates/weavon-core/src/shared/sections.rs": [
+      4,
+      "The section classes are a vector."
+    ],
+    "crates/weavon-docx/src/convert/document/heading_ids.rs": [
+      1,
+      "Generated identifiers populate a set used only for membership."
+    ],
+    "crates/weavon-docx/src/writer/mod.rs": [
+      2,
+      "The list of document IDs is a vector."
+    ],
+    "crates/weavon-docx/src/writer/numbering.rs": [
+      1,
+      "The numbering index is a vector of marker pairs."
+    ],
+    "crates/weavon-epub/src/book_xml.rs": [
+      1,
+      "The predicate filters each book entry independently."
+    ],
+    "crates/weavon-epub/src/writer/mod.rs": [
+      2,
+      "The EPUB resources form an ordered vector."
+    ],
+    "crates/weavon-highlight-core/src/tokenizer/frames.rs": [
+      1,
+      "Capture groups are a vector of ranges."
+    ],
+    "crates/weavon-highlight/src/regex/match_set.rs": [
+      2,
+      "The match predicate filters each element independently."
+    ],
+    "crates/weavon-highlight/src/syntax.rs": [
+      1,
+      "Both keyword resolvers sort the contexts by name before spending the shared budget."
+    ],
+    "crates/weavon-index/src/builder/encode.rs": [
+      2,
+      "Length sums are independent of order and the encoder sorts terms."
+    ],
+    "crates/weavon-index/src/builder/mod.rs": [
+      1,
+      "The index builder sorts terms before encoding."
+    ],
+    "crates/weavon-index/src/citations/mod.rs": [
+      1,
+      "The list of citation matches is a vector."
+    ],
+    "crates/weavon-index/src/schema/scan.rs": [
+      4,
+      "Each node holds an ordered list of labels."
+    ],
+    "crates/weavon-index/src/segment.rs": [
+      2,
+      "The segment sorts entries and visits words in vector order."
+    ],
+    "crates/weavon-latex-reader-core/src/scope.rs": [
+      1,
+      "Each scope value changes independently. Token pool positions stay internal."
+    ],
+    "crates/weavon-markdown-core/src/inline/delimiters.rs": [
+      1,
+      "Delimiter processing updates each value independently."
+    ],
+    "crates/weavon-markdown-core/src/inline/lookup.rs": [
+      1,
+      "The lookup pass updates each value independently."
+    ],
+    "crates/weavon-markdown/src/inline/cold.rs": [
+      1,
+      "The inline pass updates each value independently."
+    ],
+    "crates/weavon-odt/src/writer/mod.rs": [
+      1,
+      "List styles follow their order in the vector."
+    ],
+    "crates/weavon-office/src/charts/value.rs": [
+      1,
+      "Chart keys come from a slice."
+    ],
+    "crates/weavon-office/src/pptx/reference/import.rs": [
+      1,
+      "The import filters each entry independently."
+    ],
+    "crates/weavon-office/src/pptx/writer/package.rs": [
+      3,
+      "The largest ID is independent of order. The manifest sorts extensions and part paths before applying stable ranks."
+    ],
+    "crates/weavon-pages/src/page_diff/matching.rs": [
+      1,
+      "Groups cover disjoint boxes and the result is sorted by index."
+    ],
+    "crates/weavon-pdf/src/reader.rs": [
+      1,
+      "The reader collects a set for membership checks."
+    ],
+    "crates/weavon-pdf/src/reader/content/widgets.rs": [
+      1,
+      "The reader sorts widget entries before use."
+    ],
+    "crates/weavon-pdf/src/reader/document/sections.rs": [
+      1,
+      "Section IDs are unique and the reader sorts them before use."
+    ],
+    "crates/weavon-trust/src/diff/compare.rs": [
+      1,
+      "Union preserves set membership in any order."
+    ],
+    "crates/weavon-typeset/src/font/cascade.rs": [
+      1,
+      "The font families are an ordered vector."
+    ],
+    "crates/weavon-typeset/src/html.rs": [
+      3,
+      "Decorations and table rows are vectors."
+    ],
+    "crates/weavon-typeset/src/html/table.rs": [
+      5,
+      "Table and group rows are vectors."
+    ],
+    "crates/weavon-typeset/src/latex_boundary.rs": [
+      2,
+      "Header and footer rows are vectors."
+    ],
+    "crates/weavon-typeset/src/layout.rs": [
+      1,
+      "The predicate must hold for all entries and has no side effects."
+    ],
+    "crates/weavon-typeset/src/layout/prose.rs": [
+      6,
+      "The filter is independent per entry and paragraphs are a vector."
+    ],
+    "crates/weavon-typeset/src/layout/story.rs": [
+      1,
+      "Row rules are a vector."
+    ],
+    "crates/weavon-typeset/src/layout/table_widths.rs": [
+      2,
+      "Table header and footer rows are vectors."
+    ],
+    "crates/weavon-typeset/src/sheets.rs": [
+      1,
+      "The sheet sorts entries by their unique positions."
+    ],
+    "crates/weavon-typeset/src/source.rs": [
+      1,
+      "The source pass updates each value independently."
+    ],
+    "crates/weavon-typeset/src/source/running.rs": [
+      1,
+      "Row rules are a vector."
+    ],
+    "crates/weavon-typeset/src/source/table.rs": [
+      1,
+      "Row rules are a vector."
+    ],
+    "crates/weavon-yaml/src/compose.rs": [
+      1,
+      "The anchor positions are a vector."
+    ],
+    "crates/weavon/src/audit/target.rs": [
+      1,
+      "The attribute classes are a vector."
+    ],
+    "crates/weavon/src/cache/persistent.rs": [
+      1,
+      "The cross-reference labels use an ordered map."
+    ],
+    "crates/weavon/src/charts.rs": [
+      1,
+      "The chart classes are a vector."
+    ],
+    "crates/weavon/src/charts/render.rs": [
+      3,
+      "Axis labels follow the order of the vector."
+    ],
+    "crates/weavon/src/citations_lock.rs": [
+      1,
+      "The lock file uses an ordered map."
+    ],
+    "crates/weavon/src/diagrams.rs": [
+      1,
+      "The diagram classes are a vector."
+    ],
+    "crates/weavon/src/diagrams/class.rs": [
+      2,
+      "Class boxes are a vector."
+    ],
+    "crates/weavon/src/diagrams/d2.rs": [
+      2,
+      "Paths are sorted and deduplicated. Each path affects its own group."
+    ],
+    "crates/weavon/src/diagrams/graph.rs": [
+      3,
+      "Each index has its own output slot and groups are a vector."
+    ],
+    "crates/weavon/src/diagrams/pikchr/value.rs": [
+      1,
+      "Diagram labels are a vector."
+    ],
+    "crates/weavon/src/diagrams/style.rs": [
+      1,
+      "Each index has its own output slot."
+    ],
+    "crates/weavon/src/document_tools.rs": [
+      1,
+      "Numbered headings and document parts retain document order."
+    ],
+    "crates/weavon/src/document_tools/layout.rs": [
+      2,
+      "Layout groups have disjoint indices and parts retain document order."
+    ],
+    "crates/weavon/src/lint/rules.rs": [
+      4,
+      "H1 remains open. Document IDs are a vector but tied link suggestions still take the first candidate from a hash set."
+    ],
+    "crates/weavon/src/rag.rs": [
+      1,
+      "The current pieces form a vector."
+    ],
+    "crates/weavon/src/rag/clean.rs": [
+      2,
+      "The attribute classes are a vector."
+    ],
+    "crates/weavon/src/redact.rs": [
+      1,
+      "Redaction sorts the collected results."
+    ],
+    "crates/weavon/src/redact/scrubber.rs": [
+      4,
+      "Classes and media retain insertion order. The trie answers only whether a match exists."
+    ],
+    "crates/weavon/src/shield/markup/css.rs": [
+      1,
+      "The matching pass sorts CSS candidates."
+    ],
+    "crates/weavon/src/shield/office/package.rs": [
+      4,
+      "The part names come from a slice."
+    ],
+    "crates/weavon/src/shield/pdf/mod.rs": [
+      1,
+      "The PDF scan sorts its results before use."
+    ],
+    "crates/weavon/src/shield/pdf/revisions.rs": [
+      1,
+      "The revision names are a vector."
+    ],
+    "crates/weavon/src/shield/pdf/streams.rs": [
+      1,
+      "The stream names are a vector."
+    ],
+    "crates/weavon/src/shield/sink.rs": [
+      1,
+      "The sink receives names in a vector."
+    ]
+  },
+  "epoch-env": {
+    "crates/weavon-cli/src/convert/resources/sandbox_host.rs": [
+      1,
+      "The sandbox accepts the caller's fixed time without exposing the environment."
+    ],
+    "crates/weavon-cli/src/subcommands/batch/assemble.rs": [
+      1,
+      "Book assembly keeps the caller's fixed time even in a sandbox."
+    ],
+    "crates/weavon-cli/src/subcommands/check/evidence.rs": [
+      1,
+      "Evidence records validate the caller's fixed time."
+    ],
+    "crates/weavon-core/src/context.rs": [
+      1,
+      "The native context reads the variable unless the caller overrides it."
+    ],
+    "crates/weavon-core/src/shared/date.rs": [
+      1,
+      "The archive clock reads the compatibility variable after the context."
+    ],
+    "crates/weavon-epub/src/writer/metadata.rs": [
+      1,
+      "EPUB metadata uses the fixed time for dates and the document ID."
+    ],
+    "crates/weavon-harness/src/cases.rs": [
+      2,
+      "The case definition controls whether the test sets or clears the variable."
+    ],
+    "crates/weavon-harness/src/exec.rs": [
+      1,
+      "The runner supplies a fixed time to test programs."
+    ],
+    "crates/weavon-latex-reader/src/parse/inline_commands.rs": [
+      1,
+      "C4 remains open. The LaTeX date command reads the host variable and misses a context override."
+    ],
+    "crates/weavon-latex/src/lib.rs": [
+      1,
+      "A fixed time requires the unwrapped body for the trailer ID."
+    ],
+    "crates/weavon-latex/src/standalone.rs": [
+      1,
+      "The trailer accepts the compatibility spelling of an integer when no context time is available."
+    ],
+    "crates/weavon-rst/src/reader/date.rs": [
+      1,
+      "The date directive reads the host variable in compatibility mode."
+    ],
+    "crates/weavon-server/src/mcp.rs": [
+      1,
+      "MCP copies the caller's timestamp into the conversion context."
+    ],
+    "crates/weavon-wasm/src/session.rs": [
+      1,
+      "The session exposes its configured timestamp to the virtual host."
+    ]
+  },
+  "dir-read": {
+    "crates/weavon-cli/src/convert/metadata.rs": [
+      1,
+      "The metadata loader sorts names before use."
+    ],
+    "crates/weavon-cli/src/native/hints.rs": [
+      1,
+      "Filename hints sort candidates before comparing distances."
+    ],
+    "crates/weavon-cli/src/native/trust.rs": [
+      1,
+      "The trust check sorts the names."
+    ],
+    "crates/weavon-cli/src/native/trust/store.rs": [
+      1,
+      "The trust store sorts the names."
+    ],
+    "crates/weavon-cli/src/pack_loader/ocr.rs": [
+      2,
+      "Pack validation sorts entries and selects the least missing path. Cleanup removes old directories."
+    ],
+    "crates/weavon-cli/src/subcommands/batch/files.rs": [
+      1,
+      "The batch walk sorts entries by name before visiting children."
+    ],
+    "crates/weavon-cli/src/subcommands/batch/writes.rs": [
+      1,
+      "The writer removes stale temporary files."
+    ],
+    "crates/weavon-cli/src/subcommands/doctor.rs": [
+      1,
+      "Doctor counts the available locales."
+    ],
+    "crates/weavon-cli/src/subcommands/index/corpus.rs": [
+      1,
+      "D5 remains open. The index sorts documents but reports unreadable folders in traversal order."
+    ],
+    "crates/weavon-cli/src/subcommands/index/outputs.rs": [
+      2,
+      "The index checks for an empty folder and removes old output."
+    ],
+    "crates/weavon-cli/src/subcommands/setup/pandoc.rs": [
+      1,
+      "Setup removes temporary files."
+    ],
+    "crates/weavon-core/src/context/files.rs": [
+      1,
+      "The native host sorts names before it returns them."
+    ],
+    "crates/weavon-core/src/context/lent.rs": [
+      1,
+      "The borrowed host preserves the inner listing order."
+    ],
+    "crates/weavon-core/src/context/open_folder.rs": [
+      1,
+      "The pinned folder sorts names before returning them."
+    ],
+    "crates/weavon-core/src/context/pack_store.rs": [
+      2,
+      "The store sorts pack names and removes stale entries."
+    ],
+    "crates/weavon-core/src/context/policy.rs": [
+      3,
+      "The policy delegates to the sorted host or the pinned folder."
+    ],
+    "crates/weavon-core/src/context/recording.rs": [
+      1,
+      "Recording preserves the inner listing order."
+    ],
+    "crates/weavon-core/src/context/scoped.rs": [
+      1,
+      "The scoped host delegates to the native listing."
+    ],
+    "crates/weavon-core/src/context/start.rs": [
+      1,
+      "The wrapper preserves the host listing order."
+    ],
+    "crates/weavon-harness/src/cases.rs": [
+      1,
+      "The case loader sorts the test units."
+    ],
+    "crates/weavon-harness/src/exec.rs": [
+      1,
+      "The runner clears its scratch folder."
+    ],
+    "crates/weavon-harness/src/random.rs": [
+      1,
+      "The random case runner processes each file independently."
+    ],
+    "crates/weavon-index/src/store.rs": [
+      1,
+      "The store removes old index segments."
+    ],
+    "crates/weavon-lua/src/convert.rs": [
+      1,
+      "Virtual files enter an ordered map from the sorted host listing."
+    ],
+    "crates/weavon-lua/src/system.rs": [
+      3,
+      "Lua forwards the host listing and removes temporary files during cleanup."
+    ],
+    "crates/weavon-lua/src/zip.rs": [
+      1,
+      "Recursive ZIP creation visits the sorted host listing."
+    ],
+    "crates/weavon-server/src/lsp/folder.rs": [
+      2,
+      "The workspace sorts each bounded folder listing before the file limit."
+    ],
+    "crates/weavon-server/src/mcp/find.rs": [
+      1,
+      "The MCP search sorts names before visiting them."
+    ],
+    "crates/weavon-typeset/src/font/system.rs": [
+      1,
+      "Font selection uses the sorted host listing before applying its limit."
+    ],
+    "crates/weavon-typeset/src/font_index.rs": [
+      1,
+      "The configuration reader sorts the include paths."
+    ],
+    "crates/weavon-typeset/src/font_index/scan.rs": [
+      1,
+      "The font scan sorts names before it reads and fingerprints files."
+    ],
+    "crates/weavon-typeset/src/system_fonts.rs": [
+      2,
+      "System font discovery sorts filenames."
+    ],
+    "crates/weavon-wasm/src/session.rs": [
+      1,
+      "The session delegates to the in-memory host which sorts names."
+    ],
+    "crates/weavon/src/cache/cached_host.rs": [
+      1,
+      "The cache preserves the inner listing order."
+    ],
+    "crates/weavon/src/cache/persistent.rs": [
+      1,
+      "Pruning evicts cache files by modification time. Ties affect only which entries stay cached."
+    ]
+  },
+  "clock": {
+    "crates/weavon-cli/src/convert/metadata.rs": [
+      2,
+      "Elapsed time appears in a diagnostic about citation processing."
+    ],
+    "crates/weavon-cli/src/convert/resources/sandbox_host.rs": [
+      1,
+      "The sandbox uses the clock only when there is no fixed time."
+    ],
+    "crates/weavon-cli/src/subcommands/check/evidence.rs": [
+      2,
+      "Evidence timestamps prefer the fixed time and reject invalid values."
+    ],
+    "crates/weavon-cli/src/subcommands/check/signatures.rs": [
+      1,
+      "Certificate checks use the evidence time."
+    ],
+    "crates/weavon-cli/src/subcommands/document.rs": [
+      1,
+      "C2 remains open. The sandboxed document command copies the clock but omits the fixed time."
+    ],
+    "crates/weavon-cli/src/subcommands/pdf/sign.rs": [
+      1,
+      "Signing uses the evidence time."
+    ],
+    "crates/weavon-cli/src/subcommands/watch.rs": [
+      1,
+      "Watch mode compares the clock to file changes."
+    ],
+    "crates/weavon-core/src/context/lent.rs": [
+      1,
+      "The borrowed host forwards the underlying clock."
+    ],
+    "crates/weavon-core/src/context/native.rs": [
+      1,
+      "The native host supplies wall time to callers without an override."
+    ],
+    "crates/weavon-core/src/context/policy.rs": [
+      1,
+      "The policy delegates clock access to the inner host."
+    ],
+    "crates/weavon-core/src/context/recording.rs": [
+      1,
+      "Recording preserves the inner clock."
+    ],
+    "crates/weavon-core/src/context/scoped.rs": [
+      1,
+      "The scoped host uses the native clock."
+    ],
+    "crates/weavon-core/src/context/start.rs": [
+      1,
+      "The wrapper forwards the inner clock."
+    ],
+    "crates/weavon-core/src/shared/date.rs": [
+      1,
+      "Archive writers reach the host clock only without a valid fixed time."
+    ],
+    "crates/weavon-epub/src/writer/metadata.rs": [
+      1,
+      "EPUB dates fall back to wall time when the timestamp is unset."
+    ],
+    "crates/weavon-latex-reader/src/parse/inline_commands.rs": [
+      1,
+      "C4 remains open. The date command can read the clock when the policy hides the variable."
+    ],
+    "crates/weavon-latex/src/standalone.rs": [
+      1,
+      "The compatibility fallback uses the clock for an invalid epoch."
+    ],
+    "crates/weavon-lua/src/convert.rs": [
+      1,
+      "Nested conversions inherit the clock and the fixed time separately."
+    ],
+    "crates/weavon-lua/src/vfs.rs": [
+      3,
+      "Lua time and date functions expose the host clock and time zone."
+    ],
+    "crates/weavon-lua/src/zip.rs": [
+      1,
+      "ZIP entries prefer an explicit modification time and then the fixed time."
+    ],
+    "crates/weavon-pdf/src/embedded.rs": [
+      1,
+      "PDF dates and IDs use wall time only without a fixed time."
+    ],
+    "crates/weavon-rst/src/reader/date.rs": [
+      1,
+      "The date directive falls back to the local date without an override."
+    ],
+    "crates/weavon-server/src/lsp/workspace.rs": [
+      1,
+      "The editor rechecks recent files to account for coarse timestamps."
+    ],
+    "crates/weavon-tex/src/engine.rs": [
+      1,
+      "The TeX engine exposes creation and elapsed time to its own commands."
+    ],
+    "crates/weavon/src/cache/cached_host.rs": [
+      1,
+      "The cache forwards the inner clock."
+    ]
+  },
+  "random": {
+    "crates/weavon-ast-core/src/ordered_map/index.rs": [
+      1,
+      "The lookup index uses a random seed. Iteration follows insertion order."
+    ],
+    "crates/weavon-cli/src/envelope.rs": [
+      1,
+      "The envelope needs a fresh nonce."
+    ],
+    "crates/weavon-cli/src/memory/child.rs": [
+      2,
+      "Child processes use distinct temporary paths."
+    ],
+    "crates/weavon-cli/src/native/trust/store.rs": [
+      1,
+      "Trust updates use distinct temporary names."
+    ],
+    "crates/weavon-cli/src/pack_loader/ocr.rs": [
+      1,
+      "The process ID separates temporary pack folders."
+    ],
+    "crates/weavon-cli/src/staged.rs": [
+      1,
+      "Staged writes use fresh temporary names."
+    ],
+    "crates/weavon-cli/src/subcommands/check/evidence.rs": [
+      5,
+      "The signer needs fresh randomness and temporary evidence files need distinct names."
+    ],
+    "crates/weavon-cli/src/subcommands/git_setup.rs": [
+      1,
+      "Git setup uses a temporary file for the update."
+    ],
+    "crates/weavon-cli/src/subcommands/init.rs": [
+      1,
+      "Project initialization uses a temporary output path."
+    ],
+    "crates/weavon-cli/src/subcommands/setup/fonts.rs": [
+      1,
+      "Concurrent font downloads need separate partial files."
+    ],
+    "crates/weavon-cli/src/subcommands/setup/pandoc.rs": [
+      2,
+      "Setup uses separate temporary directories and link names."
+    ],
+    "crates/weavon-cli/src/terminal/reader.rs": [
+      1,
+      "The seed affects the terminal animation."
+    ],
+    "crates/weavon-core/src/context/files.rs": [
+      3,
+      "The host creates distinct temporary files and directories."
+    ],
+    "crates/weavon-core/src/context/lent.rs": [
+      1,
+      "The borrowed host forwards random byte requests."
+    ],
+    "crates/weavon-core/src/context/native.rs": [
+      1,
+      "The native host supplies random bytes on request."
+    ],
+    "crates/weavon-core/src/context/pack_store.rs": [
+      2,
+      "The pack store separates temporary downloads."
+    ],
+    "crates/weavon-core/src/context/policy.rs": [
+      1,
+      "The policy forwards allowed requests for random bytes."
+    ],
+    "crates/weavon-core/src/context/recording.rs": [
+      1,
+      "Recording preserves random byte requests."
+    ],
+    "crates/weavon-core/src/context/scoped.rs": [
+      1,
+      "The scoped host delegates random byte requests to the native host."
+    ],
+    "crates/weavon-core/src/context/start.rs": [
+      1,
+      "The wrapper forwards random byte requests."
+    ],
+    "crates/weavon-cos/src/map.rs": [
+      1,
+      "Lookup uses a random seed and iteration follows the entry list."
+    ],
+    "crates/weavon-epub/src/writer/metadata.rs": [
+      1,
+      "EPUB uses a random ID only when the caller supplies no fixed time."
+    ],
+    "crates/weavon-harness/src/scratch.rs": [
+      1,
+      "The runner separates scratch directories by process."
+    ],
+    "crates/weavon-index/src/store.rs": [
+      1,
+      "The store publishes segments through distinct temporary files."
+    ],
+    "crates/weavon-ipynb/src/writer.rs": [
+      1,
+      "Notebook cells use random IDs only without a fixed context time."
+    ],
+    "crates/weavon-lua/src/os.rs": [
+      1,
+      "Lua uses the process ID to separate temporary files."
+    ],
+    "crates/weavon-lua/src/system.rs": [
+      1,
+      "Lua includes the process ID in process diagnostics."
+    ],
+    "crates/weavon-lua/src/vfs.rs": [
+      1,
+      "The virtual file system generates temporary filenames."
+    ],
+    "crates/weavon-server/src/mcp/edit.rs": [
+      1,
+      "MCP stages edits in a temporary file."
+    ],
+    "crates/weavon-server/src/mcp/transport.rs": [
+      1,
+      "Each MCP session needs a distinct ID."
+    ],
+    "crates/weavon-server/src/preview/connection.rs": [
+      1,
+      "Each preview connection needs its own token."
+    ],
+    "crates/weavon-server/src/worker.rs": [
+      1,
+      "The server creates a fresh token for each session."
+    ],
+    "crates/weavon/src/cache/cached_host.rs": [
+      1,
+      "The cache forwards random byte requests."
+    ],
+    "crates/weavon/src/cache/persistent.rs": [
+      1,
+      "Concurrent cache writes use separate temporary files."
+    ],
+    "crates/weavon/src/util.rs": [
+      1,
+      "Temporary output names use fresh random bytes."
+    ]
+  },
+  "libm": {
+    "crates/weavon-buildutil/src/lzma.rs": [
+      1,
+      "The build rounds compression costs away from ties for the supported inputs."
+    ],
+    "crates/weavon-cli/src/memory/rts.rs": [
+      1,
+      "The memory conversion uses exact powers of two."
+    ],
+    "crates/weavon-cli/src/subcommands/check/preflight/raster.rs": [
+      1,
+      "Rounding near the resolution limit can change a DPI finding."
+    ],
+    "crates/weavon-cli/src/terminal/mark.rs": [
+      9,
+      "The squares only affect the terminal animation."
+    ],
+    "crates/weavon-cli/src/terminal/reader.rs": [
+      2,
+      "The exponential only affects terminal motion."
+    ],
+    "crates/weavon-cos/src/geometry.rs": [
+      1,
+      "Stamp rotation can round differently across platforms."
+    ],
+    "crates/weavon-cos/src/redact/walk.rs": [
+      3,
+      "Glyph selection compares transformed bounds near a redaction edge."
+    ],
+    "crates/weavon-cos/src/stamp.rs": [
+      1,
+      "The angle controls the transform of a diagonal stamp."
+    ],
+    "crates/weavon-epub/src/accessibility/color.rs": [
+      1,
+      "Color conversion contributes to the reported contrast ratio."
+    ],
+    "crates/weavon-font/src/cff/parse.rs": [
+      1,
+      "The formatter trims a trailing zero after the precision estimate."
+    ],
+    "crates/weavon-font/src/color.rs": [
+      3,
+      "Rotation and skew affect the outline of a color glyph."
+    ],
+    "crates/weavon-index/src/search.rs": [
+      1,
+      "The ranking weight can reorder nearly tied scores."
+    ],
+    "crates/weavon-latex-reader/src/parse/eval.rs": [
+      10,
+      "Floating point evaluation and decimal scaling affect the printed LaTeX result."
+    ],
+    "crates/weavon-native/src/decode.rs": [
+      1,
+      "Decoding uses exact powers of two."
+    ],
+    "crates/weavon-office/src/xlsx.rs": [
+      1,
+      "Spreadsheet conversion uses exact powers of two."
+    ],
+    "crates/weavon-pdf/src/embedded/pdf/fonts/layers.rs": [
+      5,
+      "Color glyph gradients use radial distances and angles."
+    ],
+    "crates/weavon-pdf/src/reader/content.rs": [
+      1,
+      "The transform determines the extracted text size."
+    ],
+    "crates/weavon-pdf/src/reader/content/function.rs": [
+      7,
+      "PDF color functions can round a channel differently."
+    ],
+    "crates/weavon-pdf/src/reader/content/items.rs": [
+      7,
+      "The computed advance, stroke width and text size affect extraction."
+    ],
+    "crates/weavon-pdf/src/reader/content/text_ops.rs": [
+      1,
+      "The text transform determines the extracted font size."
+    ],
+    "crates/weavon-tex/src/pdf/random.rs": [
+      2,
+      "Only the standalone TeX engine uses this random distribution."
+    ],
+    "crates/weavon-tex/src/postscript.rs": [
+      1,
+      "Only the standalone TeX engine evaluates these PostScript functions."
+    ],
+    "crates/weavon-trust/src/diff/geometry.rs": [
+      3,
+      "Scale and distance influence the PDF comparison threshold."
+    ],
+    "crates/weavon-typeset/src/knuth_plass/solve.rs": [
+      4,
+      "The solver computes squares and cubes of bounded values."
+    ],
+    "crates/weavon-typeset/src/sheets/borders.rs": [
+      1,
+      "The estimated border workload is compared to a limit."
+    ],
+    "crates/weavon-typeset/src/sheets/cells.rs": [
+      1,
+      "Cell rotation affects text placement and the near-vertical cutoff."
+    ],
+    "crates/weavon-typeset/src/slides/outline.rs": [
+      4,
+      "Arc coordinates affect slide outlines."
+    ],
+    "crates/weavon-typeset/src/slides/outline/presets.rs": [
+      6,
+      "Trigonometry determines the points of preset slide shapes."
+    ],
+    "crates/weavon-typeset/src/slides/paint.rs": [
+      4,
+      "Gradient endpoints retain coordinate rounding differences."
+    ],
+    "crates/weavon-typeset/src/slides/stage.rs": [
+      2,
+      "Shape rotations and dashed lines depend on computed points."
+    ],
+    "crates/weavon-typst/src/reader/eval/values.rs": [
+      2,
+      "Decimal scaling and powers can affect the text of Typst results."
+    ],
+    "crates/weavon-vector/src/decode/jpeg.rs": [
+      1,
+      "Cosines form the basis for inverse JPEG transforms."
+    ],
+    "crates/weavon-vector/src/pdf/shading.rs": [
+      3,
+      "The computed radius bounds a radial shading."
+    ],
+    "crates/weavon-vector/src/raster.rs": [
+      2,
+      "Path subdivision depends on the flattening tolerance."
+    ],
+    "crates/weavon-vector/src/raster/dash.rs": [
+      5,
+      "Computed lengths determine dash endpoints."
+    ],
+    "crates/weavon-vector/src/raster/fill.rs": [
+      5,
+      "Distances affect gradient focus and image reduction."
+    ],
+    "crates/weavon-vector/src/raster/filter.rs": [
+      3,
+      "The color transfer curve and Gaussian weights affect pixel values."
+    ],
+    "crates/weavon-vector/src/raster/group.rs": [
+      1,
+      "The square contributes to a memory bound."
+    ],
+    "crates/weavon-vector/src/raster/stroke.rs": [
+      8,
+      "Computed join and cap positions affect stroke pixels."
+    ],
+    "crates/weavon-vector/src/scene.rs": [
+      5,
+      "Transforms and ellipse extents affect scene bounds."
+    ],
+    "crates/weavon-vector/src/svg/effects.rs": [
+      1,
+      "The hue rotation matrix affects color channels."
+    ],
+    "crates/weavon-vector/src/svg/shape.rs": [
+      2,
+      "The angle sets the direction of a marker."
+    ],
+    "crates/weavon-vector/src/svg_path.rs": [
+      5,
+      "Elliptical arc conversion determines cubic control points."
+    ],
+    "crates/weavon/src/charts/render/marks.rs": [
+      1,
+      "Rounding a logarithm near an integer can change the bin count."
+    ],
+    "crates/weavon/src/charts/render/scale.rs": [
+      6,
+      "Tick spacing, precision and exponent text depend on the scale."
+    ],
+    "crates/weavon/src/charts/render/series.rs": [
+      2,
+      "Pie slice positions can fall on a rounding boundary."
+    ],
+    "crates/weavon/src/diagrams/chart.rs": [
+      4,
+      "Contrast thresholds and tick calculations affect diagram labels."
+    ],
+    "crates/weavon/src/diagrams/gantt/ticks.rs": [
+      2,
+      "Logarithmic scaling chooses the interval between year labels."
+    ],
+    "crates/weavon/src/diagrams/graph/edge.rs": [
+      5,
+      "Edge lengths and angles affect the direction of an arrow."
+    ],
+    "crates/weavon/src/diagrams/mindmap.rs": [
+      2,
+      "Radii and cloud outlines affect the diagram geometry."
+    ],
+    "crates/weavon/src/diagrams/pie.rs": [
+      1,
+      "Angles and radii determine pie slices."
+    ],
+    "crates/weavon/src/diagrams/pikchr/attribute.rs": [
+      3,
+      "Arc points affect the path."
+    ],
+    "crates/weavon/src/diagrams/pikchr/draw.rs": [
+      3,
+      "Arc endpoints and text angles affect the drawing."
+    ],
+    "crates/weavon/src/diagrams/pikchr/shape.rs": [
+      9,
+      "Headings, lengths and scaling affect shape positions."
+    ],
+    "crates/weavon/src/diagrams/pikchr/value.rs": [
+      3,
+      "Distance and trigonometric expressions can appear in diagram output."
+    ],
+    "crates/weavon/src/diagrams/sankey.rs": [
+      1,
+      "The decay factor changes each layout pass."
+    ],
+    "crates/weavon/src/diagrams/svg.rs": [
+      2,
+      "Rotated text bounds and rounded corners affect the SVG."
+    ],
+    "crates/weavon/src/shield/color.rs": [
+      5,
+      "The contrast calculation can change a hidden text finding near the cutoff."
+    ],
+    "crates/weavon/src/shield/pdf/content.rs": [
+      4,
+      "Computed text size and distance affect hidden text detection."
+    ]
+  }
+}

@@ -44,32 +44,7 @@ impl Registry {
         let meta = builtins().get(idx)?;
         let resolved = parse_builtin_lazy(meta).map(|(mut syntax, lazy)| {
             if lazy.contexts.is_none() {
-                let mut shared = (MAX_RESOLVED_WORDS, KeywordBudget::new());
-                for context in syntax.contexts.values_mut() {
-                    for rule in &mut context.rules {
-                        let syntax::Matcher::Keyword(attr, list) = &mut rule.matcher else {
-                            continue;
-                        };
-                        let syntax::KeywordList::Unresolved(list_name) = list else {
-                            continue;
-                        };
-                        if let Some(list_idx) = lazy.find_list(list_name)
-                            && let Some(words) = self.resolve_lazy_list(
-                                &syntax.name,
-                                &lazy,
-                                list_idx,
-                                attr.case_sensitive,
-                                ResolveListState {
-                                    depth: 0,
-                                    shared_budget: Some(&mut shared),
-                                    inflight,
-                                },
-                            )
-                        {
-                            *list = syntax::KeywordList::Resolved(words);
-                        }
-                    }
-                }
+                self.resolve_builtin_keywords(&mut syntax, &lazy, inflight, MAX_RESOLVED_WORDS);
             }
             Box::new(LazyBuiltin { syntax, lazy })
         });
@@ -78,6 +53,41 @@ impl Registry {
         }
         let _ = slot.set(resolved);
         slot.get()?.as_deref()
+    }
+
+    pub(crate) fn resolve_builtin_keywords(
+        &self,
+        syntax: &mut Syntax,
+        lazy: &LazySyntax,
+        inflight: &mut [u64; 4],
+        word_limit: usize,
+    ) {
+        let mut shared = (word_limit, KeywordBudget::new());
+        for context in syntax::contexts_by_name(&mut syntax.contexts) {
+            for rule in &mut context.rules {
+                let syntax::Matcher::Keyword(attr, list) = &mut rule.matcher else {
+                    continue;
+                };
+                let syntax::KeywordList::Unresolved(list_name) = list else {
+                    continue;
+                };
+                if let Some(list_idx) = lazy.find_list(list_name)
+                    && let Some(words) = self.resolve_lazy_list(
+                        &syntax.name,
+                        lazy,
+                        list_idx,
+                        attr.case_sensitive,
+                        ResolveListState {
+                            depth: 0,
+                            shared_budget: Some(&mut shared),
+                            inflight,
+                        },
+                    )
+                {
+                    *list = syntax::KeywordList::Resolved(words);
+                }
+            }
+        }
     }
 
     pub(super) fn resolve_builtin_full(&self, idx: usize) -> Option<&Syntax> {

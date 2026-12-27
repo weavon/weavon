@@ -10,6 +10,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use name_filter::Key;
+
 /// The packed spans of the generated tables.
 mod packed {
     /// The start and end byte offsets of a string in the text of its table.
@@ -40,6 +42,9 @@ mod schemes_table;
 #[rustfmt::skip]
 #[path = "src/shared/tables.rs"]
 mod tables;
+
+#[path = "src/shared/name_filter.rs"]
+mod name_filter;
 
 fn varint(out: &mut Vec<u8>, mut value: u32) {
     while value >= 0x80 {
@@ -215,6 +220,86 @@ fn pack_emoji() -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
+/// Packs the characters that start an emoji without U+FE0F after it as runs:
+/// the low 16 bits of the first character, and the number of characters after it.
+fn pack_emoji_starts() -> io::Result<Vec<u8>> {
+    use emoji_tables::{EMOJI_BY_ALIAS, EMOJI_TEXT};
+    let mut starts = BTreeSet::new();
+    for &(_, emoji) in &EMOJI_BY_ALIAS {
+        let mut chars = packed::text(EMOJI_TEXT, emoji)
+            .ok_or_else(|| invalid("EMOJI_BY_ALIAS"))?
+            .chars();
+        let first = chars.next().ok_or_else(|| invalid("EMOJI_BY_ALIAS"))?;
+        if chars.next() == Some('\u{FE0F}') {
+            continue;
+        }
+        if !matches!(first, '\u{2300}'..='\u{2BFF}' | '\u{1F000}'..='\u{1FAFF}') {
+            return Err(invalid("the starts of emoji"));
+        }
+        starts.insert(first as u16);
+    }
+    let mut runs: Vec<(u16, u8)> = Vec::new();
+    for start in starts {
+        match runs.last_mut() {
+            Some((first, more)) if *more < u8::MAX && start - *first == u16::from(*more) + 1 => {
+                *more += 1;
+            }
+            _ => runs.push((start, 0)),
+        }
+    }
+    Ok(runs
+        .iter()
+        .flat_map(|&(first, more)| {
+            let [low, high] = first.to_le_bytes();
+            [low, high, more]
+        })
+        .collect())
+}
+
+/// Solves the equations of `names` by elimination and returns the columns one
+/// after the other. See `src/shared/name_filter.rs`.
+fn pack_names<'a>(
+    names: impl ExactSizeIterator<Item = Option<&'a str>>,
+    columns: usize,
+) -> io::Result<Vec<u8>> {
+    // Random equations with no spare rows have no solution in most cases.
+    let size = (names.len() * 21 / 20).div_ceil(8);
+    let mut rows = vec![(0_u64, 0_u64); size * 8];
+    for name in names {
+        let key = Key::new(name.ok_or_else(|| invalid("names"))?, size);
+        let (mut mask, mut tag) = (key.mask, key.tag & ((1 << columns) - 1));
+        let mut row = key.start * 8;
+        while mask != 0 {
+            row += mask.trailing_zeros() as usize;
+            mask >>= mask.trailing_zeros();
+            if rows[row].0 == 0 {
+                rows[row] = (mask, tag);
+                tag = 0;
+                break;
+            }
+            mask ^= rows[row].0;
+            tag ^= rows[row].1;
+        }
+        if tag != 0 {
+            return Err(invalid("names: the equations have no solution"));
+        }
+    }
+    let mut out = Vec::with_capacity(size * columns);
+    for column in 0..columns {
+        let mut bits = vec![false; rows.len() + 64];
+        for (row, &(mask, tag)) in rows.iter().enumerate().rev() {
+            let others = (1..64).filter(|bit| mask >> bit & 1 != 0 && bits[row + bit]);
+            bits[row] = (others.count() as u64 ^ tag >> column) & 1 != 0;
+        }
+        out.extend(bits[..rows.len()].chunks(8).map(|byte| {
+            byte.iter()
+                .rev()
+                .fold(0, |value, &bit| value << 1 | u8::from(bit))
+        }));
+    }
+    Ok(out)
+}
+
 /// Packs the HTML named entity table sorted by Unicode value in two streams:
 /// delta-coded 1-or-2 code point values followed by comma-separated entity
 /// stems (trailing `;` implied, leading `+` means a legacy entry without `;`
@@ -386,47 +471,28 @@ fn pack_messages(manifest: &Path, out_dir: &Path) -> io::Result<()> {
     )
 }
 
-fn pack_front_coded<'a>(
-    name: &str,
-    entries: impl IntoIterator<Item = &'a str>,
-) -> io::Result<Vec<u8>> {
-    let mut out = Vec::new();
-    let mut prev: Option<&str> = None;
-    for entry in entries {
-        if entry.is_empty() || entry.len() > 64 || !entry.is_ascii() {
-            return Err(invalid(name));
-        }
-        let prefix = match prev {
-            Some(before) => {
-                if before >= entry {
-                    return Err(invalid(name));
-                }
-                before
-                    .bytes()
-                    .zip(entry.bytes())
-                    .take_while(|(a, b)| a == b)
-                    .count()
-            }
-            None => 0,
-        };
-        out.push(0x80 | u8::try_from(prefix).map_err(io::Error::other)?);
-        out.extend_from_slice(&entry.as_bytes()[prefix..]);
-        prev = Some(entry);
+/// Joins sorted names to lines.
+fn name_lines(what: &str, names: &[&str]) -> io::Result<String> {
+    let sorted = names.windows(2).all(|pair| pair[0] < pair[1]);
+    if !sorted
+        || names
+            .iter()
+            .any(|name| name.is_empty() || name.contains(['\0', '\n']))
+    {
+        return Err(invalid(what));
     }
-    Ok(out)
+    Ok(names.join("\n"))
 }
 
-fn pack_schemes() -> io::Result<Vec<u8>> {
-    let mut entries = Vec::with_capacity(schemes_table::SCHEMES.len());
-    for &span in &schemes_table::SCHEMES {
-        entries.push(
-            packed::text(schemes_table::SCHEME_TEXT, span).ok_or_else(|| invalid("SCHEMES"))?,
-        );
-    }
-    pack_front_coded("SCHEMES", entries)
+fn pack_schemes() -> io::Result<String> {
+    let names: Option<Vec<&str>> = schemes_table::SCHEMES
+        .iter()
+        .map(|&span| packed::text(schemes_table::SCHEME_TEXT, span))
+        .collect();
+    name_lines("SCHEMES", &names.ok_or_else(|| invalid("SCHEMES"))?)
 }
 
-fn pack_html_attributes(manifest: &Path) -> io::Result<Vec<u8>> {
+fn pack_html_attributes(manifest: &Path) -> io::Result<String> {
     let source = fs::read_to_string(manifest.join("src/shared/html_attributes.rs"))?;
     let text_section = source
         .split_once("const ATTRIBUTE_TEXT: &str = concat!(")
@@ -473,7 +539,7 @@ fn pack_html_attributes(manifest: &Path) -> io::Result<Vec<u8>> {
     if entries.is_empty() {
         return Err(invalid("HTML5_ATTRIBUTES"));
     }
-    pack_front_coded("HTML5_ATTRIBUTES", entries)
+    name_lines("HTML5_ATTRIBUTES", &entries)
 }
 
 fn main() -> io::Result<()> {
@@ -482,6 +548,7 @@ fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=data/emoji_tables.rs");
     println!("cargo:rerun-if-changed=data/entity_tables.rs");
     println!("cargo:rerun-if-changed=data/schemes_table.rs");
+    println!("cargo:rerun-if-changed=src/shared/name_filter.rs");
     println!("cargo:rerun-if-changed=src/shared/tables.rs");
     println!("cargo:rerun-if-changed=src/shared/html_attributes.rs");
     let manifest = PathBuf::from(
@@ -499,6 +566,23 @@ fn main() -> io::Result<()> {
         out_dir.join("emoji.lzma"),
         weavon_buildutil::lzma_compress(&pack_emoji()?)?,
     )?;
+    fs::write(out_dir.join("emoji.starts"), pack_emoji_starts()?)?;
+    let aliases = emoji_tables::EMOJI_BY_ALIAS.iter();
+    fs::write(
+        out_dir.join("emoji.filter"),
+        pack_names(
+            aliases.map(|&(alias, _)| packed::text(emoji_tables::EMOJI_TEXT, alias)),
+            7,
+        )?,
+    )?;
+    let entities = entity_tables::ENTITIES.iter();
+    fs::write(
+        out_dir.join("entities.filter"),
+        pack_names(
+            entities.map(|&(name, _)| packed::text(entity_tables::ENTITIES_TEXT, name)),
+            5,
+        )?,
+    )?;
     fs::write(
         out_dir.join("entities.lzma"),
         weavon_buildutil::lzma_compress(&pack_entities()?)?,
@@ -507,11 +591,13 @@ fn main() -> io::Result<()> {
         out_dir.join("pandoc_ascii.lzma"),
         weavon_buildutil::lzma_compress(&pack_pandoc_ascii()?)?,
     )?;
-    fs::write(out_dir.join("schemes.fc"), pack_schemes()?)?;
+    // The order of the constants in `src/shared/name_lists.rs`.
+    let names = [pack_html_attributes(&manifest)?, pack_schemes()?].join("\0");
     fs::write(
-        out_dir.join("html_attrs.fc"),
-        pack_html_attributes(&manifest)?,
+        out_dir.join("names.zlib"),
+        weavon_buildutil::zlib(names.as_bytes())?,
     )?;
+    fs::write(out_dir.join("names.len"), names.len().to_string())?;
     pack_messages(&manifest, &out_dir)?;
     Ok(())
 }

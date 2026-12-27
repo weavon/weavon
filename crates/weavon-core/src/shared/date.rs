@@ -15,7 +15,7 @@ pub fn archive_timestamp(context: &mut Context) -> i64 {
         context
             .host()
             .environment_variable("SOURCE_DATE_EPOCH")
-            .and_then(|value| value.parse().ok())
+            .and_then(|value| value.trim_matches(super::is_haskell_space).parse().ok())
     } else {
         None
     };
@@ -44,6 +44,18 @@ pub fn civil_date(days: i64) -> (i64, u8, u8) {
 #[cfg(test)]
 mod tests {
     use super::civil_date;
+
+    #[test]
+    fn deterministic_archive_time_accepts_spaces_and_prefers_the_context() {
+        let mut host = crate::PureHost::default();
+        host.environment
+            .insert("SOURCE_DATE_EPOCH".into(), " 5 ".into());
+        let mut context = crate::Context::new(Box::new(host));
+        context.set_compat_mode(crate::CompatMode::Pandoc);
+        assert_eq!(super::archive_timestamp(&mut context), 5);
+        context.set_source_date_epoch(Some(1_700_000_000));
+        assert_eq!(super::archive_timestamp(&mut context), 1_700_000_000);
+    }
 
     #[test]
     fn gregorian_dates_across_the_epoch() {

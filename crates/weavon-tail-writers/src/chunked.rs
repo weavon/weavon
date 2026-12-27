@@ -89,11 +89,7 @@ fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> 
     let sitemap = sitemap(&sections);
     let mut remaining = limits.max_input_size;
     super::charge_output(&mut remaining, sitemap.len())?;
-    let timestamp = context
-        .host()
-        .environment_variable("SOURCE_DATE_EPOCH")
-        .and_then(|time| time.parse().ok())
-        .unwrap_or_else(|| context.host().current_time().unix_seconds);
+    let timestamp = weavon_core::shared::archive_timestamp(context);
     let mut archive = ArchiveWriter::with_input_limit(limits.max_archive_size);
     let mut used: Vec<String> = Vec::new();
     add(
@@ -596,4 +592,13 @@ fn toc(sections: &[Section], options: &WriterOptions) -> String {
         return "<ul class=\"task-list\">\n</ul>".into();
     }
     out.trim_start_matches('\n').into()
+}
+
+#[test]
+fn deterministic_chunked_zip_uses_the_context_time() {
+    let mut context = Context::pure();
+    context.set_source_date_epoch(Some(1_700_000_000));
+    let bytes = write_inner(&Pandoc::default(), &WriterOptions::default(), &mut context).unwrap();
+    // The first local header stores 2023-11-14 22:13:20 in DOS format.
+    assert_eq!(&bytes[10..14], &[0xaa, 0xb1, 0x6e, 0x57]);
 }

@@ -1,5 +1,6 @@
 use super::*;
-use weavon_core::PureHost;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use weavon_core::{PureHost, Timestamp};
 use weavon_data::fonts::{arimo_bold, arimo_regular, cousine_regular};
 
 #[test]
@@ -34,7 +35,23 @@ fn parses_linux_fontconfig_dirs_and_includes_without_libfontconfig() {
     assert!(!paths.contains(&"/ignored/comment"), "{paths:?}");
 }
 
-struct FontReadsOnly(PureHost);
+struct FontReadsOnly {
+    inner: PureHost,
+    file_nsec: Option<u32>,
+    dir_sec: i64,
+    reads: Arc<AtomicUsize>,
+}
+
+impl FontReadsOnly {
+    fn new(inner: PureHost) -> Self {
+        Self {
+            inner,
+            file_nsec: Some(0),
+            dir_sec: 0,
+            reads: Arc::default(),
+        }
+    }
+}
 
 impl weavon_core::Host for FontReadsOnly {
     fn read_file_limited(&mut self, _: &str, _: usize) -> std::io::Result<Vec<u8>> {
@@ -42,19 +59,27 @@ impl weavon_core::Host for FontReadsOnly {
     }
 
     fn read_font(&mut self, path: &str, max_bytes: usize) -> std::io::Result<Vec<u8>> {
-        self.0.read_file_limited(path, max_bytes)
+        if path.ends_with(".ttf") {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+        }
+        self.inner.read_file_limited(path, max_bytes)
     }
 
     fn path_kind(&mut self, path: &str, follow_links: bool) -> std::io::Result<PathKind> {
-        self.0.path_kind(path, follow_links)
+        self.inner.path_kind(path, follow_links)
     }
 
     fn list_directory(&mut self, path: &str) -> std::io::Result<Vec<weavon_core::Text>> {
-        self.0.list_directory(path)
+        self.inner.list_directory(path)
     }
 
-    fn path_times(&mut self, _: &str) -> std::io::Result<PathTimes> {
-        let time = weavon_core::Timestamp::default();
+    fn path_times(&mut self, path: &str) -> std::io::Result<PathTimes> {
+        let mut time = Timestamp::default();
+        if path.ends_with(".ttf") {
+            time.nanoseconds = self.file_nsec.ok_or(std::io::ErrorKind::Unsupported)?;
+        } else {
+            time.unix_seconds = self.dir_sec;
+        }
         Ok(PathTimes {
             modified: time,
             accessed: time,
@@ -73,29 +98,178 @@ fn the_index_reads_its_config_and_cache_files_as_font_files() {
         "/etc/fonts/conf.d/10-opt.conf".into(),
         b"<fontconfig><dir>/opt/fonts</dir></fontconfig>".to_vec(),
     );
-    let mut ctx = Context::new(Box::new(FontReadsOnly(host)));
+    host.files
+        .insert("/fonts/a.ttf".into(), arimo_regular().to_vec());
+    let mut ctx = Context::new(Box::new(FontReadsOnly::new(host)));
     let dirs = collect_fontconfig_dirs(&mut ctx);
     assert_eq!(
         dirs.first().map(|(dir, _)| dir.as_str()),
         Some("/opt/fonts")
     );
 
-    let index = FontIndex {
-        roots: vec!["/fonts".to_owned()],
-        watched: vec![DirStamp {
-            path: "/fonts".to_owned(),
-            mtime_sec: 0,
-            mtime_nsec: 0,
-        }],
-        ..FontIndex::default()
-    };
+    let roots = [("/fonts".to_owned(), 1)];
+    let (index, _) = load_or_build_in(&mut ctx, &roots, None);
     let mut host = PureHost::default();
     host.files
+        .insert("/fonts/a.ttf".into(), arimo_regular().to_vec());
+    host.files
         .insert("/font-reads/index.bin".into(), index.serialize());
-    let mut ctx = Context::new(Box::new(FontReadsOnly(host)));
-    let roots = [("/fonts".to_owned(), 1)];
+    let mut ctx = Context::new(Box::new(FontReadsOnly::new(host)));
     let (_, hit) = load_or_build_in(&mut ctx, &roots, Some("/font-reads/index.bin"));
     assert!(hit);
+}
+
+#[test]
+fn deterministic_font_cache_tracks_scan_depth() {
+    let mut host = PureHost::default();
+    host.files
+        .insert("/depth/sub/a.ttf".into(), arimo_regular().to_vec());
+    let mut ctx = Context::new(Box::new(FontReadsOnly::new(host)));
+    let roots = |depth| [("/depth".to_owned(), depth)];
+    let (shallow, _) = load_or_build_in(&mut ctx, &roots(1), None);
+    assert!(shallow.faces.is_empty());
+    let (deep, hit) = load_or_build_in(&mut ctx, &roots(2), None);
+    assert!(!hit);
+    assert_eq!(deep.faces[0].family, "Arimo");
+}
+
+#[test]
+fn adding_a_font_invalidates_the_directory_stamp() {
+    let roots = [("/added".to_owned(), 1)];
+    let mut host = FontReadsOnly::new(PureHost::default());
+    host.inner
+        .files
+        .insert("/added/a.ttf".into(), arimo_regular().to_vec());
+    let mut ctx = Context::new(Box::new(host));
+    let (index, _) = load_or_build_in(&mut ctx, &roots, None);
+    let mut host = FontReadsOnly::new(PureHost::default());
+    host.inner
+        .files
+        .insert("/added/a.ttf".into(), arimo_regular().to_vec());
+    host.inner
+        .files
+        .insert("/added/b.ttf".into(), cousine_regular().to_vec());
+    host.inner
+        .files
+        .insert("/added.bin".into(), index.serialize());
+    host.dir_sec = 1;
+    let mut ctx = Context::new(Box::new(host));
+    let (new, hit) = load_or_build_in(&mut ctx, &roots, Some("/added.bin"));
+    assert!(!hit);
+    assert_eq!(new.faces.len(), 2);
+}
+
+fn cached_font(font: &[u8], modified: Option<u32>, cache: Vec<u8>) -> (Context, Arc<AtomicUsize>) {
+    let mut host = FontReadsOnly::new(PureHost::default());
+    host.file_nsec = modified;
+    host.inner
+        .files
+        .insert("/replace/a.ttf".into(), font.to_vec());
+    host.inner.files.insert("/index.bin".into(), cache);
+    let reads = Arc::clone(&host.reads);
+    (Context::new(Box::new(host)), reads)
+}
+
+#[test]
+fn deterministic_font_cache_checks_the_file_time_without_reading_unchanged_fonts() {
+    let roots = [("/replace".to_owned(), 1)];
+    let (mut ctx, _) = cached_font(arimo_regular(), Some(1), Vec::new());
+    let (old, _) = load_or_build_in(&mut ctx, &roots, None);
+    assert_eq!(old.faces[0].family, "Arimo");
+
+    let (mut unchanged, reads) = cached_font(arimo_regular(), Some(1), old.serialize());
+    let cache = Some("/index.bin");
+    for _ in 0..2 {
+        assert!(load_or_build_in(&mut unchanged, &roots, cache).1);
+    }
+    assert_eq!(reads.load(Ordering::Relaxed), 0);
+
+    let (mut replaced, reads) = cached_font(cousine_regular(), Some(2), old.serialize());
+    let (new, hit) = load_or_build_in(&mut replaced, &roots, cache);
+    assert!(!hit);
+    assert_eq!(new.faces[0].family, "Cousine");
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn missing_file_times_disable_reuse_even_when_the_directory_has_a_time() {
+    let roots = [("/replace".to_owned(), 1)];
+    let (mut ctx, _) = cached_font(arimo_regular(), None, Vec::new());
+    let (old, _) = load_or_build_in(&mut ctx, &roots, Some("/no-times.bin"));
+    let (mut ctx, reads) = cached_font(cousine_regular(), None, old.serialize());
+    let (new, hit) = load_or_build_in(&mut ctx, &roots, Some("/index.bin"));
+    assert!(!hit);
+    assert_eq!(new.faces[0].family, "Cousine");
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn failed_cache_writes_preserve_the_old_index_and_remove_distinct_temporary_files() {
+    #[derive(Default)]
+    struct RefuseRename {
+        inner: PureHost,
+        attempts: Vec<String>,
+        directories: usize,
+    }
+
+    impl Host for RefuseRename {
+        fn create_temporary_directory(
+            &mut self,
+            parent: &str,
+            template: &str,
+        ) -> std::io::Result<weavon_core::Text> {
+            self.directories += 1;
+            Ok(format!("{parent}{template}-{}", self.directories).into())
+        }
+
+        fn write_file(&mut self, path: &str, bytes: &[u8]) -> std::io::Result<()> {
+            self.inner.write_file(path, bytes)?;
+            if bytes == b"partial" {
+                return Err(std::io::ErrorKind::WriteZero.into());
+            }
+            Ok(())
+        }
+
+        fn rename(&mut self, from: &str, _: &str) -> std::io::Result<()> {
+            self.attempts.push(from.to_owned());
+            Err(std::io::ErrorKind::PermissionDenied.into())
+        }
+
+        fn remove_file(&mut self, path: &str) -> std::io::Result<()> {
+            self.inner.remove_file(path)
+        }
+    }
+
+    let mut host = RefuseRename::default();
+    let path = "/cache/index.bin";
+    host.inner.write_file(path, b"old").unwrap();
+    write_cache(&mut host, path, b"first");
+    write_cache(&mut host, path, b"second");
+    write_cache(&mut host, path, b"partial");
+    assert_eq!(host.attempts.len(), 2);
+    assert_ne!(host.attempts[0], host.attempts[1]);
+    assert_eq!(host.inner.files.len(), 1);
+    assert_eq!(host.inner.read_file(path).unwrap(), b"old");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn concurrent_cache_writes_leave_one_complete_file() {
+    use weavon_core::NativeHost;
+
+    let dir = NativeHost
+        .create_temporary_directory(&std::env::temp_dir().to_string_lossy(), "font-index")
+        .unwrap();
+    let path = format!("{dir}/index.bin");
+    std::thread::scope(|scope| {
+        scope.spawn(|| write_cache(&mut NativeHost, &path, b"first"));
+        write_cache(&mut NativeHost, &path, b"second");
+    });
+    let names = NativeHost.list_directory(&dir);
+    let bytes = NativeHost.read_file(&path);
+    NativeHost.remove_directory(&dir, true).unwrap();
+    assert_eq!(names.unwrap(), ["index.bin"]);
+    assert!(matches!(bytes.unwrap().as_slice(), b"first" | b"second"));
 }
 
 #[test]

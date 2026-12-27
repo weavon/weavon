@@ -224,9 +224,17 @@ fn walk(
                 continue;
             }
         };
-        for Entry { name, is_folder } in list {
+        let mut ordered = Vec::new();
+        for entry in list {
+            if count == MAX_ENTRIES || cancel.is_cancelled() {
+                return Some("the workspace has too many files");
+            }
             count += 1;
-            if count > MAX_ENTRIES || out.len() >= MAX_FILES || cancel.is_cancelled() {
+            ordered.push(entry);
+        }
+        ordered.sort_cold_by(|a, b| a.name.cmp(&b.name));
+        for Entry { name, is_folder } in ordered {
+            if out.len() >= MAX_FILES || cancel.is_cancelled() {
                 return Some("the workspace has too many files");
             }
             let Some(name) = name.to_str() else {
@@ -742,6 +750,31 @@ fn load(file: &Found, cx: &mut Context) -> Option<Doc> {
     let settled = SystemTime::now().checked_sub(Duration::from_secs(2));
     doc.stamp = Some(file.stamp).filter(|stamp| Some(stamp.modified) < settled);
     Some(doc)
+}
+
+#[test]
+fn deterministic_walk_sorts_before_the_file_limit() {
+    let base = std::env::temp_dir().join(format!("weavon-lsp-order-{}", std::process::id()));
+    std::fs::create_dir(&base).unwrap();
+    for name in ["b.md", "a.md", "C.md"] {
+        std::fs::write(base.join(name), []).unwrap();
+    }
+    let root = Root::new(base.clone()).unwrap();
+    let mut found = Vec::new();
+    found.resize_with(MAX_FILES - 1, || Found {
+        root: Rc::clone(&root),
+        path: base.clone(),
+        stamp: Stamp {
+            modified: SystemTime::UNIX_EPOCH,
+            len: 0,
+        },
+    });
+    let partial = walk(vec![root], true, &CancelToken::new(), &mut found);
+    let last = found.pop().unwrap().path;
+    drop(found);
+    std::fs::remove_dir_all(&base).unwrap();
+    assert_eq!(partial, Some("the workspace has too many files"));
+    assert!(last.ends_with("C.md"), "{last:?}");
 }
 
 #[cfg(all(test, unix))]

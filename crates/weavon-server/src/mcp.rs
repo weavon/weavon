@@ -426,6 +426,8 @@ impl McpServer {
             }
         };
         context.set_compat_mode(CompatMode::Native);
+        let epoch = std::env::var("SOURCE_DATE_EPOCH").ok();
+        context.set_source_date_epoch(epoch.and_then(|value| value.trim().parse().ok()));
         context.set_conversion_limits(ConversionLimits::local_server(self.config.max_input));
         context.set_deadline(deadline);
         context
@@ -575,6 +577,28 @@ mod tests {
             assert_eq!(offered(params), "2025-06-18", "{params}");
         }
         assert_eq!(PROTOCOL_VERSION, "2025-06-18");
+    }
+
+    #[test]
+    fn deterministic_mcp_conversion_inherits_the_process_epoch() {
+        const CHILD: &str = "WEAVON_MCP_EPOCH_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("deterministic_mcp_conversion_inherits_the_process_epoch")
+                .env(CHILD, "1")
+                .env("SOURCE_DATE_EPOCH", " 1700000000 ")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        let mut context = server.context(None, tools::find("convert").unwrap());
+        assert_eq!(context.source_date_epoch(), Some(1_700_000_000));
+        assert_eq!(
+            context.host().environment_variable("SOURCE_DATE_EPOCH"),
+            None
+        );
     }
 
     #[test]

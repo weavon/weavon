@@ -32,17 +32,20 @@ impl LazyListCache {
     }
 }
 
+/// The streams from the data of one context on.
 #[derive(Clone, Copy)]
-pub(crate) struct LazyContextStreams {
-    pub(crate) text: &'static str,
-    pub(crate) code: &'static str,
-    pub(crate) chars: &'static str,
-    pub(crate) targets: &'static str,
+pub(crate) struct ContextStreams {
+    names: &'static str,
+    text: &'static str,
+    patterns: &'static str,
+    chars: &'static str,
+    code: &'static str,
+    targets: &'static str,
 }
 
 pub(crate) struct LazyContexts {
     pub(crate) names: Box<[&'static str]>,
-    pub(crate) streams: Box<[LazyContextStreams]>,
+    streams: Box<[ContextStreams]>,
     pub(crate) slots: Box<[OnceLock<Option<Box<Context>>>]>,
 }
 
@@ -96,7 +99,7 @@ const LICENSE: &str = "MIT OR Apache-2.0";
 /// The author of each clean-room syntax.
 const AUTHOR: &str = "Weavon contributors (clean-room)";
 
-pub(crate) const STREAMS: usize = 5;
+pub(crate) const STREAMS: usize = 7;
 
 const INCLUDED_LIST: usize = 31;
 
@@ -110,12 +113,18 @@ pub(crate) fn decode_lazy<'a>(
     short_name: &str,
     path: &str,
     extensions: impl Iterator<Item = &'a str>,
-    [mut words, mut text, mut code, mut chars, mut targets]: [&'static str; STREAMS],
+    [
+        mut words,
+        names,
+        mut text,
+        patterns,
+        chars,
+        mut code,
+        targets,
+    ]: [&'static str; STREAMS],
 ) -> Option<(Syntax, LazySyntax)> {
     let header_flags = take_number(&mut code)?;
-    let has_metadata = header_flags & 1 != 0;
-    let has_ctx_lens = header_flags & 2 != 0;
-    let (author, version, license, filename) = if has_metadata {
+    let (author, version, license, filename) = if header_flags & 1 != 0 {
         let author = take_text(&mut text)?.to_owned();
         let version = take_text(&mut text)?.to_owned();
         let license = take_text(&mut text)?.to_owned();
@@ -159,67 +168,39 @@ pub(crate) fn decode_lazy<'a>(
     let starting_context = (*ctx_names.first()?).to_owned();
     let list_cache = (0..list_count).map(|_| LazyListCache::new()).collect();
     let mut contexts = NameMap::default();
-    let lazy_contexts = if ctx_count == 1 || has_ctx_lens {
+    let mut reader = ContextReader {
+        streams: ContextStreams {
+            names,
+            text,
+            patterns,
+            chars,
+            code,
+            targets,
+        },
+        syntax: name,
+        delims: &delims,
+        lists: &list_names,
+        contexts: &ctx_names,
+        rules: Vec::new(),
+        resolve_list: None,
+    };
+    let lazy_contexts = if ctx_count == 1 || header_flags & 2 != 0 {
         let mut streams = Vec::with_capacity(ctx_count);
-        if ctx_count == 1 {
-            streams.push(LazyContextStreams {
-                text,
-                code,
-                chars,
-                targets,
-            });
-        } else {
-            let n = ctx_count - 1;
-            let mut lens = vec![[0usize; 4]; n];
-            for kind in 0..4 {
-                for slot in &mut lens {
-                    slot[kind] = take_number(&mut code)?;
-                }
+        loop {
+            streams.push(reader.streams);
+            if streams.len() == ctx_count {
+                break;
             }
-            for [t_len, c_len, ch_len, tgt_len] in lens {
-                let (ct, rest_t) = text.split_at_checked(t_len)?;
-                let (cc, rest_c) = code.split_at_checked(c_len)?;
-                let (cch, rest_ch) = chars.split_at_checked(ch_len)?;
-                let (ctgt, rest_tgt) = targets.split_at_checked(tgt_len)?;
-                text = rest_t;
-                code = rest_c;
-                chars = rest_ch;
-                targets = rest_tgt;
-                streams.push(LazyContextStreams {
-                    text: ct,
-                    code: cc,
-                    chars: cch,
-                    targets: ctgt,
-                });
-            }
-            streams.push(LazyContextStreams {
-                text,
-                code,
-                chars,
-                targets,
-            });
+            reader.skip_context()?;
         }
-        let slots = (0..ctx_count).map(|_| OnceLock::new()).collect();
         Some(LazyContexts {
             names: ctx_names.into_boxed_slice(),
             streams: streams.into_boxed_slice(),
-            slots,
+            slots: (0..ctx_count).map(|_| OnceLock::new()).collect(),
         })
     } else {
-        let mut r = ContextReader {
-            text,
-            code,
-            chars,
-            targets,
-            syntax: name,
-            delims: &delims,
-            lists: &list_names,
-            contexts: &ctx_names,
-            rules: Vec::new(),
-            resolve_list: None,
-        };
         for &ctx_name in &ctx_names {
-            contexts.insert(ctx_name.to_owned(), r.context(ctx_name)?);
+            contexts.insert(ctx_name.to_owned(), reader.context(ctx_name)?);
         }
         None
     };
@@ -254,7 +235,7 @@ pub(crate) fn decode_lazy<'a>(
 }
 
 pub(crate) fn find_packed_list(
-    [mut words, mut text, mut code, _, _]: [&'static str; STREAMS],
+    [mut words, _, mut text, _, _, mut code, _]: [&'static str; STREAMS],
     target: &str,
 ) -> Option<&'static str> {
     let header_flags = take_number(&mut code)?;
@@ -288,13 +269,9 @@ pub(crate) fn decode_lazy_context(
     idx: usize,
     resolve_list: &mut dyn FnMut(usize, bool) -> Option<Arc<WordSet>>,
 ) -> Option<Context> {
-    let streams = *lazy_ctxs.streams.get(idx)?;
     let name = *lazy_ctxs.names.get(idx)?;
     let mut r = ContextReader {
-        text: streams.text,
-        code: streams.code,
-        chars: streams.chars,
-        targets: streams.targets,
+        streams: *lazy_ctxs.streams.get(idx)?,
         syntax: syntax_name,
         delims: &lazy.delims,
         lists: &lazy.list_names,
@@ -379,124 +356,21 @@ pub(crate) fn decode<'a>(
     short_name: &str,
     path: &str,
     extensions: impl Iterator<Item = &'a str>,
-    [mut words, mut text, mut code, mut chars, mut targets]: [&str; STREAMS],
+    streams: [&'static str; STREAMS],
 ) -> Option<Syntax> {
-    let header_flags = take_number(&mut code)?;
-    let has_metadata = header_flags & 1 != 0;
-    let has_ctx_lens = header_flags & 2 != 0;
-    let (author, version, license, filename) = if has_metadata {
-        let author = take_text(&mut text)?.to_owned();
-        let version = take_text(&mut text)?.to_owned();
-        let license = take_text(&mut text)?.to_owned();
-        let filename = path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
-        (author, version, license, filename)
-    } else {
-        (
-            AUTHOR.to_owned(),
-            "1".to_owned(),
-            LICENSE.to_owned(),
-            weavon_ast::join_text!(short_name.to_lowercase(), ".rs"),
-        )
-    };
-    let mut delims = standard_delims();
-    delims.extend(take_text(&mut text)?.chars());
-    for c in take_text(&mut text)?.chars() {
-        delims.remove(c);
+    let (mut syntax, lazy) = decode_lazy(name, short_name, path, extensions, streams)?;
+    for (list, raw) in lazy.list_names.iter().zip(&lazy.list_raws) {
+        syntax
+            .lists
+            .insert((*list).to_owned(), decode_list_items(raw)?);
     }
-
-    let list_count = take_number(&mut code)?;
-    if list_count > words.len() {
-        return None;
-    }
-    let mut list_names = Vec::with_capacity(list_count);
-    let mut lists = BTreeMap::new();
-    for _ in 0..list_count {
-        let list = take_text(&mut text)?;
-        let _flags = take_number(&mut code)?;
-        list_names.push(list);
-        lists.insert(list.to_owned(), decode_list_items(take_text(&mut words)?)?);
-    }
-
-    let ctx_count = take_number(&mut code)?;
-    if ctx_count == 0 || ctx_count > text.len() {
-        return None;
-    }
-    let mut ctx_names = Vec::with_capacity(ctx_count);
-    for _ in 0..ctx_count {
-        ctx_names.push(take_text(&mut text)?);
-    }
-    let mut contexts = NameMap::default();
-    if ctx_count == 1 || has_ctx_lens {
-        let mut ctx_streams = Vec::with_capacity(ctx_count);
-        if ctx_count == 1 {
-            ctx_streams.push([text, code, chars, targets]);
-        } else {
-            let n = ctx_count - 1;
-            let mut lens = vec![[0usize; 4]; n];
-            for kind in 0..4 {
-                for slot in &mut lens {
-                    slot[kind] = take_number(&mut code)?;
-                }
-            }
-            for [t_len, c_len, ch_len, tgt_len] in lens {
-                let (ct, rest_t) = text.split_at_checked(t_len)?;
-                let (cc, rest_c) = code.split_at_checked(c_len)?;
-                let (cch, rest_ch) = chars.split_at_checked(ch_len)?;
-                let (ctgt, rest_tgt) = targets.split_at_checked(tgt_len)?;
-                text = rest_t;
-                code = rest_c;
-                chars = rest_ch;
-                targets = rest_tgt;
-                ctx_streams.push([ct, cc, cch, ctgt]);
-            }
-            ctx_streams.push([text, code, chars, targets]);
-        }
-        for (idx, [ct, cc, cch, ctgt]) in ctx_streams.into_iter().enumerate() {
-            let ctx_name = *ctx_names.get(idx)?;
-            let mut r = ContextReader {
-                text: ct,
-                code: cc,
-                chars: cch,
-                targets: ctgt,
-                syntax: name,
-                delims: &delims,
-                lists: &list_names,
-                contexts: &ctx_names,
-                rules: Vec::new(),
-                resolve_list: None,
-            };
-            contexts.insert(ctx_name.to_owned(), r.context(ctx_name)?);
-        }
-    } else {
-        let mut r = ContextReader {
-            text,
-            code,
-            chars,
-            targets,
-            syntax: name,
-            delims: &delims,
-            lists: &list_names,
-            contexts: &ctx_names,
-            rules: Vec::new(),
-            resolve_list: None,
-        };
-        for &ctx_name in &ctx_names {
-            contexts.insert(ctx_name.to_owned(), r.context(ctx_name)?);
+    if let Some(contexts) = &lazy.contexts {
+        for (idx, context) in contexts.names.iter().enumerate() {
+            let decoded = decode_lazy_context(name, &lazy, contexts, idx, &mut |_, _| None)?;
+            syntax.contexts.insert((*context).to_owned(), decoded);
         }
     }
-
-    Some(Syntax {
-        name: name.to_owned(),
-        filename,
-        short_name: short_name.to_owned(),
-        lists,
-        contexts,
-        author,
-        version,
-        license,
-        extensions: extensions.map(str::to_owned).collect(),
-        starting_context: (*ctx_names.first()?).to_owned(),
-    })
+    Some(syntax)
 }
 
 pub(crate) fn take_number(stream: &mut &str) -> Option<usize> {
@@ -516,34 +390,98 @@ fn take_char(stream: &mut &str) -> Option<char> {
     Some(c)
 }
 
-struct ContextReader<'a, 'b> {
-    text: &'a str,
-    code: &'a str,
-    chars: &'a str,
-    targets: &'a str,
+struct ContextReader<'b> {
+    streams: ContextStreams,
     syntax: &'b str,
     delims: &'b CharSet,
-    lists: &'b [&'a str],
-    contexts: &'b [&'a str],
+    lists: &'b [&'static str],
+    contexts: &'b [&'static str],
     rules: Vec<Rule>,
     resolve_list: Option<&'b mut dyn FnMut(usize, bool) -> Option<Arc<WordSet>>>,
 }
 
-impl<'a> ContextReader<'a, '_> {
+impl ContextReader<'_> {
     fn number(&mut self) -> Option<usize> {
-        take_number(&mut self.code)
+        take_number(&mut self.streams.code)
     }
 
-    fn text(&mut self) -> Option<&'a str> {
-        take_text(&mut self.text)
+    fn text(&mut self) -> Option<&'static str> {
+        take_text(&mut self.streams.text)
+    }
+
+    fn pattern(&mut self) -> Option<&'static str> {
+        take_text(&mut self.streams.patterns)
     }
 
     fn char(&mut self) -> Option<char> {
-        take_char(&mut self.chars)
+        take_char(&mut self.streams.chars)
     }
 
-    fn attribute(&mut self) -> Option<TokenType> {
-        TokenType::ALL.get(self.number()?).copied()
+    fn attribute(&mut self, parent: TokenType) -> Option<TokenType> {
+        match self.number()? {
+            0 => Some(parent),
+            position => TokenType::ALL.get(position - 1).copied(),
+        }
+    }
+
+    /// Moves to the next context without its rules.
+    fn skip_context(&mut self) -> Option<()> {
+        let flags = self.number()?;
+        self.number()?;
+        for _ in 0..1 + (flags >> 2 & 1) + (flags >> 3 & 1) {
+            self.skip_switch()?;
+        }
+        let mut open = 1;
+        while open > 0 {
+            let tag = match self.number()? {
+                0 => {
+                    open -= 1;
+                    continue;
+                }
+                tag => tag - 1,
+            };
+            if tag == 13 {
+                self.skip_target()?;
+                continue;
+            }
+            self.skip_switch()?;
+            let flags = self.number()?;
+            self.number()?;
+            if flags & 128 != 0 {
+                self.text()?;
+                self.text()?;
+            }
+            match tag {
+                0 | 8 => _ = self.char()?,
+                1 | 14 => _ = (self.char()?, self.char()?),
+                2..=4 => _ = self.text()?,
+                5 | 19 => _ = self.pattern()?,
+                6 | 7 if self.number()? == 0 => _ = self.text()?,
+                20 => self.skip_target()?,
+                _ => {}
+            }
+            if flags & 16 != 0 {
+                self.number()?;
+            }
+            if flags & 64 != 0 {
+                open += 1;
+            }
+        }
+        Some(())
+    }
+
+    fn skip_switch(&mut self) -> Option<()> {
+        for _ in 0..self.number()? % 8 {
+            self.skip_target()?;
+        }
+        Some(())
+    }
+
+    fn skip_target(&mut self) -> Option<()> {
+        if take_number(&mut self.streams.targets)? == 0 {
+            take_text(&mut self.streams.names)?;
+        }
+        Some(())
     }
 
     fn delimiters(&mut self) -> Option<CharSet> {
@@ -557,7 +495,7 @@ impl<'a> ContextReader<'a, '_> {
 
     fn context(&mut self, name: &str) -> Option<Context> {
         let flags = self.number()?;
-        let attribute = self.attribute()?;
+        let attribute = self.attribute(TokenType::Normal)?;
         let line_end_context = self.switch()?;
         let line_empty_context = if flags & 4 != 0 {
             self.switch()?
@@ -613,7 +551,7 @@ impl<'a> ContextReader<'a, '_> {
         }
         let context_switch = self.switch()?;
         let flags = self.number()?;
-        let attribute = self.attribute()?;
+        let attribute = self.attribute(parent_attribute)?;
         let case_sensitive = flags & 4 == 0;
         let word_delimiters = if flags & 128 != 0 {
             self.delimiters()?
@@ -627,7 +565,7 @@ impl<'a> ContextReader<'a, '_> {
             3 => Matcher::StringDetect(self.text()?.to_owned()),
             4 => Matcher::WordDetect(self.text()?.to_owned()),
             5 | 19 => {
-                let pattern = self.text()?.to_owned();
+                let pattern = self.pattern()?.to_owned();
                 Matcher::RegExpr(Box::new(Re::new(pattern, case_sensitive, tag == 19)))
             }
             6 | 7 => {
@@ -708,8 +646,8 @@ impl<'a> ContextReader<'a, '_> {
     }
 
     fn target(&mut self) -> Option<ContextName> {
-        Some(match take_number(&mut self.targets)? {
-            0 => split_target(self.text()?, self.syntax),
+        Some(match take_number(&mut self.streams.targets)? {
+            0 => split_target(take_text(&mut self.streams.names)?, self.syntax),
             position => (
                 self.syntax.to_owned(),
                 (*self.contexts.get(position - 1)?).to_owned(),
@@ -1342,8 +1280,8 @@ mod tests {
     fn damaged_streams_give_no_definition() {
         // One context with the name `a` and no rule.
         let code = "\0\0\u{1}\0\0\0\0";
-        let decode = |code: &str| {
-            let streams = ["", "\0\0a\0", code, "", ""];
+        let decode = |code: &'static str| {
+            let streams = ["", "", "\0\0a\0", "", "", code, ""];
             super::decode("Damaged", "damaged", "", std::iter::empty(), streams)
         };
         assert!(decode(code).is_some_and(|syntax| syntax.contexts.len() == 1));

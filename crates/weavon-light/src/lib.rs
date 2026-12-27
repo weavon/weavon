@@ -171,11 +171,8 @@ pub fn reader(name: &str) -> Option<Reader> {
                         .as_deref()
                         .unwrap_or_default()
                         .to_owned();
+                    let seconds = weavon_core::shared::archive_timestamp(context);
                     let clock = context.host();
-                    let seconds = clock
-                        .environment_variable("SOURCE_DATE_EPOCH")
-                        .and_then(|value| weavon_data::parse_i64(value.trim()))
-                        .unwrap_or_else(|| clock.current_time().unix_seconds);
                     let mtime = if input == "-" {
                         String::new()
                     } else {

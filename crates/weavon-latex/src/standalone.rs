@@ -275,9 +275,17 @@ impl LatexWriter<'_> {
         if let Some(value) = fields.0.get_mut("pdfstandard") {
             *value = pdf_standard(value, &mut self.warnings);
         }
-        if let Some(epoch) = context.host().environment_variable("SOURCE_DATE_EPOCH") {
-            let seconds = epoch_seconds(&epoch)
-                .unwrap_or_else(|| context.host().current_time().unix_seconds.to_string());
+        let fixed = match context.source_date_epoch() {
+            Some(seconds) => Some(seconds.to_string()),
+            None => context
+                .host()
+                .environment_variable("SOURCE_DATE_EPOCH")
+                .map(|epoch| {
+                    epoch_seconds(&epoch)
+                        .unwrap_or_else(|| context.host().current_time().unix_seconds.to_string())
+                }),
+        };
+        if let Some(seconds) = fixed {
             let digest: String = weavon_core::shared::md5_parts(&[
                 seconds.as_bytes(),
                 b"s",
@@ -782,6 +790,26 @@ mod tests {
                 None
             ),
             "en|english|ngerman,french|ltr"
+        );
+    }
+
+    #[test]
+    fn deterministic_trailer_id_uses_the_context_without_an_environment() {
+        let doc = weavon_ast::Pandoc {
+            blocks: vec![weavon_ast::Block::Para(vec![weavon_ast::Inline::Str(
+                "a".into(),
+            )])],
+            ..Default::default()
+        };
+        let mut context = Context::pure();
+        context.set_source_date_epoch(Some(5));
+        let mut options = WriterOptions::default();
+        options.template =
+            Template::compile("t", "$pdf-trailer-id$", 16, &mut |_| Err::<String, ()>(())).ok();
+        let text = crate::write_latex(&doc, &options, &mut context).unwrap();
+        assert_eq!(
+            text,
+            "<dc05382add96eed532988d1ea93f056d> <dc05382add96eed532988d1ea93f056d>"
         );
     }
 

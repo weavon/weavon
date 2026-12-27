@@ -56,24 +56,7 @@ pub(crate) fn without_system_access<T>(
     if mode != Mode::Restricted {
         return convert(context);
     }
-    context.load_pending_translations();
-    let mut inner = Context::new(
-        PureHost {
-            time: context.host().current_time(),
-            sandboxed: context.is_sandboxed(),
-            ..PureHost::default()
-        }
-        .boxed(),
-    );
-    inner.state = context.state.clone();
-    inner.set_conversion_limits(context.conversion_limits());
-    inner.media = std::mem::take(&mut context.media);
-    let result = convert(&mut inner);
-    context.media = std::mem::take(&mut inner.media);
-    for message in inner.log() {
-        context.report(message.clone());
-    }
-    result
+    with_read_env(context, BTreeMap::new(), convert)
 }
 
 /// The default format of both functions in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> (probed; the
@@ -338,6 +321,7 @@ fn with_read_env<T>(
         }
         .boxed(),
     );
+    inner.set_source_date_epoch(context.source_date_epoch());
     inner.state = context.state.clone();
     inner.set_conversion_limits(context.conversion_limits());
     inner.media = std::mem::take(&mut context.media);

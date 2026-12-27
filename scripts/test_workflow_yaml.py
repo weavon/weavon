@@ -105,6 +105,19 @@ class PublishManualRunTests(unittest.TestCase):
         self.assertIsNotNone(step, f"publish.yml has no step {self.STEP!r}")
         gate_files = self.workflow["env"]["GATE_FILES"].split()
         self.assertEqual([name for name in gate_files if not (ROOT / name).is_file()], [])
+        new_file = "spec/api-baseline.toml"
+        required = {
+            ".github/workflows/ci.yml", ".github/workflows/recipes.yml",
+            "scripts/gate.py", "scripts/test_gate.py",
+            "tools/measure/dist_build.py", "tools/measure/tests/test_dist_build.py",
+            "tools/verify_versions.py", "tools/test_verify_versions.py",
+            "tools/same_behaviour/api_breaks.py", "tools/same_behaviour/test_api_breaks.py",
+            "tools/same_behaviour/part_api.py", "tools/same_behaviour/test_api.py",
+            new_file, "spec/api-breaks.toml", "docs/CONTRIBUTING.md",
+        }
+        self.assertFalse(required - set(gate_files))
+        self.assertNotIn(".github/workflows/publish.yml", gate_files)
+        self.assertNotIn(".github/workflows/release.yml", gate_files)
         base = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
         base |= {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 
@@ -120,6 +133,8 @@ class PublishManualRunTests(unittest.TestCase):
             git(origin, "init", "--quiet", "--initial-branch=main")
             for text in ("tag", "main"):
                 for name in (*gate_files, "crates/lib.rs", "Cargo.lock"):
+                    if text == "tag" and name == new_file:
+                        continue
                     (origin / name).parent.mkdir(parents=True, exist_ok=True)
                     (origin / name).write_text(text, encoding="utf-8")
                 git(origin, "add", ".")
@@ -141,6 +156,7 @@ class PublishManualRunTests(unittest.TestCase):
                         run = subprocess.run([bash, "-e", "-c", step["run"]], cwd=checkout, env=env, capture_output=True, text=True)
                         self.assertEqual(run.returncode, 0, run.stderr)
                     self.assertEqual(git(checkout, "rev-parse", "HEAD"), tag)
+                    self.assertEqual((checkout / new_file).exists(), commit == main)
                     self.assertEqual(sorted(git(checkout, "diff", "--name-only", "HEAD").split()), sorted(changed))
                     for path in changed:
                         self.assertEqual((checkout / path).read_text(encoding="utf-8"), "main")

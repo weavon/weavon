@@ -9,7 +9,10 @@ import copy
 import hashlib
 import json
 import re
+import subprocess
 import tomllib
+from dataclasses import dataclass
+from datetime import date
 
 MEMBER_LISTS = {"fields", "variants", "items", "tuple"}
 NOT_BREAKING = {
@@ -125,14 +128,90 @@ def breaking_changes(crate, base, head):
     return found
 
 
-def approval_errors(found, text, baseline):
+@dataclass(frozen=True)
+class Policy:
+    baseline: str
+    release: str
+    entries: list[dict]
+    owner_approval: str | None
+
+    @property
+    def breaking_window(self):
+        return (self.baseline, self.release) == ("0.3.3", "0.4.0")
+
+
+def baseline_tag(root, baseline):
+    if not (root / ".git").exists():
+        return ""
+    tags = subprocess.run(
+        ["git", "tag", "--points-at", "HEAD", "--list", f"v{baseline}"],
+        cwd=root, capture_output=True, text=True,
+    )
+    return tags.stdout.strip() if tags.returncode == 0 else ""
+
+
+def read_policy(root, baseline, *, tag=None):
+    workspace = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+    policy = parse_policy((root / "spec/api-breaks.toml").read_text(encoding="utf-8"), baseline, workspace)
+    if policy.breaking_window and tag == f"v{baseline}":
+        if workspace != baseline or baseline_tag(root, baseline) != tag:
+            raise ValueError(f"expected the {tag} checkout for the baseline comparison")
+        return Policy(baseline, policy.release, [], None)
+    return policy
+
+
+def parse_policy(text, baseline, workspace):
     approvals = tomllib.loads(text)
-    release = approvals["release"]
-    if approvals["baseline"] != baseline:
-        return [f"the approvals are for the baseline {approvals['baseline']}, not {baseline}"]
+    if approvals.get("baseline") != baseline:
+        raise ValueError(f"expected baseline {baseline}, found {approvals.get('baseline')!r}")
+    release = approvals.get("release")
+    if not isinstance(release, str) or not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", release):
+        raise ValueError(f"invalid release {release!r}")
+    if workspace not in (baseline, release):
+        raise ValueError(f"workspace version {workspace} must be {baseline} or {release}")
     entries = approvals.get("break", [])
-    errors = [f"no reason for the approval of: {e['change']}" for e in entries if not e.get("reason", "").strip()]
-    approved = {e["change"] for e in entries}
-    errors += [f"breaking change that {release} does not approve: {change}" for change in found if change not in approved]
+    if not isinstance(entries, list) or any(not isinstance(e, dict) for e in entries):
+        raise ValueError("expected a table for each [[break]] entry")
+    policy = Policy(baseline, release, entries, approvals.get("owner_approval"))
+    if not policy.breaking_window:
+        old_line, old_patch = baseline.rsplit(".", 1)
+        new_line, new_patch = release.rsplit(".", 1)
+        if old_line != new_line or int(new_patch) <= int(old_patch):
+            raise ValueError(f"unsupported API release pair {baseline} to {release}")
+    return policy
+
+
+def approval_errors(found, policy, guide):
+    errors = []
+    approved = set()
+    owner = policy.owner_approval
+    if owner is not None or (policy.entries and not policy.breaking_window):
+        try:
+            valid = isinstance(owner, str) and date.fromisoformat(owner).isoformat() == owner
+        except ValueError:
+            valid = False
+        if not valid:
+            errors.append('expected a top-level owner_approval = "YYYY-MM-DD" with a valid date')
+    guide_text = ""
+    if policy.entries:
+        if guide.is_file():
+            guide_text = guide.read_text(encoding="utf-8")
+        else:
+            errors.append(f"approved changes require docs/{guide.name}")
+    for entry in policy.entries:
+        change = entry.get("change")
+        if not isinstance(change, str) or not change.strip():
+            errors.append("missing change in [[break]]")
+            continue
+        if change in approved:
+            errors.append(f"duplicate approval: {change}")
+        approved.add(change)
+        for field in ("reason", "migrate"):
+            if not isinstance(entry.get(field), str) or not entry[field].strip():
+                errors.append(f"missing {field} for the approval of: {change}")
+        removed = change.partition(": removed ")[2].removeprefix("feature ")
+        if removed and not re.search(rf"(?<![\w-])(?<!::){re.escape(removed)}(?![\w-]|::)", guide_text):
+            errors.append(f"docs/{guide.name} does not name {removed}")
+    errors += [f"breaking change that {policy.release} does not approve: {change}" for change in found if change not in approved]
     errors += [f"approval with no breaking change: {change}" for change in sorted(approved - set(found))]
     return errors

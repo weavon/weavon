@@ -33,10 +33,6 @@ pub(super) fn take_u32(cur: &mut &[u8]) -> Option<u32> {
     Some(u32::from_le_bytes(take_bytes(cur, 4)?.try_into().ok()?))
 }
 
-pub(super) fn take_i64(cur: &mut &[u8]) -> Option<i64> {
-    Some(i64::from_le_bytes(take_bytes(cur, 8)?.try_into().ok()?))
-}
-
 pub(super) fn take_u64(cur: &mut &[u8]) -> Option<u64> {
     Some(u64::from_le_bytes(take_bytes(cur, 8)?.try_into().ok()?))
 }
@@ -52,14 +48,15 @@ impl FontIndex {
         let mut out = Vec::with_capacity(self.faces.len() * 96 + 256);
         out.extend_from_slice(CACHE_MAGIC);
         put_u32(&mut out, self.roots.len() as u32);
-        for root in &self.roots {
+        for (root, depth) in &self.roots {
             put_str(&mut out, root);
+            out.extend_from_slice(&(*depth as u64).to_le_bytes());
         }
         put_u32(&mut out, self.watched.len() as u32);
         for stamp in &self.watched {
             put_str(&mut out, &stamp.path);
             out.extend_from_slice(&stamp.mtime_sec.to_le_bytes());
-            out.extend_from_slice(&stamp.mtime_nsec.to_le_bytes());
+            put_u32(&mut out, stamp.mtime_nsec);
         }
         put_u32(&mut out, self.paths.len() as u32);
         for path in &self.paths {
@@ -104,21 +101,21 @@ impl FontIndex {
         }
         let mut roots = Vec::with_capacity(root_count);
         for _ in 0..root_count {
-            roots.push(take_str(&mut cur)?);
+            roots.push((
+                take_str(&mut cur)?,
+                usize::try_from(take_u64(&mut cur)?).ok()?,
+            ));
         }
         let watched_count = take_u32(&mut cur)? as usize;
-        if watched_count > 4096 {
+        if watched_count > 69_632 {
             return None;
         }
         let mut watched = Vec::with_capacity(watched_count);
         for _ in 0..watched_count {
-            let path = take_str(&mut cur)?;
-            let mtime_sec = take_i64(&mut cur)?;
-            let mtime_nsec = take_u32(&mut cur)?;
-            watched.push(DirStamp {
-                path,
-                mtime_sec,
-                mtime_nsec,
+            watched.push(PathStamp {
+                path: take_str(&mut cur)?,
+                mtime_sec: i64::from_le_bytes(take_bytes(&mut cur, 8)?.try_into().ok()?),
+                mtime_nsec: take_u32(&mut cur)?,
             });
         }
         let path_count = take_u32(&mut cur)? as usize;

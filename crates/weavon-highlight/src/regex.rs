@@ -29,9 +29,9 @@ use fast_compile::{compile_fast, may_be_wide};
 pub(crate) use match_set::match_budgeted;
 #[cfg(test)]
 pub(crate) use match_set::set_search;
+use search::probe_applies;
 #[cfg(test)]
 pub(crate) use search::with_probe_check;
-use search::{ordered_search_applies, probe_applies};
 
 pub(crate) const COLD_HOOKS: RegexHooks = RegexHooks {
     compile,
@@ -41,41 +41,6 @@ pub(crate) const COLD_HOOKS: RegexHooks = RegexHooks {
     build_rule_index: crate::tokenizer::rule_index::build_rule_index,
     build_keyword_group: crate::syntax::build_keyword_group,
 };
-
-pub(crate) fn first_chars(re: &Regex) -> Option<FirstChars> {
-    let mut preds = Vec::new();
-    first_into(re, &mut preds, 0).then(|| FirstChars::new(preds))
-}
-
-fn first_into(re: &Regex, out: &mut Vec<CharPred>, depth: usize) -> bool {
-    if depth > MAX_FIRST_DEPTH {
-        return false;
-    }
-    match re {
-        Regex::MatchChar(p) => {
-            out.push(p.clone());
-            true
-        }
-        Regex::MatchAlt(a, b) => first_into(a, out, depth + 1) && first_into(b, out, depth + 1),
-        Regex::MatchSome(r) | Regex::Lazy(r) | Regex::Possessive(r) | Regex::MatchCapture(_, r) => {
-            first_into(r, out, depth + 1)
-        }
-        Regex::MatchConcat(items) => {
-            for item in items {
-                match item {
-                    Regex::AssertBeginning
-                    | Regex::AssertEnd
-                    | Regex::AssertWordBoundary
-                    | Regex::AssertPositive(..)
-                    | Regex::AssertNegative(..) => continue,
-                    other => return first_into(other, out, depth + 1),
-                }
-            }
-            false
-        }
-        _ => false,
-    }
-}
 
 #[cold]
 #[inline(never)]
@@ -93,12 +58,11 @@ pub(crate) fn compile(
                 .is_none_or(|f| (f.ascii & !mask) != 0 || f.preds.iter().any(may_be_wide))
     });
     let fast = compile_fast(&expression);
-    let (groups, ordered, probe) = if fast.is_some() {
-        (HashMap::new(), None, None)
+    let (groups, probe) = if fast.is_some() {
+        (HashMap::new(), None)
     } else {
         (
             capturing_groups(&expression),
-            Some(ordered_search_applies(&expression)),
             Some(probe_applies(&expression)),
         )
     };
@@ -108,7 +72,7 @@ pub(crate) fn compile(
         second: second_chars_of_match(&expression),
         must_have,
         fast,
-        ordered,
+        ordered: None,
         probe,
         program: ProgramCell::default(),
         expression,

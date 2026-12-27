@@ -117,6 +117,7 @@ fn write(
     let live = options.template.is_some()
         && context.layout_stop().is_none()
         && context.media.is_empty()
+        && context.source_date_epoch().is_none()
         && context
             .host()
             .environment_variable("SOURCE_DATE_EPOCH")

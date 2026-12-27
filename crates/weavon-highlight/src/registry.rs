@@ -1818,14 +1818,12 @@ mod tests {
     #[test]
     fn cross_start_masks_are_sound_for_all_embedded_syntaxes() {
         let registry = Registry::embedded();
-        assert!(!CROSS_MASK_SYN.is_empty());
-        let ctxs: Vec<&str> = CROSS_MASK_CTXS.split('\0').collect();
-        assert_eq!(ctxs.len(), CROSS_MASK_SYN.len());
+        let starts = &builtin::builtin_index().starts;
+        assert!(!starts.is_empty());
         assert!(
-            (0..CROSS_MASK_SYN.len())
-                .collect::<Vec<_>>()
+            starts
                 .windows(2)
-                .all(|w| (CROSS_MASK_SYN[w[0]], ctxs[w[0]]) < (CROSS_MASK_SYN[w[1]], ctxs[w[1]]))
+                .all(|w| (w[0].syntax, w[0].context) < (w[1].syntax, w[1].context))
         );
         fn exact_context_mask(
             registry: &Registry,
@@ -1950,19 +1948,19 @@ mod tests {
             (ascii, non_ascii)
         }
         let metas = builtins();
-        for (i, &ctx) in ctxs.iter().enumerate() {
-            let syn = metas[usize::from(CROSS_MASK_SYN[i])].name();
-            let mask = CROSS_MASK_ASCII[i];
-            let allow_other = (CROSS_MASK_NON_ASCII >> i) & 1 != 0;
+        for entry in starts {
+            let (syn, ctx) = (metas[entry.syntax].name(), entry.context);
+            let (mask, allow_other) =
+                builtin::cross_include_mask(syn, ctx).expect("the mask of the entry");
             let mut visiting = std::collections::HashSet::new();
             let (exact_ascii, exact_other) = exact_context_mask(registry, syn, ctx, &mut visiting);
             assert_eq!(
                 exact_ascii & !mask,
                 0,
-                "CROSS_MASK ASCII miss for {ctx}##{syn}: exact={exact_ascii:#x} table={mask:#x}"
+                "ASCII miss for {ctx}##{syn}: exact={exact_ascii:#x} table={mask:#x}"
             );
             if exact_other {
-                assert!(allow_other, "CROSS_MASK non-ASCII miss for {ctx}##{syn}");
+                assert!(allow_other, "non-ASCII miss for {ctx}##{syn}");
             }
         }
         let dox = builtin::cross_include_mask("Doxygen", "").expect("Doxygen mask");

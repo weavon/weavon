@@ -29,6 +29,7 @@ import time
 import tomllib
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import cached_property
 from pathlib import Path
 from types import ModuleType
 from typing import Callable, Iterable, Mapping
@@ -37,7 +38,9 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 import paths as repo_paths  # noqa: E402
+import verify_versions  # noqa: E402
 from changelog import join as changelog_join  # noqa: E402
+from same_behaviour import api_breaks  # noqa: E402
 from tool_missing import EXIT_TOOL_MISSING  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -144,16 +147,6 @@ PLUGIN_PACKS = "plugins/packs/Cargo.toml"
 ASCIIDOCTOR_VERSION = "2.0.26"
 SEMVER_BASELINE = "0.3.3"
 SEMVER_CRATES = ("weavon", "weavon-ast", "weavon-ast-core", "weavon-core", "weavon-templates", "weavon-c")
-SEMVER_CHECKS = [
-    "cargo",
-    "semver-checks",
-    "check-release",
-    *(arg for crate in SEMVER_CRATES for arg in ("--package", crate)),
-    "--baseline-version",
-    SEMVER_BASELINE,
-    "--release-type",
-    "minor",
-]
 SEMVER_BREAKING_EXIT = 100
 SEMVER_CONSUMER = "model_v032_api"
 
@@ -230,6 +223,19 @@ class GateContext:
     results: Path | None = None
     assets: Path | None = None
     log_path: Path | None = None
+
+    @cached_property
+    def api_policy(self) -> api_breaks.Policy | Result:
+        try:
+            return api_breaks.read_policy(self.root, SEMVER_BASELINE, tag=self.tag)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            return failed(f"cannot apply spec/api-breaks.toml: {error}")
+
+    @cached_property
+    def api_comparison(self) -> Result:
+        if isinstance(self.api_policy, Result):
+            return self.api_policy
+        return check_public_api(self, self.api_policy)
 
     def skip_fails(self, name: str) -> bool:
         """A skip of the check `name` is a failure: strict run or an explicit --check."""
@@ -764,9 +770,24 @@ def check_cargo_audit(ctx: GateContext) -> Result:
 
 
 def check_cargo_semver_checks(ctx: GateContext) -> Result:
+    policy = ctx.api_policy
+    if isinstance(policy, Result):
+        return policy
+    if policy.breaking_window:
+        if ctx.api_comparison.status is not Status.PASS:
+            return ctx.api_comparison
+        return Result(
+            Status.PASS,
+            f"API policy for {policy.baseline} to {policy.release}. "
+            "The minor lint did not run. The mandatory api-breaks comparison passed.",
+        )
     if (tool := pinned_tool(ctx, "cargo-semver-checks")).status is not Status.PASS:
         return tool
-    code, _ = run_cmd(SEMVER_CHECKS, ctx)
+    code, _ = run_cmd([
+        "cargo", "semver-checks", "check-release",
+        *(arg for crate in SEMVER_CRATES for arg in ("--package", crate)),
+        "--baseline-version", policy.baseline, "--release-type", "minor",
+    ], ctx)
     if code == 0:
         return PASSED
     crates = ", ".join(SEMVER_CRATES)
@@ -775,11 +796,16 @@ def check_cargo_semver_checks(ctx: GateContext) -> Result:
     return failed(f"cargo semver-checks did not complete (exit {code}); its output names the build, rustdoc or crates.io error")
 
 
-def check_api_breaks(ctx: GateContext) -> Result:
-    argv = [PYTHON, "-B", "tools/same_behaviour/part_api.py", "--baseline", SEMVER_BASELINE, *SEMVER_CRATES]
-    code, _ = run_cmd(argv, ctx)
+def compare_release(ctx: GateContext, policy: api_breaks.Policy, crates: tuple[str, ...]) -> int:
+    from same_behaviour import part_api
+
+    return part_api.check_release(ctx.root, target_dir(ctx), policy, crates, lambda message: note(ctx, message))
+
+
+def check_public_api(ctx: GateContext, policy: api_breaks.Policy) -> Result:
+    code = compare_release(ctx, policy, SEMVER_CRATES)
     if code == 1:
-        return failed(f"the public API has a breaking change since {SEMVER_BASELINE} that spec/api-breaks.toml does not approve")
+        return failed(f"spec/api-breaks.toml does not approve the exact set of breaking changes since {SEMVER_BASELINE}")
     if code != 0:
         return failed(f"tools/same_behaviour/part_api.py did not complete (exit {code})")
     code, _ = run_cmd(["cargo", "check", "--package", "weavon", "--test", SEMVER_CONSUMER], ctx)
@@ -846,15 +872,9 @@ def check_release_manifests(ctx: GateContext) -> Result:
         if wrong := sorted(set(found) - {workspace_version}):
             return failed(f"version mismatch in {rel}: expected '{workspace_version}', found {', '.join(wrong)}")
 
-    # Verify internal workspace dependency versions match workspace package version.
-    for dep_name, spec in cargo.get("workspace", {}).get("dependencies", {}).items():
-        if isinstance(spec, dict) and "path" in spec and "version" in spec:
-            dep_ver = str(spec["version"]).lstrip("=")
-            if dep_ver != workspace_version:
-                return failed(
-                    f"Cargo.toml [workspace.dependencies].{dep_name} pins {spec['version']!r}, "
-                    f"expected {workspace_version!r}"
-                )
+    dependencies = cargo["workspace"].get("dependencies", {})
+    if errors := verify_versions.pin_errors("Cargo.toml", "workspace.dependencies", dependencies, workspace_version, tag=tag):
+        return failed(errors[0])
 
     verify_script = root / "tools/verify_versions.py"
     if verify_script.is_file():
@@ -1895,6 +1915,13 @@ def is_offline_cache_miss(cargo_error: str) -> bool:
     return not stale and "offline" in cargo_error.lower()
 
 
+def check_pins_and_binding_locks(ctx: GateContext) -> Result:
+    manifests = check_release_manifests(ctx)
+    if manifests.status is not Status.PASS:
+        return manifests
+    return check_binding_locks(ctx)
+
+
 def check_binding_locks(ctx: GateContext) -> Result:
     if shutil.which("cargo") is None:
         return skipped("cargo is not on the PATH")
@@ -2530,10 +2557,10 @@ def check_trust_check_cost(ctx: GateContext) -> Result:
 CHECKS: list[Check] = [
     Check("workflow-gate-audit", check_workflow_gate_audit, ("local", "quick", "ci", "platform", "pages", "release", "publish", "measure"), "All workflows invoke the unified gate"),
     Check("rust-fmt", check_rust_fmt, ("local", "quick", "ci", "platform", "measure", "precheck"), "Rust formatting"),
-    Check("binding-locks", check_binding_locks, ("precheck",), "Each Cargo.lock under bindings/ is current (cargo metadata --locked --offline)"),
+    Check("binding-locks", check_pins_and_binding_locks, ("precheck",), "Check package versions and internal pins, then each binding lockfile with cargo metadata --locked --offline"),
     Check("no-oracle-call", check_no_oracle_call, ("local", "quick", "ci", "platform", "release", "publish", "measure"), "No Pandoc oracle calls in library crates"),
     Check("msrv-metadata", check_msrv_metadata, ("local", "quick", "ci", "platform", "msrv", "release", "publish", "measure"), "Single-source MSRV metadata consistency"),
-    Check("release-manifests", check_release_manifests, ("local", "quick", "ci", "release", "publish", "measure"), "Package manifest versions and internal workspace pins"),
+    Check("release-manifests", check_release_manifests, ("local", "quick", "ci", "semver", "release", "publish", "measure"), "Package manifest versions and internal workspace pins"),
     Check("release-docs", check_release_docs, ("local", "quick", "ci", "release", "publish", "measure"), "docs/CONTRIBUTING.md names SEMVER_BASELINE and each file of the release-manifests check"),
     Check("packaging-scratch", cmd_check([PYTHON, "-B", "packaging/verify_scratch.py"]), ("local", "quick", "ci", "release", "publish", "precheck"), "The Dockerfile makes a scratch image, and update_manifests.py writes a release into each package manifest"),
     Check("notices-check", cmd_check([PYTHON, "-B", "tools/check_notices.py"]), ("local", "ci", "release", "publish", "publish-crates", "measure"), "Crate third-party NOTICE.md coverage"),
@@ -2541,8 +2568,8 @@ CHECKS: list[Check] = [
     Check("clean-spec", cmd_check([PYTHON, "-I", "tools/measure/licence_scan.py", "clean-spec"]), ("local", "quick", "ci", "release", "publish", "measure", "precheck"), "No file starts with the licence header of a project whose code Weavon never copies"),
     Check("cargo-deny", check_cargo_deny, ("local", "ci", "release", "publish", "security", "measure"), "Dependency advisories, licences, bans, and sources"),
     Check("cargo-audit", check_cargo_audit, ("local", "ci", "release", "publish", "security", "measure"), "RustSec advisory audit"),
-    Check("cargo-semver-checks", check_cargo_semver_checks, ("local", "release", "publish", "semver"), f"No breaking API change in {', '.join(SEMVER_CRATES)} against their {SEMVER_BASELINE} release"),
-    Check("api-breaks", check_api_breaks, ("local", "release", "publish", "semver"), f"No breaking API change since {SEMVER_BASELINE} that spec/api-breaks.toml does not approve"),
+    Check("cargo-semver-checks", check_cargo_semver_checks, ("local", "release", "publish", "semver"), "Run the minor lint on patch releases or require api-breaks in the approved breaking window"),
+    Check("api-breaks", lambda ctx: ctx.api_comparison, ("local", "release", "publish", "semver"), f"No breaking API change since {SEMVER_BASELINE} that spec/api-breaks.toml does not approve"),
     Check("repo-hygiene", cmd_check([PYTHON, "-B", "tools/check_repo_hygiene.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "Ratcheted repository hygiene: stale Pandoc versions, old names, local paths"),
     Check("adr-records", cmd_check([PYTHON, "-B", "tools/check_adrs.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "docs/adr/ index, record status and required record sections"),
     Check("adr-crates", cmd_check([PYTHON, "-B", "tools/adr/check_crates.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "Crate rows, layers and plane arrows of docs/adr/0006 and 0005 match cargo metadata"),
@@ -2776,7 +2803,7 @@ def main(argv: list[str] | None = None) -> int:
             skips.append(check.name)
             print(f"gate [{args.profile}]: SKIP {check.name} ({result.reason})", flush=True)
             continue
-        print(f"gate [{args.profile}]: PASS {check.name} ({elapsed})", flush=True)
+        print(f"gate [{args.profile}]: PASS {result.reason or check.name} ({elapsed})", flush=True)
 
     passed = len(selected) - len(skips) - len(failures)
     total = _duration(time.monotonic() - started)

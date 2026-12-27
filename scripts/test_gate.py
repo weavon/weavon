@@ -882,10 +882,11 @@ class MsrvMetadataTests(GateTestCase):
 
 
 class ReleaseManifestsTests(GateTestCase):
-    def _seed_manifests(self, root: Path, version: str = "0.3.0") -> None:
+    def _seed_manifests(self, root: Path, version: str = "0.3.0", *, historical: bool = False) -> None:
+        pin = version if historical else f"={version}"
         (root / "Cargo.toml").write_text(
             f'[workspace]\n[workspace.package]\nversion = "{version}"\n'
-            f'[workspace.dependencies]\nweavon-core = {{ path = "crates/weavon-core", version = "={version}" }}\n',
+            f'[workspace.dependencies]\nweavon-core = {{ path = "crates/weavon-core", version = "{pin}" }}\n',
             encoding="utf-8",
         )
         (root / "bindings/python/weavon").mkdir(parents=True)
@@ -971,7 +972,8 @@ class ReleaseManifestsTests(GateTestCase):
         self.assertEqual(seen, ["vX.Y.Z"])
 
     def test_repo_manifests_agree(self) -> None:
-        self.assertPasses(gate.check_release_manifests(gate.GateContext(root=gate.ROOT, profile="ci")))
+        tag = gate.api_breaks.baseline_tag(gate.ROOT, gate.SEMVER_BASELINE)
+        self.assertPasses(gate.check_release_manifests(gate.GateContext(root=gate.ROOT, profile="ci", tag=tag)))
 
     @planted_fault("release-manifests")
     def test_planted_fault_tag_mismatch_fails(self) -> None:
@@ -997,10 +999,48 @@ class ReleaseManifestsTests(GateTestCase):
             reason = self.assertFails(reason)
             self.assertIn("weavon-core", reason)
 
+    def test_workspace_pins_require_one_equals_sign_even_for_aliases(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._seed_manifests(root)
+            cargo = root / "Cargo.toml"
+            original = cargo.read_text(encoding="utf-8")
+            for pin in ("0.3.0", "^0.3.0", "==0.3.0", "=0.2.0"):
+                with self.subTest(pin=pin):
+                    cargo.write_text(original + f'alias = {{ package = "weavon", version = "{pin}" }}\n', encoding="utf-8")
+                    reason = self.assertFails(gate.check_release_manifests(gate.GateContext(root=root)))
+                    self.assertIn("alias", reason)
+                    self.assertIn("=0.3.0", reason)
+
+    def test_only_an_explicit_old_tag_accepts_the_original_bare_pin(self) -> None:
+        for version in ("0.3.3", "0.4.0", "0.4.0-rc.1", "1.0.0"):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                self._seed_manifests(root, version, historical=True)
+                self.assertFails(gate.check_release_manifests(gate.GateContext(root=root)))
+                ctx = gate.GateContext(root=root, profile="release", tag=f"v{version}")
+                if version == "0.3.3":
+                    self.assertPasses(gate.check_release_manifests(ctx))
+                    cargo = root / "Cargo.toml"
+                    bare = cargo.read_text(encoding="utf-8")
+                    cargo.write_text(bare.replace("weavon-core", "weavon-ast-core"), encoding="utf-8")
+                self.assertIn(f"expected '={version}'", self.assertFails(gate.check_release_manifests(ctx)))
+
+    def test_every_untagged_profile_rejects_a_bare_pin(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self._seed_manifests(root, "0.3.3", historical=True)
+        for profile in ("local", "ci", "quick", "precheck", "semver"):
+            with self.subTest(profile=profile):
+                name = "binding-locks" if profile == "precheck" else "release-manifests"
+                check = gate.CHECKS_BY_NAME[name]
+                self.assertIn(check, gate.checks_for_profile(profile))
+                reason = self.assertFails(gate.evaluate(check, gate.GateContext(root=root, profile=profile)))
+                self.assertIn("expected '=0.3.3'", reason)
+
     def test_planted_fault_prerelease_tag_rejected_for_stable_publish(self) -> None:
         with tempfile.TemporaryDirectory(prefix="weavon-pre-") as tmp:
             root = Path(tmp)
-            self._seed_manifests(root, "0.3.1-rc.1")
+            self._seed_manifests(root, "0.3.1-rc.1", historical=True)
             reason = gate.check_release_manifests(
                 gate.GateContext(root=root, profile="publish", tag="v0.3.1-rc.1")
             )
@@ -1024,7 +1064,7 @@ class ReleaseManifestsTests(GateTestCase):
             self.assertNotIn("--dry-run", line)
         with tempfile.TemporaryDirectory(prefix="weavon-pre-dry-") as tmp:
             root = Path(tmp)
-            self._seed_manifests(root, "0.3.1")
+            self._seed_manifests(root, "0.3.1", historical=True)
             reason = self.assertFails(
                 gate.check_release_manifests(gate.GateContext(root=root, profile="publish", tag="v0.3.1-rc.1"))
             )
@@ -1444,6 +1484,11 @@ class FactsAndOracleStampsTests(GateTestCase):
             self.assertPasses(gate.check_oracle_stamps(ctx))
 
 
+def seed_api_policy(root: Path, workspace: str, release: str) -> None:
+    (root / "Cargo.toml").write_text(f'[workspace.package]\nversion = "{workspace}"\n', encoding="utf-8")
+    (root / "spec/api-breaks.toml").write_text(f'baseline = "0.3.3"\nrelease = "{release}"\n', encoding="utf-8")
+
+
 class CargoDenyAndAuditTests(GateTestCase):
     def test_deny_toml_forbids_copyleft_and_checks_all_sections(self) -> None:
         data = tomllib.loads((gate.ROOT / "deny.toml").read_text(encoding="utf-8"))
@@ -1468,15 +1513,18 @@ class CargoDenyAndAuditTests(GateTestCase):
                     self.assertSkips(gate.evaluate(check, gate.GateContext(root=gate.ROOT, profile="local")))
 
     def test_installed_tool_with_another_version_does_not_pass(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "spec").mkdir()
+        seed_api_policy(root, "0.3.3", "0.3.4")
         for name in gate.PINNED_TOOLS:
             with self.subTest(tool=name), mock.patch.object(shutil, "which", return_value="/bin/tool"), \
                     mock.patch.object(gate, "run_cmd", return_value=(0, f"{name} 0.1.0\n")) as run, \
                     mock.patch.dict(gate.os.environ, {"CI": ""}):
                 check = gate.CHECKS_BY_NAME[name]
-                reason = self.assertSkips(gate.evaluate(check, gate.GateContext(root=gate.ROOT, profile="local")))
+                reason = self.assertSkips(gate.evaluate(check, gate.GateContext(root=root, profile="local")))
                 self.assertIn(f"{name} 0.1.0 is installed, the gate pins {gate.PINNED_TOOLS[name]}", reason)
                 self.assertEqual(run.call_count, 1)
-                reason = self.assertFails(gate.evaluate(check, gate.GateContext(root=gate.ROOT, profile="ci")))
+                reason = self.assertFails(gate.evaluate(check, gate.GateContext(root=root, profile="ci")))
                 self.assertIn("did not run", reason)
 
     @planted_fault("cargo-deny")
@@ -1514,12 +1562,17 @@ class CargoSemverChecksTests(GateTestCase):
     CHECK = gate.CHECKS_BY_NAME["cargo-semver-checks"]
     VERSION = gate.PINNED_TOOLS["cargo-semver-checks"]
 
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (self.root / "spec").mkdir()
+        seed_api_policy(self.root, "0.3.3", "0.3.4")
+
     def _run(self, exit_code: int) -> tuple[gate.Result, list[str]]:
         answers = [(0, f"cargo-semver-checks {self.VERSION}\n"), (exit_code, "")]
         with mock.patch.object(shutil, "which", return_value="/bin/cargo-semver-checks"), \
                 mock.patch.object(gate, "run_cmd", side_effect=answers) as run, \
                 mock.patch.dict(gate.os.environ, {"CI": ""}):
-            result = gate.evaluate(self.CHECK, gate.GateContext(root=gate.ROOT, profile="local"))
+            result = gate.evaluate(self.CHECK, gate.GateContext(root=self.root, profile="local"))
         self.assertEqual(run.call_args_list[0].args[0], ["/bin/cargo-semver-checks", "semver-checks", "--version"])
         self.assertEqual(run.call_count, 2)
         return result, run.call_args_list[1].args[0]
@@ -1533,12 +1586,16 @@ class CargoSemverChecksTests(GateTestCase):
         self.assertEqual(argv[argv.index("--baseline-version") + 1], "0.3.3")
         self.assertEqual(argv[argv.index("--release-type") + 1], "minor")
 
-    def test_baseline_is_a_published_release_of_the_current_release_line(self) -> None:
+    def test_baseline_is_current_or_the_latest_release_before_the_version_bump(self) -> None:
         changelog = (gate.ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertIn(f"\n## [{gate.SEMVER_BASELINE}] - ", changelog)
         workspace = tomllib.loads((gate.ROOT / "Cargo.toml").read_text(encoding="utf-8"))
         version = workspace["workspace"]["package"]["version"]
-        self.assertEqual(version.split(".")[:2], gate.SEMVER_BASELINE.split(".")[:2], "a new release line needs a new baseline")
+        if version != gate.SEMVER_BASELINE:
+            releases = re.findall(r"^## \[([0-9]+\.[0-9]+\.[0-9]+)\] - ", changelog, re.MULTILINE)
+            current = tuple(map(int, version.split(".")))
+            versions = [tuple(map(int, r.split("."))) for r in releases]
+            self.assertEqual(tuple(map(int, gate.SEMVER_BASELINE.split("."))), max(v for v in versions if v < current))
         for crate in gate.SEMVER_CRATES:
             with self.subTest(crate=crate):
                 manifest = tomllib.loads((gate.ROOT / "crates" / crate / "Cargo.toml").read_text(encoding="utf-8"))
@@ -1554,37 +1611,108 @@ class CargoSemverChecksTests(GateTestCase):
 
     def test_missing_tool_skips_locally_and_fails_in_strict_runs(self) -> None:
         with mock.patch.object(shutil, "which", return_value=None), mock.patch.dict(gate.os.environ, {"CI": ""}):
-            reason = self.assertSkips(gate.evaluate(self.CHECK, gate.GateContext(root=gate.ROOT, profile="local")))
+            reason = self.assertSkips(gate.evaluate(self.CHECK, gate.GateContext(root=self.root, profile="local")))
             self.assertIn(f"cargo install cargo-semver-checks --version {self.VERSION} --locked", reason)
-            strict = [gate.GateContext(root=gate.ROOT, profile="local", require_tools=True)]
-            strict += [gate.GateContext(root=gate.ROOT, profile=profile) for profile in ("semver", "release", "publish")]
+            strict = [gate.GateContext(root=self.root, profile="local", require_tools=True)]
+            strict += [gate.GateContext(root=self.root, profile=profile) for profile in ("semver", "release", "publish")]
             for ctx in strict:
                 with self.subTest(profile=ctx.profile, require_tools=ctx.require_tools):
                     self.assertIn("did not run", self.assertFails(gate.evaluate(self.CHECK, ctx)))
         with mock.patch.object(shutil, "which", return_value=None), mock.patch.dict(gate.os.environ, {"CI": "true"}):
-            self.assertFails(gate.evaluate(self.CHECK, gate.GateContext(root=gate.ROOT, profile="local")))
+            self.assertFails(gate.evaluate(self.CHECK, gate.GateContext(root=self.root, profile="local")))
+
+    def test_breaking_window_requires_one_comparison_and_consumer_at_either_workspace_version(self) -> None:
+        self.assertIn("semver", gate.STRICT_PROFILES)
+        checks = [check for check in gate.CHECKS if "semver" in check.profiles]
+        self.assertEqual([c.name for c in checks], ["release-manifests", "cargo-semver-checks", "api-breaks"])
+        for version in ("0.3.3", "0.4.0"):
+            seed_api_policy(self.root, version, "0.4.0")
+            ctx = gate.GateContext(root=self.root, profile="semver")
+            with self.subTest(version=version), mock.patch.object(gate, "compare_release", return_value=0) as compare, \
+                    mock.patch.object(gate, "run_cmd", return_value=(0, "")) as run:
+                result = gate.evaluate(self.CHECK, ctx)
+                self.assertPasses(result)
+                self.assertIn("minor lint did not run", result.reason)
+                self.assertIn("api-breaks", result.reason)
+                (self.root / "spec/api-breaks.toml").unlink()
+                self.assertPasses(gate.evaluate(gate.CHECKS_BY_NAME["api-breaks"], ctx))
+                compare.assert_called_once()
+                run.assert_called_once_with(["cargo", "check", "--package", "weavon", "--test", gate.SEMVER_CONSUMER], ctx)
+
+    def test_only_the_verified_baseline_tag_ignores_next_release_approvals(self) -> None:
+        release = "0.4.0"
+        baseline_tag = f"v{gate.SEMVER_BASELINE}"
+        seed_api_policy(self.root, gate.SEMVER_BASELINE, release)
+        change = "weavon: removed feature old-format"
+        with (self.root / "spec/api-breaks.toml").open("a", encoding="utf-8") as policy:
+            policy.write(f'[[break]]\nchange = "{change}"\nreason = "Obsolete."\nmigrate = "Use new-format."\n')
+        guide = self.root / "docs/UPGRADE-0.4.md"
+        with mock.patch.object(gate.api_breaks, "baseline_tag", return_value=baseline_tag):
+            for tag in ("", f"v{release}"):
+                policy = gate.GateContext(root=self.root, tag=tag).api_policy
+                self.assertIn(f"approval with no breaking change: {change}", gate.api_breaks.approval_errors([], policy, guide))
+            replay = gate.GateContext(root=self.root, profile="publish", tag=baseline_tag)
+            self.assertEqual(gate.api_breaks.approval_errors([], replay.api_policy, guide), [])
+            self.assertIn(change, gate.api_breaks.approval_errors([change], replay.api_policy, guide)[0])
+            with mock.patch.object(gate, "compare_release", return_value=1) as compare:
+                self.assertFails(gate.evaluate(self.CHECK, replay))
+                compare.assert_called_once_with(replay, replay.api_policy, gate.SEMVER_CRATES)
+        fake = gate.GateContext(root=self.root, tag=baseline_tag)
+        self.assertIn("checkout", self.assertFails(gate.evaluate(self.CHECK, fake)))
+
+    def test_explicit_semver_check_cannot_bypass_the_comparison_or_consumer(self) -> None:
+        seed_api_policy(self.root, "0.3.3", "0.4.0")
+        for code, consumer, expected in ((1, 0, "does not approve"), (2, 0, "did not complete"), (0, 101, "does not compile")):
+            ctx = gate.GateContext(root=self.root, explicit_checks={self.CHECK.name})
+            with self.subTest(code=code), mock.patch.object(gate, "compare_release", return_value=code), \
+                    mock.patch.object(gate, "run_cmd", return_value=(consumer, "")):
+                self.assertIn(expected, self.assertFails(gate.evaluate(self.CHECK, ctx)))
+
+    def test_invalid_policy_fails_both_checks_before_running_tools(self) -> None:
+        policy = self.root / "spec/api-breaks.toml"
+        valid = 'baseline = "0.3.3"\nrelease = "0.4.0"'
+        cases = [None, "", "[", 'release = "0.4.0"', 'baseline = "0.3.3"', valid.replace("0.3.3", "0.3.2")]
+        cases += [valid.replace("0.4.0", r) for r in ("0.3.2", "0.3.3", "0.03.4", "0.4.0-rc.1", "0.4.1", "1.0.0", "bad")]
+        for text in cases + [valid]:
+            if text is None:
+                policy.unlink()
+            else:
+                policy.write_text(text, encoding="utf-8")
+            if text == valid:
+                seed_api_policy(self.root, "0.3.4", "0.4.0")
+            ctx = gate.GateContext(root=self.root, profile="semver")
+            with self.subTest(text=text), mock.patch.object(gate, "compare_release") as compare, mock.patch.object(gate, "run_cmd") as run:
+                for check in (self.CHECK, gate.CHECKS_BY_NAME["api-breaks"]):
+                    self.assertIn("api-breaks.toml", self.assertFails(gate.evaluate(check, ctx)))
+                compare.assert_not_called()
+                run.assert_not_called()
 
 
 class ApiBreaksTests(GateTestCase):
-    def _run(self, *exit_codes: int) -> tuple[gate.Result, list[list[str]]]:
-        with mock.patch.object(gate, "run_cmd", side_effect=[(code, "") for code in exit_codes]) as run:
-            result = gate.evaluate(gate.CHECKS_BY_NAME["api-breaks"], gate.GateContext(root=gate.ROOT, profile="semver"))
-        self.assertEqual(run.call_count, len(exit_codes))
-        return result, [call.args[0] for call in run.call_args_list]
+    def _run(self, code: int, consumer: int | None = None) -> gate.Result:
+        ctx = gate.GateContext(root=gate.ROOT, profile="semver")
+        with mock.patch.object(gate, "compare_release", return_value=code) as compare, \
+                mock.patch.object(gate, "run_cmd", return_value=(consumer, "")) as run:
+            result = gate.evaluate(gate.CHECKS_BY_NAME["api-breaks"], ctx)
+        compare.assert_called_once_with(ctx, ctx.api_policy, gate.SEMVER_CRATES)
+        self.assertEqual(ctx.api_policy.baseline, gate.SEMVER_BASELINE)
+        if consumer is None:
+            run.assert_not_called()
+        else:
+            run.assert_called_once_with(["cargo", "check", "--package", "weavon", "--test", gate.SEMVER_CONSUMER], ctx)
+        return result
 
     def test_the_comparison_and_the_downstream_crate_use_the_baseline(self) -> None:
-        result, (compare, consumer) = self._run(0, 0)
-        self.assertPasses(result)
-        self.assertEqual(compare[2:], ["tools/same_behaviour/part_api.py", "--baseline", gate.SEMVER_BASELINE, *gate.SEMVER_CRATES])
-        self.assertTrue((gate.ROOT / f"crates/weavon/tests/{consumer[-1]}.rs").is_file())
+        self.assertPasses(self._run(0, 0))
+        self.assertTrue((gate.ROOT / f"crates/weavon/tests/{gate.SEMVER_CONSUMER}.rs").is_file())
         approvals = tomllib.loads((gate.ROOT / "spec/api-breaks.toml").read_text(encoding="utf-8"))
         self.assertEqual(approvals["baseline"], gate.SEMVER_BASELINE)
 
     @planted_fault("api-breaks")
     def test_a_break_an_unfinished_run_and_a_downstream_error_fail(self) -> None:
-        self.assertIn("does not approve", self.assertFails(self._run(1)[0]))
-        self.assertIn("did not complete (exit 2)", self.assertFails(self._run(2)[0]))
-        self.assertIn("does not compile", self.assertFails(self._run(0, 101)[0]))
+        self.assertIn("does not approve", self.assertFails(self._run(1)))
+        self.assertIn("did not complete (exit 2)", self.assertFails(self._run(2)))
+        self.assertIn("does not compile", self.assertFails(self._run(0, 101)))
 
 
 class SiteAssetsAndSizeLedgerTests(GateTestCase):

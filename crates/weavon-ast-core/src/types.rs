@@ -190,23 +190,45 @@ fn copy(text: &Text) -> Text {
     text.clone()
 }
 
+/// Copies a list through one shared function for each element type.
+#[inline(never)]
+fn copy_list<T: Clone>(list: &[T]) -> Vec<T> {
+    list.to_vec()
+}
+
+/// Compares two lists through one shared function for each element type.
+#[inline(never)]
+fn same_list<T: PartialEq>(a: &[T], b: &[T]) -> bool {
+    a == b
+}
+
+/// Copies a list of lists with [`copy_list`].
+#[inline(never)]
+fn copy_lists<T: Clone>(lists: &[Vec<T>]) -> Vec<Vec<T>> {
+    lists.iter().map(|list| copy_list(list)).collect()
+}
+
 impl Clone for Block {
     fn clone(&self) -> Self {
         match self {
-            Self::Plain(x) => Self::Plain(x.clone()),
-            Self::Para(x) => Self::Para(x.clone()),
-            Self::LineBlock(x) => Self::LineBlock(x.clone()),
+            Self::Plain(x) => Self::Plain(copy_list(x)),
+            Self::Para(x) => Self::Para(copy_list(x)),
+            Self::LineBlock(x) => Self::LineBlock(copy_lists(x)),
             Self::CodeBlock(x) => Self::CodeBlock(Box::new((x.0.clone(), copy(&x.1)))),
             Self::RawBlock(x) => Self::RawBlock(Box::new((x.0.clone(), copy(&x.1)))),
-            Self::BlockQuote(x) => Self::BlockQuote(x.clone()),
-            Self::OrderedList(x) => Self::OrderedList(x.clone()),
-            Self::BulletList(x) => Self::BulletList(x.clone()),
-            Self::DefinitionList(x) => Self::DefinitionList(x.clone()),
-            Self::Header(x) => Self::Header(x.clone()),
+            Self::BlockQuote(x) => Self::BlockQuote(copy_list(x)),
+            Self::OrderedList(x) => Self::OrderedList(Box::new((x.0, copy_lists(&x.1)))),
+            Self::BulletList(x) => Self::BulletList(copy_lists(x)),
+            Self::DefinitionList(x) => Self::DefinitionList(
+                x.iter()
+                    .map(|(term, items)| (copy_list(term), copy_lists(items)))
+                    .collect(),
+            ),
+            Self::Header(x) => Self::Header(Box::new((x.0, x.1.clone(), copy_list(&x.2)))),
             Self::HorizontalRule => Self::HorizontalRule,
             Self::Table(x) => Self::Table(x.clone()),
-            Self::Figure(x) => Self::Figure(x.clone()),
-            Self::Div(x) => Self::Div(x.clone()),
+            Self::Figure(x) => Self::Figure(Box::new((x.0.clone(), x.1.clone(), copy_list(&x.2)))),
+            Self::Div(x) => Self::Div(Box::new((x.0.clone(), copy_list(&x.1)))),
         }
     }
 }
@@ -215,27 +237,32 @@ impl Clone for Inline {
     fn clone(&self) -> Self {
         match self {
             Self::Str(x) => Self::Str(x.clone()),
-            Self::Emph(x) => Self::Emph(x.clone()),
-            Self::Underline(x) => Self::Underline(x.clone()),
-            Self::Strong(x) => Self::Strong(x.clone()),
-            Self::Strikeout(x) => Self::Strikeout(x.clone()),
-            Self::Superscript(x) => Self::Superscript(x.clone()),
-            Self::Subscript(x) => Self::Subscript(x.clone()),
-            Self::SmallCaps(x) => Self::SmallCaps(x.clone()),
-            Self::Quoted(kind, x) => Self::Quoted(*kind, x.clone()),
-            Self::Cite(x) => Self::Cite(x.clone()),
+            Self::Emph(x) => Self::Emph(copy_list(x)),
+            Self::Underline(x) => Self::Underline(copy_list(x)),
+            Self::Strong(x) => Self::Strong(copy_list(x)),
+            Self::Strikeout(x) => Self::Strikeout(copy_list(x)),
+            Self::Superscript(x) => Self::Superscript(copy_list(x)),
+            Self::Subscript(x) => Self::Subscript(copy_list(x)),
+            Self::SmallCaps(x) => Self::SmallCaps(copy_list(x)),
+            Self::Quoted(kind, x) => Self::Quoted(*kind, copy_list(x)),
+            Self::Cite(x) => Self::Cite(Box::new((copy_list(&x.0), copy_list(&x.1)))),
             Self::Code(x) => Self::Code(Box::new((x.0.clone(), copy(&x.1)))),
             Self::Space => Self::Space,
             Self::SoftBreak => Self::SoftBreak,
             Self::LineBreak => Self::LineBreak,
             Self::Math(kind, x) => Self::Math(*kind, copy(x)),
             Self::RawInline(x) => Self::RawInline(Box::new((x.0.clone(), copy(&x.1)))),
-            Self::Link(x) => Self::Link(x.clone()),
-            Self::Image(x) => Self::Image(x.clone()),
-            Self::Note(x) => Self::Note(x.clone()),
-            Self::Span(x) => Self::Span(x.clone()),
+            Self::Link(x) => Self::Link(copy_link(x)),
+            Self::Image(x) => Self::Image(copy_link(x)),
+            Self::Note(x) => Self::Note(copy_list(x)),
+            Self::Span(x) => Self::Span(Box::new((x.0.clone(), copy_list(&x.1)))),
         }
     }
+}
+
+#[inline(never)]
+fn copy_link(link: &(Attr, Vec<Inline>, Target)) -> Box<(Attr, Vec<Inline>, Target)> {
+    Box::new((link.0.clone(), copy_list(&link.1), link.2.clone()))
 }
 
 impl PartialEq for Inline {
@@ -248,18 +275,20 @@ impl PartialEq for Inline {
             | (Self::Strikeout(a), Self::Strikeout(b))
             | (Self::Superscript(a), Self::Superscript(b))
             | (Self::Subscript(a), Self::Subscript(b))
-            | (Self::SmallCaps(a), Self::SmallCaps(b)) => a == b,
-            (Self::Quoted(x, a), Self::Quoted(y, b)) => x == y && a == b,
-            (Self::Cite(a), Self::Cite(b)) => a == b,
+            | (Self::SmallCaps(a), Self::SmallCaps(b)) => same_list(a, b),
+            (Self::Quoted(x, a), Self::Quoted(y, b)) => x == y && same_list(a, b),
+            (Self::Cite(a), Self::Cite(b)) => same_list(&a.0, &b.0) && same_list(&a.1, &b.1),
             (Self::Code(a), Self::Code(b)) => a == b,
             (Self::Space, Self::Space)
             | (Self::SoftBreak, Self::SoftBreak)
             | (Self::LineBreak, Self::LineBreak) => true,
             (Self::Math(x, a), Self::Math(y, b)) => x == y && a == b,
             (Self::RawInline(a), Self::RawInline(b)) => a == b,
-            (Self::Link(a), Self::Link(b)) | (Self::Image(a), Self::Image(b)) => a == b,
-            (Self::Note(a), Self::Note(b)) => a == b,
-            (Self::Span(a), Self::Span(b)) => a == b,
+            (Self::Link(a), Self::Link(b)) | (Self::Image(a), Self::Image(b)) => {
+                a.0 == b.0 && same_list(&a.1, &b.1) && a.2 == b.2
+            }
+            (Self::Note(a), Self::Note(b)) => same_list(a, b),
+            (Self::Span(a), Self::Span(b)) => a.0 == b.0 && same_list(&a.1, &b.1),
             _ => false,
         }
     }
@@ -312,8 +341,12 @@ impl Clone for Attr {
     fn clone(&self) -> Self {
         Self {
             id: copy(&self.id),
-            classes: self.classes.clone(),
-            attributes: self.attributes.clone(),
+            classes: self.classes.iter().map(copy).collect(),
+            attributes: self
+                .attributes
+                .iter()
+                .map(|(key, value)| (copy(key), copy(value)))
+                .collect(),
         }
     }
 }

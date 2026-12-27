@@ -591,6 +591,7 @@ pub(super) fn list_real_directory(path: &str) -> io::Result<Vec<Text>> {
     for entry in std::fs::read_dir(path)? {
         out.push(name_text(entry?.file_name())?);
     }
+    out.sort_cold();
     Ok(out)
 }
 

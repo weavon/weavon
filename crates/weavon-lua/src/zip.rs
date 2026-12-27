@@ -153,7 +153,11 @@ fn entry(host: &Host, call: &Call) -> Peek<Value> {
     let contents = call.required(1, "contents", |v| cx.bytes(v))?;
     let time = match call.optional(2, "modtime", |v| cx.integral(v))? {
         Some(time) => time,
-        None => host.system(|context| Ok(context.host().current_time().unix_seconds))?,
+        None => host.system(|context| {
+            Ok(context
+                .source_date_epoch()
+                .unwrap_or_else(|| context.host().current_time().unix_seconds))
+        })?,
     };
     new_entry(cx.lua, path.into_string(), contents, time)
 }

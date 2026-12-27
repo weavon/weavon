@@ -5,14 +5,14 @@
 //!
 //! All filesystem and environment reads route through [`Context::host`], keeping
 //! `--sandbox`, `PureHost`, and WebAssembly builds intact. A compact binary cache
-//! stores face metadata and `cmap` page bitmaps keyed by directory modification
-//! times so subsequent runs skip scanning font folders.
+//! stores face metadata and `cmap` page bitmaps so a hit skips font parsing when
+//! the scan roots, depths and modification times of directories and fonts match.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use weavon_ast::SortCold as _;
-use weavon_core::{Context, PathKind, PathTimes};
+use weavon_core::{Context, Host, PathKind, PathTimes};
 use weavon_font::{
     Collection, CoverageSummary, Face, FaceData, FaceStyle, FontLimits, ScriptId,
     grapheme_clusters, is_cluster_visible, normalize_nfc, picture_form, prefers_picture,
@@ -32,7 +32,7 @@ pub use fallback::system_font_covering;
 use scan::{scan_dirs, script_preference};
 
 /// Binary cache header magic and format version.
-const CACHE_MAGIC: &[u8; 8] = b"WVNFI002";
+const CACHE_MAGIC: &[u8; 8] = b"WVNFI003";
 
 /// Largest cached index file loaded from disk (16 MiB).
 const MAX_CACHE_BYTES: usize = 16 << 20;
@@ -86,14 +86,6 @@ impl IndexedClass {
     }
 }
 
-/// Directory path and last modification timestamp recorded in the cache.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DirStamp {
-    pub(crate) path: String,
-    pub(crate) mtime_sec: i64,
-    pub(crate) mtime_nsec: u32,
-}
-
 /// Indexed metadata for one font face in a system font file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct IndexedFace {
@@ -128,13 +120,18 @@ pub(crate) struct IndexedFace {
     pub(crate) coverage: CoverageSummary,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PathStamp {
+    path: String,
+    mtime_sec: i64,
+    mtime_nsec: u32,
+}
+
 /// Cached index of the system font faces that a PDF can show.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FontIndex {
-    /// Root directories configured for this scan.
-    pub(crate) roots: Vec<String>,
-    /// All watched directories (roots plus scanned subdirectories) with mtimes.
-    pub(crate) watched: Vec<DirStamp>,
+    roots: Vec<(String, usize)>,
+    watched: Vec<PathStamp>,
     /// Deduplicated font file paths referenced by `IndexedFace::path_id`.
     pub(crate) paths: Vec<String>,
     pub(crate) faces: Vec<IndexedFace>,
@@ -164,7 +161,6 @@ struct CandidateRank<'a> {
     face_index: u16,
 }
 
-/// Process-wide in-memory cache so repeated conversions avoid disk I/O.
 struct ProcessCache {
     cache_path: Option<String>,
     index: Arc<FontIndex>,
@@ -206,39 +202,45 @@ pub(crate) fn load_or_build_in(
     if system_fonts_disabled(context) {
         return (Arc::new(FontIndex::default()), false);
     }
-    let root_paths: Vec<String> = roots.iter().map(|(d, _)| d.clone()).collect();
-
-    // 1. Check in-process cache.
-    if let Ok(guard) = PROCESS_CACHE.lock()
-        && let Some(cached) = guard.as_ref()
-        && cached.cache_path.as_deref() == cache_path
-        && cached.index.roots == root_paths
-        && stamps_fresh(context, &cached.index.watched)
+    let cached = PROCESS_CACHE.lock().ok().and_then(|guard| {
+        let cached = guard.as_ref()?;
+        (cached.cache_path.as_deref() == cache_path && cached.index.roots == roots)
+            .then(|| Arc::clone(&cached.index))
+    });
+    if let Some(index) = cached
+        && stamps_fresh(context, &index.watched)
     {
-        return (Arc::clone(&cached.index), true);
+        return (index, true);
     }
-
-    // 2. Check on-disk cache.
     if let Some(path) = cache_path
         && let Ok(bytes) = context.host().read_font(path, MAX_CACHE_BYTES)
         && let Some(index) = FontIndex::deserialize(&bytes)
-        && index.roots == root_paths
+        && index.roots == roots
         && stamps_fresh(context, &index.watched)
     {
-        let arc = Arc::new(index);
-        store_process_cache(cache_path, &arc);
-        return (arc, true);
+        let index = Arc::new(index);
+        store_process_cache(cache_path, &index);
+        return (index, true);
     }
 
-    // 3. Cold scan of font folders.
-    let index = scan_dirs(context, roots);
-    if let Some(path) = cache_path {
-        let encoded = index.serialize();
-        write_cache(context, path, &encoded);
+    let index = Arc::new(scan_dirs(context, roots));
+    if !index.watched.is_empty() {
+        if let Some(path) = cache_path {
+            write_cache(context.host(), path, &index.serialize());
+        }
+        store_process_cache(cache_path, &index);
     }
-    let arc = Arc::new(index);
-    store_process_cache(cache_path, &arc);
-    (arc, false)
+    (index, false)
+}
+
+fn stamps_fresh(context: &mut Context, watched: &[PathStamp]) -> bool {
+    !watched.is_empty()
+        && watched.iter().all(|stamp| {
+            context.host().path_times(&stamp.path).is_ok_and(|times| {
+                times.modified.unix_seconds == stamp.mtime_sec
+                    && times.modified.nanoseconds == stamp.mtime_nsec
+            })
+        })
 }
 
 fn store_process_cache(cache_path: Option<&str>, index: &Arc<FontIndex>) {
@@ -250,46 +252,20 @@ fn store_process_cache(cache_path: Option<&str>, index: &Arc<FontIndex>) {
     }
 }
 
-fn dir_stamp(context: &mut Context, dir: &str) -> Option<DirStamp> {
-    let times: PathTimes = context.host().path_times(dir).ok()?;
-    Some(DirStamp {
-        path: dir.to_owned(),
-        mtime_sec: times.modified.unix_seconds,
-        mtime_nsec: times.modified.nanoseconds,
-    })
-}
-
-fn stamps_fresh(context: &mut Context, watched: &[DirStamp]) -> bool {
-    if watched.is_empty() {
-        return false;
+fn write_cache(host: &mut dyn Host, path: &str, bytes: &[u8]) {
+    let parent = path
+        .rfind('/')
+        .and_then(|end| path.get(..=end))
+        .unwrap_or(".");
+    let _ = host.create_directory(parent, true);
+    let Ok(dir) = host.create_temporary_directory(parent, "weavon-fonts") else {
+        return;
+    };
+    let tmp = weavon_ast::join_text!(dir.as_str(), "/index.bin");
+    if host.write_file(&tmp, bytes).is_err() || host.rename(&tmp, path).is_err() {
+        let _ = host.remove_file(&tmp);
     }
-    watched.iter().all(|stamp| {
-        context
-            .host()
-            .path_times(&stamp.path)
-            .ok()
-            .is_some_and(|t| {
-                t.modified.unix_seconds == stamp.mtime_sec
-                    && t.modified.nanoseconds == stamp.mtime_nsec
-            })
-    })
-}
-
-fn write_cache(context: &mut Context, path: &str, bytes: &[u8]) {
-    if let Some((parent, _)) = path.rsplit_once('/')
-        && !parent.is_empty()
-    {
-        let _ = context.host().create_directory(parent, true);
-    }
-    let tmp = weavon_ast::join_text!(path, ".tmp");
-    if context.host().write_file(&tmp, bytes).is_ok() {
-        if context.host().rename(&tmp, path).is_err() {
-            let _ = context.host().remove_file(&tmp);
-            let _ = context.host().write_file(path, bytes);
-        }
-    } else {
-        let _ = context.host().write_file(path, bytes);
-    }
+    let _ = host.remove_directory(&dir, false);
 }
 
 /// Resolves the cache file path through `Context::host().environment_variable`.
@@ -306,7 +282,7 @@ fn cache_file_path(context: &mut Context) -> Option<String> {
     {
         return Some(weavon_ast::join_text!(
             home.trim_end_matches('/'),
-            "/Library/Caches/weavon/font-index-v2.bin"
+            "/Library/Caches/weavon/font-index-v3.bin"
         ));
     }
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -316,7 +292,7 @@ fn cache_file_path(context: &mut Context) -> Option<String> {
         {
             return Some(weavon_ast::join_text!(
                 xdg.trim_end_matches('/'),
-                "/weavon/font-index-v2.bin"
+                "/weavon/font-index-v3.bin"
             ));
         }
         if let Some(home) = context.host().environment_variable("HOME")
@@ -324,7 +300,7 @@ fn cache_file_path(context: &mut Context) -> Option<String> {
         {
             return Some(weavon_ast::join_text!(
                 home.trim_end_matches('/'),
-                "/.cache/weavon/font-index-v2.bin"
+                "/.cache/weavon/font-index-v3.bin"
             ));
         }
     }
@@ -334,7 +310,7 @@ fn cache_file_path(context: &mut Context) -> Option<String> {
     {
         return Some(weavon_ast::join_text!(
             local.replace('\\', "/").trim_end_matches('/'),
-            "/weavon/cache/font-index-v2.bin"
+            "/weavon/cache/font-index-v3.bin"
         ));
     }
     context
@@ -342,7 +318,7 @@ fn cache_file_path(context: &mut Context) -> Option<String> {
         .user_data_dir
         .as_deref()
         .filter(|d| !d.is_empty())
-        .map(|d| weavon_ast::join_text!(d.trim_end_matches('/'), "/font-index-v2.bin"))
+        .map(|d| weavon_ast::join_text!(d.trim_end_matches('/'), "/font-index-v3.bin"))
 }
 
 /// Returns platform system font directories with search depths.

@@ -8,6 +8,8 @@ use super::{
 };
 use weavon_core::shared::show_string;
 
+const NO_DECLARATION: &str = "expected a markup declaration in the internal subset";
+
 #[cfg(test)]
 thread_local! {
     pub(super) static SUBSET_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -23,13 +25,11 @@ pub(super) fn parse_doctype(
     cur: &mut Cursor<'_>,
     entities: &mut HashMap<String, EntityDef>,
 ) -> Result<(), RawError> {
-    if !cur.eat_ws() {
-        return Err(cur.err("expected whitespace"));
-    }
+    cur.need_ws()?;
     let _name = cur.read_name()?;
     let had_ws = cur.eat_ws();
     if had_ws && (starts_with_keyword(cur, "SYSTEM") || starts_with_keyword(cur, "PUBLIC")) {
-        parse_external_id(cur)?;
+        parse_external_id(cur, false)?;
         cur.eat_ws();
     }
     if cur.peek() == Some('[') {
@@ -37,11 +37,7 @@ pub(super) fn parse_doctype(
         parse_internal_subset(cur, entities)?;
         cur.eat_ws();
     }
-    if cur.peek() != Some('>') {
-        return Err(cur.err("expected '>' at end of document type declaration"));
-    }
-    cur.bump();
-    Ok(())
+    cur.expect('>', "expected '>' at end of document type declaration")
 }
 
 fn starts_with_keyword(cur: &Cursor<'_>, kw: &str) -> bool {
@@ -52,31 +48,27 @@ fn starts_with_keyword(cur: &Cursor<'_>, kw: &str) -> bool {
     after.chars().next().is_none_or(|c| !is_name_char(c))
 }
 
-fn parse_external_id(cur: &mut Cursor<'_>) -> Result<(), RawError> {
-    if cur.starts_with("SYSTEM") {
-        cur.advance_ascii(6);
-        if !cur.eat_ws() {
-            return Err(cur.err("expected whitespace"));
-        }
-        let _system = read_quoted_literal(cur)?;
-        Ok(())
-    } else if cur.starts_with("PUBLIC") {
-        cur.advance_ascii(6);
-        if !cur.eat_ws() {
-            return Err(cur.err("expected whitespace"));
-        }
+/// Reads `SYSTEM` or `PUBLIC` and the literals. In a notation, the system
+/// identifier after a public identifier is optional.
+fn parse_external_id(cur: &mut Cursor<'_>, is_notation: bool) -> Result<(), RawError> {
+    if cur.eat("PUBLIC") {
+        cur.need_ws()?;
         let pubid = read_quoted_literal(cur)?;
         if !pubid.chars().all(is_pubid_char) {
             return Err(cur.err(format!("invalid public identifier: {}", show_string(pubid))));
         }
-        if !cur.eat_ws() {
-            return Err(cur.err("expected whitespace"));
+        if is_notation {
+            if cur.eat_ws() && matches!(cur.peek(), Some('"' | '\'')) {
+                read_quoted_literal(cur)?;
+            }
+            return Ok(());
         }
-        let _system = read_quoted_literal(cur)?;
-        Ok(())
-    } else {
-        Err(cur.err("expected 'SYSTEM' or 'PUBLIC'"))
+    } else if !cur.eat("SYSTEM") {
+        return Err(cur.err("expected 'SYSTEM' or 'PUBLIC'"));
     }
+    cur.need_ws()?;
+    read_quoted_literal(cur)?;
+    Ok(())
 }
 
 fn read_quoted_literal<'a>(cur: &mut Cursor<'a>) -> Result<&'a str, RawError> {
@@ -113,56 +105,38 @@ fn parse_internal_subset(
                 let start = cur.offset();
                 cur.bump();
                 let _pe = cur.read_name()?;
-                if cur.peek() != Some(';') {
-                    return Err(cur.err("expected ';' after parameter entity reference"));
-                }
-                cur.bump();
+                cur.expect(';', "expected ';' after parameter entity reference")?;
                 step(cur.offset() - start);
             }
-            Some('<') if cur.starts_with("<!--") => {
+            Some('<') => {
                 let start = cur.offset();
-                cur.advance_ascii(4);
-                let res = cur.skip_comment();
+                let result = parse_declaration(cur, entities);
                 step(cur.offset() - start);
-                res?;
+                result?;
             }
-            Some('<') if cur.starts_with("<?") => {
-                let start = cur.offset();
-                cur.advance_ascii(2);
-                let res = cur.skip_pi(true);
-                step(cur.offset() - start);
-                res?;
-            }
-            Some('<') if cur.starts_with("<!ENTITY") => {
-                let start = cur.offset();
-                cur.advance_ascii(8);
-                let res = parse_entity_decl(cur, entities);
-                step(cur.offset() - start);
-                res?;
-            }
-            Some('<') if cur.starts_with("<!ELEMENT") => {
-                let start = cur.offset();
-                cur.advance_ascii(9);
-                let res = parse_element_decl(cur);
-                step(cur.offset() - start);
-                res?;
-            }
-            Some('<') if cur.starts_with("<!ATTLIST") => {
-                let start = cur.offset();
-                cur.advance_ascii(9);
-                let res = parse_attlist_decl(cur);
-                step(cur.offset() - start);
-                res?;
-            }
-            Some('<') if cur.starts_with("<!NOTATION") => {
-                let start = cur.offset();
-                cur.advance_ascii(10);
-                let res = parse_notation_decl(cur);
-                step(cur.offset() - start);
-                res?;
-            }
-            _ => return Err(cur.err("expected a markup declaration in the internal subset")),
+            _ => return Err(cur.err(NO_DECLARATION)),
         }
+    }
+}
+
+fn parse_declaration(
+    cur: &mut Cursor<'_>,
+    entities: &mut HashMap<String, EntityDef>,
+) -> Result<(), RawError> {
+    if cur.eat("<!--") {
+        cur.skip_comment()
+    } else if cur.eat("<?") {
+        cur.skip_pi(true)
+    } else if cur.eat("<!ENTITY") {
+        parse_entity_decl(cur, entities)
+    } else if cur.eat("<!ELEMENT") {
+        parse_element_decl(cur)
+    } else if cur.eat("<!ATTLIST") {
+        parse_attlist_decl(cur)
+    } else if cur.eat("<!NOTATION") {
+        parse_notation_decl(cur)
+    } else {
+        Err(cur.err(NO_DECLARATION))
     }
 }
 
@@ -170,34 +144,26 @@ fn parse_entity_decl(
     cur: &mut Cursor<'_>,
     entities: &mut HashMap<String, EntityDef>,
 ) -> Result<(), RawError> {
-    if !cur.eat_ws() {
-        return Err(cur.err("expected whitespace"));
-    }
+    cur.need_ws()?;
     let is_pe = if cur.peek() == Some('%') {
         cur.bump();
-        if !cur.eat_ws() {
-            return Err(cur.err("expected whitespace"));
-        }
+        cur.need_ws()?;
         true
     } else {
         false
     };
     let name = cur.read_name()?;
-    if !cur.eat_ws() {
-        return Err(cur.err("expected whitespace"));
-    }
+    cur.need_ws()?;
     let def = match cur.peek() {
         Some(quote @ ('"' | '\'')) => {
             cur.bump();
             EntityDef::Internal(read_entity_value(cur, quote)?)
         }
         _ if cur.starts_with("SYSTEM") || cur.starts_with("PUBLIC") => {
-            parse_external_id(cur)?;
+            parse_external_id(cur, false)?;
             if !is_pe && cur.eat_ws() && starts_with_keyword(cur, "NDATA") {
                 cur.advance_ascii(5);
-                if !cur.eat_ws() {
-                    return Err(cur.err("expected whitespace"));
-                }
+                cur.need_ws()?;
                 let _notation = cur.read_name()?;
             }
             EntityDef::External
@@ -205,10 +171,7 @@ fn parse_entity_decl(
         _ => return Err(cur.err("expected 'SYSTEM' or 'PUBLIC'")),
     };
     cur.eat_ws();
-    if cur.peek() != Some('>') {
-        return Err(cur.err("expected '>' at end of declaration"));
-    }
-    cur.bump();
+    cur.expect('>', "expected '>' at end of declaration")?;
     if !is_pe && !entities.contains_key(name) {
         if entities.len() >= MAX_ENTITIES {
             return Err(limit_error(weavon_data::wrap_u64(
@@ -237,11 +200,7 @@ fn read_entity_value(cur: &mut Cursor<'_>, quote: char) -> Result<String, RawErr
                     cur.bump();
                     out.push(parse_char_ref(cur)?);
                 } else {
-                    let name = cur.read_name()?;
-                    if cur.peek() != Some(';') {
-                        return Err(cur.err("expected ';' after entity reference"));
-                    }
-                    cur.bump();
+                    let name = cur.entity_name()?;
                     out.push('&');
                     out.push_str(name);
                     out.push(';');
@@ -256,13 +215,9 @@ fn read_entity_value(cur: &mut Cursor<'_>, quote: char) -> Result<String, RawErr
 }
 
 fn parse_element_decl(cur: &mut Cursor<'_>) -> Result<(), RawError> {
-    if !cur.eat_ws() {
-        return Err(cur.err("expected whitespace"));
-    }
+    cur.need_ws()?;
     let _name = cur.read_name()?;
-    if !cur.eat_ws() {
-        return Err(cur.err("expected whitespace"));
-    }
+    cur.need_ws()?;
     if starts_with_keyword(cur, "EMPTY") {
         cur.advance_ascii(5);
     } else if starts_with_keyword(cur, "ANY") {
@@ -276,11 +231,7 @@ fn parse_element_decl(cur: &mut Cursor<'_>) -> Result<(), RawError> {
         return Err(cur.err("expected '(', 'EMPTY' or 'ANY' in element declaration"));
     }
     cur.eat_ws();
-    if cur.peek() != Some('>') {
-        return Err(cur.err("expected '>' at end of declaration"));
-    }
-    cur.bump();
-    Ok(())
+    cur.expect('>', "expected '>' at end of declaration")
 }
 
 fn skip_balanced_parens(cur: &mut Cursor<'_>) -> Result<(), RawError> {
@@ -308,9 +259,7 @@ fn skip_balanced_parens(cur: &mut Cursor<'_>) -> Result<(), RawError> {
 }
 
 fn parse_attlist_decl(cur: &mut Cursor<'_>) -> Result<(), RawError> {
-    if !cur.eat_ws() {
-        return Err(cur.err("expected whitespace"));
-    }
+    cur.need_ws()?;
     let _name = cur.read_name()?;
     loop {
         cur.eat_ws();
@@ -335,38 +284,10 @@ fn parse_attlist_decl(cur: &mut Cursor<'_>) -> Result<(), RawError> {
 }
 
 fn parse_notation_decl(cur: &mut Cursor<'_>) -> Result<(), RawError> {
-    if !cur.eat_ws() {
-        return Err(cur.err("expected whitespace"));
-    }
+    cur.need_ws()?;
     let _name = cur.read_name()?;
-    if !cur.eat_ws() {
-        return Err(cur.err("expected whitespace"));
-    }
-    if cur.starts_with("SYSTEM") {
-        cur.advance_ascii(6);
-        if !cur.eat_ws() {
-            return Err(cur.err("expected whitespace"));
-        }
-        let _ = read_quoted_literal(cur)?;
-    } else if cur.starts_with("PUBLIC") {
-        cur.advance_ascii(6);
-        if !cur.eat_ws() {
-            return Err(cur.err("expected whitespace"));
-        }
-        let pubid = read_quoted_literal(cur)?;
-        if !pubid.chars().all(is_pubid_char) {
-            return Err(cur.err(format!("invalid public identifier: {}", show_string(pubid))));
-        }
-        if cur.eat_ws() && matches!(cur.peek(), Some('"' | '\'')) {
-            let _ = read_quoted_literal(cur)?;
-        }
-    } else {
-        return Err(cur.err("expected 'SYSTEM' or 'PUBLIC'"));
-    }
+    cur.need_ws()?;
+    parse_external_id(cur, true)?;
     cur.eat_ws();
-    if cur.peek() != Some('>') {
-        return Err(cur.err("expected '>' at end of declaration"));
-    }
-    cur.bump();
-    Ok(())
+    cur.expect('>', "expected '>' at end of declaration")
 }

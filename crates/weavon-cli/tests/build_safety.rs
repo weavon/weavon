@@ -148,7 +148,7 @@ fn source_date_epoch_fixes_the_bytes_of_a_build_with_no_trust_record() {
         "sandbox",
     ];
     work.builds(&sandbox);
-    assert!(!has_date("sandbox/a.pdf"));
+    assert!(has_date("sandbox/a.pdf"));
 }
 
 #[cfg(unix)]

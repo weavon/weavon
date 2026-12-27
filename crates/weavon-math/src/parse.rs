@@ -11,6 +11,7 @@ mod operators;
 mod scripts;
 mod text;
 mod text_commands;
+mod tokens;
 
 use weavon_ast::Text;
 
@@ -18,6 +19,7 @@ use self::commands::sym;
 use self::failure::{Braces, Expect, Follow, Lead, ParseFailure, Parsed, expecting};
 use self::groups::word_at;
 use self::operators::classed;
+pub(crate) use self::tokens::{TEMPLATES, Tokens};
 use crate::macros;
 use crate::tree::{Class, Exp};
 
