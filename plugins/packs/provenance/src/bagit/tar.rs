@@ -1,9 +1,7 @@
 //! The files of a tar archive (POSIX ustar, with the GNU long name and the
 //! pax `path` and `size` records).
 
-use std::mem::ManuallyDrop;
-
-use weavon_plugin_kit::work::Work;
+use weavon_plugin_kit::work::{Kept, Work};
 use weavon_plugin_kit::zip::OtherName;
 use weavon_plugin_sdk::Failure;
 
@@ -135,7 +133,7 @@ fn is_zero(bytes: &[u8]) -> bool {
 
 pub(super) fn items(bytes: &Bytes<'_>, work: &Work) -> Result<Vec<Item>, Failure> {
     // After a failure the run ends, so it uses no fuel to release the entries.
-    let mut items = ManuallyDrop::new(Vec::new());
+    let mut items = Kept::new(Vec::new());
     let mut next = Next::default();
     let mut offset = 0u64;
     while offset < bytes.len() {
@@ -237,7 +235,7 @@ pub(super) fn items(bytes: &Bytes<'_>, work: &Work) -> Result<Vec<Item>, Failure
             .and_then(|end| end.checked_next_multiple_of(BLOCK))
             .ok_or(Failure::Malformed)?;
     }
-    Ok(ManuallyDrop::into_inner(items))
+    Ok(Kept::into_inner(items))
 }
 
 /// The paths of the name field and the prefix field of a header.

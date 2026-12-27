@@ -1,8 +1,7 @@
 use std::collections::BTreeMap;
-use std::mem::ManuallyDrop;
 
 use weavon_plugin_kit::doc::Cell;
-use weavon_plugin_kit::work::check_fuel;
+use weavon_plugin_kit::work::{Kept, check_fuel};
 use weavon_plugin_sdk::{Failure, Output};
 
 use super::{Entry, Event, Trail};
@@ -14,7 +13,7 @@ const UNITS_PER_CHECKED_ENTRY: u64 = 6_000;
 
 pub(crate) fn write(text: &str, budget: &mut Budget, output: &mut Output) -> Result<(), Failure> {
     // The run ends after the trail, so it uses no fuel to release the trail.
-    let trail = ManuallyDrop::new(Trail::parse(text)?);
+    let trail = Kept::new(Trail::parse(text)?);
     let title = match (trail.title.as_str(), trail.events.is_empty()) {
         ("", true) => "Privilege log",
         ("", false) => "Audit trail",

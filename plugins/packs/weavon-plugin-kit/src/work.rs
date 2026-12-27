@@ -1,6 +1,9 @@
 //! A budget for the steps of one run that can give no output.
 
 use std::cell::Cell;
+#[cfg(target_arch = "wasm32")]
+use std::mem::ManuallyDrop;
+use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
 use weavon_plugin_sdk::{Failure, Input, has_fuel};
@@ -25,6 +28,59 @@ pub fn check_fuel(units: u64) -> Result<(), Failure> {
     has_fuel.then_some(()).ok_or(Failure::Limit)
 }
 
+/// A value that a run in WebAssembly keeps until its end. The host releases all the
+/// memory of the run in one step, so there a drop of this value does nothing and uses no
+/// fuel. In a native program, a drop releases the memory of the value.
+#[derive(Debug, Clone, Default)]
+pub struct Kept<T>(
+    #[cfg(target_arch = "wasm32")] ManuallyDrop<T>,
+    #[cfg(not(target_arch = "wasm32"))] T,
+);
+
+impl<T> Kept<T> {
+    /// Keeps `value`.
+    pub fn new(value: T) -> Self {
+        #[cfg(target_arch = "wasm32")]
+        let value = ManuallyDrop::new(value);
+        Kept(value)
+    }
+
+    /// Gives the value, which releases its memory again when it drops.
+    pub fn into_inner(kept: Self) -> T {
+        #[cfg(target_arch = "wasm32")]
+        return ManuallyDrop::into_inner(kept.0);
+        #[cfg(not(target_arch = "wasm32"))]
+        return kept.0;
+    }
+}
+
+impl<T> Deref for Kept<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T> DerefMut for Kept<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.0
+    }
+}
+
+/// Ends the use of `value` before the end of the run, with no fuel. See [`Kept`].
+pub fn abandon<T>(value: T) {
+    let _kept = Kept::new(value);
+}
+
+/// Releases the memory of `value` when the host has `units` of fuel. Without this fuel
+/// the run is near its end, so the memory stays in use.
+pub fn release<T>(value: Kept<T>, units: u64) {
+    if check_fuel(units).is_ok() {
+        drop(Kept::into_inner(value));
+    }
+}
+
 /// Collects the parts of a block while the host has fuel. After a failure the run
 /// ends, so this does not use fuel to release the parts.
 ///
@@ -38,7 +94,7 @@ pub fn collect<T>(parts: impl IntoIterator<Item = Result<T, Failure>>) -> Result
         Ok(())
     });
     if let Err(failure) = result {
-        std::mem::forget(all);
+        abandon(all);
         return Err(failure);
     }
     Ok(all)
@@ -57,7 +113,7 @@ pub fn for_each<T>(
     let mut items = items.into_iter();
     let result = items.by_ref().try_for_each(step);
     if result.is_err() {
-        std::mem::forget(items);
+        abandon(items);
     }
     result
 }

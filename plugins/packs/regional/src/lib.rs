@@ -29,7 +29,7 @@ mod ofd;
 mod rules;
 mod summary;
 
-use weavon_plugin_kit::work::{Work, check_fuel};
+use weavon_plugin_kit::work::{Kept, Work, check_fuel};
 use weavon_plugin_kit::zip;
 use weavon_plugin_sdk::{Failure, Input, Output};
 
@@ -97,11 +97,6 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
         Err(Failure::UnknownFormat)
     }
 }
-
-/// The parts of the document that a reader collects. A failure ends the run, so the
-/// reader then does not release them. The release of many parts uses more fuel than the
-/// run keeps.
-type Kept<T> = std::mem::ManuallyDrop<T>;
 
 struct Budget {
     work: Work,

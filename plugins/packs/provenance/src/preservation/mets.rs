@@ -2,10 +2,10 @@
 //! the files of one digital object, their metadata, and their structure.
 
 use std::collections::{HashMap, HashSet};
-use std::mem::ManuallyDrop;
 
 use weavon_archive::xml::XmlElement;
 use weavon_plugin_kit::doc::{Cell, Item};
+use weavon_plugin_kit::work::Kept;
 use weavon_plugin_sdk::{Failure, Output};
 
 use super::premis::{NAMESPACE, Premis, check_digest};
@@ -142,7 +142,7 @@ impl<'e> Mets<'e> {
         let header = root.child_local("metsHdr");
         let agents = header.into_iter().flat_map(|h| h.children_local("agent"));
         // After a failure the run ends, so it uses no fuel to release the document.
-        let mut mets = ManuallyDrop::new(Mets {
+        let mut mets = Kept::new(Mets {
             object_id: value(root, "OBJID"),
             label: value(root, "LABEL"),
             kind: value(root, "TYPE"),
@@ -175,7 +175,7 @@ impl<'e> Mets<'e> {
                 mets.premis.read(data)?;
             }
         }
-        Ok(ManuallyDrop::into_inner(mets))
+        Ok(Kept::into_inner(mets))
     }
 
     /// Checks the identifiers of the files, the digests, the structural map,
@@ -484,7 +484,7 @@ fn dublin_core<'e>(element: &'e XmlElement, found: &mut Vec<(&'e str, &'e str)>)
 }
 
 pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failure> {
-    let mets = ManuallyDrop::new(Mets::parse(root)?);
+    let mets = Kept::new(Mets::parse(root)?);
     let title = [mets.label, mets.object_id, "METS document"];
     let title = title.into_iter().find(|text| !text.is_empty());
     let mut page = Page::start(output, title.unwrap_or_default())?;

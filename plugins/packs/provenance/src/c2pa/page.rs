@@ -1,9 +1,8 @@
 use std::fmt::Write as _;
-use std::mem::ManuallyDrop;
 
 use weavon_ast::{Block, Inline};
 use weavon_plugin_kit::doc::{Cell, words};
-use weavon_plugin_kit::work::check_fuel;
+use weavon_plugin_kit::work::{Kept, check_fuel};
 use weavon_plugin_sdk::{Failure, Input, Output};
 
 use super::cbor::Value;
@@ -51,13 +50,13 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let parse_units = input.scale(PARSE_UNITS).min(MAX_PARSE_UNITS);
     // To release the boxes and the values uses more fuel than the run can keep.
     let boxes = work.with_cap(parse_units, || jumbf::parse_with(&found.bytes, work))?;
-    let boxes = ManuallyDrop::new(boxes);
+    let boxes = Kept::new(boxes);
     if !boxes.superboxes.iter().any(|found| found.kind == STORE) {
         budget.need(boxes_units(&boxes))?;
         return write_boxes(&boxes, output);
     }
     let store = work.with_cap(parse_units, || Store::parse(&boxes, &budget))?;
-    let store = ManuallyDrop::new(store);
+    let store = Kept::new(store);
     let units = store.manifests.iter().map(manifest_units).sum();
     budget.need(output_units(units))?;
     let mut asset = None;

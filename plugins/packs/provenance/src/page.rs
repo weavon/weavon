@@ -1,9 +1,8 @@
 use std::borrow::Cow;
-use std::mem::ManuallyDrop;
 
 use weavon_ast::{Attr, Block, Inline};
 use weavon_plugin_kit::doc::{Cell, DocumentWriter, Item};
-use weavon_plugin_kit::work::{check_fuel, collect};
+use weavon_plugin_kit::work::{Kept, check_fuel, collect};
 use weavon_plugin_sdk::{Failure, Output};
 
 use crate::MAX_ROWS;
@@ -119,7 +118,7 @@ impl<'a> Page<'a> {
         /// The measured fuel to find the empty columns.
         const UNITS_PER_ROW: u64 = 300;
         // After a failure the run ends, so it uses no fuel to release the rows.
-        let rows = ManuallyDrop::new(collect(rows.into_iter().map(Ok))?);
+        let rows = Kept::new(collect(rows.into_iter().map(Ok))?);
         if rows.is_empty() {
             return Ok(());
         }
@@ -138,7 +137,7 @@ impl<'a> Page<'a> {
                 .collect()
         };
         let head = keep(head.iter().map(|name| Cell::text(name)).collect());
-        let rows = ManuallyDrop::into_inner(rows).into_iter();
+        let rows = Kept::into_inner(rows).into_iter();
         self.doc.table(&head, rows.map(keep))
     }
 

@@ -1,10 +1,9 @@
 //! The files of the archive of a bag.
 
 use std::collections::BTreeSet;
-use std::mem::ManuallyDrop;
 
 use weavon_plugin_kit::gzip;
-use weavon_plugin_kit::work::{Work, check_fuel};
+use weavon_plugin_kit::work::{Kept, Work, check_fuel};
 use weavon_plugin_kit::zip::{self, Archive, OtherName};
 use weavon_plugin_kit::{compare, read, read_all};
 use weavon_plugin_sdk::{Failure, Input};
@@ -627,8 +626,8 @@ impl<'i> Source<'i> {
             (Container::Tar(bytes), items, tar::UNITS_PER_HEADER)
         };
         // After a failure the run ends, so it uses no fuel to release the entries.
-        let container = ManuallyDrop::new(container);
-        let mut items = ManuallyDrop::new(items);
+        let container = Kept::new(container);
+        let mut items = Kept::new(items);
         for item in items.iter_mut() {
             // The folder of an archive is `.` or `./`.
             if item.path == "." && item.kind == Kind::Folder {
@@ -673,8 +672,8 @@ impl<'i> Source<'i> {
             is_same
         });
         Ok(Source {
-            container: ManuallyDrop::into_inner(container),
-            files: ManuallyDrop::into_inner(items),
+            container: Kept::into_inner(container),
+            files: Kept::into_inner(items),
             is_repeated: is_tar_repeated,
         })
     }

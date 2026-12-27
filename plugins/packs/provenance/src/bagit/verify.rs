@@ -1,7 +1,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::mem::ManuallyDrop;
 
-use weavon_plugin_kit::work::check_fuel;
+use weavon_plugin_kit::work::{Kept, check_fuel};
 use weavon_plugin_sdk::{Failure, Input};
 
 use super::manifest::{self, Entry, Fetch};
@@ -171,8 +170,8 @@ impl Files {
 pub fn verify(input: &Input, budget: &mut Budget) -> Result<Report, Failure> {
     let head = weavon_plugin_kit::read(input, 0, input.len().min(512), 512)?;
     // After a failure the run ends, so it uses no fuel to release these parts.
-    let mut report = ManuallyDrop::new(Report::default());
-    let mut source = ManuallyDrop::new(Source::open(input, &head, budget, &mut report.findings)?);
+    let mut report = Kept::new(Report::default());
+    let mut source = Kept::new(Source::open(input, &head, budget, &mut report.findings)?);
     declaration(&mut source, &mut report, budget)?;
     if let Some(tags) = tags(&mut source, "bag-info.txt", budget)? {
         report.info = tags;
@@ -192,12 +191,12 @@ pub fn verify(input: &Input, budget: &mut Budget) -> Result<Report, Failure> {
     });
     let list: Vec<_> = list.collect();
     budget.spend_output(list.len() as u64 * UNITS_PER_FILE)?;
-    let mut files = ManuallyDrop::new(Files {
+    let mut files = Kept::new(Files {
         named: vec![0; list.len()],
         list,
         missing: HashMap::new(),
     });
-    let manifests = ManuallyDrop::new(manifests(&mut source, &mut files, &mut report, budget)?);
+    let manifests = Kept::new(manifests(&mut source, &mut files, &mut report, budget)?);
     check_names(&manifests, &files.list, &mut report, budget)?;
     let entries = manifests.iter().flat_map(|manifest| &manifest.entries);
     let paths = files.list.iter().map(|file| &file.path);
@@ -217,16 +216,16 @@ pub fn verify(input: &Input, budget: &mut Budget) -> Result<Report, Failure> {
     let entries = manifests.iter().map(|manifest| manifest.entries.len());
     let released = files.list.len() + entries.sum::<usize>();
     check_fuel(released as u64 * UNITS_PER_RELEASED_PART)?;
-    drop(ManuallyDrop::into_inner(source));
-    drop(ManuallyDrop::into_inner(manifests));
-    let mut files = ManuallyDrop::into_inner(files);
+    drop(Kept::into_inner(source));
+    drop(Kept::into_inner(manifests));
+    let mut files = Kept::into_inner(files);
     if !files.missing.is_empty() {
         files.list.sort_by(|a, b| a.path.cmp(&b.path));
     }
     let is_payload = |file: &FileReport| file.path.starts_with(PAYLOAD);
     (report.payload, report.tags) = files.list.into_iter().partition(is_payload);
     oxum(&mut report)?;
-    Ok(ManuallyDrop::into_inner(report))
+    Ok(Kept::into_inner(report))
 }
 
 fn tags(
@@ -281,7 +280,7 @@ fn manifests(
     budget: &mut Budget,
 ) -> Result<Vec<Manifest>, Failure> {
     let findings = &mut report.findings;
-    let mut manifests: ManuallyDrop<Vec<Manifest>> = ManuallyDrop::new(Vec::new());
+    let mut manifests: Kept<Vec<Manifest>> = Kept::new(Vec::new());
     for index in 0..source.files().len() {
         let path = files.list[index].path.clone();
         let Some(name) = path.strip_suffix(".txt").filter(|name| !name.contains('/')) else {
@@ -306,7 +305,7 @@ fn manifests(
             continue;
         }
         let text = source.text(&path, budget)?.unwrap_or_default();
-        let mut entries = ManuallyDrop::new(Vec::new());
+        let mut entries = Kept::new(Vec::new());
         for entry in manifest::entries(&text.text) {
             check_fuel(0)?;
             let entry = entry?;
@@ -335,7 +334,7 @@ fn manifests(
         manifests.push(Manifest {
             algorithm,
             is_payload,
-            entries: ManuallyDrop::into_inner(entries),
+            entries: Kept::into_inner(entries),
         });
     }
     let rank = |algorithm| Algorithm::ALL.iter().position(|known| *known == algorithm);
@@ -345,7 +344,7 @@ fn manifests(
     if report.algorithms.is_empty() {
         findings.error("manifest", "The bag has no payload manifest.");
     }
-    Ok(ManuallyDrop::into_inner(manifests))
+    Ok(Kept::into_inner(manifests))
 }
 
 fn check_names(

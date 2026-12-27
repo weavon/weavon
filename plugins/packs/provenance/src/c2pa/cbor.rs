@@ -2,10 +2,9 @@
 //! values, and written with the shortest form of each integer and length.
 
 use std::borrow::Cow;
-use std::mem::ManuallyDrop;
 
 use weavon_plugin_kit::compare;
-use weavon_plugin_kit::work::Work;
+use weavon_plugin_kit::work::{Kept, Work};
 use weavon_plugin_sdk::Failure;
 
 use super::jumbf::is_padding;
@@ -339,16 +338,16 @@ impl Reader<'_> {
             (4, len) => {
                 self.work.spend(1, UNITS_PER_LIST)?;
                 // After a failure the run ends, so it uses no fuel to release the values.
-                let mut items = ManuallyDrop::new(Vec::new());
+                let mut items = Kept::new(Vec::new());
                 self.list(len, &mut |reader| {
                     items.push(reader.value(depth + 1)?);
                     Ok(())
                 })?;
-                Value::Array(ManuallyDrop::into_inner(items))
+                Value::Array(Kept::into_inner(items))
             }
             (5, len) => {
                 self.work.spend(1, UNITS_PER_LIST)?;
-                let mut entries = ManuallyDrop::new(Vec::new());
+                let mut entries = Kept::new(Vec::new());
                 self.list(len, &mut |reader| {
                     let before = reader.rest.len();
                     let key = reader.value(depth + 1)?;
@@ -362,7 +361,7 @@ impl Reader<'_> {
                 if has_equal_keys(&entries, self.work)? {
                     return Err(Failure::Malformed);
                 }
-                Value::Map(ManuallyDrop::into_inner(entries))
+                Value::Map(Kept::into_inner(entries))
             }
             (6, Len::Known(tag)) => {
                 self.work.spend(1, UNITS_PER_TAG)?;

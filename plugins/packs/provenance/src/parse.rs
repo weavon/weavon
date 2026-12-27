@@ -1,12 +1,11 @@
 //! The parse of an XML file, after a count of its fuel.
 
 use std::collections::HashSet;
-use std::mem::ManuallyDrop;
 
 use weavon_core::shared::xml_scan::{
     Attributes, Kind, Scanner, predefined_or_char_reference, split_name,
 };
-use weavon_plugin_kit::work::check_fuel;
+use weavon_plugin_kit::work::{Kept, check_fuel};
 use weavon_plugin_kit::xml::{Document, MAX_ENTITY_BYTES, decode, parse_text};
 use weavon_plugin_sdk::Failure;
 
@@ -18,7 +17,7 @@ use weavon_plugin_sdk::Failure;
 ///
 /// [`Failure::Limit`] when the fuel is not sufficient, and the errors of
 /// [`weavon_plugin_kit::xml::parse`].
-pub(crate) fn parse(bytes: &[u8]) -> Result<ManuallyDrop<Document>, Failure> {
+pub(crate) fn parse(bytes: &[u8]) -> Result<Kept<Document>, Failure> {
     const UNITS_PER_DECODED_BYTE: u64 = 55;
     check_fuel(bytes.len() as u64 * UNITS_PER_DECODED_BYTE)?;
     let text = decode(bytes)?;
@@ -32,7 +31,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<ManuallyDrop<Document>, Failure> {
         MAX_ENTITY_BYTES
     };
     // The run ends after the document, so it uses no fuel to release the document.
-    parse_text(&text, false, max_entity_bytes).map(ManuallyDrop::new)
+    parse_text(&text, false, max_entity_bytes).map(Kept::new)
 }
 
 /// The fuel to compare one byte of two texts that start with the same bytes.

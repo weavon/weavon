@@ -7,7 +7,7 @@
 use std::iter::Peekable;
 use std::vec::IntoIter;
 
-use weavon_plugin_kit::work::{Work, check_fuel};
+use weavon_plugin_kit::work::{Work, abandon, check_fuel};
 use weavon_plugin_sdk::Failure;
 
 use crate::Budget;
@@ -34,7 +34,7 @@ fn tokens(script: &str, work: &Work) -> Result<Vec<Token>, Failure> {
     while let Some(ch) = chars.next() {
         if let Err(failure) = work.spend(1, UNITS_PER_TOKEN) {
             // The run ends here, and the release of the tokens needs more fuel than it has.
-            std::mem::forget(tokens);
+            abandon(tokens);
             return Err(failure);
         }
         let mut take = |first: Option<char>, accepts: fn(char) -> bool| {

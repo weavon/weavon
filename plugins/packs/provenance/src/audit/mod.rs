@@ -10,10 +10,9 @@ mod privilege;
 mod trail;
 
 use std::collections::HashSet;
-use std::mem::ManuallyDrop;
 
 use weavon_ast::json::{JsonKind, JsonTape, JsonValue};
-use weavon_plugin_kit::work::check_fuel;
+use weavon_plugin_kit::work::{Kept, check_fuel};
 use weavon_plugin_sdk::Failure;
 
 use crate::MAX_ROWS;
@@ -60,11 +59,11 @@ impl<'t> Trail<'t> {
         /// The measured fuel to parse one byte of JSON.
         const UNITS_PER_BYTE: u64 = 64;
         // After a failure the run ends, so it uses no fuel to release the entries.
-        let mut trail = ManuallyDrop::new(Trail::default());
+        let mut trail = Kept::new(Trail::default());
         let lines = || text.lines().filter(|line| !line.trim().is_empty());
         if lines().nth(1).is_none() || !lines().next().is_some_and(is_object) {
             trail.read(&parse(text, MAX_VALUES)?.root())?;
-            return Ok(ManuallyDrop::into_inner(trail));
+            return Ok(Kept::into_inner(trail));
         }
         let mut values_left = MAX_VALUES;
         for line in lines() {
@@ -74,7 +73,7 @@ impl<'t> Trail<'t> {
             trail.add(&tape.root())?;
             trail.lines.push((line, field(&tape.root(), "prev")));
         }
-        Ok(ManuallyDrop::into_inner(trail))
+        Ok(Kept::into_inner(trail))
     }
 
     fn read(&mut self, root: &JsonValue<'_>) -> Result<(), Failure> {

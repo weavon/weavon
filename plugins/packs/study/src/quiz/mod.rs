@@ -9,11 +9,10 @@ mod parse;
 mod score;
 
 use std::fmt;
-use std::mem::ManuallyDrop;
 
 use weavon_core::decode_text;
 use weavon_plugin_kit::read_all;
-use weavon_plugin_kit::work::{Work, check_fuel};
+use weavon_plugin_kit::work::{Kept, Work, check_fuel};
 use weavon_plugin_sdk::{Failure, Input, Output};
 
 pub use score::{Outcome, Reading, Score, Thresholds};
@@ -188,13 +187,13 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     check_fuel(units.saturating_sub(counted))?;
     // The run ends after the quiz, so it uses no fuel to release the tree and the quiz.
     let tree = if fuel::has_alias(&text, &work)? {
-        let tree = ManuallyDrop::new(parse::tree(&text, fuel::alias_budget(&text, &work)?)?);
+        let tree = Kept::new(parse::tree(&text, fuel::alias_budget(&text, &work)?)?);
         units += fuel::units_of_tree(&tree);
         tree
     } else {
-        ManuallyDrop::new(parse::tree(&text, 0)?)
+        Kept::new(parse::tree(&text, 0)?)
     };
-    let quiz = ManuallyDrop::new(parse::quiz(&tree)?);
+    let quiz = Kept::new(parse::quiz(&tree)?);
     fuel::check(&quiz, units, input)?;
     page::write(&quiz, output)
 }

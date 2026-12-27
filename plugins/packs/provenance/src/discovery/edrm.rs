@@ -3,11 +3,10 @@
 //! Relationships and folders name the documents by their identifiers.
 
 use std::collections::{HashMap, HashSet};
-use std::mem::ManuallyDrop;
 
 use weavon_archive::xml::XmlElement;
 use weavon_plugin_kit::doc::Cell;
-use weavon_plugin_kit::work::{check_fuel, collect};
+use weavon_plugin_kit::work::{Kept, check_fuel, collect};
 use weavon_plugin_sdk::{Failure, Output};
 
 use super::concordance::Role;
@@ -191,7 +190,7 @@ fn batch(element: &XmlElement) -> Result<Batch<'_>, Failure> {
     let relationships = element.children_local("Relationships");
     let relationships = relationships.flat_map(|list| list.children_local("Relationship"));
     // After a failure the run ends, so it uses no fuel to release the batch.
-    let mut batch = ManuallyDrop::new(Batch {
+    let mut batch = Kept::new(Batch {
         name: attr_ignoring_case(element, &["Name"]),
         documents: collect(documents.map(document))?,
         ..Batch::default()
@@ -207,7 +206,7 @@ fn batch(element: &XmlElement) -> Result<Batch<'_>, Failure> {
     for list in element.children_local("Folders") {
         folders(list, &[], &mut batch.folders)?;
     }
-    Ok(ManuallyDrop::into_inner(batch))
+    Ok(Kept::into_inner(batch))
 }
 
 impl<'e> Package<'e> {
@@ -446,7 +445,7 @@ pub(crate) fn is_load_file(head: &[u8]) -> bool {
 }
 
 pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failure> {
-    let package = ManuallyDrop::new(Package::parse(root)?);
+    let package = Kept::new(Package::parse(root)?);
     let documents: Vec<_> = package.batches.iter().flat_map(|b| &b.documents).collect();
     let title = match package.description {
         "" => "EDRM load file",
@@ -522,8 +521,8 @@ fn write_batch(batch: &Batch<'_>, page: &mut Page<'_>) -> Result<(), Failure> {
             name => format!("Batch {name}"),
         },
     )?;
-    let mut parents: ManuallyDrop<HashMap<&str, Vec<&Relationship<'_>>>> =
-        ManuallyDrop::new(HashMap::with_capacity(batch.relationships.len()));
+    let mut parents: Kept<HashMap<&str, Vec<&Relationship<'_>>>> =
+        Kept::new(HashMap::with_capacity(batch.relationships.len()));
     for relationship in &batch.relationships {
         check_texts(&[relationship.child])?;
         parents

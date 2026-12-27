@@ -4,7 +4,6 @@
 mod units;
 
 use std::io::{self, Write};
-use std::mem::ManuallyDrop;
 
 use weavon_ast::json::{ToJson, to_json, write_escaped_str, write_json};
 use weavon_ast::{
@@ -13,7 +12,7 @@ use weavon_ast::{
 };
 use weavon_plugin_sdk::Failure;
 
-use crate::work::{check_fuel, for_each};
+use crate::work::{Kept, abandon, check_fuel, for_each, release};
 
 /// A receiver of blocks, such as a list in memory or the output document.
 pub trait Sink {
@@ -34,14 +33,6 @@ impl Sink for Vec<Block> {
 
 fn encode<T: ToJson + ?Sized>(value: &T, json: &mut Vec<u8>) {
     value.encode(json);
-}
-
-/// Releases the memory of `value` when the host has `units` of fuel. Without this fuel
-/// the run is near its end, so the memory stays in use.
-fn release<T>(value: ManuallyDrop<T>, units: u64) {
-    if check_fuel(units).is_ok() {
-        drop(ManuallyDrop::into_inner(value));
-    }
 }
 
 const FLUSH_BYTES: usize = 64 << 10;
@@ -293,7 +284,7 @@ impl<'a> DocumentWriter<'a> {
     /// [`Failure::Output`] when the host refuses the write, and
     /// [`Failure::Limit`] when the host does not have the fuel for the next step.
     pub fn block(&mut self, block: Block) -> Result<(), Failure> {
-        let block = ManuallyDrop::new(block);
+        let block = Kept::new(block);
         let units = units::of_block(&block)?;
         self.separate();
         if units < LARGE_UNITS {
@@ -303,13 +294,13 @@ impl<'a> DocumentWriter<'a> {
             return Ok(());
         }
         self.write()?;
-        let mut document = ManuallyDrop::new(Pandoc::default());
+        let mut document = Kept::new(Pandoc::default());
         let mut blocks = Blocks {
             out: self.out,
             start: to_json(&document).len() - END.len(),
             held: std::mem::take(&mut self.json),
         };
-        document.blocks.push(ManuallyDrop::into_inner(block));
+        document.blocks.push(Kept::into_inner(block));
         let result = write_json(&document, &mut blocks);
         self.json = blocks.held;
         self.json.clear();
@@ -644,7 +635,7 @@ pub fn push_long_text(inlines: &mut Vec<Inline>, text: &str) -> Result<(), Failu
     while !rest.is_empty() {
         let (part, after) = split_part(rest);
         if check_fuel(0).is_err() || inlines.try_reserve(part.len()).is_err() {
-            std::mem::forget(std::mem::take(inlines));
+            abandon(std::mem::take(inlines));
             return Err(Failure::Limit);
         }
         push_words(inlines, part);

@@ -1,4 +1,5 @@
 use weavon_ast::{Block, Caption, Cell, ColSpec, Row, Table, TableBody, TableHead};
+use weavon_plugin_kit::work::abandon;
 use weavon_plugin_sdk::Failure;
 
 use crate::Budget;
@@ -52,7 +53,7 @@ pub(crate) fn table(
     budget: &mut Budget,
 ) -> Result<Block, Failure> {
     if let Err(failure) = budget.spend_cells(size.places()) {
-        std::mem::forget((caption, cells));
+        abandon((caption, cells));
         return Err(failure);
     }
     cells.retain(|cell| cell.row < size.rows && cell.column < size.columns);

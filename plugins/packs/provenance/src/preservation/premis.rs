@@ -2,11 +2,10 @@
 //! events that changed or checked them, and the agents of the events.
 
 use std::collections::{HashMap, HashSet};
-use std::mem::ManuallyDrop;
 
 use weavon_archive::xml::XmlElement;
 use weavon_plugin_kit::doc::Cell;
-use weavon_plugin_kit::work::check_fuel;
+use weavon_plugin_kit::work::{Kept, check_fuel};
 use weavon_plugin_kit::xml::local;
 use weavon_plugin_sdk::{Failure, Output};
 
@@ -211,9 +210,9 @@ impl<'e> Premis<'e> {
     /// have the fuel to read them.
     pub fn parse(element: &'e XmlElement) -> Result<Premis<'e>, Failure> {
         // After a failure the run ends, so it uses no fuel to release the entities.
-        let mut premis = ManuallyDrop::new(Premis::default());
+        let mut premis = Kept::new(Premis::default());
         premis.read(element)?;
-        Ok(ManuallyDrop::into_inner(premis))
+        Ok(Kept::into_inner(premis))
     }
 
     /// Adds the entities in `element`.
@@ -526,7 +525,7 @@ impl Agent<'_> {
 }
 
 pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failure> {
-    let premis = ManuallyDrop::new(Premis::parse(root)?);
+    let premis = Kept::new(Premis::parse(root)?);
     if premis.len() == 0 {
         return Err(Failure::Malformed);
     }

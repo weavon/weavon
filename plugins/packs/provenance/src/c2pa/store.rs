@@ -1,10 +1,9 @@
 use std::collections::{HashMap, HashSet};
-use std::mem::ManuallyDrop;
 use std::ops::Range;
 
 use weavon_ast::json::{JsonKind, JsonTape, JsonValue};
 use weavon_plugin_kit::read_failure;
-use weavon_plugin_kit::work::{Work, collect};
+use weavon_plugin_kit::work::{Kept, Work, collect};
 use weavon_plugin_sdk::{Failure, Input, MAX_READ};
 
 use super::cbor::{self, Value};
@@ -276,7 +275,7 @@ impl Assertion<'_> {
 impl<'b> Manifest<'b> {
     fn parse(found: &Superbox<'b>, work: &Work) -> Result<Manifest<'b>, Failure> {
         // After a failure the run ends, so it uses no fuel to release the manifest.
-        let mut manifest = ManuallyDrop::new(Manifest {
+        let mut manifest = Kept::new(Manifest {
             label: found.label,
             is_update: found.kind == UPDATE_MANIFEST,
             is_compressed: found.kind == COMPRESSED_MANIFEST,
@@ -319,7 +318,7 @@ impl<'b> Manifest<'b> {
                 _ => {}
             }
         }
-        Ok(ManuallyDrop::into_inner(manifest))
+        Ok(Kept::into_inner(manifest))
     }
 
     /// The text of the field `name` of the claim.

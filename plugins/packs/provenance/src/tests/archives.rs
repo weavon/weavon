@@ -71,7 +71,7 @@ fn damaged_archive_entry_is_not_a_digest_mismatch() {
     );
 }
 
-fn verified(file: &'static [u8], budget: fn(&Input) -> Budget) -> Report {
+fn verified(file: &[u8], budget: fn(&Input) -> Budget) -> Report {
     use std::cell::{Cell, RefCell};
     type ForInput = fn(&Input) -> Budget;
     thread_local!(static REPORT: RefCell<Option<Report>> = const { RefCell::new(None) });
@@ -562,12 +562,11 @@ fn budget_leaves_a_digest_unchecked_and_does_not_hide_it() {
         bytes: &[7; 300_000],
     };
     let bag = builder(vec![note(), large]).zip().expect("the bag builds");
-    let bag: &'static [u8] = bag.leak();
     assert_eq!(
-        verified(bag, |_| Budget::unlimited()).summary(),
+        verified(&bag, |_| Budget::unlimited()).summary(),
         Summary::Valid
     );
-    let report = verified(bag, Budget::plugin);
+    let report = verified(&bag, Budget::plugin);
     assert_eq!(report.summary(), Summary::NotFullyChecked);
     let first = |file: usize| report.payload[file].checks[0];
     assert_eq!(first(0), (Algorithm::Sha512, Check::Match));
