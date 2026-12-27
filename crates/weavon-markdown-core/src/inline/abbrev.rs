@@ -1,4 +1,4 @@
-use weavon_core::options::Abbreviations;
+use weavon_core::Abbreviations;
 use weavon_core::shared::is_haskell_alphanum;
 
 /// Returns the trailing abbreviation candidate word of `s` (alphanumeric or `.`).

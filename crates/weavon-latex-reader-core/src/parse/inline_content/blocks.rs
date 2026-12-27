@@ -241,7 +241,7 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     fn finish_span_round(
         &mut self,
-        round: Option<(usize, usize, weavon_core::spans::RecorderMark)>,
+        round: Option<(usize, usize, weavon_core::RecorderMark)>,
         blocks: &[Block],
     ) {
         let Some((start, count, mark)) = round else {

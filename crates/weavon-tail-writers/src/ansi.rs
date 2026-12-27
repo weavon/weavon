@@ -12,10 +12,10 @@ use weavon_ast::{
     Alignment, Block, ColWidth, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType,
     Pandoc, QuoteType, Table,
 };
-use weavon_core::diagnostics::{terminal_line, terminal_text};
 use weavon_core::shared::is_haskell_space;
 use weavon_core::shared::meta_context::meta_to_context;
 use weavon_core::{Context, FormatId, HighlightMethod, LogMessage, WrapOption, WriterOptions};
+use weavon_core::{terminal_line, terminal_text};
 use weavon_highlight::{Registry, Style, TokenStyle};
 use weavon_layout::{
     Color, Doc, bg, blankline, bold, cblock, chomp, cr, fg, hang, hcat, hsep, italic, lblock, link,

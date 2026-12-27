@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use weavon_core::Limits;
-use weavon_core::diagnostics::{Diagnostic, DiagnosticEntry, DiagnosticFix};
 use weavon_core::locator::{Loc, Locator, PlainPath};
 use weavon_core::revision::{Receipt, Sha256Digest};
+use weavon_core::{Diagnostic, DiagnosticEntry, DiagnosticFix};
 
 use crate::charts::{ChartError, ChartErrorKind};
 use crate::texts;

@@ -20,11 +20,11 @@ use weavon_core::shared::IntoText;
 mod cached_host;
 pub use cached_host::CachedHost;
 
-pub mod persistent;
+mod persistent;
 
 pub use persistent::{
     CACHE_SCHEMA_TAG, CACHE_SCHEMA_VERSION, CacheKeyBuilder, CachedAst, DEFAULT_CACHE_DIR,
-    DepDigest, MAX_CACHE_ENTRY_BYTES, MAX_DECOMPRESSED_BYTES, PersistentCache,
+    DepDigest, MAX_CACHE_ENTRY_BYTES, MAX_DECOMPRESSED_BYTES, MAX_DEP_FILE_BYTES, PersistentCache,
     PersistentCacheStats, hash_file_content, is_safe_cache_dir, is_valid_hex_key, verify_deps,
 };
 
@@ -739,83 +739,6 @@ impl BatchCache {
         );
         self.get_or_parse_keyed_with_context(path, &settings, context, |bytes, context| {
             weavon_bibtex::references(context, &String::from_utf8_lossy(bytes), path, format)
-        })
-    }
-
-    /// Returns the parsed bibliography references for `path`, inferring the
-    /// format from the file extension (`.bibtex` -> BibTeX, `.ris` -> RIS,
-    /// otherwise BibLaTeX).
-    ///
-    /// # Errors
-    ///
-    /// As for [`BatchCache::get_or_parse_references`].
-    #[cfg(feature = "citeproc")]
-    pub fn get_or_parse_bibliography(
-        &self,
-        path: &str,
-        context: &mut Context,
-    ) -> Result<Arc<Vec<weavon_ast::MetaValue>>> {
-        let ext = path
-            .rsplit_once('.')
-            .map(|(_, e)| e.to_ascii_lowercase())
-            .unwrap_or_default();
-        let format = match ext.as_str() {
-            "bibtex" => weavon_citeproc::filter::BibFormat::BibTeX,
-            "ris" => weavon_citeproc::filter::BibFormat::Ris,
-            _ => weavon_citeproc::filter::BibFormat::BibLaTeX,
-        };
-        self.get_or_parse_references(path, format, context)
-    }
-
-    /// Returns the parsed CSL style for `path`, parsing each file version at
-    /// most once across threads.
-    ///
-    /// # Errors
-    ///
-    /// A file that cannot be read gives [`Error::Io`]. Invalid UTF-8 or CSL
-    /// XML gives the corresponding [`Error`].
-    #[cfg(feature = "citeproc")]
-    pub fn get_or_parse_csl_style(
-        &self,
-        path: &str,
-        context: &mut Context,
-    ) -> Result<Arc<weavon_citeproc::Style>> {
-        let settings = format!(
-            "csl-style:compat={:?}:depth={}",
-            context.compat_mode(),
-            context.limits.max_nesting_depth
-        );
-        self.get_or_parse_keyed_with_context(path, &settings, context, |bytes, ctx| {
-            let text = std::str::from_utf8(bytes).map_err(|_| {
-                Error::App(weavon_ast::join_text!(path, ": CSL style is not valid UTF-8").into())
-            })?;
-            let cleaned = clean_template_text(text);
-            weavon_citeproc::parse_style(ctx, &cleaned)
-        })
-    }
-
-    /// Returns the parsed CSL locale for `path`, parsing each file version at
-    /// most once across threads.
-    ///
-    /// # Errors
-    ///
-    /// A file that cannot be read gives [`Error::Io`]. Invalid UTF-8 or locale
-    /// XML gives [`Error::App`].
-    #[cfg(feature = "citeproc")]
-    pub fn get_or_parse_csl_locale(
-        &self,
-        path: &str,
-        context: &mut Context,
-    ) -> Result<Arc<weavon_citeproc::Locale>> {
-        let settings =
-            weavon_ast::join_text!("csl-locale:depth=", context.limits.max_nesting_depth);
-        self.get_or_parse_keyed_with_context(path, &settings, context, |bytes, ctx| {
-            let text = std::str::from_utf8(bytes).map_err(|_| {
-                Error::App(weavon_ast::join_text!(path, ": CSL locale is not valid UTF-8").into())
-            })?;
-            let cleaned = clean_template_text(text);
-            weavon_citeproc::parse_locale(&cleaned, ctx.limits.max_nesting_depth)
-                .map_err(|err| Error::App(weavon_ast::join_text!(path, ": ", err).into()))
         })
     }
 

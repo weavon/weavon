@@ -113,7 +113,7 @@
       "Marker IDs are distinct before renaming. Other passes use ordered lists, per-word counts, maximum IDs or membership tests."
     ],
     "crates/weavon-cli/src/subcommands/git_setup/merge/source.rs": [
-      12,
+      11,
       "Source blocks have distinct keys. The merge filters by membership and preserves the order of positions in each list."
     ],
     "crates/weavon-cli/src/subcommands/index/outputs.rs": [
@@ -145,8 +145,8 @@
       "The attribute classes are a vector."
     ],
     "crates/weavon-core/src/office_shadow.rs": [
-      1,
-      "Block hashing takes a slice in document order."
+      2,
+      "Hashing and rekeying visit slices in document order. Each hash keeps its own ordered list of XML occurrences."
     ],
     "crates/weavon-core/src/shared/entities.rs": [
       1,

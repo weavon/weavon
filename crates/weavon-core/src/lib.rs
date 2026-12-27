@@ -15,10 +15,10 @@ mod cold_text;
 mod bwt;
 pub mod byte_source;
 pub mod cfb;
-pub mod compat;
+mod compat;
 mod context;
-pub mod control;
-pub mod diagnostics;
+mod control;
+mod diagnostics;
 mod encoding;
 pub mod error;
 mod extensions;
@@ -30,16 +30,22 @@ mod json;
 pub mod locator;
 mod logging;
 pub mod memory;
-pub mod office_shadow;
-pub mod options;
+mod office_shadow;
+mod options;
 pub mod os_path;
 pub mod pack;
 pub mod revision;
 pub mod search_path;
 pub mod shared;
-pub mod sniff;
-pub mod spans;
+mod sniff;
+mod spans;
 pub mod spine;
+
+/// Output helpers shared by Weavon's native hosts.
+#[doc(hidden)]
+pub mod host {
+    pub use crate::diagnostics::terminal_bytes;
+}
 
 pub use bwt::decompress_bwt;
 pub use compat::CompatMode;
@@ -51,17 +57,17 @@ pub use context::{
     Principal, ProcessOutput, ProcessRequest, PureHost, ReadDigest, RecordingHost,
     ScopedNativeHost, StandardStream, StartGuard, StartRefusal, TemplateBody, Term, Timestamp,
     TranslationLoader, UnixAccounts, UnixEntry, UnixGroup, WindowsAccount, WindowsAccounts,
-    WindowsEntry, WindowsGrant, XmlMemory, canonicalize_real_path, check_address,
-    effective_address_policy, find_on_absolute_path, follow_redirects, invalid_scheme_message,
-    is_relative_entry_name, is_safe_media_segment, local_resource, open_regular_nofollow,
-    read_real_file_limited, read_regular_nofollow_file, resolve_redirect, resolve_resource_url,
-    set_stream_writer, write_real_media_file,
+    WindowsEntry, WindowsGrant, XmlMemory, canonicalize_real_path, effective_address_policy,
+    find_on_absolute_path, follow_redirects, invalid_scheme_message, is_relative_entry_name,
+    is_safe_media_segment, local_resource, open_regular_nofollow, read_real_file_limited,
+    read_regular_nofollow_file, resolve_redirect, resolve_resource_url, set_stream_writer,
+    write_real_media_file,
 };
 pub use control::{CancelToken, ProgressEvent, ProgressSink, Stage};
 pub use diagnostics::{
     Diagnostic, DiagnosticEntry, DiagnosticFix, DiagnosticFormat, FixKind, LabeledSpan, Paint,
-    Severity, TerminalText, did_you_mean, render_diagnostics_envelope, render_human, render_json,
-    render_sarif, render_terminal, terminal_bytes, terminal_text,
+    SARIF_SCHEMA, Severity, TerminalText, did_you_mean, render_diagnostics_envelope, render_human,
+    render_json, render_sarif, render_terminal, terminal_line, terminal_text,
 };
 pub use encoding::{DecodeTextError, DecodedText, TextEncoding, decode_text};
 pub use error::{DEADLINE_MESSAGE, Error, Result, Uncaught};
@@ -80,16 +86,16 @@ pub use office_shadow::{
     BlockHash, OfficeFamily, OfficeShadow, SlideShadow, SourcePackage, hash_block,
 };
 pub use options::{
-    CaptionPosition, CiteMethod, HighlightMethod, HtmlMathMethod, IpynbOutput, LoadedFile,
-    ObfuscationMethod, Password, ReaderOptions, ReferenceLocation, TopLevelDivision, TrackChanges,
-    WrapOption, WriterOptions,
+    Abbreviations, CaptionPosition, CiteMethod, HighlightMethod, HtmlMathMethod, IpynbOutput,
+    LoadedFile, ObfuscationMethod, Password, ReaderOptions, ReferenceLocation, TopLevelDivision,
+    TrackChanges, WrapOption, WriterOptions,
 };
 pub use sniff::{
     SniffConfidence, SniffedFormat, input_not_text_error, is_binary_input, sniff_format,
 };
 pub use spans::{
-    ByteSpan, FileId, IncludeOrigin, LineCol, LineIndex, NodeKind, NodePath, SourceMap,
-    SourceRange, SourceSpan, SpanRecorder, SpanTable,
+    ByteSpan, FileId, IncludeOrigin, LineCol, LineIndex, NodeKind, NodePath, RecorderMark,
+    SourceMap, SourceRange, SourceSpan, SpanRecorder, SpanTable,
 };
 pub use weavon_ast::{SortCold, Text};
 #[doc(hidden)]

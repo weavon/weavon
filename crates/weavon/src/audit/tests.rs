@@ -901,7 +901,7 @@ fn the_sarif_form_is_sarif_2_1_0() {
         serde_json::from_str(&sample_report().render(DiagnosticFormat::Sarif, false, "1.0.0"))
             .unwrap();
     assert_eq!(json["version"], "2.1.0");
-    assert_eq!(json["$schema"], weavon_core::diagnostics::SARIF_SCHEMA);
+    assert_eq!(json["$schema"], weavon_core::SARIF_SCHEMA);
     let run = &json["runs"][0];
     assert_eq!(run["tool"]["driver"]["name"], "weavon");
     assert_eq!(run["tool"]["driver"]["version"], "1.0.0");

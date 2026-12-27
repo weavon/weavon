@@ -180,7 +180,7 @@ pub(crate) fn file_name(path: &str) -> String {
     line_text(&name)
 }
 
-pub(crate) use weavon::diagnostics::terminal_line as line_text;
+pub(crate) use weavon::terminal_line as line_text;
 
 pub(crate) struct TextStdout;
 
@@ -188,7 +188,7 @@ impl std::io::Write for TextStdout {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         let mut output = std::io::stdout().lock();
         if output.is_terminal() {
-            output.write_all(&weavon::terminal_bytes(bytes))?;
+            output.write_all(&weavon::host::terminal_bytes(bytes))?;
             Ok(bytes.len())
         } else {
             output.write(bytes)

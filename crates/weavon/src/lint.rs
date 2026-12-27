@@ -28,7 +28,7 @@ use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::source::{NodeKind, NodeRef, SourceSpan, for_each_node};
 use weavon_ast::{Attr, Block, Caption, Inline, MathType, Pandoc};
-use weavon_core::diagnostics::SARIF_SCHEMA;
+use weavon_core::SARIF_SCHEMA;
 use weavon_core::{
     ByteSpan, Context, Diagnostic, FileId, ProgressEvent, SourceMap, SpanTable, Stage,
 };

@@ -58,9 +58,8 @@ pub use native::{
     ConfiguredNativeHost, GuardedNativeHost, NativeHost, NetworkPolicy, set_stream_writer,
 };
 pub use net::{
-    AddressPolicy, LocalResource, NetworkGuard, check_address, effective_address_policy,
-    follow_redirects, invalid_scheme_message, local_resource, resolve_redirect,
-    resolve_resource_url,
+    AddressPolicy, LocalResource, NetworkGuard, effective_address_policy, follow_redirects,
+    invalid_scheme_message, local_resource, resolve_redirect, resolve_resource_url,
 };
 pub use open_folder::OpenFolder;
 #[cfg(any(unix, windows))]
@@ -398,6 +397,7 @@ impl Context {
     /// or the deadline passes, or `None` when the context has no cancel
     /// token and no deadline. The stop keeps the token and the deadline
     /// that the context has at this call.
+    #[doc(hidden)]
     pub fn layout_stop(&self) -> Option<weavon_layout::Stop> {
         let token = self.inner.cancel_token.clone();
         let deadline = self.inner.deadline;

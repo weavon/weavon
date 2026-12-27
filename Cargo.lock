@@ -1420,6 +1420,7 @@ dependencies = [
  "weavon",
  "weavon-archive",
  "weavon-ast",
+ "weavon-citeproc",
  "weavon-core",
  "weavon-data",
  "weavon-docx",

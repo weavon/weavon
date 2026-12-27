@@ -838,18 +838,6 @@
         "reason": "a wiki tag name, not a format name"
       },
       {
-        "path": "crates/weavon/src/cache.rs",
-        "fn": "get_or_parse_bibliography",
-        "name": "bibtex",
-        "reason": "a file name extension, not a format name"
-      },
-      {
-        "path": "crates/weavon/src/cache.rs",
-        "fn": "get_or_parse_bibliography",
-        "name": "ris",
-        "reason": "a file name extension, not a format name"
-      },
-      {
         "path": "crates/weavon/src/charts/data.rs",
         "fn": "detect_format",
         "name": "csv",

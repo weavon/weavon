@@ -326,7 +326,9 @@ impl Host for NativeHost {
     fn write_standard_stream(&mut self, stream: StandardStream, bytes: &[u8]) {
         match stream {
             StandardStream::Output => write_stream(stream, bytes),
-            StandardStream::Error => write_stream(stream, &crate::terminal_bytes(bytes)),
+            StandardStream::Error => {
+                write_stream(stream, &crate::diagnostics::terminal_bytes(bytes))
+            }
         }
     }
 

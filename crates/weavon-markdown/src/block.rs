@@ -312,7 +312,7 @@ fn hook_span_before_block(
     p: &Parser,
     out: &[Block],
     line: &Ln,
-) -> Option<(usize, weavon_core::spans::RecorderMark, Option<usize>)> {
+) -> Option<(usize, weavon_core::RecorderMark, Option<usize>)> {
     ColdRef(p)
         .cold_state()
         .spans
@@ -326,7 +326,7 @@ fn hook_span_record_block(
     lines: &[Ln],
     out: &[Block],
     count: usize,
-    mark: weavon_core::spans::RecorderMark,
+    mark: weavon_core::RecorderMark,
     start: Option<usize>,
 ) {
     let mut cold = Cold(p);

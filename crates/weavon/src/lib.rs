@@ -130,9 +130,14 @@ pub use weavon_ast as ast;
 #[cfg(feature = "citeproc")]
 /// Reads BibTeX, BibLaTeX or RIS bibliography references for the citation filter.
 pub use weavon_bibtex::references as bibliography_references;
-/// CSL citation filter and processor.
+/// Citation processing for a document.
 #[cfg(feature = "citeproc")]
-pub use weavon_citeproc as citeproc;
+pub mod citeproc {
+    /// Runs the citation filter with callbacks supplied by the caller.
+    pub mod filter {
+        pub use weavon_citeproc::filter::{Hooks, process_citations};
+    }
+}
 pub use weavon_core::*;
 /// The born-digital PDF reader (ADR 34 item 6). Give a [`PdfPageFallback`]
 /// to [`read_pdf_with_fallback`] to extract pages that have no text, for

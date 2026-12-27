@@ -1,6 +1,6 @@
 use super::RESET;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::diagnostics::terminal_text;
+use weavon_core::terminal_text;
 use weavon_layout::{Doc, literal};
 
 #[derive(Default)]

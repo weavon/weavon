@@ -3,8 +3,8 @@
 //! The command-line options and the defaults files fill the same structure.
 
 use crate::lists::PushAll as _;
+pub use weavon::IpynbOutput;
 use weavon::ast::MetaValue;
-pub use weavon::options::IpynbOutput;
 use weavon::{
     CaptionPosition, CiteMethod, HtmlMathMethod, ObfuscationMethod, ReferenceLocation,
     TopLevelDivision, TrackChanges, Verbosity, WrapOption,

@@ -217,7 +217,7 @@ const WIDE_SPAN_LEN: usize = u32::MAX as usize;
 #[derive(Clone, Copy)]
 struct Snapshot {
     pos: usize,
-    spans: Option<weavon_core::spans::RecorderMark>,
+    spans: Option<weavon_core::RecorderMark>,
     cell_budget: CellBudget,
     math_memory: DomCharge,
     logs: usize,
