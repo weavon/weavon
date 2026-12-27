@@ -488,7 +488,11 @@ impl Lsp<'_> {
             }
             Err(error) => {
                 let message = error.to_string();
-                let span = parse_error_span(&message, &doc.lines(utf8));
+                let file = cx
+                    .source_map()
+                    .file_id(0)
+                    .unwrap_or_else(|| cx.source_map_mut().add_file(uri, doc.text.as_str()));
+                let span = parse_error_span(&message, &doc.lines(utf8), file);
                 let mut diagnostic = Diagnostic::error("E_PARSE", message);
                 diagnostic.primary = span;
                 vec![diagnostic]
@@ -514,7 +518,11 @@ impl Lsp<'_> {
     }
 }
 
-fn parse_error_span(message: &str, lines: &Lines<'_>) -> Option<weavon::ByteSpan> {
+fn parse_error_span(
+    message: &str,
+    lines: &Lines<'_>,
+    file: weavon::FileId,
+) -> Option<weavon::ByteSpan> {
     let (line, column) = weavon::lint::parse_error_line_col(message)?;
     let mark = if lines.text.starts_with('\u{feff}') {
         3
@@ -529,7 +537,7 @@ fn parse_error_span(message: &str, lines: &Lines<'_>) -> Option<weavon::ByteSpan
         .map_or((rest.len(), 0), |(at, c)| (at, c.len_utf8()));
     let start = u32::try_from(start + at).ok()?;
     let end = start + len as u32;
-    Some(weavon::ByteSpan::new(weavon::FileId(0), start, end))
+    Some(weavon::ByteSpan::new(file, start, end))
 }
 
 fn diagnostic(d: &Diagnostic, lines: &Lines<'_>) -> String {

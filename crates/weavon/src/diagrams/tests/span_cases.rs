@@ -49,7 +49,7 @@ fn a_warning_points_at_its_own_duplicate_code_block() {
     let second = UNDRAWABLE_DUPLICATES.rfind("```mermaid").unwrap();
     assert!(spans[0].start < second as u32, "{spans:?}");
     assert_eq!(spans[1].start as usize, second, "{spans:?}");
-    assert_eq!(spans[1].file, FileId(0));
+    assert_eq!(Some(spans[1].file), context.source_map().file_id(0));
 }
 
 #[test]
@@ -67,11 +67,14 @@ fn the_text_search_advances_past_each_duplicate() {
 #[test]
 fn the_text_search_continues_after_a_match() {
     let source = "one\ntwo\none\n";
-    let (first, after) = find_span_from(source, "one", 0).unwrap();
+    let mut sources = weavon_core::SourceMap::new();
+    sources.add_file("input.md", source);
+    let mut from = 0;
+    let first = find_span(&sources, "one", &mut from).unwrap();
     assert_eq!((first.start, first.end), (0, 3));
-    let (second, _) = find_span_from(source, "one", after).unwrap();
+    let second = find_span(&sources, "one", &mut from).unwrap();
     assert_eq!(second.start, 8);
-    assert_eq!(find_span_from(source, "three", 0), None);
+    assert_eq!(find_span(&sources, "three", &mut from), None);
 }
 
 #[test]

@@ -11,18 +11,21 @@ use std::fmt;
 use weavon_ast::slicing::SliceExt as _;
 
 pub use weavon_ast::source::{
-    LineCol, LineIndex, NodeKind, NodePath, RecorderMark, SourceSpan, SpanRecorder,
+    LineCol, LineIndex, NodeKind, NodePath, RecorderMark, SourceSpan, SpanRecorder, SpanTable,
 };
 
 use crate::format::Sources;
 
-/// The source span of each AST node, by node path. The spans are offsets
-/// into the text that the reader parsed.
-pub type SpanTable = weavon_ast::source::SourceMap;
-
 /// The identifier of one file in a [`SourceMap`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct FileId(pub u32);
+pub struct FileId(u32);
+
+impl FileId {
+    /// Returns the zero-based index of this file in its source map.
+    pub fn index(self) -> u32 {
+        self.0
+    }
+}
 
 /// A range of bytes in one file. `end` is exclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -219,6 +222,11 @@ impl SourceMap {
         id
     }
 
+    /// Returns the identifier at `index` if this map contains the file.
+    pub fn file_id(&self, index: u32) -> Option<FileId> {
+        self.file(FileId(index)).map(|_| FileId(index))
+    }
+
     fn file(&self, file: FileId) -> Option<&SourceFile> {
         self.files.get(usize::try_from(file.0).ok()?)
     }
@@ -335,6 +343,18 @@ mod tests {
 
     fn lc(line: u32, col: u32) -> LineCol {
         LineCol { line, col }
+    }
+
+    #[test]
+    fn an_index_must_identify_a_file_in_this_map() {
+        let mut map = SourceMap::new();
+        assert_eq!(map.file_id(0), None);
+        let first = map.add_file("a.md", "a");
+        let second = map.add_file("b.md", "b");
+        assert_eq!(map.file_id(first.index()), Some(first));
+        assert_eq!(map.file_id(1), Some(second));
+        assert_eq!(map.file_id(2), None);
+        assert_eq!(map.file_id(u32::MAX), None);
     }
 
     #[test]

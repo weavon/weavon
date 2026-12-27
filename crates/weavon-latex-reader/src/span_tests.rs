@@ -1,9 +1,9 @@
 //! Tests of the source spans of `Context::track_source_spans`.
 
-use weavon_ast::source::{NodePath, SourceMap, resolve};
+use weavon_ast::source::{NodePath, SpanTable, resolve};
 use weavon_core::{Context, ReaderOptions, Sources, default_extensions};
 
-fn read(text: &str, track: bool) -> (weavon_ast::Pandoc, SourceMap) {
+fn read(text: &str, track: bool) -> (weavon_ast::Pandoc, SpanTable) {
     let mut options = ReaderOptions::default();
     options.extensions = default_extensions("latex");
     let mut context = Context::pure();
@@ -33,7 +33,7 @@ fn dump(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn span_text<'t>(map: &SourceMap, text: &'t str, path: &[u32]) -> Option<&'t str> {
+fn span_text<'t>(map: &SpanTable, text: &'t str, path: &[u32]) -> Option<&'t str> {
     map.get(&NodePath::from_indices(path.iter().copied()))?
         .slice(text)
 }

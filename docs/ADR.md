@@ -1065,7 +1065,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
      the existing unknown-extension, unknown-option, or input-file path. Thus
      the error text and the exit code stay equal to Pandoc.
   3. **`SpanTable` and `SourceMap`.** A reader records source spans in a
-     side table, `SpanTable` (`weavon_ast::source::SourceMap`), only when the
+     side table, `SpanTable` (`weavon_ast::source::SpanTable`), only when the
      caller calls `Context::set_track_source_spans(true)`. `weavon lint` and
      `weavon lsp` do this. The key of a span is the `NodePath` of its node:
      one child index for each level from the document root. A

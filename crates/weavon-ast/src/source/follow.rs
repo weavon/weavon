@@ -1,10 +1,10 @@
-//! Moves the entries of a [`SourceMap`] to a changed tree.
+//! Moves the entries of a [`SpanTable`] to a changed tree.
 
 use crate::slicing::SliceExt as _;
 use std::collections::BTreeMap;
 use std::hash::Hasher;
 
-use super::{NodePath, NodeRef, Poll, SourceMap, SpanEntry};
+use super::{NodePath, NodeRef, Poll, SpanEntry, SpanTable};
 use crate::Block;
 use crate::align::{Edit, KeyHasher, NoteBodies, SearchLimits, StructuralHash, myers};
 
@@ -14,7 +14,7 @@ const SEARCH: SearchLimits = SearchLimits {
 };
 const TOTAL_WORK: usize = 50_000_000;
 
-impl SourceMap {
+impl SpanTable {
     /// Moves each entry from the blocks `old` to the blocks `new`, a changed
     /// copy of `old`. Call it after a step that changes the tree, for example
     /// a filter or a transclusion. When a filter adds a block before block 0,
@@ -32,7 +32,7 @@ impl SourceMap {
         self.follow_with_check(old, new, &mut || true);
     }
 
-    /// Moves the entries like [`SourceMap::follow`] and calls `check` while
+    /// Moves the entries like [`SpanTable::follow`] and calls `check` while
     /// it works. When `check` returns `false`, the function stops, removes
     /// each entry and returns `false`.
     pub fn follow_with_check(

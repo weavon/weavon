@@ -2,7 +2,7 @@
 //!
 //! The AST types have no position fields, so their size, their `PartialEq`
 //! and their Pandoc JSON form stay the same. A reader that records positions
-//! puts them in a [`SourceMap`]: a side table from the [`NodePath`] of a node
+//! puts them in a [`SpanTable`]: a side table from the [`NodePath`] of a node
 //! to the [`SourceSpan`] of its source text.
 //!
 //! # Offsets
@@ -44,7 +44,7 @@
 //! kind, so a reader only says "I made a node of this kind from this text".
 //!
 //! A step that changes the finished tree, for example a filter, calls
-//! [`SourceMap::follow`] to move the entries to the changed tree.
+//! [`SpanTable::follow`] to move the entries to the changed tree.
 
 use crate::slicing::SliceExt as _;
 
@@ -857,7 +857,7 @@ fn visit_all<'a>(
     }
 }
 
-/// One entry of a [`SourceMap`].
+/// One entry of a [`SpanTable`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SpanEntry {
     /// The kind of the node, to check the entry against a changed tree.
@@ -871,14 +871,14 @@ pub struct SpanEntry {
 /// An empty map allocates nothing. The map is a side table: it does not
 /// change the document or its JSON form.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SourceMap {
+pub struct SpanTable {
     entries: BTreeMap<NodePath, SpanEntry>,
 }
 
-impl SourceMap {
+impl SpanTable {
     /// Makes an empty map.
     pub fn new() -> Self {
-        SourceMap::default()
+        SpanTable::default()
     }
 
     /// Returns `true` when the map has no entry.
@@ -944,7 +944,7 @@ impl SourceMap {
     /// Removes the entries whose path has no node in `blocks`, or a node of
     /// another kind. Returns the number of removed entries. The function
     /// keeps an entry when a node of the same kind moved to its path. After a
-    /// step that changes the tree, call [`SourceMap::follow`].
+    /// step that changes the tree, call [`SpanTable::follow`].
     pub fn retain_valid(&mut self, blocks: &[Block]) -> usize {
         let mut resolver = OrderedResolver::new(blocks);
         let valid: Vec<bool> = (self.entries.iter())

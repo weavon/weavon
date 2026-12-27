@@ -398,7 +398,11 @@ fn reports_render_as_valid_json_and_sarif() {
         "SHIELD-HTML-COMMENT"
     );
     assert!(report.render_human().contains("SHIELD-HTML-COMMENT"));
-    let entry = report.findings()[0].to_diagnostic_entry();
+    let mut sources = weavon_core::SourceMap::new();
+    sources.add_file("first", "");
+    let file = sources.add_file("page.html", page);
+    let entry = report.findings()[0].to_diagnostic_entry(file);
+    assert_eq!(entry.diagnostic().primary.unwrap().file, file);
     assert_eq!(entry.diagnostic().code, "W_SHIELD_INJECTION");
 }
 

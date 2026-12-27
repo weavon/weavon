@@ -280,7 +280,7 @@ fn alignment_skips_records_of_dropped_nodes_and_unrecorded_nodes() {
 #[test]
 fn retain_valid_drops_entries_of_a_changed_tree() {
     let mut blocks = sample();
-    let mut map = SourceMap::new();
+    let mut map = SpanTable::new();
     map.insert(path(&[0]), NodeKind::Header, span(0, 7));
     map.insert(path(&[2]), NodeKind::Para, span(24, 34));
     map.insert(path(&[2, 2]), NodeKind::Link, span(28, 34));
@@ -309,7 +309,7 @@ fn retain_valid_keeps_the_entries_that_resolve() {
         Block::Div(Box::new((Attr::default(), vec![para(2)]))),
         Block::Plain(vec![Inline::Space; 7]),
     ];
-    let mut map = SourceMap::new();
+    let mut map = SpanTable::new();
     for_each_node(&old, &mut |path, node| {
         map.insert(path.clone(), node.kind(), span(0, 1));
         true
@@ -335,7 +335,7 @@ fn retain_valid_keeps_the_entries_that_resolve() {
 fn retain_valid_takes_time_linear_in_the_number_of_entries() {
     let run = |nodes: u32| {
         let blocks = vec![para(nodes)];
-        let mut map = SourceMap::new();
+        let mut map = SpanTable::new();
         for index in 0..nodes {
             map.insert(path(&[0, index]), NodeKind::Str, span(index, index + 1));
         }
@@ -354,7 +354,7 @@ fn para(words: u32) -> Block {
 }
 
 /// Two paragraphs with the same emphasis, from the text `A *x*\n\nB *x*`.
-fn twin_paragraphs() -> (Vec<Block>, SourceMap) {
+fn twin_paragraphs() -> (Vec<Block>, SpanTable) {
     let para = |word: &str| {
         Block::Para(vec![
             str_(word),
@@ -362,7 +362,7 @@ fn twin_paragraphs() -> (Vec<Block>, SourceMap) {
             Inline::Emph(vec![str_("x")]),
         ])
     };
-    let mut map = SourceMap::new();
+    let mut map = SpanTable::new();
     map.insert(path(&[0]), NodeKind::Para, span(0, 5));
     map.insert(path(&[0, 2]), NodeKind::Emph, span(2, 5));
     map.insert(path(&[1]), NodeKind::Para, span(7, 12));
@@ -370,7 +370,7 @@ fn twin_paragraphs() -> (Vec<Block>, SourceMap) {
     (vec![para("A"), para("B")], map)
 }
 
-fn followed(map: &SourceMap, old: &[Block], new: &[Block]) -> Vec<(NodePath, SourceSpan)> {
+fn followed(map: &SpanTable, old: &[Block], new: &[Block]) -> Vec<(NodePath, SourceSpan)> {
     let mut map = map.clone();
     map.follow(old, new);
     map.iter()
@@ -440,7 +440,7 @@ fn a_check_that_turns_false_stops_the_follow() {
     let blocks: Vec<Block> = (0..600)
         .map(|index| Block::Para(vec![str_(&index.to_string())]))
         .collect();
-    let mut map = SourceMap::new();
+    let mut map = SpanTable::new();
     for index in 0..600 {
         map.insert(path(&[index]), NodeKind::Para, span(index, index + 1));
     }
@@ -482,7 +482,7 @@ fn a_check_that_turns_false_stops_the_match_of_the_records() {
 
 #[test]
 fn invalid_spans_finds_spans_outside_the_text() {
-    let mut map = SourceMap::new();
+    let mut map = SpanTable::new();
     map.insert(path(&[0]), NodeKind::Para, span(0, 2));
     map.insert(path(&[1]), NodeKind::Para, span(0, 1));
     map.insert(path(&[2]), NodeKind::Para, span(3, 9));

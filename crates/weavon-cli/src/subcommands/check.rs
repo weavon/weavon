@@ -34,8 +34,8 @@ use weavon::lint::render_lint_sarif;
 use weavon::shared::IntoText;
 use weavon::shield::{ShieldFinding, ShieldInput, ShieldOptions, ShieldSeverity, scan};
 use weavon::{
-    ByteSpan, CompatMode, Diagnostic, DiagnosticFormat, Error, FileId, FormatId, FormatSpec,
-    Severity, SourceMap, Verbosity, WEAVON_VERSION, render_human, render_json,
+    CompatMode, Diagnostic, DiagnosticFormat, Error, FileId, FormatId, FormatSpec, Severity,
+    SourceMap, Verbosity, WEAVON_VERSION, render_human, render_json,
 };
 
 use super::args::{Arg, Args};
@@ -723,13 +723,7 @@ fn shield_diagnostic(finding: &ShieldFinding, file: FileId) -> Diagnostic {
         ShieldSeverity::Medium => Severity::Warning,
         ShieldSeverity::Low => Severity::Info,
     });
-    diagnostic.primary = finding.byte_span.and_then(|(start, end)| {
-        Some(ByteSpan::new(
-            file,
-            u32::try_from(start).ok()?,
-            u32::try_from(end).ok()?,
-        ))
-    });
+    diagnostic.primary = finding.span_in(file);
     diagnostic
 }
 
@@ -825,7 +819,10 @@ mod tests {
             .iter()
             .find(|finding| finding.rule_id == "SHIELD-UNI-TAG")
             .expect("a tag finding");
-        let diagnostic = shield_diagnostic(finding, FileId(3));
+        let mut sources = SourceMap::new();
+        sources.add_file("first", "");
+        let file = sources.add_file("second", text);
+        let diagnostic = shield_diagnostic(finding, file);
         assert_eq!(diagnostic.code, "W_SHIELD_HIDDEN_CHANNEL");
         assert_eq!(diagnostic.severity, Severity::Error);
         assert!(
@@ -836,6 +833,6 @@ mod tests {
             diagnostic.message
         );
         assert_eq!(diagnostic.help.as_deref(), Some(finding.fix.as_str()));
-        assert_eq!(diagnostic.primary, Some(ByteSpan::new(FileId(3), 3, 15)));
+        assert_eq!(diagnostic.primary, Some(weavon::ByteSpan::new(file, 3, 15)));
     }
 }

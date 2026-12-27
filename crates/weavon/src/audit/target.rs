@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use weavon_ast::source::{NodeKind, NodePath, NodeRef, for_each_node};
 use weavon_ast::{Attr, Block, Inline, Pandoc, Table};
-use weavon_core::{ByteSpan, Context, FileId, FormatId, PathKind, SourceMap, SpanTable};
+use weavon_core::{ByteSpan, Context, FormatId, PathKind, SourceMap, SpanTable};
 
 use super::{
     AuditOptions, LossCategory, LossEvent, LossLocation, LossOrigin, LossSeverity, Rule,
@@ -260,10 +260,11 @@ impl Walker<'_> {
         if needle.is_empty() {
             return None;
         }
-        let text = self.sources.file_content(FileId(0))?;
+        let file = self.sources.file_id(0)?;
+        let text = self.sources.file_content(file)?;
         let start = text.find(needle)?;
         let span = ByteSpan::new(
-            FileId(0),
+            file,
             u32::try_from(start).ok()?,
             u32::try_from(start + needle.len()).ok()?,
         );

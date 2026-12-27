@@ -13,7 +13,7 @@ use weavon_archive::media::{decode_percent_bytes, extension_for_mime, sha1_hex};
 use weavon_ast::{
     Attr, Block, Format, Inline, Meta, MetaValue, OrderedMap, Pandoc, Target, Text,
     json::{JsonKind, JsonValue, parse_value},
-    source::{NodeKind, NodePath, SourceMap, SourceSpan},
+    source::{NodeKind, NodePath, SourceSpan, SpanTable},
     walk::walk_inlines_mut,
 };
 use weavon_core::{Context, Extension, FormatId, IpynbOutput, MediaItem, ReaderOptions, Sources};
@@ -138,7 +138,7 @@ pub(crate) fn read(
         )
         .unwrap_or(usize::MAX),
         context,
-        spans: SourceMap::new(),
+        spans: SpanTable::new(),
     };
     let place = if notebook.context.track_source_spans() {
         Place::new(&source)
@@ -207,7 +207,7 @@ struct Notebook<'a> {
     markdown_options: ReaderOptions,
     context: &'a mut Context,
     budget: usize,
-    spans: SourceMap,
+    spans: SpanTable,
 }
 
 impl Notebook<'_> {

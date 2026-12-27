@@ -5,7 +5,7 @@
 
 use weavon_ast::{Attr, Block, Cell, Format, Inline, Pandoc, Row, Table, TableBody, TableHead};
 use weavon_core::{
-    ByteSpan, CompatMode, Context, Diagnostic, DiagnosticFormat, FileId, LogMessage, PureHost,
+    ByteSpan, CompatMode, Context, Diagnostic, DiagnosticFormat, LogMessage, PureHost,
     ReaderOptions, SourceMap, SourcePos, TrackChanges, default_extensions,
 };
 
@@ -948,7 +948,7 @@ fn file_ids_beyond_the_first_file_keep_their_names() {
         Some("b.md")
     );
     assert_eq!(events[0].category, LossCategory::Media);
-    assert_ne!(second, FileId(0));
+    assert_eq!(second.index(), 1);
 }
 
 #[test]

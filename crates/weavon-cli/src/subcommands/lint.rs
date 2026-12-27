@@ -274,7 +274,10 @@ pub(super) fn findings(
                             && !(sandbox && meta.get("bibliography").is_some())
                     })
                     .map_or(Keys::NoBibliography, |meta| {
-                        let span = Some(ByteSpan::new(FileId(0), 0, 0));
+                        let span = context
+                            .source_map()
+                            .file_id(0)
+                            .map(|id| ByteSpan::new(id, 0, 0));
                         let folder = base_dir.as_deref().filter(|_| !sandbox);
                         let reach = folder.map_or(Reach::Nothing, |dir| {
                             Reach::Folder(project_root(project.as_ref(), dir))
@@ -297,7 +300,7 @@ pub(super) fn findings(
                 });
                 findings.push_all(bibliography.into_iter().chain(diagnostics).map(
                     |mut diagnostic| {
-                        move_spans(&mut diagnostic, file);
+                        move_spans(&mut diagnostic, file, &sources);
                         if rules.iter().any(|(code, level)| {
                             *level == RuleLevel::Error && *code == diagnostic.code.as_str()
                         }) {
@@ -327,11 +330,11 @@ pub(super) fn findings(
     findings.sort_cold_by(|a, b| {
         let loc_a = a
             .primary
-            .map(|span| (span.file.0, span.start, span.end))
+            .map(|span| (span.file.index(), span.start, span.end))
             .unwrap_or((u32::MAX, u32::MAX, u32::MAX));
         let loc_b = b
             .primary
-            .map(|span| (span.file.0, span.start, span.end))
+            .map(|span| (span.file.index(), span.start, span.end))
             .unwrap_or((u32::MAX, u32::MAX, u32::MAX));
         loc_a
             .cmp(&loc_b)
@@ -558,9 +561,9 @@ fn read_keys(
 
 /// Moves the spans of a diagnostic from the file of its own run to the
 /// file of the combined map. A binary input has no file, so its spans go.
-fn move_spans(diagnostic: &mut Diagnostic, file: Option<FileId>) {
+fn move_spans(diagnostic: &mut Diagnostic, file: Option<FileId>, sources: &SourceMap) {
     let place = |mut span: ByteSpan| {
-        span.file = FileId(file?.0.checked_add(span.file.0)?);
+        span.file = sources.file_id(file?.index().checked_add(span.file.index())?)?;
         Some(span)
     };
     diagnostic.primary = diagnostic.primary.and_then(place);

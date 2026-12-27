@@ -28,7 +28,7 @@ use weavon_ast::SortCold as _;
 use weavon_ast::json::{JsonKind, JsonValue, parse_value};
 use weavon_ast::walk::{Visitor, query};
 use weavon_ast::{Inline, Meta, MetaValue, Pandoc};
-use weavon_core::{ByteSpan, Context, Diagnostic, Error, FileId, Result};
+use weavon_core::{ByteSpan, Context, Diagnostic, Error, Result};
 
 use crate::util::push_json_str;
 use fetch::fetch_entry;
@@ -642,11 +642,12 @@ fn report(context: &mut Context, code: &str, message: String, cite: Option<&str>
 
 /// Returns the span of `@key` in the first source file.
 fn key_span(context: &Context, key: &str) -> Option<ByteSpan> {
-    let source = context.source_map().file_content(FileId(0))?;
+    let file = context.source_map().file_id(0)?;
+    let source = context.source_map().file_content(file)?;
     let needle = weavon_ast::join_text!("@", key);
     let start = source.find(&needle)?;
     Some(ByteSpan::new(
-        FileId(0),
+        file,
         u32::try_from(start).ok()?,
         u32::try_from(start + needle.len()).ok()?,
     ))

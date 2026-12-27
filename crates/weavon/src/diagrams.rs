@@ -63,7 +63,7 @@ use weavon_ast::source::{NodeRef, for_each_node};
 use weavon_ast::walk::{query_blocks, walk_blocks_mut};
 use weavon_ast::{Attr, Block, Format, Inline, Pandoc, Target};
 use weavon_core::shared::sha256_hex;
-use weavon_core::{ByteSpan, Context, Diagnostic, FileId, FormatId, MediaItem, Result};
+use weavon_core::{ByteSpan, Context, Diagnostic, FormatId, MediaItem, Result};
 
 /// The version of the renderers. A change of the output changes this value,
 /// so old cache files do not match.
@@ -538,10 +538,6 @@ pub fn expand_diagrams_with_cache(
             .as_deref()
             .filter(|dir| !sandboxed && safe_cache_dir(dir)),
     };
-    let source = context
-        .source_map()
-        .file_content(FileId(0))
-        .map(str::to_owned);
     let mut code_spans = code_block_spans(doc, context).into_iter();
     let mut search_from = 0usize;
     let mut stats = DiagramStats::default();
@@ -556,7 +552,6 @@ pub fn expand_diagrams_with_cache(
         options: &DiagramOptions,
         persistent: Option<&crate::cache::PersistentCache>,
         cache: &mut Cache<'_>,
-        source: Option<&str>,
         search_from: &mut usize,
         code_spans: &mut std::vec::IntoIter<Option<ByteSpan>>,
         stats: &mut DiagramStats,
@@ -622,15 +617,8 @@ pub fn expand_diagrams_with_cache(
                         weavon_ast::join_text!("the ", kind, " diagram is not drawn: ", message),
                     )
                     .with_help("the code block stays as it is");
-                    let span = own_span.or_else(|| {
-                        let source = source?;
-                        find_span_from(source, text, *search_from)
-                            .map(|(span, after)| {
-                                *search_from = after;
-                                span
-                            })
-                            .or_else(|| find_span(source, text))
-                    });
+                    let span =
+                        own_span.or_else(|| find_span(context.source_map(), text, search_from));
                     if let Some(span) = span {
                         diagnostic = diagnostic.with_span(span);
                     }
@@ -647,7 +635,6 @@ pub fn expand_diagrams_with_cache(
             options,
             persistent,
             &mut cache,
-            source.as_deref(),
             &mut search_from,
             &mut code_spans,
             &mut stats,
@@ -701,23 +688,26 @@ fn code_block_spans(doc: &Pandoc, context: &Context) -> Vec<Option<ByteSpan>> {
     spans
 }
 
-/// Returns the span of the first non-blank line of `text` in the source.
-pub(crate) fn find_span(source: &str, text: &str) -> Option<ByteSpan> {
-    find_span_from(source, text, 0).map(|(span, _)| span)
-}
-
-/// Returns the span of the first non-blank line of `text` at or after
-/// `from`, and the offset after that span.
-fn find_span_from(source: &str, text: &str, from: usize) -> Option<(ByteSpan, usize)> {
+/// Finds the first non-blank line of `text`, preferring the next occurrence.
+pub(crate) fn find_span(
+    sources: &weavon_core::SourceMap,
+    text: &str,
+    from: &mut usize,
+) -> Option<ByteSpan> {
+    let file = sources.file_id(0)?;
+    let source = sources.file_content(file)?;
     let needle = text.lines().find(|line| !line.trim().is_empty())?;
-    let start = from + source.get(from..)?.find(needle)?;
-    Some((
-        ByteSpan::new(
-            FileId(0),
-            u32::try_from(start).ok()?,
-            u32::try_from(start + needle.len()).ok()?,
-        ),
-        start + needle.len(),
+    let start = if let Some(offset) = source.get(*from..)?.find(needle) {
+        let start = *from + offset;
+        *from = start + needle.len();
+        start
+    } else {
+        source.find(needle)?
+    };
+    Some(ByteSpan::new(
+        file,
+        u32::try_from(start).ok()?,
+        u32::try_from(start + needle.len()).ok()?,
     ))
 }
 

@@ -1,4 +1,4 @@
-use weavon_ast::source::{NodeKind, NodePath, NodeRef, SourceMap, SourceSpan};
+use weavon_ast::source::{NodeKind, NodePath, NodeRef, SourceSpan, SpanTable};
 use weavon_ast::{Attr, Block, Inline};
 
 pub(super) fn record(
@@ -6,7 +6,7 @@ pub(super) fn record(
     tab_stop: i64,
     blocks: &[Block],
     positioned: &[Block],
-    spans: &mut SourceMap,
+    spans: &mut SpanTable,
 ) {
     let mut trace = Trace {
         source,
@@ -29,7 +29,7 @@ struct Trace<'a> {
     source: &'a str,
     lines: Vec<usize>,
     offsets: Vec<usize>,
-    spans: &'a mut SourceMap,
+    spans: &'a mut SpanTable,
 }
 
 impl Trace<'_> {

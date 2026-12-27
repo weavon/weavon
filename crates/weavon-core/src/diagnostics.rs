@@ -879,7 +879,6 @@ fn did_you_mean_dyn<'a>(
 mod tests {
     use super::*;
     use crate::json::write_json_string;
-    use crate::spans::FileId;
 
     fn sample() -> (SourceMap, Vec<Diagnostic>) {
         let mut map = SourceMap::new();
@@ -914,7 +913,7 @@ mod tests {
 
     #[test]
     fn the_builder_sets_each_field() {
-        let span = ByteSpan::new(FileId(0), 1, 2);
+        let span = ByteSpan::new(SourceMap::new().add_file("a", "abc"), 1, 2);
         let diagnostic = Diagnostic::hint("c", "m")
             .with_span(span)
             .with_secondary(span, "l")
