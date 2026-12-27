@@ -15,6 +15,7 @@ first.
 | [MCP tools](MCP.md) | How to check a document and edit a block by address |
 | [Integrations](INTEGRATIONS.md) | How to use Weavon with GitHub Actions, Homebrew, Scoop, Docker, pre-commit, editors, Quarto, Python, and Node.js |
 | [Recipes](recipes/README.md) | Tested ways to do one job with `weavon`: a hot folder, device profiles, code tangle, an RSS digest, a finance workbook, writing tools, clipboard and calendar tools, printed sheets, and redacted disclosures |
+| [Rust upgrade guide](UPGRADE-0.4.md) | Migrate Rust callers from 0.3.x to 0.4.0 |
 | [Changelog](../CHANGELOG.md) | Changes by release |
 | [Security policy](../SECURITY.md) | Vulnerability reporting, response times, and security boundaries |
 | [Governance](../GOVERNANCE.md) | Roles, decisions, and maintainer rules |
