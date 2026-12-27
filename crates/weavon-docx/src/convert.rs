@@ -267,14 +267,14 @@ pub(crate) fn read_docx(
         context.scene = scene.finish(&doc, top).map(Arc::new);
     }
     if let (Some(shadow), Some(raw), Some(origins)) = (shadow, raw_xml, provenance) {
-        context.office_shadow = Some(record_shadow(
+        context.set_office_shadow(Some(record_shadow(
             shadow,
             &raw,
             origins,
             &doc,
             meta_blocks,
             bytes,
-        ));
+        )));
     }
     Ok(doc)
 }

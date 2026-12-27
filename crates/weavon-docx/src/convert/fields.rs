@@ -331,17 +331,18 @@ impl<'a, 'b> Converter<'a, 'b> {
             );
             return RawInline::Joined(joiner.wrap(Inline::span(attr, Vec::new()), content));
         };
-        let fields = if zotero {
-            &mut shadow.zotero_fields
+        let (prefix, count) = if zotero {
+            ("zotero", shadow.citation_count())
         } else {
-            &mut shadow.live_fields
+            ("field", shadow.live_field_count())
         };
-        let key = weavon_ast::join_text!(
-            if zotero { "zotero" } else { "field" },
-            "-",
-            fields.len() + 1
-        );
-        fields.insert(key.as_str().into_text(), Arc::from(instruction));
+        let key = weavon_ast::join_text!(prefix, "-", count + 1);
+        let field = key.as_str().into_text();
+        if zotero {
+            shadow.insert_citation(field, Arc::from(instruction));
+        } else {
+            shadow.insert_live_field(field, Arc::from(instruction));
+        }
         let attr = crate::shadow::field_attr(&key, instruction);
         RawInline::Joined(joiner.wrap(Inline::span(attr, Vec::new()), content))
     }

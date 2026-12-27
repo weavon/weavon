@@ -34,9 +34,8 @@ pub(super) fn source_shadow<'a>(
 ) -> Option<&'a OfficeShadow> {
     if context.compat_mode().is_native() && options.reference_doc.is_none() {
         context
-            .office_shadow
-            .as_ref()
-            .filter(|shadow| shadow.family == OfficeFamily::Pptx)
+            .office_shadow()
+            .filter(|shadow| shadow.family() == OfficeFamily::Pptx)
     } else {
         None
     }
@@ -82,19 +81,19 @@ fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> 
     if let Some(shadow) = source_shadow(options, context)
         && !toc
         && metadata.iter().all(String::is_empty)
-        && slides.len() == shadow.slides.len()
+        && slides.len() == shadow.slides().len()
         && slides
             .iter()
-            .zip(&shadow.slides)
+            .zip(shadow.slides())
             .enumerate()
             .all(|(index, (slide, origin))| {
                 slide.source_index() == Some(index) && slide.unchanged(origin)
             })
     {
-        if let Some(bytes) = &shadow.archive {
-            return stored_archive(bytes, &shadow.package, context);
+        if let Some(bytes) = shadow.archive() {
+            return stored_archive(bytes, shadow.package(), context);
         }
-        let package = std::sync::Arc::clone(&shadow.package);
+        let package = std::sync::Arc::clone(shadow.package());
         let stamp = archive_timestamp(context);
         let entries: Vec<(&str, &[u8])> = package
             .entries
@@ -107,8 +106,8 @@ fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> 
     let mut reference = Reference::load(options, context)?;
     let shadow = source_shadow(options, context).map(|shadow| {
         (
-            std::sync::Arc::clone(&shadow.package),
-            shadow.slides.clone(),
+            std::sync::Arc::clone(shadow.package()),
+            shadow.slides().to_vec(),
         )
     });
     let mut paths = slide_paths(&reference, slides.len() + 1).into_iter();

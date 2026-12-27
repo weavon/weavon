@@ -380,7 +380,7 @@ pub(super) fn finish(
     let package = renderer
         .replay
         .as_ref()
-        .map(|replay| Arc::clone(&replay.shadow.package))
+        .map(|replay| Arc::clone(replay.shadow.package()))
         .ok_or_else(size_error)?;
     merge_namespaces(&mut document, "<w:document", &binding.document.root);
     if let Some(body) = binding.document.root.child(W, "body") {
@@ -697,9 +697,9 @@ fn update_core_properties(
     let any_modified = CORE_PROPERTIES.iter().any(|&(key, _, _, _, separator)| {
         meta.0.get(key).is_some_and(|value| {
             let desired = metadata::core_value(value, separator);
-            !shadow
-                .blocks
-                .contains_key(&crate::shadow::meta_property_hash(key, &desired))
+            shadow
+                .block_occurrences(&crate::shadow::meta_property_hash(key, &desired))
+                .is_none()
         })
     });
     if !any_modified {
@@ -716,8 +716,8 @@ fn update_core_properties(
         };
         let desired = metadata::core_value(value, separator);
         if shadow
-            .blocks
-            .contains_key(&crate::shadow::meta_property_hash(key, &desired))
+            .block_occurrences(&crate::shadow::meta_property_hash(key, &desired))
+            .is_some()
         {
             continue;
         }
@@ -824,22 +824,28 @@ pub(in crate::writer) fn write_source(
     context: &Context,
     stamp: i64,
 ) -> Result<Vec<u8>> {
-    if let Some(bytes) = &shadow.archive {
+    if let Some(bytes) = shadow.archive() {
         context.check_deadline()?;
-        if shadow.package.entries.len() > context.limits.max_archive_entries {
+        if shadow.package().entries.len() > context.limits.max_archive_entries {
             return Err(
                 crate::writer::parse_err(crate::cold::get(crate::cold::ERR_ENTRY_LIMIT)).into(),
             );
         }
         let limit = to_usize(context.limits.max_archive_size);
         if bytes.len() > limit
-            || shadow.package.entries.values().map(Vec::len).sum::<usize>() > limit
+            || shadow
+                .package()
+                .entries
+                .values()
+                .map(Vec::len)
+                .sum::<usize>()
+                > limit
         {
             return Err(size_error());
         }
         return Ok(bytes.to_vec());
     }
-    write_package(&shadow.package, &[], context, stamp)
+    write_package(shadow.package(), &[], context, stamp)
 }
 
 fn write_package(

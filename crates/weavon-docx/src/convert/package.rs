@@ -9,7 +9,7 @@ pub(super) fn snapshot_package(
     if !context.preserve_office_shadow() {
         return Ok(None);
     }
-    context.office_shadow = None;
+    context.set_office_shadow(None);
     let mut entries = BTreeMap::new();
     let names: Vec<_> = zip.entry_names().into_iter().map(str::to_owned).collect();
     for name in names {
@@ -58,17 +58,11 @@ pub(super) fn record_shadow(
             shadow.record_block(block, xml);
         }
     }
-    shadow
-        .blocks
-        .entry(crate::shadow::document_hash(doc))
-        .or_default();
+    shadow.record_hash(crate::shadow::document_hash(doc));
     for &(key, separator) in crate::writer::CORE_PROPERTY_SEPARATORS {
         if let Some(value) = doc.meta.0.get(key) {
             let text = crate::writer::metadata::core_value(value, separator);
-            shadow
-                .blocks
-                .entry(crate::shadow::meta_property_hash(key, &text))
-                .or_default();
+            shadow.record_hash(crate::shadow::meta_property_hash(key, &text));
         }
     }
     shadow.keep_archive(bytes);

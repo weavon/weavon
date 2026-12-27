@@ -258,7 +258,7 @@ pub(crate) fn read(call: &Call, lookup: ReaderLookup, context: &mut Context) -> 
         clamp_limits_to_memory(&mut context.limits, remaining);
     }
     let run_reader = |context: &mut Context| -> Peek<weavon_ast::Pandoc> {
-        let outer_shadow = context.office_shadow.take();
+        let outer_shadow = context.take_office_shadow();
         let native = context.compat_mode().is_native();
         let preserve_shadow = context.preserve_office_shadow();
         if native {
@@ -280,7 +280,7 @@ pub(crate) fn read(call: &Call, lookup: ReaderLookup, context: &mut Context) -> 
                 .map_err(|error| thrown(&error))
             }
         })();
-        context.office_shadow = outer_shadow;
+        context.set_office_shadow(outer_shadow);
         if native {
             context.set_preserve_office_shadow(preserve_shadow);
         }

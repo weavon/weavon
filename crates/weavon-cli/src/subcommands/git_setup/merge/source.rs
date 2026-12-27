@@ -53,8 +53,7 @@ impl Side {
         context.set_preserve_office_shadow(true);
         let doc = read_docx(&bytes, docx_extensions(), &mut context)?;
         let source = context
-            .office_shadow
-            .take()
+            .take_office_shadow()
             .ok_or_else(|| Error::UnknownReader("docx".into()))?;
         let mut side = Self {
             bytes,
@@ -73,16 +72,7 @@ impl Side {
     pub(super) fn change(&mut self, change: impl FnOnce(&mut Pandoc, &mut Comments)) {
         let old_hashes: Vec<_> = self.doc.blocks.iter().map(hash_block).collect_vec();
         change(&mut self.doc, &mut self.comments);
-        let mut old_blocks = std::mem::take(&mut self.source.blocks);
-        for (old, block) in old_hashes.iter().zip(&self.doc.blocks) {
-            if let Some(xml) = old_blocks.remove(old) {
-                let sources = self.source.blocks.entry(hash_block(block));
-                sources.or_default().extend(xml);
-            }
-        }
-        for (hash, xml) in old_blocks {
-            self.source.blocks.entry(hash).or_insert(xml);
-        }
+        self.source.rekey_blocks(&old_hashes, &self.doc.blocks);
     }
 
     #[cold]
@@ -101,7 +91,7 @@ impl Side {
     }
 
     fn package(&self) -> &SourcePackage {
-        &self.source.package
+        self.source.package()
     }
 
     #[cold]
@@ -154,7 +144,7 @@ impl Side {
         let blocks = self.doc.blocks.iter().map(|block| {
             let hash = hash_block(block);
             let used = used.entry(hash).or_default();
-            let xml = self.source.blocks.get(&hash)?.get(*used)?;
+            let xml = self.source.block_occurrences(&hash)?.get(*used)?;
             *used += 1;
             Some(SourceBlock {
                 hash: hash_without_start(block),
@@ -280,15 +270,16 @@ pub(super) fn of_merge(
     }
     let mut source = ours.source.clone();
     for block in &ours.doc.blocks {
-        source.blocks.remove(&hash_block(block));
+        source.remove_block(&hash_block(block));
     }
     let mut deleted: HashSet<_> = ours.comments.keys().map(Text::to_string).collect();
     for listed in comments::listed(merged, comments) {
         deleted.remove(listed.id.as_str());
     }
     if !deleted.is_empty() {
-        source.archive = None;
-        delete_comments(Arc::make_mut(&mut source.package), &deleted);
+        let mut package = Arc::clone(source.package());
+        delete_comments(Arc::make_mut(&mut package), &deleted);
+        source.replace_package(package);
     }
     // The writer writes the text of a comment only when it writes the block.
     for (block, (_, xml)) in merged.blocks.iter().zip(&mut blocks) {

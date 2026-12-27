@@ -139,7 +139,7 @@ pub fn convert_bytes(
     options: &PipelineOptions,
     context: &mut Context,
 ) -> Result<PipelineResult> {
-    context.office_shadow = None;
+    context.set_office_shadow(None);
     let mode = options.compat;
     context.set_compat_mode(mode);
     let from_text = match &options.from {
@@ -161,7 +161,7 @@ pub fn convert_bytes(
         );
     }
     let result = convert_with_formats(bytes, source_name, options, context, from_spec, to_spec);
-    context.office_shadow = None;
+    context.set_office_shadow(None);
     if mode.is_native() {
         context.set_preserve_office_shadow(previous);
     }
@@ -499,7 +499,7 @@ mod tests {
         options.reader_options.track_changes = TrackChanges::AllChanges;
         let result = convert_bytes(&original, None, &options, &mut context).unwrap();
         assert_eq!(result.output.into_bytes(), original);
-        assert!(context.office_shadow.is_none());
+        assert!(context.office_shadow().is_none());
         assert!(!context.preserve_office_shadow());
 
         context.set_preserve_office_shadow(true);
@@ -512,13 +512,13 @@ mod tests {
         })));
         let invalid = convert_bytes(&original, None, &options, &mut context);
         assert!(matches!(invalid, Err(Error::Cancelled)));
-        assert!(context.office_shadow.is_none());
+        assert!(context.office_shadow().is_none());
         assert!(context.preserve_office_shadow());
 
-        context.office_shadow = Some(OfficeShadow::new(
+        context.set_office_shadow(Some(OfficeShadow::new(
             OfficeFamily::Docx,
             Arc::new(SourcePackage::default()),
-        ));
+        )));
         options.from = Some("markdown".into());
         context.set_cancel_token(None);
         context.set_progress_sink(None);
@@ -531,7 +531,7 @@ mod tests {
                 Inline::Str("paragraph".into())
             ])]
         );
-        assert!(context.office_shadow.is_none());
+        assert!(context.office_shadow().is_none());
         assert!(context.preserve_office_shadow());
     }
 }

@@ -1,4 +1,5 @@
 mod access;
+mod capture;
 #[cfg(test)]
 mod diagnostic_tests;
 #[cfg(any(unix, windows))]
@@ -301,7 +302,7 @@ pub struct Context {
     /// Content-hashed Office package shadow captured by DOCX/PPTX readers in
     /// native mode for lossless round-trip writes (ADR 43). Always `None` in
     /// compat mode.
-    pub office_shadow: Option<crate::OfficeShadow>,
+    office_shadow: Option<crate::OfficeShadow>,
     /// The layout model of the source document, which a native DOCX reader
     /// fills when [`Context::capture_scene`] is `true`. A page writer links
     /// the filtered tree to it with `weavon_align::link`.
@@ -597,30 +598,6 @@ impl Context {
     pub fn set_conversion_limits(&mut self, limits: ConversionLimits) {
         self.limits = limits.limits;
         self.inner.max_xml_memory = Some(limits.max_xml_memory);
-    }
-
-    /// Controls whether native DOCX and PPTX readers capture
-    /// [`Self::office_shadow`] and preserve round-trip style metadata.
-    pub fn set_preserve_office_shadow(&mut self, enable: bool) {
-        self.inner.preserve_office_shadow = enable;
-    }
-
-    /// Returns `true` when native Office readers should capture a lossless
-    /// round-trip shadow. Always `false` in compat mode.
-    pub fn preserve_office_shadow(&self) -> bool {
-        self.inner.preserve_office_shadow && self.inner.compat.is_native()
-    }
-
-    /// Controls whether the native DOCX reader fills [`Self::scene`]. A
-    /// caller enables it when the output is a page format, for example PDF.
-    pub fn set_capture_scene(&mut self, enable: bool) {
-        self.inner.capture_scene = enable;
-    }
-
-    /// Returns `true` when the native DOCX reader fills [`Self::scene`].
-    /// Always `false` in compat mode.
-    pub fn capture_scene(&self) -> bool {
-        self.inner.capture_scene && self.inner.compat.is_native()
     }
 
     /// Sets the trusted PDF fallback mode (`off`, `fragment`, or `document`)

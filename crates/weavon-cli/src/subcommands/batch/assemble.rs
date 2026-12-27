@@ -182,7 +182,7 @@ pub(super) fn assemble_book(
                     context.media.insert(path.clone(), item.clone());
                 }
                 let (ch_doc, included_files) = parsed_res?;
-                let has_media_or_shadow = chapter_wrote_media || context.office_shadow.is_some();
+                let has_media_or_shadow = chapter_wrote_media || context.office_shadow().is_some();
                 let has_warning_or_error = context.log()[log_len_before..]
                     .iter()
                     .any(|message| message.level() <= weavon::Verbosity::Warning)

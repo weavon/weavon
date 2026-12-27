@@ -475,9 +475,8 @@ impl Renderer<'_> {
             let saved = attr.get("field-key").and_then(|key| {
                 let shadow = &self.replay.as_ref()?.shadow;
                 shadow
-                    .live_fields
-                    .get(key)
-                    .or_else(|| shadow.zotero_fields.get(key))
+                    .live_field(key)
+                    .or_else(|| shadow.citation(key))
                     .cloned()
             });
             let fresh = self.field_instruction(attr);
