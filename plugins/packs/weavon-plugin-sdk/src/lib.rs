@@ -28,19 +28,17 @@
 
 #[cfg(target_arch = "wasm32")]
 mod abi;
+mod fuel;
 
 use std::fmt;
 use std::io;
+
+pub use fuel::{RESTRICTED_FUEL, fueled, has_fuel, has_room, proceed};
 
 /// The largest number of bytes of one `read_at` call of the host. It is
 /// below the read limit of `PluginLimits::restricted` of
 /// `weavon-wasm-filter`, so a read never fails for its size.
 pub const MAX_READ: usize = 64 << 10;
-
-/// The fuel limit of `PluginLimits::restricted` of `weavon-wasm-filter`, which
-/// `weavon --sandbox` uses. A run has this fuel when the host does not tell the
-/// fuel, and when [`run_on_bytes`] runs the entry.
-pub const RESTRICTED_FUEL: u64 = 25_000_000;
 
 const OUTPUT_BUFFER: usize = 32 << 10;
 
@@ -138,44 +136,6 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// The fuel of the host at the start of the run.
-#[cfg(target_arch = "wasm32")]
-static START_FUEL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// Tells whether the host still has `units` of fuel for the run, and the fuel to
-/// release the memory of the run after a failure. The host ends a run that has no
-/// fuel, and the user then gets no status of the plugin. So a plugin asks before a
-/// large step. The answer is `true` when the host does not tell the fuel, and
-/// outside WebAssembly.
-pub fn has_fuel(units: u64) -> bool {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let start = START_FUEL.load(std::sync::atomic::Ordering::Relaxed);
-        known_fuel(abi::remaining_fuel()).is_none_or(|fuel| is_sufficient(start, fuel, units))
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let _ = units;
-        true
-    }
-}
-
-/// Tells whether `fuel` is sufficient for `units` in a run that had `start` at its
-/// start.
-#[cfg(any(target_arch = "wasm32", test))]
-fn is_sufficient(start: u64, fuel: u64, units: u64) -> bool {
-    /// To release memory uses less than one part in 25 of the fuel of the run.
-    const PART_TO_RELEASE: u64 = 25;
-    let used = start.saturating_sub(fuel);
-    fuel >= units.saturating_add(used / PART_TO_RELEASE)
-}
-
-/// The fuel that the host gives in `answer`, or `None` for 0 or a negative number.
-#[cfg(any(target_arch = "wasm32", test))]
-fn known_fuel(answer: i64) -> Option<u64> {
-    u64::try_from(answer).ok().filter(|&fuel| fuel > 0)
-}
-
 impl From<Error> for io::Error {
     fn from(error: Error) -> Self {
         let kind = match error {
@@ -199,11 +159,9 @@ pub struct Input {
 impl Input {
     #[cfg(target_arch = "wasm32")]
     fn from_host() -> Self {
-        let fuel = known_fuel(abi::remaining_fuel()).unwrap_or(RESTRICTED_FUEL);
-        START_FUEL.store(fuel, std::sync::atomic::Ordering::Relaxed);
         Input {
             len: u64::try_from(abi::input_size()).unwrap_or(0),
-            fuel,
+            fuel: fuel::start(),
         }
     }
 
@@ -379,8 +337,11 @@ impl io::Write for Output {
 }
 
 fn run_with(entry: Entry, input: &Input, output: &mut Output) -> i32 {
-    let result =
-        entry(input, output).and_then(|()| io::Write::flush(output).map_err(|_| Failure::Output));
+    let result = entry(input, output);
+    if fuel::is_stopped() {
+        return Failure::Limit.status();
+    }
+    let result = result.and_then(|()| io::Write::flush(output).map_err(|_| Failure::Output));
     result.map_or_else(Failure::status, |()| 0)
 }
 
