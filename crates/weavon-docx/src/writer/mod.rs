@@ -38,7 +38,7 @@ use std::sync::Arc;
 use crate::Result;
 use weavon_archive::media::sha1_hex;
 use weavon_archive::opc::Relationship;
-use weavon_ast::{Block, Inline, Pandoc};
+use weavon_ast::{Block, Inline, Pandoc, SortCold as _};
 use weavon_core::shared::{archive_timestamp, stringify_meta};
 use weavon_core::{
     BinaryWriter, BlockHash, Context, Extension, OfficeFamily, OfficeShadow, WriterOptions,
@@ -209,12 +209,12 @@ impl BinaryWriter for DocxWriter {
         }
         let document = renderer.document(doc, &reference.section)?;
         if !renderer.comment_ids.is_empty() {
-            let mut unclosed: Vec<String> = renderer
+            let mut unclosed: Vec<&str> = renderer
                 .comment_ids
                 .iter()
-                .map(|(key, _)| key.clone())
+                .map(|(key, _)| key.as_str())
                 .collect();
-            unclosed.sort_unstable();
+            unclosed.sort_cold();
             for key in unclosed {
                 renderer
                     .context

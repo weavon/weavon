@@ -154,17 +154,15 @@ impl<'a> Run<'a> {
             out.raw("<w:i />");
             out.raw("<w:iCs />");
         }
-        if self.marks & SMALL_CAPS != 0 {
-            out.raw("<w:smallCaps />");
-        }
-        if self.marks & STRIKE != 0 {
-            out.raw("<w:strike />");
-        }
-        if self.marks & MARK != 0 {
-            out.raw(r#"<w:highlight w:val="yellow" />"#);
-        }
-        if self.marks & UNDERLINE != 0 {
-            out.raw(r#"<w:u w:val="single" />"#);
+        for (mark, tag) in [
+            (SMALL_CAPS, "<w:smallCaps />"),
+            (STRIKE, "<w:strike />"),
+            (MARK, r#"<w:highlight w:val="yellow" />"#),
+            (UNDERLINE, r#"<w:u w:val="single" />"#),
+        ] {
+            if self.marks & mark != 0 {
+                out.raw(tag);
+            }
         }
         if let Some(vertical) = self.vertical {
             out.fill("<w:vertAlign w:val=\"\0\" />", &[Arg::Raw(vertical)]);

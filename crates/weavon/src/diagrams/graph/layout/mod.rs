@@ -125,16 +125,16 @@ pub(crate) fn compute_layout(
         });
     }
     budget.check()?;
-    let collapsed = collapse(direction, sizes, edges, groups, label_room, limits, budget)?;
+    let mut collapsed = collapse(direction, sizes, edges, groups, label_room, limits, budget)?;
     let outer_sizes = &collapsed.sizes;
     let count = outer_sizes.len();
-    let edges = &collapsed.edges;
-    let reversed = mark_back_edges(count, edges);
-    let oriented: Vec<(usize, usize)> = edges
-        .iter()
-        .zip(&reversed)
-        .map(|(&(from, to), &backward)| if backward { (to, from) } else { (from, to) })
-        .collect();
+    let mut oriented = std::mem::take(&mut collapsed.edges);
+    let reversed = mark_back_edges(count, &oriented);
+    for ((from, to), &backward) in oriented.iter_mut().zip(&reversed) {
+        if backward {
+            std::mem::swap(from, to);
+        }
+    }
     budget.check()?;
     let rank = rank_nodes(count, &oriented);
     let rank = tighten_ranks(count, &oriented, &rank, budget);

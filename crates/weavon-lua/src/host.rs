@@ -98,21 +98,22 @@ impl<'a, 'context> Host<'a, 'context> {
 }
 
 pub(crate) fn call(host: &Host, module: &str, call: &Call) -> Peek<Vec<Value>> {
-    weavon_ast::match_name! { module,
-        "mediabag" => crate::mediabag::call(host, call),
-        "log" => crate::log::call(host, call),
-        "zip" => crate::zip::call(host, call),
-        "filters" => crate::run_filter::call(host, call),
-        "state" => crate::state::call(host, call),
-        "template" => host
-            .system(|context| crate::template::file(call, context))
-            .and_then(push::one),
-        "references" => crate::references::call(host, call),
-        other => Err(PeekError::throw(weavon_ast::join_text!(
+    let handler: fn(&Host, &Call) -> Peek<Vec<Value>> = weavon_ast::match_name! { module,
+        "mediabag" => crate::mediabag::call,
+        "log" => crate::log::call,
+        "zip" => crate::zip::call,
+        "filters" => crate::run_filter::call,
+        "state" => crate::state::call,
+        "template" => |host, call| {
+            host.system(|context| crate::template::file(call, context)).and_then(push::one)
+        },
+        "references" => crate::references::call,
+        other => return Err(PeekError::throw(weavon_ast::join_text!(
             "internal error: unknown host module ",
             other
         ))),
-    }
+    };
+    handler(host, call)
 }
 
 #[cold]

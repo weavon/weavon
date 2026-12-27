@@ -240,7 +240,7 @@ pub(crate) fn read_docx(
     }
     if meta.0.len() > 1 {
         let mut entries: Vec<_> = meta.0.into_iter().collect();
-        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        entries.sort_cold_by(|a, b| a.0.cmp(&b.0));
         meta.0 = entries.into_iter().collect();
     }
     if native && facts.has_tracked_changes {
