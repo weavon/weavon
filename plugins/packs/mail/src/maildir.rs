@@ -7,10 +7,14 @@
 //! Maildir, and then in the order of their paths.
 
 use weavon_core::byte_source::ByteSource;
+use weavon_plugin_kit::compare;
+use weavon_plugin_kit::text::parse_number;
+use weavon_plugin_kit::work::{Kept, check_fuel, push, sort_by};
+use weavon_plugin_sdk::Failure;
 
 use crate::model::Mail;
 use crate::source::{Cursor, read_vec};
-use crate::{MAX_MESSAGE_BYTES, MAX_MESSAGES, MailError, rfc5322};
+use crate::{MAX_MESSAGE_BYTES, MAX_MESSAGES, rfc5322};
 
 const BLOCK: u64 = 512;
 const MAGIC: std::ops::Range<usize> = 257..262;
@@ -78,13 +82,24 @@ fn field_text(field: &[u8]) -> String {
 
 struct MessageFile {
     path: String,
+    name_start: usize,
     offset: u64,
     size: u64,
 }
 
 impl MessageFile {
-    fn file_name(&self) -> &str {
-        self.path.rsplit('/').next().unwrap_or_default()
+    fn new(path: String, offset: u64, size: u64) -> Self {
+        MessageFile {
+            name_start: path.rfind('/').map_or(0, |at| at + 1),
+            path,
+            offset,
+            size,
+        }
+    }
+
+    fn file_name(&self) -> &[u8] {
+        let name = self.path.as_bytes().get(self.name_start..);
+        name.unwrap_or_default()
     }
 }
 
@@ -97,20 +112,31 @@ fn is_message_path(path: &str) -> bool {
 
 pub(crate) fn for_each_message(
     source: &dyn ByteSource,
-    emit: &mut dyn FnMut(Mail) -> Result<(), MailError>,
-) -> Result<(), MailError> {
+    emit: &mut dyn FnMut(Mail) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    const UNITS_PER_COMPARISON: u64 = 300;
+    const UNITS_PER_NAME_BYTE: u64 = 4;
     let mut files = message_files(source)?;
-    files.sort_by(|a, b| a.file_name().cmp(b.file_name()).then(a.path.cmp(&b.path)));
-    for file in files {
+    let longest = files.iter().map(|file| file.path.len()).max();
+    let units = UNITS_PER_COMPARISON + longest.unwrap_or_default() as u64 * UNITS_PER_NAME_BYTE;
+    sort_by(&mut files, units, |a, b| {
+        let paths = || compare(a.path.as_bytes(), b.path.as_bytes());
+        compare(a.file_name(), b.file_name()).then_with(paths)
+    });
+    for file in files.iter() {
         let bytes = read_vec(source, file.offset, file.size, MAX_MESSAGE_BYTES as u64)?;
         emit(rfc5322::parse(&bytes)?)?;
     }
     Ok(())
 }
 
-fn message_files(source: &dyn ByteSource) -> Result<Vec<MessageFile>, MailError> {
+fn message_files(source: &dyn ByteSource) -> Result<Kept<Vec<MessageFile>>, Failure> {
+    /// The largest fuel to read a byte of a long name or of a pax record.
+    const UNITS_PER_BYTE: u64 = 150;
+    /// The largest fuel to find the names in a path.
+    const UNITS_PER_PATH_BYTE: u64 = 300;
     let mut cursor = Cursor::new(source, 0, source.len());
-    let mut files = Vec::new();
+    let mut files = Kept::new(Vec::new());
     let mut overrides = Overrides::default();
     for _ in 0..MAX_HEADERS {
         if cursor.remaining() < BLOCK {
@@ -121,11 +147,14 @@ fn message_files(source: &dyn ByteSource) -> Result<Vec<MessageFile>, MailError>
             return Ok(files);
         }
         if !checksum_matches(&header) {
-            return Err(MailError::Malformed);
+            return Err(Failure::Malformed);
         }
-        let header_size = tar_number(&header[124..136]).ok_or(MailError::Malformed)?;
+        let header_size = tar_number(&header[124..136]).ok_or(Failure::Malformed)?;
         let offset = cursor.position();
-        let meta = || read_vec(source, offset, header_size, MAX_META_BYTES);
+        let meta = || {
+            let bytes = read_vec(source, offset, header_size, MAX_META_BYTES)?;
+            check_fuel(header_size * UNITS_PER_BYTE).map(|()| bytes)
+        };
         let size = match header[156] {
             b'L' => {
                 overrides.path = Some(field_text(&meta()?));
@@ -141,11 +170,12 @@ fn message_files(source: &dyn ByteSource) -> Result<Vec<MessageFile>, MailError>
                 let size = size.unwrap_or(header_size);
                 if matches!(typeflag, b'0' | 0) {
                     let path = path.unwrap_or_else(|| header_path(&header));
+                    check_fuel(path.len() as u64 * UNITS_PER_PATH_BYTE)?;
                     if is_message_path(&path) {
                         if files.len() == MAX_MESSAGES {
-                            return Err(MailError::Limit);
+                            return Err(Failure::Limit);
                         }
-                        files.push(MessageFile { path, offset, size });
+                        push(&mut files, MessageFile::new(path, offset, size))?;
                     }
                 }
                 size
@@ -153,10 +183,10 @@ fn message_files(source: &dyn ByteSource) -> Result<Vec<MessageFile>, MailError>
         };
         let padded = size
             .checked_next_multiple_of(BLOCK)
-            .ok_or(MailError::Malformed)?;
+            .ok_or(Failure::Malformed)?;
         cursor.skip(padded)?;
     }
-    Err(MailError::Limit)
+    Err(Failure::Limit)
 }
 
 /// GNU headers have no prefix field.
@@ -183,24 +213,24 @@ struct Overrides {
 impl Overrides {
     /// Each pax record is `LENGTH KEY=VALUE` and a newline, and `LENGTH`
     /// counts the whole record.
-    fn read_pax(&mut self, data: &[u8]) -> Result<(), MailError> {
+    fn read_pax(&mut self, data: &[u8]) -> Result<(), Failure> {
         let mut rest = data;
         while !rest.is_empty() {
             let space = rest
                 .iter()
                 .position(|&byte| byte == b' ')
-                .ok_or(MailError::Malformed)?;
+                .ok_or(Failure::Malformed)?;
             let len = decimal(&rest[..space])
                 .and_then(|len| usize::try_from(len).ok())
-                .ok_or(MailError::Malformed)?;
+                .ok_or(Failure::Malformed)?;
             let record = rest
                 .get(space + 1..len)
                 .and_then(|record| record.strip_suffix(b"\n"))
-                .ok_or(MailError::Malformed)?;
+                .ok_or(Failure::Malformed)?;
             if let Some(value) = record.strip_prefix(b"path=") {
                 self.path = Some(String::from_utf8_lossy(value).into_owned());
             } else if let Some(value) = record.strip_prefix(b"size=") {
-                self.size = Some(decimal(value).ok_or(MailError::Malformed)?);
+                self.size = Some(decimal(value).ok_or(Failure::Malformed)?);
             }
             rest = &rest[len..];
         }
@@ -209,11 +239,8 @@ impl Overrides {
 }
 
 fn decimal(digits: &[u8]) -> Option<u64> {
-    std::str::from_utf8(digits)
-        .ok()
-        .filter(|text| text.bytes().all(|byte| byte.is_ascii_digit()))?
-        .parse()
-        .ok()
+    let digits = std::str::from_utf8(digits).ok();
+    parse_number(digits.filter(|text| text.bytes().all(|byte| byte.is_ascii_digit()))?)
 }
 
 #[cfg(test)]
@@ -262,7 +289,7 @@ mod tests {
             b"29 size=99999999999999999999\n",
         ] {
             let result = Overrides::default().read_pax(data);
-            assert_eq!(result, Err(MailError::Malformed), "{data:?}");
+            assert_eq!(result, Err(Failure::Malformed), "{data:?}");
         }
     }
 }

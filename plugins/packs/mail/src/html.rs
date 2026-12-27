@@ -6,6 +6,10 @@
 //! is dropped.
 //! Character references are decoded.
 
+use weavon_plugin_kit::doc::parts;
+use weavon_plugin_kit::text::{find, find_char, skip_chars};
+use weavon_plugin_sdk::{has_room, proceed};
+
 const HIDDEN: [&str; 6] = ["head", "script", "style", "title", "template", "noscript"];
 
 const BLOCKS: [&str; 26] = [
@@ -53,9 +57,14 @@ const ENTITIES: [(&str, char); 12] = [
 ];
 
 pub(crate) fn html_to_text(html: &str) -> String {
-    let (mut rest, tail) = html.split_at(html.rfind('>').map_or(0, |end| end + 1));
+    const UNITS_PER_BYTE: u64 = 4;
     let mut out = Text::default();
-    while let Some(start) = rest.find('<') {
+    // The text is not longer than its HTML.
+    if !proceed(html.len() as u64 * UNITS_PER_BYTE) || !has_room(out.out.try_reserve(html.len())) {
+        return String::new();
+    }
+    let (mut rest, tail) = html.split_at(html.rfind('>').map_or(0, |end| end + 1));
+    while let Some(start) = find(rest, "<") {
         out.text(rest.get(..start).unwrap_or_default());
         rest = rest.get(start..).unwrap_or_default();
         rest = match Tag::parse(rest) {
@@ -80,7 +89,7 @@ impl<'a> Tag<'a> {
     fn parse(text: &'a str) -> Option<(Tag<'a>, &'a str)> {
         let inner = text.get(1..)?;
         if let Some(comment) = inner.strip_prefix("!--") {
-            let end = comment.find("-->").map_or(comment.len(), |end| end + 3);
+            let end = find(comment, "-->").map_or(comment.len(), |end| end + 3);
             return Some((Tag::comment(), comment.get(end..).unwrap_or_default()));
         }
         let (closing, inner) = match inner.strip_prefix('/') {
@@ -91,9 +100,7 @@ impl<'a> Tag<'a> {
         if !(first.is_ascii_alphabetic() || matches!(first, '!' | '?')) {
             return None;
         }
-        let name_len = inner
-            .find(|c: char| !c.is_ascii_alphanumeric())
-            .unwrap_or(inner.len());
+        let name_len = find_char(inner, |c| !c.is_ascii_alphanumeric()).unwrap_or(inner.len());
         let name = inner.get(..name_len).unwrap_or_default();
         let tag = Tag { name, closing };
         let after = tag_end(inner).map_or("", |end| inner.get(end + 1..).unwrap_or_default());
@@ -130,35 +137,31 @@ impl<'a> Tag<'a> {
 /// A quoted attribute value with no closing quote runs to the end of the
 /// text, as in the HTML tokenizer, so the tag has no end.
 fn tag_end(tag: &str) -> Option<usize> {
-    let bytes = tag.as_bytes();
     let mut at = 0;
-    while let Some(&byte) = bytes.get(at) {
-        match byte {
-            b'>' => return Some(at),
-            b'=' => {
-                let rest = bytes.get(at + 1..).unwrap_or_default();
-                let value = at + 1 + rest.iter().take_while(|b| b.is_ascii_whitespace()).count();
-                if let Some(&quote @ (b'"' | b'\'')) = bytes.get(value) {
-                    let rest = bytes.get(value + 1..).unwrap_or_default();
-                    at = value + 1 + rest.iter().position(|&byte| byte == quote)?;
-                }
-            }
-            _ => {}
+    while proceed(0) {
+        at += find_char(tag.get(at..)?, |c| matches!(c, '>' | '='))?;
+        if tag.get(at..)?.starts_with('>') {
+            return Some(at);
         }
         at += 1;
+        let value = skip_chars(tag.get(at..)?, |c| c.is_ascii_whitespace());
+        if let Some(quote @ ('"' | '\'')) = value.chars().next() {
+            let value = value.get(1..)?;
+            at = tag.len() - value.len() + find_char(value, |c| c == quote)? + 1;
+        }
     }
     None
 }
 
 fn skip_element<'t>(text: &'t str, name: &str) -> &'t str {
     let mut rest = text;
-    while let Some(start) = rest.find("</") {
+    while let Some(start) = find(rest, "</") {
         let candidate = rest.get(start + 2..).unwrap_or_default();
         let matches = candidate
             .get(..name.len())
             .is_some_and(|found| found.eq_ignore_ascii_case(name));
         if matches {
-            let end = candidate.find('>').map_or(candidate.len(), |end| end + 1);
+            let end = find(candidate, ">").map_or(candidate.len(), |end| end + 1);
             return candidate.get(end..).unwrap_or_default();
         }
         rest = candidate;
@@ -176,7 +179,7 @@ impl Text {
     fn text(&mut self, html: &str) {
         let mut rest = html;
         while !rest.is_empty() {
-            let (plain, reference) = match rest.find('&') {
+            let (plain, reference) = match find(rest, "&") {
                 Some(amp) => rest.split_at(amp),
                 None => (rest, ""),
             };
@@ -194,7 +197,7 @@ impl Text {
     }
 
     fn words(&mut self, text: &str) {
-        for c in text.chars() {
+        for c in parts(text).flat_map(str::chars) {
             if c.is_ascii_whitespace() {
                 self.space = !self.out.is_empty() && !self.out.ends_with('\n');
             } else {
