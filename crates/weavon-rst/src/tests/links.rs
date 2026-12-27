@@ -1,9 +1,9 @@
 //! The Pandoc oracle gave each expected text.
 
 use weavon_ast::{Attr, Block, Inline, Target};
-use weavon_core::WriterOptions;
+use weavon_core::{Context, LogMessage, SourcePos, WriterOptions};
 
-use super::write;
+use super::{read, write};
 
 fn s(text: &str) -> Inline {
     Inline::Str(text.into())
@@ -206,4 +206,17 @@ fn a_link_is_bare_when_its_label_is_its_uri() {
             "{text}: {out}"
         );
     }
+}
+
+#[test]
+fn missing_references_warn_in_order_at_the_end_of_input() {
+    let mut context = Context::pure();
+    read("missing_\n\nsecond_\n", &mut context).expect("RST");
+    assert_eq!(
+        context.log(),
+        &[
+            LogMessage::ReferenceNotFound("missing".into(), SourcePos::new("", 5, 1)),
+            LogMessage::ReferenceNotFound("second".into(), SourcePos::new("", 5, 1)),
+        ],
+    );
 }

@@ -28,27 +28,27 @@ fn is_footnote(label: &str) -> bool {
     label == "*" || label.starts_with('#') || label.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn pending_reference(reference: Reference, out: &mut Vec<Inline>) -> (Vec<Inline>, String) {
+fn pending_reference(reference: &Reference, out: &mut Vec<Inline>) -> (Vec<Inline>, String) {
     match reference {
-        Reference::Link(_, label) => {
-            let url = crate::concat_slices(&["##REF##", &stringify(&label)]);
-            (label, url)
+        Reference::Link(Some(_), label) => {
+            let url = crate::concat_slices(&["##REF##", &stringify(label)]);
+            (label.clone(), url)
         }
-        Reference::Anonymous(label) => (label, "##REF##_".into()),
-        Reference::Note(label) if is_footnote(&label) => {
+        Reference::Link(None, label) => (label.clone(), "##REF##_".into()),
+        Reference::Note(label) if is_footnote(label) => {
             if matches!(out.last(), Some(Inline::Space)) {
                 out.pop();
             }
-            let url = crate::concat_slices(&["##NOTE##", &label]);
+            let url = crate::concat_slices(&["##NOTE##", label]);
             (vec![str_inline(label)], url)
         }
         Reference::Note(label) => {
-            let label = crate::concat_slices(&["[", &label, "]"]);
+            let label = crate::concat_slices(&["[", label, "]"]);
             let url = crate::concat_slices(&["##REF##", &label]);
             (vec![str_inline(label)], url)
         }
         Reference::Substitution(name, _) => {
-            let label = words(&crate::concat_slices(&["|", &name, "|"]), false);
+            let label = words(&crate::concat_slices(&["|", name, "|"]), false);
             let url = crate::concat_slices(&["##SUBST##", &stringify(&label)]);
             (label, url)
         }
@@ -73,7 +73,9 @@ impl Parser<'_> {
                 vec![Block::DefinitionList(definitions)],
             ));
         }
+        let references = std::mem::take(&mut self.references);
         let mut resolver = Resolver {
+            references: &references,
             active: Active::default(),
             in_block_substitution: false,
             citation_names,
@@ -113,6 +115,7 @@ impl Parser<'_> {
 
 struct Resolver<'p, 'a> {
     parser: &'p mut Parser<'a>,
+    references: &'p [Reference],
     active: Active,
     in_block_substitution: bool,
     citation_names: Vec<(String, String)>,
@@ -133,15 +136,13 @@ impl Resolver<'_, '_> {
             if let Block::Para(inlines) | Block::Plain(inlines) = &block
                 && let [inline] = inlines.as_slice()
                 && let Some(index) = reference_index(inline)
-                && let Some((Some(Reference::Substitution(name, false)), pos)) =
-                    self.parser.references.get(index)
+                && let Some(Reference::Substitution(name, false)) = self.references.get(index)
             {
-                let (name, pos) = (name.clone(), pos.clone());
                 // The first block reference opens the replacement as blocks.
                 // Track the references inside it to detect a loop.
                 let replacement =
                     if self.active.substitutions.is_empty() && !self.in_block_substitution {
-                        let mut replacement = self.parser.substitutions.get(&key(&name)).cloned();
+                        let mut replacement = self.parser.substitutions.get(&key(name)).cloned();
                         if let Some(blocks) = &mut replacement {
                             self.in_block_substitution = true;
                             self.blocks(blocks, depth + 1)?;
@@ -149,14 +150,14 @@ impl Resolver<'_, '_> {
                         }
                         replacement
                     } else {
-                        self.substitution(&name, &pos, depth + 1)?
+                        self.substitution(name, depth + 1)?
                     };
                 if let Some(replacement) = replacement {
                     out.extend(replacement);
                 } else {
-                    self.missing(&crate::concat_slices(&["\"", &key(&name), "\""]), &pos);
+                    self.missing(&crate::concat_slices(&["\"", &key(name), "\""]));
                     out.push(Block::Para(vec![str_inline(crate::concat_slices(&[
-                        "|", &name, "|",
+                        "|", name, "|",
                     ]))]));
                 }
                 continue;
@@ -257,8 +258,7 @@ impl Resolver<'_, '_> {
         for mut inline in std::mem::take(inlines) {
             self.charge(1)?;
             if let Some(index) = reference_index(&inline) {
-                let Some((Some(reference), pos)) = self.parser.references.get(index).cloned()
-                else {
+                let Some(reference) = self.references.get(index) else {
                     continue;
                 };
                 if !resolve_references {
@@ -268,35 +268,20 @@ impl Resolver<'_, '_> {
                     continue;
                 }
                 match reference {
-                    Reference::Link(key, label) => {
-                        let url = self.url(Some(&key), None, &pos);
-                        inline = Inline::link(Attr::default(), label, Target::new(url, ""));
-                    }
-                    Reference::Anonymous(label) => {
-                        let Some(target) = self.parser.anonymous.pop_front() else {
-                            let location = if pos.source.is_empty() {
-                                String::new()
-                            } else {
-                                format!("{:?} ", pos.source)
-                            };
-                            return Err(crate::BoxError::from(crate::parse_err_fmt(format_args!(
-                                "Error at {location}(line {}, column 1):\nunexpected end of input\nexpecting end of input\n\n^",
-                                pos.line
-                            ))));
-                        };
-                        let url = self.url(None, Some(target), &pos);
-                        inline = Inline::link(Attr::default(), label, Target::new(url, ""));
+                    Reference::Link(name, label) => {
+                        let url = self.url(name.as_deref())?;
+                        inline = Inline::link(Attr::default(), label.clone(), Target::new(url, ""));
                     }
                     Reference::Note(label) => {
-                        let name = key(&label);
+                        let name = key(label);
                         if let Some((_, id)) = self.citation_names.iter().rfind(|(k, _)| *k == name)
                         {
                             inline = Inline::link(
                                 attr("", &["citation"]),
-                                vec![str_inline(crate::concat_slices(&["[", &label, "]"]))],
+                                vec![str_inline(crate::concat_slices(&["[", label, "]"]))],
                                 Target::new(crate::concat_slices(&["#", id]), ""),
                             );
-                        } else if is_footnote(&label) {
+                        } else if is_footnote(label) {
                             if matches!(out.last(), Some(Inline::Space)) {
                                 out.pop();
                             }
@@ -315,37 +300,34 @@ impl Resolver<'_, '_> {
                                 Inline::Note(note)
                             } else {
                                 if !repeated {
-                                    self.missing(&label, &pos);
+                                    self.missing(label);
                                 }
                                 Inline::link(
                                     Attr::default(),
-                                    vec![str_inline(&label)],
-                                    Target::new(crate::concat_slices(&["##NOTE##", &label]), ""),
+                                    vec![str_inline(label)],
+                                    Target::new(crate::concat_slices(&["##NOTE##", label]), ""),
                                 )
                             };
                         } else {
-                            self.missing(&name, &pos);
+                            self.missing(&name);
                             inline = Inline::link(
                                 Attr::default(),
-                                vec![str_inline(crate::concat_slices(&["[", &label, "]"]))],
+                                vec![str_inline(crate::concat_slices(&["[", label, "]"]))],
                                 Target::new("", ""),
                             );
                         }
                     }
                     Reference::Substitution(name, linked) => {
-                        let content = self.substitution(&name, &pos, depth + 1)?;
+                        let content = self.substitution(name, depth + 1)?;
                         let mut inlines = match content.and_then(|blocks| blocks.into_iter().next())
                         {
                             Some(Block::Para(ils) | Block::Plain(ils)) => ils,
                             Some(_) => Vec::new(),
                             None => {
-                                self.missing(
-                                    &crate::concat_slices(&["\"", &key(&name), "\""]),
-                                    &pos,
-                                );
+                                self.missing(&crate::concat_slices(&["\"", &key(name), "\""]));
                                 inline = Inline::span(
                                     Attr::default(),
-                                    vec![str_inline(crate::concat_slices(&["|", &name, "|"]))],
+                                    vec![str_inline(crate::concat_slices(&["|", name, "|"]))],
                                 );
                                 out.push(inline);
                                 continue;
@@ -356,8 +338,8 @@ impl Resolver<'_, '_> {
                         } else {
                             Inline::span(Attr::default(), inlines)
                         };
-                        inline = if linked {
-                            let url = self.url(Some(&key(&name)), None, &pos);
+                        inline = if *linked {
+                            let url = self.url(Some(&key(name)))?;
                             Inline::link(Attr::default(), vec![content], Target::new(url, ""))
                         } else {
                             content
@@ -410,24 +392,19 @@ impl Resolver<'_, '_> {
         Ok(())
     }
 
-    fn missing(&mut self, key: &str, pos: &SourcePos) {
+    fn missing(&mut self, key: &str) {
         self.parser.context.report(LogMessage::ReferenceNotFound(
             weavon_core::shared::text_from(key),
-            pos.clone(),
+            self.parser.end_pos.clone(),
         ));
     }
 
-    fn substitution(
-        &mut self,
-        name: &str,
-        pos: &SourcePos,
-        depth: usize,
-    ) -> Result<Option<Vec<Block>>> {
+    fn substitution(&mut self, name: &str, depth: usize) -> Result<Option<Vec<Block>>> {
         let key = key(name);
         if self.active.substitutions.contains(&key) {
             self.parser.context.report(LogMessage::CircularReference(
                 weavon_core::shared::text_from(name),
-                pos.clone(),
+                self.parser.end_pos.clone(),
             ));
             return Ok(Some(vec![Block::Para(vec![Inline::span(
                 Attr::default(),
@@ -453,31 +430,57 @@ impl Resolver<'_, '_> {
         Ok(content)
     }
 
-    fn url(&mut self, name: Option<&str>, first: Option<TargetDef>, pos: &SourcePos) -> String {
-        let mut seen: Vec<String> = Vec::new();
-        let mut next = name.map(str::to_owned);
-        let mut target = first;
+    fn url(&mut self, name: Option<&str>) -> Result<String> {
+        let anonymous = if name.is_none() {
+            Some(
+                self.parser
+                    .anonymous
+                    .pop_front()
+                    .ok_or_else(|| missing_anonymous(&self.parser.end_pos))?,
+            )
+        } else {
+            None
+        };
+        let mut seen = Vec::new();
+        let mut next = name;
         for _ in 0..self.parser.context.limits.max_nesting_depth.min(128) {
-            if let Some(key) = next.take() {
+            let target = if let Some(key) = next {
                 if seen.contains(&key) {
                     self.parser.context.report(LogMessage::CircularReference(
-                        weavon_core::shared::text_owned(key),
-                        pos.clone(),
+                        weavon_core::shared::text_from(key),
+                        self.parser.end_pos.clone(),
                     ));
-                    return String::new();
+                    return Ok(String::new());
                 }
-                seen.push(key.clone());
-                target = self.parser.targets.get(&key).cloned();
-            }
-            match target.take() {
+                seen.push(key);
+                self.parser.targets.get(key)
+            } else {
+                anonymous.as_ref()
+            };
+            match target {
                 Some(TargetDef::Indirect(key)) => next = Some(key),
-                Some(TargetDef::Url(url)) => return url,
+                Some(TargetDef::Url(url)) => return Ok(url.clone()),
                 None => break,
             }
         }
-        self.missing(name.unwrap_or("_"), pos);
-        String::new()
+        self.missing(name.unwrap_or("_"));
+        Ok(String::new())
     }
+}
+
+#[cold]
+fn missing_anonymous(pos: &SourcePos) -> crate::BoxError {
+    let location = if pos.source.is_empty() {
+        String::new()
+    } else {
+        format!("{:?} ", pos.source)
+    };
+    crate::BoxError::from(weavon_core::Error::Parse(weavon_core::shared::text_owned(
+        format!(
+            "Error at {location}(line {}, column 1):\nunexpected end of input\nexpecting end of input\n\n^",
+            pos.line
+        ),
+    )))
 }
 
 fn promote(blocks: &mut Vec<Block>, native: bool) -> Meta {

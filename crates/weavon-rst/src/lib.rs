@@ -32,6 +32,21 @@ pub fn writer(format: &str) -> Option<Writer> {
     })
 }
 
+fn named_admonition(name: &str) -> bool {
+    weavon_ast::is_name!(
+        name,
+        "attention"
+            | "caution"
+            | "danger"
+            | "error"
+            | "hint"
+            | "important"
+            | "note"
+            | "tip"
+            | "warning"
+    )
+}
+
 #[inline(never)]
 pub(crate) fn concat_slices(parts: &[&str]) -> String {
     let mut cap = 0usize;
@@ -82,12 +97,6 @@ pub(crate) fn i64_str(n: i64) -> String {
 #[inline(never)]
 pub(crate) fn parse_err(msg: &str) -> weavon_core::Error {
     weavon_core::Error::Parse(weavon_core::shared::text_from(msg))
-}
-
-#[cold]
-#[inline(never)]
-pub(crate) fn parse_err_fmt(args: std::fmt::Arguments<'_>) -> weavon_core::Error {
-    weavon_core::Error::Parse(weavon_core::shared::text_owned(args.to_string()))
 }
 
 pub(crate) use weavon_core::error::{BoxError, app_err};

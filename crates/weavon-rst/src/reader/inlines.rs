@@ -1,8 +1,8 @@
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target};
+use weavon_core::Extension;
 use weavon_core::shared::is_haskell_alphanum;
-use weavon_core::{Extension, SourcePos};
 
 use super::directives::field;
 use super::{Parser, Reference, attr, key, str_inline};
@@ -464,12 +464,12 @@ impl ScanState<'_> {
 }
 
 impl Parser<'_> {
-    pub(super) fn inlines(&mut self, text: &str, pos: &SourcePos) -> Vec<Inline> {
-        self.untrimmed_inlines(text.trim_matches(inline_whitespace), pos)
+    pub(super) fn inlines(&mut self, text: &str) -> Vec<Inline> {
+        self.untrimmed_inlines(text.trim_matches(inline_whitespace))
     }
 
-    pub(super) fn untrimmed_inlines(&mut self, text: &str, pos: &SourcePos) -> Vec<Inline> {
-        self.scan(text, pos, 0, text.len(), &mut |_| text.len())
+    pub(super) fn untrimmed_inlines(&mut self, text: &str) -> Vec<Inline> {
+        self.scan(text, 0, text.len(), &mut |_| text.len())
     }
 
     /// Reads a paragraph. A double-backtick literal can extend past the end
@@ -478,14 +478,12 @@ impl Parser<'_> {
         &mut self,
         text: &str,
         end: usize,
-        pos: &SourcePos,
         mut paragraph_end: impl FnMut(usize) -> usize,
     ) -> Vec<Inline> {
         let trimmed = weavon_core::shared::str_to(text, end).trim_start_matches(inline_whitespace);
         let start = end - trimmed.len();
         self.scan(
             weavon_core::shared::str_from(text, start),
-            pos,
             0,
             trim_inline_end(trimmed).len(),
             &mut |close| paragraph_end(start + close) - start,
@@ -495,7 +493,6 @@ impl Parser<'_> {
     fn scan(
         &mut self,
         text: &str,
-        pos: &SourcePos,
         depth: usize,
         end: usize,
         paragraph_end: &mut dyn FnMut(usize) -> usize,
@@ -556,10 +553,10 @@ impl Parser<'_> {
                     || rest.starts_with("``")
                     || c == '`' && s.prev == Some('`') && s.word.is_empty()
                 {
-                    parsed = self.markup(&mut s, c, rest, pos, paragraph_end);
+                    parsed = self.markup(&mut s, c, rest, paragraph_end);
                 }
                 if parsed.is_none() && c == '_' {
-                    parsed = self.simple_reference(&mut s, rest, pos);
+                    parsed = self.simple_reference(&mut s, rest);
                 }
                 s.push_parsed(parsed, c, rest, next);
             }
@@ -578,7 +575,6 @@ impl Parser<'_> {
         s: &mut ScanState<'_>,
         c: char,
         rest: &str,
-        pos: &SourcePos,
         paragraph_end: &mut dyn FnMut(usize) -> usize,
     ) -> Option<(usize, Inline)> {
         let text = s.text;
@@ -612,10 +608,9 @@ impl Parser<'_> {
             {
                 parsed = Some((
                     len + 3,
-                    self.reference(
-                        Reference::Note(weavon_core::shared::str_range(rest, 1, 1 + len).into()),
-                        pos,
-                    ),
+                    self.reference(Reference::Note(
+                        weavon_core::shared::str_range(rest, 1, 1 + len).into(),
+                    )),
                 ));
             }
         }
@@ -679,7 +674,7 @@ impl Parser<'_> {
                     3 if role.is_none() && suffix.starts_with('_') => {
                         let anonymous = suffix.starts_with("__");
                         size += if anonymous { 2 } else { 1 };
-                        self.phrase_link(value, anonymous, pos)
+                        self.phrase_link(value, anonymous)
                     }
                     3 => {
                         let trailing = if role.is_none() {
@@ -697,7 +692,7 @@ impl Parser<'_> {
                     4 => {
                         let linked = suffix.starts_with('_');
                         size += usize::from(linked);
-                        self.reference(Reference::Substitution(value.to_owned(), linked), pos)
+                        self.reference(Reference::Substitution(value.to_owned(), linked))
                     }
                     _ => Inline::Quoted(
                         if kind == 5 {
@@ -705,7 +700,7 @@ impl Parser<'_> {
                         } else {
                             QuoteType::DoubleQuote
                         },
-                        self.scan(value, pos, s.depth + 1, value.len(), &mut |_| value.len()),
+                        self.scan(value, s.depth + 1, value.len(), &mut |_| value.len()),
                     ),
                 };
                 parsed = Some((size, inline));
@@ -716,12 +711,7 @@ impl Parser<'_> {
     }
 
     #[inline(always)]
-    fn simple_reference(
-        &mut self,
-        s: &mut ScanState<'_>,
-        rest: &str,
-        pos: &SourcePos,
-    ) -> Option<(usize, Inline)> {
+    fn simple_reference(&mut self, s: &mut ScanState<'_>, rest: &str) -> Option<(usize, Inline)> {
         if s.non_name_end > s.name_start
             || s.invalid_name_end > s.name_start
             || !s.word.chars().next_back().is_some_and(is_haskell_alphanum)
@@ -736,13 +726,9 @@ impl Parser<'_> {
             return None;
         }
         let name = s.word.split_from(s.name_start);
-        let label = vec![str_inline(&name)];
-        let reference = if len == 2 {
-            Reference::Anonymous(label)
-        } else {
-            Reference::Link(key(&name), label)
-        };
-        Some((len, self.reference(reference, pos)))
+        let target = (len != 2).then(|| key(&name));
+        let reference = Reference::Link(target, vec![str_inline(name)]);
+        Some((len, self.reference(reference)))
     }
 
     fn internal_target(&mut self, value: &str) -> Inline {
@@ -755,7 +741,7 @@ impl Parser<'_> {
         Inline::span(attr(id, &[]), label)
     }
 
-    fn phrase_link(&mut self, value: &str, anonymous: bool, pos: &SourcePos) -> Inline {
+    fn phrase_link(&mut self, value: &str, anonymous: bool) -> Inline {
         if let Some((label, url)) = value.strip_suffix('>').and_then(|s| s.rsplit_once('<')) {
             let url = url.trim();
             let name = label.trim();
@@ -768,7 +754,7 @@ impl Parser<'_> {
                     self.targets
                         .insert(key(name), super::TargetDef::Indirect(key(alias)));
                 }
-                return self.reference(Reference::Link(key(alias), label), pos);
+                return self.reference(Reference::Link(Some(key(alias)), label));
             }
             let url: String = url.split_whitespace().collect();
             if !anonymous && !name.is_empty() {
@@ -778,12 +764,7 @@ impl Parser<'_> {
             return Inline::link(Attr::default(), label, Target::new(url, ""));
         }
         let label = words(value, false);
-        let reference = if anonymous {
-            Reference::Anonymous(label)
-        } else {
-            Reference::Link(key(value), label)
-        };
-        self.reference(reference, pos)
+        self.reference(Reference::Link((!anonymous).then(|| key(value)), label))
     }
 
     fn role(&self, role: &str, value: &str) -> Inline {
@@ -807,14 +788,17 @@ impl Parser<'_> {
             base = &custom.base;
         }
         let text = || words(value, self.enabled(Extension::EastAsianLineBreaks));
-        match base {
+        if base.starts_with("cite") {
+            return citation(base, value);
+        }
+        weavon_ast::match_name! { base,
             "emphasis" => Inline::Emph(text()),
             "strong" => Inline::Strong(text()),
             "sub" | "subscript" => Inline::Subscript(text()),
             "sup" | "superscript" => Inline::Superscript(text()),
             "title" | "t" | "title-reference" | "title-ref" => {
                 Inline::span(attr("", &["title-ref"]), text())
-            }
+            },
             "literal" | "code" => Inline::code(
                 Attr::new("", classes, Vec::new()),
                 weavon_core::shared::text_from(value),
@@ -844,8 +828,7 @@ impl Parser<'_> {
                     vec![str_inline(&name)],
                     Target::new(url, name),
                 )
-            }
-            role if role.starts_with("cite") => citation(role, value),
+            },
             "" => Inline::span(Attr::new("", classes, Vec::new()), text()),
             _ => Inline::code(
                 Attr::new(

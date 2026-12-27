@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::str::Split;
 
 use crate::CrateResult as Result;
@@ -116,10 +117,12 @@ impl Writer<'_> {
         }
         if layout.fractions.iter().any(|width| *width > 0.0) {
             let columns = self.options.columns.max(1) as f64;
-            let widths = layout.fractions.iter();
-            let widths = widths.map(|width| format!(" {}", (width * columns).round()));
+            let mut widths = String::new();
+            for width in &layout.fractions {
+                let _ = write!(widths, " {}", (width * columns).round());
+            }
             out.cr();
-            out.parts(&["   :widths:", &widths.collect::<String>()]);
+            out.parts(&["   :widths:", &widths]);
         }
         if header.is_some() {
             out.cr();
@@ -324,8 +327,7 @@ impl Layout {
                 first.is_some_and(|cell| cell.kind == Kind::Cell && cell.part.tape.is_empty());
             blank.then_some(index)
         });
-        let blank = blank.into_iter().flatten().collect::<Vec<_>>();
-        if !blank.is_empty() {
+        if blank.iter().any(Option::is_some) {
             let width = widths.at_mut(0);
             *width = (*width).max(2);
         }
@@ -335,7 +337,7 @@ impl Layout {
         if widths.iter().sum::<usize>() + filled > columns + 1 {
             return Ok(None);
         }
-        for index in blank {
+        for index in blank.into_iter().flatten() {
             let first = self.rows.get_mut(index).and_then(|row| row.first_mut());
             if let Some(cell) = first {
                 let mut tape = Tape::default();

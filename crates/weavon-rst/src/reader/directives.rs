@@ -11,21 +11,9 @@ use weavon_core::{LogMessage, SourcePos};
 use super::blocks::{indented, joined, plain_first, skip_blanks};
 use super::date;
 use super::{
-    IncludeFrame, Line, Options, Parser, Role, TargetDef, expand_tabs, include_loop, key, lines,
+    IncludeFrame, Line, Options, Parser, Role, TargetDef, expand_tabs, include_loop, key,
     normalize_path, resolve_include_source, str_inline, too_large,
 };
-
-pub(super) const ADMONITIONS: &[&str] = &[
-    "attention",
-    "caution",
-    "danger",
-    "error",
-    "hint",
-    "important",
-    "note",
-    "tip",
-    "warning",
-];
 
 pub(super) fn field_line(text: &str) -> Option<(&str, &str)> {
     let text = text.strip_prefix(':')?;
@@ -75,43 +63,41 @@ fn target_line(text: &str) -> Option<(&str, &str)> {
     })
 }
 
-fn attributes(kind: Option<&str>, fields: &Options) -> Attr {
-    let classes = kind
-        .into_iter()
-        .chain(
-            field(fields, "class")
-                .unwrap_or_default()
-                .split_whitespace(),
-        )
-        .map(Text::new)
-        .collect();
+fn add_classes(classes: &mut Vec<Text>, names: &str) {
+    for name in names.split_whitespace() {
+        classes.push(weavon_core::shared::text_from(name));
+    }
+}
+
+fn attributes(fields: &Options, mut classes: Vec<Text>) -> Attr {
+    if let Some(names) = field(fields, "class") {
+        add_classes(&mut classes, names);
+    }
     let id = field(fields, "name").unwrap_or_default();
-    let rest = fields
-        .iter()
-        .filter(|(k, _)| k != "class" && k != "name")
-        .map(|(k, v)| {
-            (
-                weavon_core::shared::text_from(k),
-                weavon_core::shared::text_from(v),
-            )
-        })
-        .collect();
+    let mut rest = Vec::new();
+    for (key, value) in fields {
+        if !matches!(key.as_str(), "name" | "class") {
+            rest.push((
+                weavon_core::shared::text_from(key),
+                weavon_core::shared::text_from(value),
+            ));
+        }
+    }
     Attr::new(id, classes, rest)
 }
 
 fn code(arg: &str, fields: &Options, body: String) -> Block {
-    let mut attr = attributes(None, fields);
     let mut classes = Vec::new();
     if !arg.is_empty() {
         classes.push(weavon_core::shared::text_from(arg));
     }
-    if field(fields, "number-lines").is_some() {
+    let numbers = field(fields, "number-lines");
+    if numbers.is_some() {
         classes.push(weavon_core::shared::text_from("numberLines"));
     }
-    classes.append(&mut attr.classes);
-    attr.classes = classes;
+    let mut attr = attributes(fields, classes);
     attr.attributes.retain(|(key, _)| key != "number-lines");
-    if let Some(start) = field(fields, "number-lines").filter(|text| !text.is_empty()) {
+    if let Some(start) = numbers.filter(|text| !text.is_empty()) {
         attr.attributes.push((
             weavon_core::shared::text_from("startFrom"),
             weavon_core::shared::text_from(start),
@@ -142,41 +128,27 @@ fn unicode(arg: &str) -> String {
     out
 }
 
-fn alignment_classes(class: &str, fields: &Options) -> impl Iterator<Item = Text> {
-    let value = field(fields, "align").map_or_else(
-        || class.to_owned(),
-        |align| crate::concat_slices(&[class, "align-", align]),
-    );
-    value
-        .split_whitespace()
-        .map(Text::new)
-        .collect::<Vec<_>>()
-        .into_iter()
-}
-
-fn code_body(body: &[Line<'_>]) -> String {
-    let margin = body
-        .iter()
-        .filter(|line| !line.blank())
-        .map(|line| line.indent())
-        .min()
-        .unwrap_or(0);
-    let mut out = String::new();
-    for (index, line) in body.iter().enumerate() {
-        if index > 0 {
-            out.push('\n');
-        }
-        out.push_str(line.cut(line.indent().min(margin)).text);
+fn image_classes(fields: &Options, key: &str, aligned: bool) -> Vec<Text> {
+    let mut classes = Vec::new();
+    if let Some(names) = field(fields, key) {
+        add_classes(&mut classes, names);
     }
-    out
+    if aligned {
+        let class = field(fields, "class").unwrap_or_default();
+        if let Some(align) = field(fields, "align") {
+            add_classes(
+                &mut classes,
+                &crate::concat_slices(&[class, "align-", align]),
+            );
+        } else {
+            add_classes(&mut classes, class);
+        }
+    }
+    classes
 }
 
 fn image(arg: &str, fields: &Options, alt: Vec<Inline>, figure: bool) -> Inline {
-    let class = field(fields, "class").unwrap_or_default();
-    let mut classes: Vec<Text> = class.split_whitespace().map(Text::new).collect();
-    if !figure {
-        classes.extend(alignment_classes(class, fields));
-    }
+    let classes = image_classes(fields, "class", !figure);
     let scale = field(fields, "scale").and_then(|s| {
         if let Some(percent) = s.strip_suffix('%') {
             percent.trim_end().parse::<f64>().ok().map(|n| n / 100.0)
@@ -323,12 +295,6 @@ fn directive_head(arg: &str, body: &[Line<'_>], code: bool) -> DirectiveHead {
 }
 
 fn math(arg: &str, fields: &Options, body: &[Line<'_>]) -> Block {
-    let margin = body
-        .iter()
-        .filter(|line| !line.blank())
-        .map(|line| line.indent())
-        .min()
-        .unwrap_or(0);
     let mut argument = String::new();
     for (index, line) in arg.lines().enumerate() {
         if index > 0 {
@@ -336,38 +302,33 @@ fn math(arg: &str, fields: &Options, body: &[Line<'_>]) -> Block {
         }
         argument.push_str(line.trim());
     }
-    let mut eqs = Vec::new();
-    if !argument.is_empty() {
-        eqs.push(argument);
-    }
-    for part in body.split(|line| line.blank()) {
-        if !part.is_empty() {
-            let mut s = String::new();
-            for (index, line) in part.iter().enumerate() {
-                if index > 0 {
-                    s.push('\n');
-                }
-                s.push_str(line.cut(margin.min(line.indent())).text.trim_end());
-            }
-            let trimmed = s.trim_start();
-            if !trimmed.is_empty() {
-                eqs.push(trimmed.to_owned());
-            }
+    let mut inlines = Vec::new();
+    let mut equation = |mut text: String| {
+        if text.is_empty() {
+            return;
         }
-    }
-    let mut inlines = Vec::with_capacity(eqs.len());
-    for eq in eqs {
-        let text = if eq.contains("\\\\\n") && !eq.starts_with("\\begin{") {
-            crate::concat_slices(&["\\begin{aligned}\n", &eq, "\n\\end{aligned}"])
-        } else {
-            eq
-        };
+        if text.contains("\\\\\n") && !text.starts_with("\\begin{") {
+            text = crate::concat_slices(&["\\begin{aligned}\n", &text, "\n\\end{aligned}"]);
+        }
         inlines.push(Inline::Math(
             MathType::DisplayMath,
             weavon_core::shared::text_owned(text),
         ));
+    };
+    equation(argument);
+    for part in body.split(|line| line.blank()) {
+        let mut text = String::new();
+        for line in part {
+            if text.is_empty() {
+                text.push_str(line.text.trim());
+            } else {
+                text.push('\n');
+                text.push_str(line.text.trim_end());
+            }
+        }
+        equation(text);
     }
-    let a = attributes(None, fields);
+    let a = attributes(fields, Vec::new());
     Block::Para(if a.is_empty() {
         inlines
     } else {
@@ -399,7 +360,7 @@ impl Parser<'_> {
             .strip_prefix("..")
             .unwrap_or_default()
             .trim_start();
-        let (body, end) = indented(input, i + 1, 1);
+        let (mut body, end) = indented(input, i + 1, 1);
         if text.is_empty() && body.first().is_some_and(|line| line.blank()) {
             return Ok((Vec::new(), i + 1));
         }
@@ -442,39 +403,33 @@ impl Parser<'_> {
             fields,
             content_start,
         } = directive_head(arg, &body, code);
-        let body = body
-            .get(skip_blanks(&body, content_start)..)
-            .unwrap_or_default();
-        let adjusted;
-        let body = if code {
-            body
-        } else {
+        let start = skip_blanks(&body, content_start);
+        let body = &mut body[start..];
+        if kind != "raw" {
             let margin = body
                 .iter()
                 .filter(|line| !line.blank())
                 .map(|line| line.indent())
                 .min()
                 .unwrap_or(0);
-            adjusted = body
-                .iter()
-                .map(|line| line.cut(line.indent().min(margin)))
-                .collect::<Vec<_>>();
-            &adjusted
-        };
-        if kind == "class" {
-            let names = arg.split_whitespace().map(Text::new);
-            if !body.is_empty() {
-                let blocks = self.blocks(body, depth + 1)?;
-                return Ok((
-                    vec![Block::div(
-                        Attr::new("", names.collect(), Vec::new()),
-                        blocks,
-                    )],
-                    end,
-                ));
+            if margin > 0 {
+                for line in body.iter_mut() {
+                    *line = line.cut(line.indent_capped(margin));
+                }
             }
-            classes.extend(names);
-            return Ok((Vec::new(), end));
+        }
+        if kind == "class" {
+            if body.is_empty() {
+                add_classes(classes, &arg);
+                return Ok((Vec::new(), end));
+            }
+            let mut names = Vec::new();
+            add_classes(&mut names, &arg);
+            let blocks = self.blocks(body, depth + 1)?;
+            return Ok((
+                vec![Block::div(Attr::new("", names, Vec::new()), blocks)],
+                end,
+            ));
         }
         let directive = Directive {
             line,
@@ -485,9 +440,9 @@ impl Parser<'_> {
             substitution,
         };
         let result = if kind == "include" {
-            self.include_directive(&directive, input, end, depth)?
+            self.include_directive(directive, input, end, depth)?
         } else {
-            self.directive(&directive, depth + 1)?
+            self.directive(directive, depth + 1)?
         };
         if let Some(name) = substitution {
             self.substitutions.insert(key(name), result);
@@ -556,7 +511,7 @@ impl Parser<'_> {
 
     fn include_directive(
         &mut self,
-        d: &Directive<'_>,
+        mut d: Directive<'_>,
         input: &[Line<'_>],
         end: usize,
         depth: usize,
@@ -589,11 +544,11 @@ impl Parser<'_> {
             Ok(Vec::new())
         } else {
             self.check_depth(depth + 1)?;
-            self.include(d.arg, &d.fields, line.source, pos, depth + 1)
+            self.include(d.arg, &mut d.fields, line.source, pos, depth + 1)
         }
     }
 
-    fn directive(&mut self, d: &Directive<'_>, depth: usize) -> Result<Vec<Block>> {
+    fn directive(&mut self, d: Directive<'_>, depth: usize) -> Result<Vec<Block>> {
         self.check_depth(depth)?;
         let Directive {
             line,
@@ -602,30 +557,25 @@ impl Parser<'_> {
             ref fields,
             body,
             substitution,
-        } = *d;
-        let pos = line.pos();
-        let single = match kind {
-            "code" | "code-block" | "sourcecode" => code(arg, fields, code_body(body)),
+        } = d;
+        let single = weavon_ast::match_name! { kind,
+            "code" | "code-block" | "sourcecode" => code(arg, fields, joined(body)),
             "highlight" => {
                 self.highlight = (!arg.is_empty()).then(|| arg.into());
                 return Ok(Vec::new());
-            }
+            },
             "bibliography" => Block::div(super::attr("refs", &[]), Vec::new()),
             "raw" => Block::raw_block(
                 Format::new(arg),
                 weavon_core::shared::text_owned(joined(body)),
             ),
-            "image" | "figure" => self.image_directive(d, depth)?,
-            "rubric" => Block::Para(vec![Inline::Strong(self.inlines(arg, &pos))]),
+            "image" | "figure" => self.image_directive(&d, depth)?,
+            "rubric" => Block::Para(vec![Inline::Strong(self.inlines(arg))]),
             "epigraph" | "highlights" | "pull-quote" => {
                 Block::BlockQuote(self.blocks(body, depth)?)
-            }
+            },
             "compound" => return self.blocks(body, depth),
-            "line-block" => Block::LineBlock(
-                body.iter()
-                    .map(|l| self.inlines(l.text, &l.pos()))
-                    .collect(),
-            ),
+            "line-block" => Block::LineBlock(body.iter().map(|l| self.inlines(l.text)).collect()),
             "math" => math(arg, fields, body),
             "role" => {
                 let (name, base) = arg
@@ -634,7 +584,7 @@ impl Parser<'_> {
                     .unwrap_or((arg, ""));
                 let role = Role {
                     base: base.to_owned(),
-                    fields: fields.clone(),
+                    fields: d.fields,
                 };
                 if let Some((_, slot)) = self.roles.iter_mut().find(|(k, _)| k == name) {
                     *slot = role;
@@ -642,7 +592,7 @@ impl Parser<'_> {
                     self.roles.push((name.to_owned(), role));
                 }
                 return Ok(Vec::new());
-            }
+            },
             "default-role" => {
                 self.default_role = if arg.is_empty() {
                     "title-reference"
@@ -651,72 +601,60 @@ impl Parser<'_> {
                 }
                 .into();
                 return Ok(Vec::new());
-            }
-            "replace" if substitution.is_some() => {
-                let mut replacement = vec![line.with(arg)];
-                if arg.is_empty()
-                    || body
-                        .first()
-                        .is_some_and(|row| row.number == line.number + 1)
-                {
-                    replacement.extend_from_slice(body);
-                }
-                return self.blocks(&replacement, depth);
-            }
-            "unicode" if substitution.is_some() => Block::Para(self.inlines(&unicode(arg), &pos)),
-            "date" if substitution.is_some() => {
-                let value = self.date(arg)?;
-                Block::Para(self.untrimmed_inlines(&value, &pos))
-            }
+            },
             "table" | "csv-table" | "list-table" => {
                 return self.directive_table(kind, arg, fields, body, line, depth);
-            }
-            _ => self.generic_directive(d, depth)?,
+            },
+            _ => match kind {
+                "replace" if substitution.is_some() => {
+                    let mut replacement = vec![line.with(arg)];
+                    if arg.is_empty()
+                        || body
+                            .first()
+                            .is_some_and(|row| row.number == line.number + 1)
+                    {
+                        replacement.extend_from_slice(body);
+                    }
+                    return self.blocks(&replacement, depth);
+                }
+                "unicode" if substitution.is_some() => Block::Para(self.inlines(&unicode(arg))),
+                "date" if substitution.is_some() => {
+                    let value = self.date(arg)?;
+                    Block::Para(self.untrimmed_inlines(&value))
+                }
+                _ => self.generic_directive(&d, depth)?,
+            },
         };
         Ok(vec![single])
     }
 
     fn image_directive(&mut self, d: &Directive<'_>, depth: usize) -> Result<Block> {
         let Directive {
-            line,
             kind,
             arg,
             ref fields,
             body,
             substitution,
+            ..
         } = *d;
-        let mut caption = if kind == "figure" {
+        let figure = kind == "figure";
+        let mut caption = if figure {
             self.blocks(body, depth)?
         } else {
             Vec::new()
         };
         plain_first(&mut caption);
-        let alt = if let Some(text) = field(fields, "alt") {
-            if kind == "figure" {
-                self.inlines(text, &line.pos())
-            } else {
-                vec![str_inline(text)]
-            }
-        } else if let Some(Block::Plain(inlines)) = caption.first() {
-            inlines.clone()
-        } else {
-            substitution
-                .map(str_inline)
-                .into_iter()
-                .chain((kind != "figure" && substitution.is_none()).then(|| str_inline("image")))
-                .collect()
+        let alt = match (field(fields, "alt"), caption.first(), substitution) {
+            (Some(text), _, _) if figure => self.inlines(text),
+            (Some(text), _, _) => vec![str_inline(text)],
+            (None, Some(Block::Plain(inlines)), _) => inlines.clone(),
+            (None, _, Some(name)) => vec![str_inline(name)],
+            _ if !figure => vec![str_inline("image")],
+            _ => Vec::new(),
         };
-        let inline = image(arg, fields, alt, kind == "figure");
-        Ok(if kind == "figure" {
-            let mut classes: Vec<Text> = field(fields, "figclass")
-                .unwrap_or_default()
-                .split_whitespace()
-                .map(Text::new)
-                .collect();
-            classes.extend(alignment_classes(
-                field(fields, "class").unwrap_or_default(),
-                fields,
-            ));
+        let inline = image(arg, fields, alt, figure);
+        Ok(if figure {
+            let classes = image_classes(fields, "figclass", true);
             Block::figure(
                 Attr::new("", classes, Vec::new()),
                 Caption {
@@ -732,16 +670,19 @@ impl Parser<'_> {
 
     fn generic_directive(&mut self, d: &Directive<'_>, depth: usize) -> Result<Block> {
         let Directive {
-            line,
             kind,
             arg,
             ref fields,
             body,
             ..
         } = *d;
-        let mut attr = attributes(Some(kind), fields);
+        let mut classes = vec![weavon_core::shared::text_from(kind)];
+        if kind == "container" {
+            add_classes(&mut classes, arg);
+        }
+        let attr = attributes(fields, classes);
         let mut content = Vec::new();
-        if ADMONITIONS.contains(&kind) {
+        if crate::named_admonition(kind) {
             let mut title = kind.to_owned();
             if let Some(first) = title.get_mut(..1) {
                 first.make_ascii_uppercase();
@@ -751,17 +692,17 @@ impl Parser<'_> {
                 vec![Block::Para(vec![str_inline(title)])],
             ));
         }
-        if kind == "container" {
-            attr.classes
-                .splice(1..1, arg.split_whitespace().map(Text::new));
-        } else if !arg.is_empty() {
-            let title = if kind == "sidebar" {
-                field(fields, "subtitle")
-                    .map_or_else(|| arg.to_owned(), |s| crate::concat_slices(&[arg, ": ", s]))
+        if kind != "container" && !arg.is_empty() {
+            let title;
+            let text = if kind == "sidebar"
+                && let Some(subtitle) = field(fields, "subtitle")
+            {
+                title = crate::concat_slices(&[arg, ": ", subtitle]);
+                &title
             } else {
-                arg.to_owned()
+                arg
             };
-            let inlines = self.inlines(&title, &line.pos());
+            let inlines = self.inlines(text);
             content.push(Block::Para(if matches!(kind, "topic" | "sidebar") {
                 vec![Inline::Strong(inlines)]
             } else {
@@ -775,7 +716,7 @@ impl Parser<'_> {
     fn include(
         &mut self,
         arg: &str,
-        fields: &Options,
+        fields: &mut Options,
         source: &str,
         pos: SourcePos,
         depth: usize,
@@ -813,26 +754,22 @@ impl Parser<'_> {
             }
         }
         let mut text = String::new();
+        let end_before = field(fields, "end-before");
         for line in contents {
-            if field(fields, "end-before").is_some_and(|marker| line.contains(marker)) {
+            if end_before.is_some_and(|marker| line.contains(marker)) {
                 break;
             }
             text.push_str(line);
             text.push('\n');
         }
         if let Some(language) = field(fields, "code").or_else(|| field(fields, "literal")) {
-            let code_fields = fields
-                .iter()
-                .map(|(key, value)| {
-                    let value = if value.is_empty() || matches!(key.as_str(), "name" | "class") {
-                        value.clone()
-                    } else {
-                        crate::concat_slices(&[value, "\n\n"])
-                    };
-                    (key.clone(), value)
-                })
-                .collect();
-            Ok(vec![code(language, &code_fields, text)])
+            let language = language.to_owned();
+            for (key, value) in fields.iter_mut() {
+                if !value.is_empty() && !matches!(key.as_str(), "name" | "class") {
+                    value.push_str("\n\n");
+                }
+            }
+            Ok(vec![code(&language, fields, text)])
         } else if let Some((path_key, _)) = file {
             if self
                 .include_stack
@@ -860,13 +797,8 @@ impl Parser<'_> {
                 pos,
             });
             let text = expand_tabs(&text, self.options.tab_stop);
-            let lines: Vec<_> = lines(
-                &text,
-                &resolved,
-                u32::try_from(start).unwrap_or(u32::MAX).saturating_add(1),
-            )
-            .collect();
-            let result = self.blocks(&lines, depth);
+            let start = u32::try_from(start).unwrap_or(u32::MAX).saturating_add(1);
+            let result = self.text_blocks(&text, &resolved, start, depth);
             self.include_stack.pop();
             result
         } else {

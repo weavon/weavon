@@ -249,7 +249,7 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
-const MONTH_STARTS: [i64; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+const MONTH_STARTS: [u16; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
 
 struct Fields {
     unix_seconds: i64,
@@ -271,7 +271,7 @@ impl Fields {
         let month = usize::from(month).clamp(1, 12);
         let day = i64::from(day);
         let leap_day = i64::from(month > 2 && is_leap(year));
-        let year_day = MONTH_STARTS[month - 1] + day + leap_day;
+        let year_day = i64::from(MONTH_STARTS[month - 1]) + day + leap_day;
         let week_day = (days.rem_euclid(7) as usize + EPOCH_WEEK_DAY) % 7;
         let iso_day = (week_day + 6) % 7 + 1;
         let week = (year_day - iso_day as i64 + 10) / 7;

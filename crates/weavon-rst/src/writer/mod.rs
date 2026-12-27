@@ -52,12 +52,11 @@ struct Note {
     table_level: usize,
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 struct Image {
     label: Vec<Inline>,
     attr: Attr,
-    url: Text,
-    title: Text,
+    source: Target,
     target: Option<Text>,
 }
 
@@ -123,9 +122,10 @@ impl Writer<'_> {
             index += 1;
             self.link_definition(out, &label, &target.url)?;
         }
-        for (index, image) in self.images.clone().iter().enumerate() {
+        for index in 0..self.images.len() {
             list_break(out, start, index);
-            self.image_definition(out, image)?;
+            let image = self.images.at(index).clone();
+            self.image_definition(out, &image)?;
         }
         Ok(())
     }

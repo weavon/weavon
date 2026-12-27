@@ -40,10 +40,6 @@ impl<'a> Line<'a> {
         }
     }
 
-    fn pos(self) -> SourcePos {
-        SourcePos::new(self.source, self.number, self.column)
-    }
-
     fn indent(self) -> usize {
         self.text
             .as_bytes()
@@ -113,15 +109,12 @@ enum TargetDef {
     Indirect(String),
 }
 
-#[derive(Clone)]
 enum Reference {
-    Link(String, Vec<Inline>),
-    Anonymous(Vec<Inline>),
+    Link(Option<String>, Vec<Inline>),
     Note(String),
     Substitution(String, bool),
 }
 
-#[derive(Clone)]
 struct Role {
     base: String,
     fields: Options,
@@ -200,7 +193,7 @@ struct Parser<'a> {
     default_role: String,
     highlight: Option<String>,
     end_pos: SourcePos,
-    references: Vec<(Option<Reference>, SourcePos)>,
+    references: Vec<Reference>,
     include_stack: Vec<IncludeFrame>,
     working_dir: PathBuf,
     file_cache: Vec<(PathBuf, (Rc<str>, usize))>,
@@ -250,6 +243,17 @@ fn too_large() -> Error {
 }
 
 impl Parser<'_> {
+    fn text_blocks(
+        &mut self,
+        text: &str,
+        source: &str,
+        start: u32,
+        depth: usize,
+    ) -> Result<Vec<Block>> {
+        let input: Vec<_> = lines(text, source, start).collect();
+        self.blocks(&input, depth)
+    }
+
     fn check_depth(&self, depth: usize) -> Result<()> {
         if depth >= self.context.limits.max_nesting_depth.min(128) {
             return Err(crate::BoxError::from(Error::Parse(
@@ -265,10 +269,9 @@ impl Parser<'_> {
         self.options.extensions.contains(extension)
     }
 
-    fn reference(&mut self, reference: Reference, _pos: &SourcePos) -> Inline {
+    fn reference(&mut self, reference: Reference) -> Inline {
         let index = self.references.len();
-        self.references
-            .push((Some(reference), self.end_pos.clone()));
+        self.references.push(reference);
         Inline::span(
             attr(crate::u64_str(index as u64), &["\0rst-reference"]),
             Vec::new(),

@@ -293,35 +293,40 @@ impl Writer<'_> {
     fn image(
         &mut self,
         out: &mut Page,
-        (attr, label, Target { url, title }): &(Attr, Vec<Inline>, Target),
+        (attr, label, source): &(Attr, Vec<Inline>, Target),
         target: Option<&weavon_ast::Text>,
         depth: usize,
     ) -> Result<()> {
-        let mut image = Image {
-            label: label.clone(),
-            attr: attr.clone(),
-            url: url.clone(),
-            title: title.clone(),
-            target: target.cloned(),
-        };
         let indices = self.image_labels.indices(label);
-        let newest = indices.iter().rev();
-        let mut known = newest.filter_map(|index| self.images.get(*index));
-        let known = known.find(|old| old.label == image.label);
-        let named = known.is_none_or(|old| *old == image);
-        if label.is_empty() || !named {
+        let known = indices
+            .iter()
+            .rev()
+            .filter_map(|i| self.images.get(*i))
+            .find(|old| old.label == *label);
+        let conflict = known.is_some_and(|old| {
+            old.attr != *attr || old.source != *source || old.target.as_ref() != target
+        });
+        let rename = label.is_empty() || conflict;
+        let generated;
+        let (label, indices) = if rename {
             self.image_number += 1;
             let name = crate::concat_slices(&["image", &crate::usize_str(self.image_number)]);
-            image.label = vec![Inline::Str(name.into())];
-            let indices = self.image_labels.indices(&image.label);
+            generated = vec![Inline::Str(name.into())];
+            (&generated, self.image_labels.indices(&generated))
+        } else {
+            (label, indices)
+        };
+        if known.is_none() || rename {
             indices.push(self.images.len());
-            self.images.push(image.clone());
-        } else if known.is_none() {
-            indices.push(self.images.len());
-            self.images.push(image.clone());
+            self.images.push(Image {
+                label: label.clone(),
+                attr: attr.clone(),
+                source: source.clone(),
+                target: target.cloned(),
+            });
         }
         out.ascii("|");
-        self.inline_list(out, &image.label, depth)?;
+        self.inline_list(out, label, depth)?;
         out.ascii("|");
         Ok(())
     }
@@ -331,7 +336,7 @@ impl Writer<'_> {
         self.unbroken(out, &mut |out, writer| {
             writer.inline_list(out, &image.label, 0)
         })?;
-        out.parts(&["| image:: ", &image.url]);
+        out.parts(&["| image:: ", &image.source.url]);
         // A template removes the last line end of a body, but not inside `nest`.
         // Pandoc keeps that line end here.
         let nest = out.open_nest(0);

@@ -5,7 +5,7 @@ use weavon_core::Error;
 
 use super::blocks::{indented, joined, plain_first, skip_blanks};
 use super::directives::field;
-use super::{Line, Options, Parser, lines};
+use super::{Line, Options, Parser};
 
 fn table_width(mut text: &str) -> Option<f64> {
     while let Some(inner) = text.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
@@ -273,14 +273,14 @@ impl Parser<'_> {
                 }
             }
             let mut cells = Vec::with_capacity(contents.len());
-            for (content, (left, right)) in contents.into_iter().zip(spans) {
+            for (mut content, (left, right)) in contents.into_iter().zip(spans) {
                 let margin = content
                     .iter()
                     .filter(|line| !line.blank())
                     .map(|line| line.indent())
                     .min()
                     .unwrap_or(0);
-                let content: Vec<_> = content.iter().map(|line| line.cut(margin)).collect();
+                cut_lines(&mut content, margin);
                 let mut cell = self.parse_cell(&content, depth + 1)?;
                 cell.col_span = (right - left) as i64;
                 cells.push(cell);
@@ -291,11 +291,8 @@ impl Parser<'_> {
             });
         }
         let (head, body) = rows.split_at_mut(header);
-        for section in [head, body] {
-            if section.iter().all(simple_row) {
-                section.iter_mut().for_each(plain_row);
-            }
-        }
+        simplify_rows(head);
+        simplify_rows(body);
         let table = make_table(vec![ColSpec::default(); layout.len()], rows, header);
         Ok(Some((Block::Table(Box::new(table)), end + 1)))
     }
@@ -423,25 +420,19 @@ impl Parser<'_> {
             }
         }
         let mut rendered = vec![Row::default(); rows.len()];
-        for cell in all {
+        for mut cell in all {
             let offset = usize::from(
                 cell.content
                     .iter()
                     .all(|line| line.blank() || line.text.starts_with(' ')),
             );
-            let content: Vec<_> = cell.content.into_iter().map(|l| l.cut(offset)).collect();
-            let blocks = self.blocks(&content, depth + 1)?;
-            let mut parsed = Cell {
-                content: blocks,
-                ..Cell::default()
-            };
+            cut_lines(&mut cell.content, offset);
+            let mut parsed = self.parse_cell(&cell.content, depth + 1)?;
             parsed.row_span = cell.span as i64;
             parsed.col_span = (cell.end - cell.start) as i64;
             rendered[cell.row].cells.push(parsed);
         }
-        if rendered.iter().all(simple_row) {
-            rendered.iter_mut().for_each(plain_row);
-        }
+        simplify_rows(&mut rendered);
         let content_width = boundaries.len() - points.len();
         let table_width = content_width + 2 * (columns - 1);
         let columns = table_width
@@ -491,51 +482,48 @@ impl Parser<'_> {
             self.csv_table(body, fields, line, depth)?
         };
         if !arg.is_empty() {
-            table
-                .caption
-                .long
-                .push(Block::Plain(self.inlines(arg, &line.pos())));
+            table.caption.long.push(Block::Plain(self.inlines(arg)));
         }
-        if let Some(widths) = field(fields, "widths")
-            && kind == "table"
-        {
-            let widths = widths
-                .split(|c: char| c.is_whitespace() || c == ',')
-                .filter(|s| !s.is_empty() && widths != "auto");
-            let columns = self.options.columns;
-            let total = if !table.head.rows.is_empty()
-                && body
-                    .first()
-                    .is_some_and(|line| full_rule(line.text.trim_end(), b'-'))
-            {
-                columns.saturating_sub(table.col_specs.len() as i64)
-            } else {
-                columns
-            };
-            let total = total.max(1) as f64;
-            table.col_specs = table
-                .col_specs
-                .into_iter()
-                .zip(widths)
-                .map(|(mut col, width)| {
+        if let Some(widths) = field(fields, "widths") {
+            let values = widths.split(|c: char| c.is_whitespace() || c == ',');
+            let cols = &mut table.col_specs;
+            if kind == "table" {
+                let mut columns = self.options.columns;
+                if !table.head.rows.is_empty()
+                    && body
+                        .first()
+                        .is_some_and(|line| full_rule(line.text.trim_end(), b'-'))
+                {
+                    columns = columns.saturating_sub(cols.len() as i64);
+                }
+                let total = columns.max(1) as f64;
+                let mut used = 0;
+                for (col, width) in cols
+                    .iter_mut()
+                    .zip(values.filter(|s| !s.is_empty() && widths != "auto"))
+                {
                     col.width = table_width(width)
                         .filter(|n| n.is_finite() && *n > 0.0)
                         .map_or(ColWidth::ColWidthDefault, |width| {
                             ColWidth::ColWidth(width / total)
                         });
-                    col
-                })
-                .collect();
-        } else if let Some(widths) = field(fields, "widths") {
-            let widths: Vec<f64> = widths
-                .split(|c: char| c.is_whitespace() || c == ',')
-                .filter_map(|s| s.parse().ok())
-                .collect();
-            let total: f64 = widths.iter().sum();
-            if total.is_finite() && total > 0.0 && widths.len() == table.col_specs.len() {
-                for (col, width) in table.col_specs.iter_mut().zip(widths) {
-                    if width.is_finite() && width >= 0.0 {
-                        col.width = ColWidth::ColWidth(width / total);
+                    used += 1;
+                }
+                cols.truncate(used);
+            } else {
+                let mut widths = Vec::new();
+                let mut total = 0.0;
+                for value in values {
+                    if let Ok(width) = value.parse::<f64>() {
+                        widths.push(width);
+                        total += width;
+                    }
+                }
+                if total.is_finite() && total > 0.0 && widths.len() == cols.len() {
+                    for (col, width) in cols.iter_mut().zip(widths) {
+                        if width >= 0.0 {
+                            col.width = ColWidth::ColWidth(width / total);
+                        }
                     }
                 }
             }
@@ -545,42 +533,18 @@ impl Parser<'_> {
 
     fn list_table(&mut self, body: &[Line<'_>], fields: &Options, depth: usize) -> Result<Table> {
         let mut layout = Vec::new();
-        let mut i = 0;
-        while i < body.len() {
-            i = skip_blanks(body, i);
-            let Some(&line) = body.get(i) else {
-                break;
-            };
-            let Some((first, size)) = bullet(line.text) else {
-                break;
-            };
-            let (mut nested, end) = indented(body, i + 1, size);
-            nested.insert(0, line.with(first));
-            let mut cells = Vec::new();
-            let mut cursor = 0;
-            while cursor < nested.len() {
-                cursor = skip_blanks(&nested, cursor);
-                let Some(&line) = nested.get(cursor) else {
-                    break;
-                };
-                let Some((first, size)) = bullet(line.text) else {
-                    break;
-                };
-                let (mut content, end) = indented(&nested, cursor + 1, size);
+        let mut rest = body;
+        while let Some(nested) = list_item(&mut rest) {
+            let mut row = Row::default();
+            let mut items = nested.as_slice();
+            while let Some(content) = list_item(&mut items) {
                 self.reserve_cells(1)?;
-                content.insert(0, line.with(first));
-                cells.push(self.parse_cell(&content, depth + 1)?);
-                cursor = end;
+                row.cells.push(self.parse_cell(&content, depth + 1)?);
             }
-            let mut row = Row {
-                cells,
-                ..Row::default()
-            };
-            if tight_row(&row) {
+            if row.cells.iter().all(|cell| cell.content.len() <= 1) {
                 plain_row(&mut row);
             }
             layout.push(row);
-            i = end;
         }
         self.directive_rows(layout, usize::from(header_count(fields) > 0))
     }
@@ -665,9 +629,7 @@ impl Parser<'_> {
                 });
             }
         }
-        if rows.iter().all(simple_row) {
-            rows.iter_mut().for_each(plain_row);
-        }
+        simplify_rows(&mut rows);
         self.directive_rows(
             rows,
             if header.is_some() {
@@ -680,8 +642,10 @@ impl Parser<'_> {
 
     fn csv_cell(&mut self, text: &str, line: Line<'_>, depth: usize) -> Result<Cell> {
         self.reserve_cells(1)?;
-        let input: Vec<_> = lines(text.trim(), line.source, line.number).collect();
-        self.parse_cell(&input, depth + 1)
+        Ok(Cell {
+            content: self.text_blocks(text.trim(), line.source, line.number, depth + 1)?,
+            ..Cell::default()
+        })
     }
 
     fn directive_rows(&mut self, mut rows: Vec<Row>, header: usize) -> Result<Table> {
@@ -694,17 +658,23 @@ impl Parser<'_> {
     }
 }
 
-fn tight_row(row: &Row) -> bool {
-    row.cells.iter().all(|cell| cell.content.len() <= 1)
+fn cut_lines(lines: &mut [Line<'_>], margin: usize) {
+    if margin != 0 {
+        for line in lines {
+            *line = line.cut(margin);
+        }
+    }
 }
 
-fn simple_row(row: &Row) -> bool {
-    row.cells.iter().all(|cell| {
+fn simplify_rows(rows: &mut [Row]) {
+    if rows.iter().flat_map(|row| &row.cells).all(|cell| {
         matches!(
             cell.content.as_slice(),
             [] | [Block::Para(_) | Block::Plain(_)]
         )
-    })
+    }) {
+        rows.iter_mut().for_each(plain_row);
+    }
 }
 
 fn plain_row(row: &mut Row) {
@@ -719,8 +689,13 @@ fn header_count(fields: &Options) -> usize {
         .unwrap_or(0)
 }
 
-fn bullet(text: &str) -> Option<(&str, usize)> {
-    let first = text.strip_prefix(['-', '*', '+'])?;
+fn list_item<'a>(rest: &mut &[Line<'a>]) -> Option<Vec<Line<'a>>> {
+    let start = skip_blanks(rest, 0);
+    let line = *rest.get(start)?;
+    let first = line.text.strip_prefix(['-', '*', '+'])?;
     let value = first.strip_prefix(' ')?.trim_start_matches(' ');
-    Some((value, text.len() - value.len()))
+    let (mut content, end) = indented(rest, start + 1, line.text.len() - value.len());
+    content.insert(0, line.with(value));
+    *rest = &rest[end..];
+    Some(content)
 }

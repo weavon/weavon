@@ -361,7 +361,7 @@ impl Parser<'_> {
         title: Line<'_>,
         targets: &mut Vec<weavon_ast::Text>,
     ) -> Block {
-        let mut label = self.inlines(title.text, &title.pos());
+        let mut label = self.inlines(title.text);
         let level = self
             .adornments
             .iter()
@@ -401,11 +401,11 @@ impl Parser<'_> {
                 &("\u{a0}".repeat(content.len() - content.trim_start_matches(' ').len())),
                 content.trim_start_matches(' '),
             ]);
-            let mut inlines = self.inlines(&content, &row.pos());
+            let mut inlines = self.inlines(&content);
             i += 1;
             while let Some(&next) = input.get(i).filter(|l| !l.blank() && l.indent() > 0) {
                 inlines.push(Inline::Space);
-                inlines.extend(self.inlines(next.text, &next.pos()));
+                inlines.extend(self.inlines(next.text));
                 i += 1;
             }
             rows.push(inlines);
@@ -432,7 +432,7 @@ impl Parser<'_> {
             if definition.len() == 1 {
                 plain_first(&mut definition);
             }
-            fields.push((self.inlines(name, &row.pos()), vec![definition]));
+            fields.push((self.inlines(name), vec![definition]));
             i = skip_blanks(input, end);
         }
         let block = if self.options.standalone
@@ -476,7 +476,7 @@ impl Parser<'_> {
                     body,
                 )
             } else {
-                (self.inlines(line.text, &line.pos()), body)
+                (self.inlines(line.text), body)
             };
             items.push((term, vec![self.blocks(&body, depth + 1)?]));
             i = skip_blanks(input, end);
@@ -490,7 +490,6 @@ impl Parser<'_> {
         start: usize,
         paragraph_source: &mut Option<(String, Vec<usize>)>,
     ) -> Paragraph {
-        let line = input[start];
         let mut i = paragraph_end(input, start);
         let mut para = joined(input.get(start..i).unwrap_or_default());
         let mut literal = None;
@@ -535,7 +534,6 @@ impl Parser<'_> {
             self.paragraph(
                 weavon_core::shared::str_from(source, from),
                 offsets.copy_at(i) - from - 1,
-                &line.pos(),
                 |close| {
                     let row = offsets.partition_point(|offset| *offset < from + close) - 1;
                     i = paragraph_end(input, row);
@@ -543,7 +541,7 @@ impl Parser<'_> {
                 },
             )
         } else {
-            self.inlines(&para, &line.pos())
+            self.inlines(&para)
         };
         Paragraph {
             inlines,
