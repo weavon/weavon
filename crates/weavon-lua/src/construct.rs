@@ -169,9 +169,9 @@ pub(crate) fn construct(call: &Call) -> Peek<Value> {
             inline(call, SInlineKind::Code(call.attr(1)?, text))
         },
         "Emph" => inline(call, SInlineKind::Emph(call.sinlines(0, "content")?)),
-        "Image" => build_image(call),
+        "Image" => build_target(call, "caption", "src", SInlineKind::Image),
         "LineBreak" => inline(call, SInlineKind::LineBreak),
-        "Link" => build_link(call),
+        "Link" => build_target(call, "content", "target", SInlineKind::Link),
         "Math" => {
             let math_type = call.required(0, "mathtype", |v| cx.math_type(v))?;
             inline(call, SInlineKind::Math(math_type, call.text(1, "text")?))
@@ -305,32 +305,16 @@ pub(crate) fn construct(call: &Call) -> Peek<Value> {
     }
 }
 
-fn build_image(call: &Call) -> Peek<Value> {
-    let cx = call.cx;
-    let caption = call.sinlines(0, "caption")?;
-    let src = call.text(1, "src")?;
-    let title = call
-        .optional(2, "title", |v| cx.text(v))?
-        .unwrap_or_default();
-    let attr = call.attr(3)?;
-    inline(
-        call,
-        SInlineKind::Image(attr, caption, Target::new(src, title)),
-    )
-}
-
-fn build_link(call: &Call) -> Peek<Value> {
-    let cx = call.cx;
-    let content = call.sinlines(0, "content")?;
-    let target = call.text(1, "target")?;
-    let title = call
-        .optional(2, "title", |v| cx.text(v))?
-        .unwrap_or_default();
-    let attr = call.attr(3)?;
-    inline(
-        call,
-        SInlineKind::Link(attr, content, Target::new(target, title)),
-    )
+fn build_target(
+    call: &Call,
+    body: &str,
+    destination: &str,
+    kind: fn(Attr, Vec<SInline>, Target) -> SInlineKind,
+) -> Peek<Value> {
+    let content = call.sinlines(0, body)?;
+    let url = call.text(1, destination)?;
+    let title = call.opt_text(2, "title")?.unwrap_or_default();
+    inline(call, kind(call.attr(3)?, content, Target::new(url, title)))
 }
 
 fn build_definition_list(call: &Call) -> Peek<Value> {

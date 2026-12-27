@@ -263,7 +263,14 @@ fn render_mermaid(
         .split(|c: char| c.is_whitespace() || c == ';' || c == ':')
         .next()
         .unwrap_or_default();
-    weavon_ast::match_name! { keyword,
+    type BodyRenderer = fn(
+        &[(usize, &str)],
+        graph::Limits,
+        &str,
+        &theme::Theme,
+        &Budget,
+    ) -> crate::StrResult<String>;
+    let render: fn(&chart::Chart<'_>) -> crate::StrResult<String> = weavon_ast::match_name! { keyword,
         "flowchart" | "graph" | "flowchart-elk" => {
             let graph = mermaid::parse_flowchart(
                 source.header_line,
@@ -272,36 +279,33 @@ fn render_mermaid(
                 limits,
                 budget,
             )?;
-            graph::render(&graph, "Flowchart", ids, &theme, budget)
+            return graph::render(&graph, "Flowchart", ids, &theme, budget);
         },
         "sequenceDiagram" => {
-            sequence::render_sequence(&source.body, &source.config, limits, ids, &theme, budget)
+            return sequence::render_sequence(&source.body, &source.config, limits, ids, &theme, budget);
         },
-        "erDiagram" => er::render_er(&source.body, limits, ids, &theme, budget),
-        "classDiagram" | "classDiagram-v2" => {
-            class::render_class(&source.body, limits, ids, &theme, budget)
-        },
-        "stateDiagram" | "stateDiagram-v2" => {
-            state::render_state(&source.body, limits, ids, &theme, budget)
-        },
-        "gantt" => gantt::render_gantt(&source.body, limits, ids, &theme, budget),
-        "C4Context" | "C4Container" | "C4Component" | "C4Dynamic" | "C4Deployment" => {
-            c4::render_c4(&chart)
-        },
-        "gitGraph" => git_graph::render_git_graph(&chart),
-        "mindmap" => mindmap::render_mindmap(&chart, text),
-        "sankey" | "sankey-beta" => sankey::render_sankey(&chart),
-        "pie" => pie::render_pie(&chart),
-        "quadrantChart" => quadrant::render_quadrant(&chart),
-        "timeline" => timeline::render_timeline(&chart),
-        "xychart" | "xychart-beta" => xychart::render_xychart(&chart),
+        "C4Context" | "C4Container" | "C4Component" | "C4Dynamic" | "C4Deployment" => c4::render_c4,
+        "gitGraph" => git_graph::render_git_graph,
+        "mindmap" => return mindmap::render_mindmap(&chart, text),
+        "sankey" | "sankey-beta" => sankey::render_sankey,
+        "pie" => pie::render_pie,
+        "quadrantChart" => quadrant::render_quadrant,
+        "timeline" => timeline::render_timeline,
+        "xychart" | "xychart-beta" => xychart::render_xychart,
         _ => {
-            Err(
-                weavon_ast::join_text!("the Mermaid diagram type '", keyword, "' is not supported")
-                    .into(),
-            )
-        }
-    }
+            let draw: BodyRenderer = weavon_ast::match_name! { keyword,
+                "erDiagram" => er::render_er,
+                "classDiagram" | "classDiagram-v2" => class::render_class,
+                "stateDiagram" | "stateDiagram-v2" => state::render_state,
+                "gantt" => gantt::render_gantt,
+                _ => return Err(weavon_ast::join_text!(
+                    "the Mermaid diagram type '", keyword, "' is not supported"
+                ).into()),
+            };
+            return draw(&source.body, limits, ids, &theme, budget);
+        },
+    };
+    render(&chart)
 }
 
 fn prefix(text: &str, count: usize) -> &str {

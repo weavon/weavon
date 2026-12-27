@@ -12,7 +12,7 @@ pub(crate) use budget::Budget;
 pub use budget::{AST_BYTE_LIMIT_MESSAGE, AST_NODE_LIMIT_MESSAGE};
 
 use mlua::{Lua, Table, Value};
-use weavon_ast::{Block, Inline, OrderedMap, Text};
+use weavon_ast::{Block, Inline, OrderedMap, SortCold as _, Text};
 
 use crate::object::Node;
 use crate::push;
@@ -637,7 +637,7 @@ impl Cx<'_> {
             entries.push(((position.unwrap_or(usize::MAX), k), v));
             Ok(())
         })?;
-        entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+        entries.sort_cold_by(|(a, _), (b, _)| a.cmp(b));
         Ok(entries.into_iter().map(|((_, k), v)| (k, v)))
     }
 

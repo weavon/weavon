@@ -154,22 +154,63 @@ fn extend_resolved(id: &str, def: &StyleDef, parent: Option<&ResolvedStyle>) -> 
     para_props.overlay(&def.p_pr);
     let mut run_props = parent.map(|p| p.run_props.clone()).unwrap_or_default();
     run_props.overlay(&def.r_pr);
-    let style_indent_left = para_props
-        .indent_left
-        .unwrap_or(0)
-        .saturating_sub(para_props.indent_hanging.unwrap_or(0));
     let names = StyleNames::cons(
         Arc::clone(&def.name),
         parent.map_or_else(StyleNames::new, |p| p.names.clone()),
     );
+    let depth = parent.map_or(1, |p| p.depth + 1);
+    resolved_style(
+        id,
+        Some(Arc::clone(&def.name)),
+        names,
+        para_props,
+        run_props,
+        depth,
+        true,
+    )
+}
+
+fn build_resolved_from_chain(id: &str, chain: &[&StyleDef]) -> ResolvedStyle {
+    let mut para_props = ParaProps::default();
+    let mut run_props = RunProps::default();
+    let mut names = StyleNames::new();
+    for def in chain.iter().rev() {
+        para_props.overlay(&def.p_pr);
+        run_props.overlay(&def.r_pr);
+        names = StyleNames::cons(Arc::clone(&def.name), names);
+    }
+    resolved_style(
+        id,
+        chain.first().map(|d| Arc::clone(&d.name)),
+        names,
+        para_props,
+        run_props,
+        chain.len(),
+        false,
+    )
+}
+
+#[inline(never)]
+fn resolved_style(
+    id: &str,
+    style_name: Option<Arc<str>>,
+    names: StyleNames,
+    para_props: ParaProps,
+    run_props: RunProps,
+    depth: usize,
+    reusable: bool,
+) -> ResolvedStyle {
     let is_verbatim = names.is_code_char();
     let is_hyperlink = names.is_hyperlink();
-    let depth = parent.map_or(0, |p| p.depth) + 1;
+    let style_indent_left = para_props
+        .indent_left
+        .unwrap_or(0)
+        .saturating_sub(para_props.indent_hanging.unwrap_or(0));
     let id_arc: Arc<str> = Arc::from(id);
     let run_style = Arc::new(RunStyle {
         font: None,
         style_id: Some(Arc::clone(&id_arc)),
-        style_name: Some(Arc::clone(&def.name)),
+        style_name,
         style_names: names.clone(),
         is_undefined: false,
     });
@@ -183,44 +224,7 @@ fn extend_resolved(id: &str, def: &StyleDef, parent: Option<&ResolvedStyle>) -> 
         is_verbatim,
         is_hyperlink,
         depth,
-        reusable: true,
-    }
-}
-
-fn build_resolved_from_chain(id: &str, chain: &[&StyleDef]) -> ResolvedStyle {
-    let mut para_props = ParaProps::default();
-    let mut run_props = RunProps::default();
-    let mut names = StyleNames::new();
-    for def in chain.iter().rev() {
-        para_props.overlay(&def.p_pr);
-        run_props.overlay(&def.r_pr);
-        names = StyleNames::cons(Arc::clone(&def.name), names);
-    }
-    let is_verbatim = names.is_code_char();
-    let is_hyperlink = names.is_hyperlink();
-    let style_indent_left = para_props
-        .indent_left
-        .unwrap_or(0)
-        .saturating_sub(para_props.indent_hanging.unwrap_or(0));
-    let id_arc: Arc<str> = Arc::from(id);
-    let run_style = Arc::new(RunStyle {
-        font: None,
-        style_id: Some(Arc::clone(&id_arc)),
-        style_name: chain.first().map(|d| Arc::clone(&d.name)),
-        style_names: names.clone(),
-        is_undefined: false,
-    });
-    ResolvedStyle {
-        id_arc,
-        names,
-        para_props,
-        style_indent_left,
-        run_props,
-        run_style,
-        is_verbatim,
-        is_hyperlink,
-        depth: chain.len(),
-        reusable: false,
+        reusable,
     }
 }
 
