@@ -218,7 +218,6 @@ impl Inlines<'_> {
             match found {
                 Some((inlines, end)) => {
                     self.plain(text.get(plain..at).unwrap_or_default(), &mut out);
-                    // A failure stops the run, so no caller has to know it.
                     let _ = append(&mut out, inlines);
                     (plain, at) = (end, end);
                 }

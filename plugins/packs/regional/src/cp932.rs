@@ -11,7 +11,6 @@ pub(crate) fn decode(bytes: &[u8]) -> String {
     /// The length in UTF-8 of a half-width letter, which is one byte here.
     const MAX_CHAR: usize = 3;
     let mut text = String::new();
-    // A failure stops the run, so its caller does not have to know it.
     if !has_room(text.try_reserve(bytes.len() * MAX_CHAR)) {
         return text;
     }

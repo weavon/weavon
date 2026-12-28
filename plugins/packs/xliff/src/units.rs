@@ -134,7 +134,6 @@ fn note(note: &XmlElement) -> Vec<Inline> {
     if !label.is_empty() {
         line.extend([Inline::Strong(words(&label)), Inline::Space]);
     }
-    // A failure stops the run, so no caller has to know it.
     let _ = append(&mut line, words(&all_text(note)));
     line
 }

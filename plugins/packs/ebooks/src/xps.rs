@@ -507,7 +507,6 @@ fn line_inlines(runs: &[&Run], inlines: &mut Vec<Inline>) {
         if end.is_some_and(|end| run.x - end > WORD_GAP_EMS * run.em)
             && !matches!(inlines.last(), None | Some(Inline::Space))
         {
-            // A failure stops the run, so no caller has to know it.
             let _ = push(inlines, Inline::Space);
         }
         match &run.link {

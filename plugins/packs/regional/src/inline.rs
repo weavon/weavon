@@ -177,7 +177,6 @@ fn push_wrapped(
         push_words(out, " ");
     }
     if !inner.is_empty() {
-        // A failure stops the run, so no caller has to know it.
         let _ = append(out, wrap(inner));
     }
     if trailing_space {

@@ -88,7 +88,6 @@ impl Rules {
                 }
             }
         }
-        // The first line of a group is before its other lines.
         for at in 0..group.len() {
             let first = root(&mut group, at);
             if let Some(parent) = group.get_mut(at) {

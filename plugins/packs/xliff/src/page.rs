@@ -26,7 +26,6 @@ pub(crate) fn code_cell(text: &str) -> Cell {
 pub(crate) fn join_lines(lines: impl IntoIterator<Item = Vec<Inline>>) -> Vec<Inline> {
     let mut joined = Vec::new();
     let lines = lines.into_iter().filter(|line| !line.is_empty());
-    // A failure stops the run, so its caller does not have to know it.
     let _ = for_each(lines, |line| {
         if !proceed(0) {
             abandon(line);

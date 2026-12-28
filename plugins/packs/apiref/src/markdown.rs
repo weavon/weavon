@@ -180,7 +180,6 @@ pub(crate) fn append_sentences(blocks: &mut Vec<Block>, inlines: Vec<Inline>) {
             if let Some(Inline::Str(word)) = last.last()
                 && !word.ends_with(['.', ',', ';', ':', '?', '!'])
             {
-                // A failure stops the run, so no caller has to know it.
                 let _ = push(last, Inline::Str(".".into()));
             }
             extend_facts(last, inlines);

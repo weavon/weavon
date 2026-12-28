@@ -838,7 +838,7 @@ mod tests {
     fn long_text_has_the_bytes_of_its_inlines() {
         for text in long_texts() {
             let mut meta = Meta::default();
-            meta.0.insert("title".into(), meta_text(&text).unwrap());
+            meta.insert("title", meta_text(&text).unwrap());
             let code = Inline::code(Attr::default(), text.as_str().into());
             let mut lines = words("one");
             lines.push(Inline::LineBreak);

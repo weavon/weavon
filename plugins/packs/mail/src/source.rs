@@ -46,7 +46,6 @@ pub(crate) fn read_exact(
         .read_exact_at(offset, buf)
         .map_err(|error| match error.kind() {
             ErrorKind::UnexpectedEof => Failure::Malformed,
-            // The source has no fuel for the read.
             ErrorKind::QuotaExceeded => Failure::Limit,
             _ => Failure::Input,
         })

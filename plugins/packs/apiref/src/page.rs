@@ -69,7 +69,6 @@ pub(crate) fn join(items: impl IntoIterator<Item = Vec<Inline>>, separator: &str
 
 /// Adds `more` to `inlines`.
 pub(crate) fn extend(inlines: &mut Vec<Inline>, more: Vec<Inline>) {
-    // A failure stops the run, so no caller has to know it.
     let _ = append(inlines, more);
 }
 

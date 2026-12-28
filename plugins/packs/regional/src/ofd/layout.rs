@@ -241,7 +241,6 @@ impl Line {
 }
 
 fn push_part(text: &mut String, part: &str) {
-    // A failure stops the run, so no caller has to know it.
     let _ = push_text(text, part);
 }
 

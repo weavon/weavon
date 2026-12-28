@@ -408,7 +408,6 @@ impl Tree {
     /// Adds `node` to the innermost open element.
     fn add(&mut self, node: XmlNode) {
         if let Some(parent) = self.open.last_mut() {
-            // A failure stops the run, so no caller has to know it.
             let _ = push(&mut parent.children, node);
         }
     }
