@@ -160,4 +160,96 @@ mod tests {
             assert_eq!(actual, expected, "input: {input:?}");
         }
     }
+
+    /// `expected` is the output of the oracle `pandoc -f markdown -t json`.
+    /// The first `]` that is not in a brace group or a comment ends the
+    /// option.
+    #[test]
+    fn raw_tex_option_ends_at_its_first_bracket() {
+        for (input, expected) in [
+            (
+                "a \\foo[x [y] b\n\nnext ] para\n",
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"RawInline","c":["tex","\\foo[x [y] "]},{"t":"Str","c":"b"}]},{"t":"Para","c":[{"t":"Str","c":"next"},{"t":"Space"},{"t":"Str","c":"]"},{"t":"Space"},{"t":"Str","c":"para"}]}]}"#,
+            ),
+            (
+                "a \\foo[x {y ] b\n\nnext ] para\n",
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"RawInline","c":["tex","\\foo[x {y ] "]},{"t":"Str","c":"b"}]},{"t":"Para","c":[{"t":"Str","c":"next"},{"t":"Space"},{"t":"Str","c":"]"},{"t":"Space"},{"t":"Str","c":"para"}]}]}"#,
+            ),
+            (
+                "a \\foo[x % c ]\nb\n\nnext ] para\n",
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"RawInline","c":["tex","\\foo[x % c ]\nb\n\nnext ] "]},{"t":"Str","c":"para"}]}]}"#,
+            ),
+            (
+                "a \\in [0,1) b\n\nnext [l](u) para ] end\n",
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"RawInline","c":["tex","\\in [0,1) b\n\nnext [l]"]},{"t":"Str","c":"(u)"},{"t":"Space"},{"t":"Str","c":"para"},{"t":"Space"},{"t":"Str","c":"]"},{"t":"Space"},{"t":"Str","c":"end"}]}]}"#,
+            ),
+            (
+                "a \\\\\\in [0,1) b\n\nnext ] para\n",
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"Str","c":"\\"},{"t":"RawInline","c":["tex","\\in [0,1) b\n\nnext ] "]},{"t":"Str","c":"para"}]}]}"#,
+            ),
+            (
+                "cost $5 \\foo[x b\n\nnext ] z\n",
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"cost"},{"t":"Space"},{"t":"Str","c":"$5"},{"t":"Space"},{"t":"RawInline","c":["tex","\\foo[x b\n\nnext ] "]},{"t":"Str","c":"z"}]}]}"#,
+            ),
+        ] {
+            let actual = weavon_ast::json::to_json(&read_with(input, "markdown"));
+            assert_eq!(actual, expected, "input: {input:?}");
+        }
+    }
+
+    /// `expected` is the output of the oracle `pandoc -f markdown -t json`.
+    /// The text holds a command and a `[`, but no option of raw TeX starts
+    /// there, so the paragraphs stay apart.
+    #[test]
+    fn a_bracket_that_opens_no_raw_tex_option_keeps_the_paragraphs_apart() {
+        for (input, expected) in [
+            (
+                "a $x \\in [0,1)$ b\n\nnext ] para\n",
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"Math","c":[{"t":"InlineMath"},"x \\in [0,1)"]},{"t":"Space"},{"t":"Str","c":"b"}]},{"t":"Para","c":[{"t":"Str","c":"next"},{"t":"Space"},{"t":"Str","c":"]"},{"t":"Space"},{"t":"Str","c":"para"}]}]}"#,
+            ),
+            (
+                "a $$x \\in [0,1)$$ b\n\nnext ] para\n",
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"Math","c":[{"t":"DisplayMath"},"x \\in [0,1)"]},{"t":"Space"},{"t":"Str","c":"b"}]},{"t":"Para","c":[{"t":"Str","c":"next"},{"t":"Space"},{"t":"Str","c":"]"},{"t":"Space"},{"t":"Str","c":"para"}]}]}"#,
+            ),
+            (
+                "a `\\foo[x` b\n\nnext ] para\n",
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"Code","c":[["",[],[]],"\\foo[x"]},{"t":"Space"},{"t":"Str","c":"b"}]},{"t":"Para","c":[{"t":"Str","c":"next"},{"t":"Space"},{"t":"Str","c":"]"},{"t":"Space"},{"t":"Str","c":"para"}]}]}"#,
+            ),
+            (
+                "a <span title=\"\\foo[x\">s</span> b\n\nnext ] para\n",
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"Span","c":[["",[],[["title","\\foo[x"]]],[{"t":"Str","c":"s"}]]},{"t":"Space"},{"t":"Str","c":"b"}]},{"t":"Para","c":[{"t":"Str","c":"next"},{"t":"Space"},{"t":"Str","c":"]"},{"t":"Space"},{"t":"Str","c":"para"}]}]}"#,
+            ),
+            (
+                "a <!-- \\foo[x --> b\n\nnext ] para\n",
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"RawInline","c":["html","<!-- \\foo[x -->"]},{"t":"Space"},{"t":"Str","c":"b"}]},{"t":"Para","c":[{"t":"Str","c":"next"},{"t":"Space"},{"t":"Str","c":"]"},{"t":"Space"},{"t":"Str","c":"para"}]}]}"#,
+            ),
+            (
+                "a [t](\\foo[x) b\n\nnext ] para\n",
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"Link","c":[["",[],[]],[{"t":"Str","c":"t"}],["\\foo%5Bx",""]]},{"t":"Space"},{"t":"Str","c":"b"}]},{"t":"Para","c":[{"t":"Str","c":"next"},{"t":"Space"},{"t":"Str","c":"]"},{"t":"Space"},{"t":"Str","c":"para"}]}]}"#,
+            ),
+            (
+                "a <http://x.y/\\foo[x> b\n\nnext ] para\n",
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"Link","c":[["",["uri"],[]],[{"t":"Str","c":"http://x.y/\\foo[x"}],["http://x.y/\\foo%5Bx",""]]},{"t":"Space"},{"t":"Str","c":"b"}]},{"t":"Para","c":[{"t":"Str","c":"next"},{"t":"Space"},{"t":"Str","c":"]"},{"t":"Space"},{"t":"Str","c":"para"}]}]}"#,
+            ),
+            (
+                "a^\\foo[x^ b\n\nnext ] para\n",
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Superscript","c":[{"t":"RawInline","c":["tex","\\foo"]},{"t":"Str","c":"[x"}]},{"t":"Space"},{"t":"Str","c":"b"}]},{"t":"Para","c":[{"t":"Str","c":"next"},{"t":"Space"},{"t":"Str","c":"]"},{"t":"Space"},{"t":"Str","c":"para"}]}]}"#,
+            ),
+            (
+                "a \\textbf[x b\n\nnext ]{q} para\n",
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"RawInline","c":["tex","\\textbf["]},{"t":"Str","c":"x"},{"t":"Space"},{"t":"Str","c":"b"}]},{"t":"Para","c":[{"t":"Str","c":"next"},{"t":"Space"},{"t":"Str","c":"]{q}"},{"t":"Space"},{"t":"Str","c":"para"}]}]}"#,
+            ),
+            (
+                "a \\newcommand[x b\n\nnext ]{q}{r} para\n",
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"Str","c":"\\newcommand[x"},{"t":"Space"},{"t":"Str","c":"b"}]},{"t":"Para","c":[{"t":"Str","c":"next"},{"t":"Space"},{"t":"Str","c":"]{q}{r}"},{"t":"Space"},{"t":"Str","c":"para"}]}]}"#,
+            ),
+            (
+                "a \\textbf[x]{q} para\n",
+                r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"},{"t":"Space"},{"t":"RawInline","c":["tex","\\textbf["]},{"t":"Str","c":"x]{q}"},{"t":"Space"},{"t":"Str","c":"para"}]}]}"#,
+            ),
+        ] {
+            let actual = weavon_ast::json::to_json(&read_with(input, "markdown"));
+            assert_eq!(actual, expected, "input: {input:?}");
+        }
+    }
 }
