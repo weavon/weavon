@@ -12,6 +12,7 @@ libfuzzer-sys = "0.4"
 weavon-plugin-study = { path = ".." }
 weavon-plugin-sdk = { path = "../../weavon-plugin-sdk" }
 # The builders of the seeds use these crates.
+weavon-plugin-kit = { path = "../../weavon-plugin-kit", features = ["testing"] }
 weavon-archive = { path = "../../../../crates/weavon-archive" }
 
 [[bin]]
