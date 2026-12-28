@@ -6,6 +6,7 @@ members = [
     "crates/weavon-base",
     "crates/weavon-ast",
     "crates/weavon-layout-core",
+    "crates/weavon-opc-kernel",
     "crates/weavon-layout",
     "crates/weavon-templates",
     "crates/weavon-data",
@@ -126,6 +127,7 @@ weavon-ast-core = { path = "crates/weavon-ast-core", version = "=0.3.3" }
 weavon-base = { path = "crates/weavon-base", version = "=0.3.3" }
 weavon-ast = { path = "crates/weavon-ast", version = "=0.3.3" }
 weavon-layout-core = { path = "crates/weavon-layout-core", version = "=0.3.3" }
+weavon-opc-kernel = { path = "crates/weavon-opc-kernel", version = "=0.3.3" }
 weavon-layout = { path = "crates/weavon-layout", version = "=0.3.3" }
 weavon-templates = { path = "crates/weavon-templates", version = "=0.3.3" }
 weavon-data = { path = "crates/weavon-data", version = "=0.3.3" }
